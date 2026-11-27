@@ -779,7 +779,7 @@ impl Terminal {
             .replace('\t', "    ");
         normalized
             .chars()
-            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .filter(|c| *c == '\n' || *c >= ' ')
             .collect()
     }
 

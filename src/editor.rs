@@ -20,23 +20,26 @@ fn word_bytes(text: &str, backward: bool) -> usize {
         return usize::from(!text.is_empty());
     }
     let segmenter = icu_segmenter::WordSegmenter::new_dictionary(Default::default());
-    let parts = segmenter.segment_str(line).skip(1).scan(0, |start, end| {
-        let segment = &line[*start..end];
-        *start = end;
-        Some(segment)
-    });
-    let mut parts: Box<dyn Iterator<Item = &str>> = if backward {
+    let parts = segmenter.segment_str(line).iter_with_word_type().skip(1).scan(
+        0,
+        |start, (end, kind)| {
+            let segment = &line[*start..end];
+            *start = end;
+            Some((segment, kind.is_word_like()))
+        },
+    );
+    let mut parts: Box<dyn Iterator<Item = (&str, bool)>> = if backward {
         Box::new(parts.collect::<Vec<_>>().into_iter().rev())
     } else {
         Box::new(parts)
     };
     let mut bytes = 0;
-    for segment in parts.by_ref() {
-        if segment.chars().all(char::is_whitespace) {
+    for (segment, word_like) in parts.by_ref() {
+        if segment.chars().any(pi_port::ecmascript_whitespace) {
             bytes += segment.len();
             continue;
         }
-        if segment.unicode_words().next().is_some() {
+        if word_like {
             let punctuation = |c: char| c.is_ascii_punctuation() && c != '_';
             bytes += if backward {
                 segment.rsplit(punctuation).next().unwrap_or("").len()
@@ -46,10 +49,10 @@ fn word_bytes(text: &str, backward: bool) -> usize {
         } else {
             bytes += segment.len()
                 + parts
-                    .take_while(|s| {
-                        !s.chars().any(char::is_whitespace) && s.unicode_words().next().is_none()
+                    .take_while(|(segment, word_like)| {
+                        !word_like && !segment.chars().any(pi_port::ecmascript_whitespace)
                     })
-                    .map(str::len)
+                    .map(|(segment, _)| segment.len())
                     .sum::<usize>();
         }
         break;
@@ -162,7 +165,7 @@ impl Pastes {
                     &text[..marker.start()]
                 };
                 if plain.is_empty()
-                    || (word && !plain.contains('\n') && plain.chars().all(char::is_whitespace))
+                    || (word && !plain.contains('\n') && plain.chars().all(pi_port::ecmascript_whitespace))
                 {
                     return plain.len() + marker.len();
                 }
@@ -1348,6 +1351,7 @@ mod tests {
     fn word_navigation_stops_at_punctuation_and_skips_whitespace() {
         let cases: &[(&str, &[usize], &[usize])] = &[
             ("hello world", &[5, 11], &[6, 0]),
+            ("你好世界 test", &[6, 12, 17], &[13, 6, 0]),
             ("foo.bar", &[3, 4, 7], &[4, 3, 0]),
             ("foo:bar", &[3, 4, 7], &[4, 3, 0]),
             ("path/to/file", &[4, 5, 7, 8, 12], &[8, 7, 5, 4, 0]),
@@ -1368,5 +1372,14 @@ mod tests {
         for backward in [false, true] {
             assert_eq!(word_bytes("", backward), 0);
         }
+    }
+
+    #[test]
+    fn word_navigation_treats_paste_markers_as_atomic_segments() {
+        let pastes = Pastes(vec!["a\nb\nc\nd\ne".into()]);
+        let text = "hello [paste #1 +5 lines] world";
+        assert_eq!(text.len() - pastes.motion(text, true, true), 26);
+        assert_eq!(26 - pastes.motion(&text[..26], true, true), 6);
+        assert_eq!(6 + pastes.motion(&text[6..], false, true), 25);
     }
 }

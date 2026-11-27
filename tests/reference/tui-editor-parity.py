@@ -48,6 +48,10 @@ export default pi => {
 
 # (key bytes sent to the PTY, expected captured text, upstream anchor)
 CASES = [
+    ("\x1b[200~abc.\ufeff. def\x1b[201~\x1b[1;5D\x1b[1;5DX\r".encode(), "abc.\ufeffX. def",
+     "word navigation treats BOM as ECMAScript whitespace"),
+    ("\x1b[200~abc...\u0085def\x1b[201~\x1b[1;5D\x1b[1;5DX\r".encode(), "abcX...\u0085def",
+     "paste preserves NEL and word navigation treats it as punctuation"),
     (b"hello world\r", "hello world", "plain typing / submit"),
     ("héllo δ world\r".encode(), "héllo δ world",
      "editor.test.ts: Unicode text editing behavior"),
@@ -101,7 +105,7 @@ def run_one(exe, mode):
             if not path.exists():
                 return []
             return [json.loads(line) for line in
-                    path.read_text().splitlines() if line.strip()]
+                    path.read_text().split("\n") if line]
 
         def pump(timeout=0.1):
             if select.select([master], [], [], timeout)[0]:

@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use json::{JsonValue as Value, object};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::Write,
     net::TcpListener,
     time::{Duration, Instant},
 };
@@ -180,7 +180,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
             Ok((mut stream, _)) => {
                 stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-                if let Some(line) = callback_request(&stream) {
+                if let Some(line) = crate::oauth_http::callback_request(&stream) {
                     let (status, result) =
                         callback(&line, &redirect, |code| redeem(code, &verifier, &mut term));
                     let text = match status {
@@ -224,21 +224,6 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
     }
 }
 
-fn callback_request(stream: impl Read) -> Option<String> {
-    let mut request = BufReader::new(stream.take(8192));
-    let mut line = String::new();
-    request.read_line(&mut line).ok()?;
-    let mut header = Vec::new();
-    loop {
-        header.clear();
-        if request.read_until(b'\n', &mut header).ok()? == 0 {
-            return None;
-        }
-        if header == b"\r\n" || header == b"\n" {
-            return Some(line);
-        }
-    }
-}
 fn completed(result: Result<Value, Error>) -> Result<Option<Value>, Error> {
     match result {
         Err(e) if e.to_string() == "Login cancelled" => Ok(None),

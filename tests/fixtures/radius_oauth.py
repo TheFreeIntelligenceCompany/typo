@@ -129,10 +129,15 @@ with tempfile.TemporaryDirectory() as folder:
             assert query["redirect_uri"] == ["http://127.0.0.1:1456/oauth/callback"]
             (root/"browser-query").write_text(json.dumps(query))
             for state, status in [("wrong", 400), (query["state"][0], 200)]:
-                client = http.client.HTTPConnection("127.0.0.1", 1456, timeout=3)
-                client.request("GET", "/oauth/callback?"+urlencode({"state": state, "code": "code-fixture"}))
-                assert client.getresponse().status == status
-                client.close()
+                target = "/oauth/callback?" + urlencode({"state": state, "code": "code-fixture"})
+                with socket.create_connection(("127.0.0.1", 1456), timeout=3) as client:
+                    client.sendall(f"GET {target} HTTP/1.1\r\n".encode())
+                    assert not select.select([client], [], [], 0.15)[0], "Radius answered an incomplete request"
+                    client.sendall(b"Host: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                    with http.client.HTTPResponse(client) as response:
+                        response.begin()
+                        assert response.status == status, response.status
+                        assert response.read(), "Missing browser callback response body"
             expect(b"Logged in to Radius")
         else:
             expect(b"Operation not permitted")

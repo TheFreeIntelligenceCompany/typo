@@ -104,7 +104,7 @@ mod interactive {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
     use std::{
-        io::{BufRead, BufReader, Read, Write},
+        io::Write,
         net::TcpListener,
         thread,
         time::{Duration, Instant},
@@ -210,13 +210,9 @@ mod interactive {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-                    let mut line = String::new();
-                    if BufReader::new((&mut stream).take(8192))
-                        .read_line(&mut line)
-                        .is_err()
-                    {
+                    let Some(line) = crate::oauth_http::callback_request(&stream) else {
                         continue;
-                    }
+                    };
                     let (status, result) = callback(&line, &state, |code| {
                         credential(request(
                             gateway,

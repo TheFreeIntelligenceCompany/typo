@@ -127,11 +127,21 @@ fn content_parts(content: &Value) -> Result<Vec<Value>, Error> {
     Ok(parts)
 }
 
-fn assistant_parts(msg: &Value, conn: &Connection) -> Result<Vec<Value>, Error> {
+fn system_text(content: &Value) -> Option<String> {
+    if let Some(s) = content.as_str().filter(|s| !s.is_empty()) {
+        return Some(s.to_owned());
+    }
+    let texts: Vec<&str> = content
+        .members()
+        .filter(|p| p["type"] == "text")
+        .filter_map(|p| p["text"].as_str())
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
+}
+
+fn assistant_parts(msg: &Value, same: bool, model_id: &str) -> Result<Vec<Value>, Error> {
     let src = &msg["_sourceBlocks"];
-    let same = src["api"] == conn.descriptor["api"]
-        && src["provider"] == conn.provider.as_str()
-        && src["model"] == conn.model.as_str();
     let mut parts = Vec::new();
     for b in src["blocks"].members() {
         let (mut part, sig) = match b["type"].as_str() {
@@ -145,7 +155,7 @@ fn assistant_parts(msg: &Value, conn: &Connection) -> Result<Vec<Value>, Error> 
             Some("text") => (object! {text:b["text"].clone()}, &b["textSignature"]),
             Some("toolCall") => {
                 let mut call = object! {name:b["name"].clone(),args:b["arguments"].clone()};
-                if requires_id(&conn.model) {
+                if requires_id(model_id) {
                     call["id"] = b["id"].clone();
                 }
                 (object! {functionCall:call}, &b["thoughtSignature"])
@@ -246,13 +256,17 @@ pub fn request(
     for msg in history.members() {
         let role = msg["role"].as_str().unwrap_or("");
         if role == "system" {
-            if let Some(s) = msg["content"].as_str().filter(|s| !s.is_empty()) {
+            if let Some(s) = system_text(&msg["content"]) {
                 system.push(s);
             }
             continue;
         }
         let parts = if role == "assistant" {
-            assistant_parts(msg, conn)?
+            let src = &msg["_sourceBlocks"];
+            let same = src["api"] == conn.descriptor["api"]
+                && src["provider"] == conn.provider.as_str()
+                && src["model"] == conn.model.as_str();
+            assistant_parts(msg, same, &conn.model)?
         } else {
             content_parts(&crate::provider::filter_images(
                 &msg["content"],
@@ -554,7 +568,93 @@ impl Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{requires_id, uses_thinking_level, vertex_endpoint};
+    use super::*;
+    use crate::events::Events;
+
+    const SIG: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
+
+    fn assistant_msg(blocks: Value) -> Value {
+        object! {_sourceBlocks:{api:"google-generative-ai",provider:"google",model:"gemini-3-pro-preview",blocks:blocks}}
+    }
+
+    // Upstream packages/ai/test/google-shared-signed-empty-blocks.test.ts (4 cases).
+    #[test]
+    fn signed_empty_blocks_survive_only_for_same_model() {
+        let signed_thinking = assistant_msg(json::array![
+            object!{type:"thinking",thinking:"",thinkingSignature:SIG},
+            object!{type:"toolCall",id:"call_1",name:"bash",arguments:{command:"ls"}}
+        ]);
+        let parts = assistant_parts(&signed_thinking, true, "gemini-3-pro-preview").unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["thoughtSignature"], SIG);
+        assert_eq!(parts[0]["thought"], true);
+
+        let unsigned = assistant_msg(json::array![
+            object!{type:"thinking",thinking:""},
+            object!{type:"text",text:"   "},
+            object!{type:"toolCall",id:"call_1",name:"bash",arguments:{command:"ls"}}
+        ]);
+        let parts = assistant_parts(&unsigned, true, "gemini-3-pro-preview").unwrap();
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].has_key("functionCall"));
+
+        let cross = assistant_parts(&signed_thinking, false, "gemini-3-pro-preview").unwrap();
+        assert_eq!(cross.len(), 1);
+        assert!(!format!("{cross:?}").contains(SIG));
+    }
+
+    #[test]
+    fn system_text_accepts_block_arrays() {
+        assert_eq!(
+            system_text(&json::array![object!{type:"text",text:"a"},object!{type:"text",text:"b"}]),
+            Some("a\n\nb".into())
+        );
+        assert_eq!(system_text(&Value::Null), None);
+    }
+
+    // Upstream google-raw-stop-reason.test.ts + google-shared mapStopReason/usage.
+    #[test]
+    fn finish_reasons_and_usage_match_upstream() {
+        let model = object! {id:"gemini-3-pro-preview",api:"google-generative-ai",provider:"google",cost:{}};
+        let mut events = Events::new(false);
+        let mut r = Response::default();
+        r.event(
+            &object! {responseId:"r1",candidates:json::array![object!{content:{parts:json::array![object!{functionCall:{name:"bash",args:{command:"ls"}}}]},finishReason:"STOP"}],usageMetadata:{promptTokenCount:10,cachedContentTokenCount:3,candidatesTokenCount:5,thoughtsTokenCount:2,totalTokenCount:17}},
+            &model,
+            &mut events,
+        )
+        .unwrap();
+        assert_eq!(r.stop_reason(), "toolUse");
+        assert_eq!(r.usage["input"].as_f64(), Some(7.));
+        assert_eq!(r.usage["output"].as_f64(), Some(7.));
+        assert_eq!(r.usage["cacheRead"].as_f64(), Some(3.));
+        assert_eq!(r.usage["reasoning"].as_f64(), Some(2.));
+        assert_eq!(r.usage["totalTokens"].as_f64(), Some(17.));
+
+        let mut r2 = Response::default();
+        r2.event(
+            &object! {candidates:json::array![object!{finishReason:"MALFORMED_FUNCTION_CALL"}]},
+            &model,
+            &mut events,
+        )
+        .unwrap();
+        assert_eq!(
+            r2.finish(&model, &events).unwrap_err().to_string(),
+            "Provider stopped with: MALFORMED_FUNCTION_CALL"
+        );
+
+        let mut r3 = Response::default();
+        assert!(
+            r3.event(
+                &object! {candidates:json::array![object!{finishReason:"BRAND_NEW"}]},
+                &model,
+                &mut events
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("Unhandled stop reason")
+        );
+    }
 
     #[test]
     fn google_model_ids_select_the_replay_and_thinking_formats() {

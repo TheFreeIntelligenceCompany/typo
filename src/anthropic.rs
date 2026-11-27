@@ -31,17 +31,13 @@ fn content_blocks(content: &Value) -> Result<Vec<Value>, Error> {
     Ok(blocks)
 }
 
-fn assistant_blocks(msg: &Value, conn: &Connection) -> Result<Vec<Value>, Error> {
+fn assistant_blocks(msg: &Value, same: bool, allow_empty: bool) -> Result<Vec<Value>, Error> {
     let original = &msg["_sourceBlocks"];
     let mut blocks = Vec::new();
     if original["blocks"].is_array() {
-        let same = original["api"] == conn.descriptor["api"]
-            && original["provider"] == conn.provider.as_str()
-            && original["model"] == conn.model.as_str();
         for block in original["blocks"].members() {
             let signature = &block["thinkingSignature"];
             let signed = signature.as_str().is_some_and(|s| !s.trim().is_empty());
-            let allow_empty = conn.descriptor["compat"]["allowEmptySignature"] == true;
             let part = match block["type"].as_str() {
                 Some("thinking") if block["redacted"] == true => {
                     if !same {
@@ -54,7 +50,11 @@ fn assistant_blocks(msg: &Value, conn: &Connection) -> Result<Vec<Value>, Error>
                     thinking: block["thinking"].clone(),
                     signature: signature.as_str().unwrap_or("")
                 },
-                Some("thinking") if !block["thinking"].is_empty() => {
+                Some("thinking")
+                    if block["thinking"]
+                        .as_str()
+                        .is_some_and(|t| !t.trim().is_empty()) =>
+                {
                     object! { "type": "text", text: block["thinking"].clone() }
                 }
                 Some("toolCall") => object! {
@@ -63,7 +63,7 @@ fn assistant_blocks(msg: &Value, conn: &Connection) -> Result<Vec<Value>, Error>
                     name: block["name"].clone(),
                     input: block["arguments"].clone()
                 },
-                Some("text") if !block["text"].is_empty() => {
+                Some("text") if block["text"].as_str().is_some_and(|t| !t.trim().is_empty()) => {
                     object! { "type": "text", text: block["text"].clone() }
                 }
                 _ => continue,
@@ -251,7 +251,15 @@ pub fn request(
             }
             "assistant" => {
                 messages.append(&mut pending_system);
-                let blocks = assistant_blocks(msg, conn)?;
+                let source0 = &msg["_sourceBlocks"];
+                let same = source0["api"] == model["api"]
+                    && source0["provider"] == conn.provider.as_str()
+                    && source0["model"] == conn.model.as_str();
+                let blocks = assistant_blocks(
+                    msg,
+                    same,
+                    model["compat"]["allowEmptySignature"] == true,
+                )?;
                 let source = &msg["_sourceBlocks"];
                 if managed
                     && !blocks.is_empty()
@@ -756,6 +764,58 @@ mod tests {
             ["fine-grained-tool-streaming-2025-05-14"]
         );
         assert!(betas(&legacy_model, &empty_request, &object! {}, false).is_empty());
+    }
+
+    // Upstream: packages/ai/test/google-shared-signed-empty-blocks.test.ts analogue for
+    // Anthropic convertMessages whitespace rules, and anthropic-sse-parsing stop/usage cases.
+    #[test]
+    fn whitespace_blocks_drop_and_signed_empty_thinking_survives() {
+        let msg = object! {_sourceBlocks:{api:"anthropic-messages",provider:"p",model:"m",blocks:json::array![
+            object!{type:"text",text:"   "},
+            object!{type:"thinking",thinking:"  ",thinkingSignature:""},
+            object!{type:"thinking",thinking:"",thinkingSignature:"sig"},
+            object!{type:"text",text:"hi"}
+        ]}};
+        let blocks = assistant_blocks(&msg, true, false).unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "thinking");
+        assert_eq!(blocks[1]["text"], "hi");
+        // Cross-model: signed empty thinking is dropped, unsigned non-empty becomes text.
+        let cross = assistant_blocks(&msg, false, false).unwrap();
+        assert_eq!(cross.len(), 1);
+        assert_eq!(cross[0]["text"], "hi");
+    }
+
+    #[test]
+    fn stop_reasons_and_usage_delta_noop_match_upstream() {
+        let model = object! {id:"m",provider:"p"};
+        let mut events = Events::new(false);
+        let mut r = Response::default();
+        r.event(
+            &object! {"type":"message_start",message:{id:"x",model:"m",usage:{input_tokens:12,output_tokens:1}}},
+            &model,
+            &mut events,
+        )
+        .unwrap();
+        // message_delta without usage is a no-op for usage (anthropic-sse-parsing.test.ts).
+        r.event(
+            &object! {"type":"message_delta",delta:{stop_reason:"refusal",stop_details:{explanation:"nope"}}},
+            &model,
+            &mut events,
+        )
+        .unwrap();
+        assert_eq!(r.stop, "error");
+        assert_eq!(r.error_message.as_deref(), Some("nope"));
+        assert_eq!(r.usage["input_tokens"], 12);
+        let mut r2 = Response::default();
+        assert!(
+            r2.event(
+                &object! {"type":"message_delta",delta:{stop_reason:"brand_new"}},
+                &model,
+                &mut events
+            )
+            .is_err()
+        );
     }
 
     #[test]

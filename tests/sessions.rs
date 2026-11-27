@@ -91,24 +91,30 @@ fn startup_moves_legacy_agent_root_sessions_into_their_project() {
     fs::write(agent.join("collision.jsonl"), session("source")).unwrap();
     fs::write(destination.join("collision.jsonl"), session("destination")).unwrap();
     fs::write(agent.join("unrelated.jsonl"), "{\"type\":\"record\"}\n").unwrap();
-    let output = p
-        .command()
-        .env_remove("PI_CODING_AGENT_SESSION_DIR")
-        .args(["--session-id", "legacy-session", "continue"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let malformed = format!("invalid first line\n{legacy}");
+    fs::write(agent.join("malformed.jsonl"), &malformed).unwrap();
+    for (prompt, message_count) in [("continue", 3), ("resume again", 5)] {
+        let output = p
+            .command()
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .args(["--session-id", "legacy-session", prompt])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let request = p.request();
+        assert_eq!(request["messages"].len(), message_count);
+        assert_eq!(request["messages"][1]["content"], "legacy-session");
+    }
     assert!(!agent.join("legacy.jsonl").exists());
     assert!(
         fs::read_to_string(destination.join("legacy.jsonl"))
             .unwrap()
             .starts_with(&legacy)
     );
-    assert_eq!(p.request()["messages"][1]["content"], "legacy-session");
     assert_eq!(
         fs::read_to_string(agent.join("collision.jsonl")).unwrap(),
         session("source")
@@ -118,6 +124,10 @@ fn startup_moves_legacy_agent_root_sessions_into_their_project() {
         session("destination")
     );
     assert!(agent.join("unrelated.jsonl").exists());
+    assert_eq!(
+        fs::read_to_string(agent.join("malformed.jsonl")).unwrap(),
+        malformed
+    );
 }
 
 #[test]

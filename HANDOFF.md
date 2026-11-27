@@ -61,6 +61,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 ## Recent Linux and MCP findings
 
+- The `mcp-http-resume` and `mcp-http-resume-empty` comparisons match Pi after an interrupted tool response. The resume GET sends the interrupted frame's ID, including an explicitly empty ID, and reuses the session ID. The slow call resumes without replaying its POST. The sibling finishes first, and the transcript preserves call order. Broader session lifecycle and reconnect failure handling still need verification.
+
 - The HTTP variants of `tests/reference/mcp-dynamic-batch.py` match Pi when a paginated refresh finishes before the last tool result or waits until after the next model request. Both keep the HTTP session ID through pagination and subsequent requests. The refresh runs independently of tool calls and inference. Completed pages publish together at the next request boundary.
 
 - The upstream Pi 1.0.0 `packages/coding-agent/test/suite/agent-session-mcp.test.ts` suite passed all 44 tests. It covers resource listing, templates, reads, errors, and Code Mode exposure alongside the broader MCP session behavior.

@@ -68,7 +68,6 @@ fn read_events(
     let mut line = Vec::new();
     let mut first_line = true;
     let mut skip_lf = false;
-    let mut pending_id: Option<String> = None;
     loop {
         let eof = !event_line(reader, &mut line, &mut skip_lf)?;
         let line = String::from_utf8_lossy(&line);
@@ -87,13 +86,9 @@ fn read_events(
                             && (msg.has_key("result") || msg.has_key("error"))
                     })
                 });
-            // Accept an unterminated but complete reply for compatibility.
-            // Partial frames must be replayed from the prior cursor.
+            // An incomplete payload never reaches the JSON-RPC receiver.
             if eof && !answered {
                 return Ok(());
-            }
-            if let Some(id) = pending_id.take() {
-                cursor.id = (!id.is_empty()).then_some(id);
             }
             cursor.received |= !data.is_empty();
             if message {
@@ -116,7 +111,9 @@ fn read_events(
         let (field, value) = line.split_once(':').unwrap_or((line, ""));
         let value = value.strip_prefix(' ').unwrap_or(value);
         match field {
-            "id" if safe_value(value) => pending_id = Some(value.into()),
+            // Pi records the cursor as soon as it reads the id field, even if
+            // its payload is interrupted or the event contains no data.
+            "id" if safe_value(value) => cursor.id = Some(value.into()),
             "retry" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
                 if let Ok(ms) = value.parse() {
                     cursor.retry = Some(Duration::from_millis(ms));
@@ -390,7 +387,7 @@ impl Drop for Listener {
 mod tests {
     use super::*;
     #[test]
-    fn incomplete_frame_keeps_prior_cursor_and_empty_id_clears_it() {
+    fn incomplete_frame_advances_the_cursor_and_empty_id_is_preserved() {
         let (send, recv) = sync_channel(2);
         let mut cursor = Cursor::default();
         // Single-byte buffers split every CRLF, including the event boundary.
@@ -403,10 +400,10 @@ mod tests {
         .unwrap();
         assert_eq!(recv.try_recv().unwrap().unwrap().1, "one");
         assert!(recv.try_recv().is_err());
-        assert_eq!(cursor.id.as_deref(), Some("first"));
+        assert_eq!(cursor.id.as_deref(), Some("lost"));
         read_events(&mut &b"id:\rdata: two\r\r"[..], &send, &mut cursor).unwrap();
         assert_eq!(recv.try_recv().unwrap().unwrap().1, "two");
-        assert!(cursor.id.is_none());
+        assert_eq!(cursor.id.as_deref(), Some(""));
     }
 
     #[test]

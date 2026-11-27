@@ -39,10 +39,14 @@ def run(binary, scenario):
         direct_resource = scenario == "mcp-resource-parallel" or http_resource
         resource_pages = scenario == "codemode-resource-pages"
         http_timeout = scenario == "mcp-http-timeout"
+        http_resume = scenario in ("mcp-http-resume", "mcp-http-resume-empty")
+        resume_id = "" if scenario.endswith("-empty") else "incomplete"
         expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
         cancellation_seen = threading.Event()
         slow_request_id = None
+        slow_posts = 0
+        resumed_from = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -196,10 +200,19 @@ def run(binary, scenario):
                 self.wfile.write(body)
 
             def do_GET(self):
+                cursor = self.headers.get("Last-Event-ID")
+                if http_resume and cursor is not None:
+                    resumed_from.append((cursor, self.headers.get("Mcp-Session-Id")))
+                    assert fast_finished.wait(timeout=3)
+                    time.sleep(0.1)
+                    response = {"jsonrpc": "2.0", "id": slow_request_id,
+                                "result": {"content": [{"type": "text", "text": "slow resumed"}]}}
+                    self.reply_mcp_http("text/event-stream", f"data: {json.dumps(response)}\n\n".encode())
+                    return
                 self.send_error(405)
 
             def do_mcp(self, request):
-                nonlocal slow_request_id
+                nonlocal slow_posts, slow_request_id
                 method = request["method"]
                 if "id" not in request:
                     if method == "notifications/cancelled" and request["params"] == {
@@ -246,6 +259,17 @@ def run(binary, scenario):
                         return
                     text = label
                     if label == "slow":
+                        if http_resume:
+                            slow_posts += 1
+                            slow_request_id = request["id"]
+                            progress = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+                                "progressToken": request["params"]["_meta"]["progressToken"],
+                                "progress": 1, "message": "before disconnect",
+                            }}
+                            body = f"id: slow-progress\nretry: 5\ndata: {json.dumps(progress)}\n\n"
+                            body += f'id: {resume_id}\ndata: {{"jsonrpc":'
+                            self.reply_mcp_http("text/event-stream", body.encode())
+                            return
                         if http_timeout:
                             slow_request_id = request["id"]
                             cancellation_seen.wait(timeout=2)
@@ -278,13 +302,24 @@ def run(binary, scenario):
                     body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in (progress, message)).encode()
                 else:
                     body = json.dumps(message).encode()
+                session = "resume-fixture" if http_resume and method == "initialize" else None
+                self.reply_mcp_http(content_type, body, session)
+                if label == "fast":
+                    fast_finished.set()
+
+            def reply_mcp_http(self, content_type, body, session=None):
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
+                if session:
+                    self.send_header("Mcp-Session-Id", session)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-                if label == "fast":
-                    fast_finished.set()
+
+            def do_DELETE(self):
+                assert http_resume and self.headers.get("Mcp-Session-Id") == "resume-fixture"
+                self.send_response(204)
+                self.end_headers()
 
             def log_message(self, *_args):
                 pass
@@ -548,6 +583,12 @@ export default pi => { %s pi.registerTool({
             if cross_transport:
                 assert results == [("slow", False, "slow"), ("fast", False, "fast")], results
                 assert updates == [("fast", "fast")], updates
+            if http_resume:
+                assert results == [("slow", False, "slow resumed"), ("fast", False, "fast")], results
+                assert updates == [("slow", "before disconnect")], updates
+                assert resumed_from == [(resume_id, "resume-fixture")], resumed_from
+                assert slow_posts == 1, slow_posts
+                return execution, results, updates, resumed_from
             if scenario == "mcp-result-hooks-slow":
                 # This scenario checks reply deadlines and transcript order.
                 # Hook interleaving has its own mcp-result-hooks-immediate scenario.
@@ -575,6 +616,7 @@ if __name__ == "__main__":
         "mcp-peers-disconnect", "mcp-cross-builtin", "mcp-cross-extension",
         "mcp-cross-sequential",
         "mcp-http", "mcp-http-sse", "mcp-http-timeout", "mcp-http-error",
+        "mcp-http-resume", "mcp-http-resume-empty",
         "codemode-nested",
         "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
         "codemode-parallel-mcp-cancel",

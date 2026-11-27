@@ -44,7 +44,7 @@ def wait_for(path):
 standalone = Path("enable-listener").exists()
 if verb == "GET":
     assert headers["accept"] == "text/event-stream"
-    if headers.get("last-event-id") == "list-page-1":
+    if headers.get("last-event-id") == "incomplete":
         print("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r")
         print("data: " + Path("pending-response").read_text() + "\n", flush=True)
         Path("list-resumed").touch()
@@ -108,8 +108,7 @@ if method == "tools/list":
     if standalone and not Path("pending-response").exists():
         Path("pending-response").write_text(json.dumps(reply))
         print("id: list-page-1\nretry: 5\n\n", end="")
-        # Drop the connection halfway through the next frame. Resume must
-        # use list-page-1 so this reply can be delivered in full.
+        # Pi uses the ID even when the event payload is interrupted.
         print('id: incomplete\ndata: {"jsonrpc":', end="", flush=True)
     else:
         print("data: " + json.dumps(reply) + "\n")

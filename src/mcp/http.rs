@@ -310,7 +310,7 @@ impl Endpoint {
         }
         if method == "GET" {
             headers.insert("accept".into(), "text/event-stream".into());
-            if let Some(id) = cursor.filter(|id| !id.is_empty() && safe_value(id)) {
+            if let Some(id) = cursor.filter(|id| safe_value(id)) {
                 headers.insert("last-event-id".into(), id.into());
             }
         }
@@ -322,6 +322,11 @@ impl Endpoint {
         }
         let mut config = format!("url = {}\n", config_value(&self.url));
         for (name, value) in headers {
+            if name == "last-event-id" && value.is_empty() {
+                // curl uses a semicolon to send an explicitly empty header.
+                config.push_str("header = \"last-event-id;\"\n");
+                continue;
+            }
             config.push_str(&format!(
                 "header = {}\n",
                 config_value(&format!("{name}: {value}"))

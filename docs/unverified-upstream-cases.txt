@@ -3104,26 +3104,6 @@ packages/ai/test/openrouter-reasoning-options.test.ts:84 :: does not add metadat
 packages/ai/test/openrouter-reasoning-options.test.ts:95 :: omits reasoning when a background call does not request it
 packages/ai/test/openrouter-reasoning-options.test.ts:99 :: still sends an explicitly selected supported effort
 packages/ai/test/openrouter-reasoning-options.test.ts:105 :: continues to explicitly disable reasoning for optional models
-packages/ai/test/overflow.test.ts:33 :: detects explicit Ollama prompt-too-long errors
-packages/ai/test/overflow.test.ts:38 :: detects z.ai prompt-too-long errors
-packages/ai/test/overflow.test.ts:44 :: detects z.ai CN endpoint prompt-exceeds-max-length errors
-packages/ai/test/overflow.test.ts:50 :: detects Together AI context length errors
-packages/ai/test/overflow.test.ts:57 :: detects LiteLLM-wrapped OpenAI maximum context length errors
-packages/ai/test/overflow.test.ts:64 :: detects OpenAI-compatible parenthesized maximum context length errors
-packages/ai/test/overflow.test.ts:71 :: detects OpenRouter Poolside maximum allowed input length errors
-packages/ai/test/overflow.test.ts:78 :: detects DS4 configured context size errors
-packages/ai/test/overflow.test.ts:90 :: does not treat generic non-overflow Ollama errors as overflow
-packages/ai/test/overflow.test.ts:95 :: only treats bodyless 400 and 413 errors as overflow for Cerebras
-packages/ai/test/overflow.test.ts:103 :: does not treat Bedrock throttling 'Too many tokens' as overflow
-packages/ai/test/overflow.test.ts:110 :: does not treat Bedrock service unavailable as overflow
-packages/ai/test/overflow.test.ts:115 :: does not treat generic rate limit errors as overflow
-packages/ai/test/overflow.test.ts:120 :: does not treat HTTP 429 style errors as overflow
-packages/ai/test/overflow.test.ts:154 :: detects Xiaomi-style overflow (length stop with zero output and filled context)
-packages/ai/test/overflow.test.ts:165 :: treats a length stop below the desired output limit as recoverable
-packages/ai/test/overflow.test.ts:178 :: does not recover a length stop that reached the desired output limit
-packages/ai/test/overflow.test.ts:183 :: treats zero-output length stops as recoverable without context metadata
-packages/ai/test/overflow.test.ts:188 :: does not treat normal length stops with output as context overflow
-packages/ai/test/overflow.test.ts:193 :: does not treat zero-output length stops far below context as context overflow
 packages/ai/test/pi-messages.test.ts:98 :: streams text and tool calls and resolves the terminal message
 packages/ai/test/pi-messages.test.ts:168 :: forwards parsed wire events in order before converting them
 packages/ai/test/pi-messages.test.ts:196 :: appends debug=1 and reports response headers via onResponse

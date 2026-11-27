@@ -43,7 +43,7 @@ isolated agent dirs, outputs compared after normalizing temp paths).
 | `suite/regressions/5303-bash-output-truncation.test.ts`: post-exit output captured while writing, released when quiet | [rpc.rs](../tests/rpc.rs) `rpc_bash_captures_output_written_by_descendants_after_shell_exit`, `rpc_bash_releases_quiet_descendants_and_drops_output_after_the_grace`; [output_pipe.rs](../src/shell/output_pipe.rs) idle-grace unit tests. Fake-timer child stub is TS-internal; the observable behavior is what the RPC tests assert (DIFF against official binary) |
 | `suite/regressions/5208-late-bash-output.test.ts`: ignore output callbacks after resolve | Observable equivalent: late descendant output dropped in `rpc_bash_releases_quiet_descendants_and_drops_output_after_the_grace` (DIFF) |
 | `suite/regressions/9068-user-bash-fail-closed.test.ts`: user_bash handler throw/empty result fails closed | [rpc.rs](../tests/rpc.rs) `rpc_user_bash_hooks_select_local_results_or_custom_operations` (`extension_error`, no local execution) |
-| `suite/regressions/6596-taskkill-enoent.test.ts`: System32 taskkill, consumed spawn error | Windows fallback in `run_command` (System32 `taskkill.exe`, result ignored, then `child.kill()`); job objects are the primary path. Native Windows only |
+| `suite/regressions/6596-taskkill-enoent.test.ts`: System32 taskkill, consumed spawn error | Windows calls System32 `taskkill.exe /F /T` for the live shell before terminating its job. The job also tracks descendants after the root exits. [Native ConPTY comparison](https://github.com/dennisonbertram/pi-port/actions/runs/46082318798) |
 | `suite/regressions/5724-sigterm-signal-exit.test.ts`, `bash-execution-width.test.ts` | Interactive terminal/signals scope (assignment B18), not shell execution; not claimed here |
 
 ## Behavior dimensions checked by differential probe (official Pi vs Rust, RPC `bash`)
@@ -60,9 +60,7 @@ truncation. All matched; Pi’s full-output file is flushed asynchronously
 
 ## Remaining gaps
 
-- Native Windows: PowerShell execution, `bash-close-hang-windows`, taskkill
-  fallback, and Git Bash discovery need a native Windows run (Wine covered
-  individual behaviors earlier; see [HANDOFF.md](../HANDOFF.md)).
+- The native ConPTY comparison confirmed that Escape terminates an actual shell child on both CLIs. Physical Windows terminal interaction still awaits a manual check. [ConPTY report and raw logs](https://github.com/dennisonbertram/pi-port/actions/runs/46082318798)
 - Print/JSON-mode `SIGTERM`/`SIGHUP` tracked-child cleanup: RPC mode aborts
   running shells and exits 128+signal ([rpc.rs](../tests/rpc.rs)
   `termination_signals_clean_up_rpc_children_and_run_shutdown_hooks`);

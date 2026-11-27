@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1035 normalized keys
+- Rust tests indexed: 1061 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3984,7 +3984,31 @@ Cases in `packages/ai/test/openrouter-reasoning-options.test.ts`:
 - L99 `still sends an explicitly selected supported effort` → **UNVERIFIED** —
 - L105 `continues to explicitly disable reasoning for optional models` → **UNVERIFIED** —
 
-| `overflow.test.ts` | 20 | PARTIAL | 0/0/0/0/20 |
+| `overflow.test.ts` | 20 | RUST | 20/0/0/0/0 |
+
+Cases in `packages/ai/test/overflow.test.ts`:
+
+- L33 `detects explicit Ollama prompt-too-long errors` → **REVIEWED** src/compaction.rs::overflow_detects_explicit_ollama_prompt_too_long_errors
+- L38 `detects z.ai prompt-too-long errors` → **REVIEWED** src/compaction.rs::overflow_detects_z_ai_prompt_too_long_errors
+- L44 `detects z.ai CN endpoint prompt-exceeds-max-length errors` → **REVIEWED** src/compaction.rs::overflow_detects_z_ai_cn_endpoint_prompt_exceeds_max_length_errors
+- L50 `detects Together AI context length errors` → **REVIEWED** src/compaction.rs::overflow_detects_together_ai_context_length_errors
+- L57 `detects LiteLLM-wrapped OpenAI maximum context length errors` → **REVIEWED** src/compaction.rs::overflow_detects_litellm_wrapped_openai_maximum_context_length_errors
+- L64 `detects OpenAI-compatible parenthesized maximum context length errors` → **REVIEWED** src/compaction.rs::overflow_detects_openai_compatible_parenthesized_maximum_context_length_errors
+- L71 `detects OpenRouter Poolside maximum allowed input length errors` → **REVIEWED** src/compaction.rs::overflow_detects_openrouter_poolside_maximum_allowed_input_length_errors
+- L78 `detects DS4 configured context size errors` → **REVIEWED** src/compaction.rs::overflow_detects_ds4_configured_context_size_errors
+- L90 `does not treat generic non-overflow Ollama errors as overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_generic_non_overflow_ollama_errors_as_overflow
+- L95 `only treats bodyless 400 and 413 errors as overflow for Cerebras` → **REVIEWED** src/compaction.rs::overflow_only_treats_bodyless_400_and_413_errors_as_overflow_for_cerebras
+- L103 `does not treat Bedrock throttling 'Too many tokens' as overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_bedrock_throttling_too_many_tokens_as_overflow
+- L110 `does not treat Bedrock service unavailable as overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_bedrock_service_unavailable_as_overflow
+- L115 `does not treat generic rate limit errors as overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_generic_rate_limit_errors_as_overflow
+- L120 `does not treat HTTP 429 style errors as overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_http_429_style_errors_as_overflow
+- L154 `detects Xiaomi-style overflow (length stop with zero output and filled context)` → **REVIEWED** src/compaction.rs::overflow_detects_xiaomi_style_length_stop_with_zero_output_and_filled_context
+- L165 `treats a length stop below the desired output limit as recoverable` → **REVIEWED** src/compaction.rs::recoverable_length_accepts_a_length_stop_below_the_desired_output_limit
+- L178 `does not recover a length stop that reached the desired output limit` → **REVIEWED** src/compaction.rs::recoverable_length_rejects_a_length_stop_that_reached_the_desired_output_limit
+- L183 `treats zero-output length stops as recoverable without context metadata` → **REVIEWED** src/compaction.rs::recoverable_length_accepts_zero_output_length_stops_without_context_metadata
+- L188 `does not treat normal length stops with output as context overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_normal_length_stops_with_output_as_context_overflow
+- L193 `does not treat zero-output length stops far below context as context overflow` → **REVIEWED** src/compaction.rs::overflow_does_not_treat_zero_output_length_stops_far_below_context_as_overflow
+
 | `pi-messages.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
 
 Cases in `packages/ai/test/pi-messages.test.ts`:
@@ -4630,10 +4654,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 531
+- REVIEWED: 551
 - RUST: 0
 - DIFF: 272
 - TS-ONLY: 37
-- UNVERIFIED: 4204
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4513 entries)
+- UNVERIFIED: 4184
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4493 entries)
 

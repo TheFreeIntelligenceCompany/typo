@@ -4321,6 +4321,148 @@ export default pi => {
     );
 }
 
+fn small_overflow_model(dir: &std::path::Path) {
+    fs::write(
+        dir.join("models.json"),
+        r#"{"providers":{"fixture":{"baseUrl":"http://fixture.invalid","apiKey":"fixture","models":[{"id":"small","contextWindow":1000,"maxTokens":1024}]}}}"#,
+    ).unwrap();
+    fs::write(
+        dir.join("settings.json"),
+        r#"{"defaultProvider":"fixture","defaultModel":"small","compaction":{"keepRecentTokens":2,"reserveTokens":10},"retry":{"enabled":false}}"#,
+    ).unwrap();
+}
+
+#[test]
+fn repeated_zero_output_length_at_the_window_reports_context_overflow() {
+    let mut c = Client::configured(
+        "zero-output-overflow",
+        r#"
+if grep -q 'context summarization assistant' request; then
+    echo summary >> attempts
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"condensed task"},"finish_reason":"stop"}]}'
+else
+    echo attempt >> attempts
+    printf 'data: %s\n\n' '{"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":995,"completion_tokens":0,"total_tokens":995}}'
+fi"#,
+        small_overflow_model,
+    );
+    c.send(object! {"type":"prompt",message:"please complete this task"});
+    assert_eq!(c.until("type", "compaction_end")["willRetry"], true);
+    let end = c.until("type", "compaction_end");
+    assert_eq!(end["reason"], "overflow");
+    assert_eq!(end["willRetry"], false);
+    assert_eq!(end["errorMessage"], "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.");
+    c.until("type", "agent_settled");
+    assert_eq!(fs::read_to_string(c.dir.join("attempts")).unwrap(), "attempt\nsummary\nattempt\n");
+}
+
+#[test]
+fn silent_overflow_compacts_a_completed_response_without_retrying_it() {
+    let mut c = Client::configured(
+        "silent-overflow",
+        r#"
+if grep -q 'context summarization assistant' request; then
+    echo summary >> attempts
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"condensed completed response"},"finish_reason":"stop"}]}'
+else
+    echo attempt >> attempts
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"kept answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1001,"completion_tokens":1,"total_tokens":1002}}'
+fi"#,
+        small_overflow_model,
+    );
+    c.send(object! {"type":"prompt",message:"prompt near the context limit"});
+    let start = c.until("type", "compaction_start");
+    assert_eq!(start["reason"], "overflow");
+    let end = c.until("type", "compaction_end");
+    assert_eq!(end["willRetry"], false, "{end}");
+    assert!(
+        end["result"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("condensed completed response"),
+        "{end}"
+    );
+    c.until("type", "agent_settled");
+    // A successful stop is compacted in place; only the summary request follows.
+    assert_eq!(
+        fs::read_to_string(c.dir.join("attempts")).unwrap(),
+        "attempt\nsummary\n"
+    );
+    assert!(
+        c.cmd("get_messages")["data"]["messages"]
+            .dump()
+            .contains("kept answer")
+    );
+}
+
+#[test]
+fn silent_overflow_does_not_compact_when_auto_compaction_is_disabled() {
+    let mut c = Client::configured(
+        "silent-overflow-disabled",
+        r#"
+echo attempt >> attempts
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"kept answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1001,"completion_tokens":1,"total_tokens":1002}}'"#,
+        small_overflow_model,
+    );
+    c.send(object! {"type":"set_auto_compaction",enabled:false,id:"disable"});
+    assert_eq!(c.until("id", "disable")["success"], true);
+    c.send(object! {"type":"prompt",message:"prompt near the context limit"});
+    let mut kinds = Vec::new();
+    loop {
+        let frame = c.next();
+        kinds.push(frame["type"].as_str().unwrap_or("").to_owned());
+        if frame["type"] == "agent_settled" {
+            break;
+        }
+    }
+    assert!(
+        !kinds.iter().any(|kind| kind.starts_with("compaction_")),
+        "{kinds:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(c.dir.join("attempts")).unwrap(),
+        "attempt\n"
+    );
+}
+
+#[test]
+fn truncated_output_does_not_recover_when_auto_compaction_is_disabled() {
+    let mut c = Client::configured(
+        "length-recovery-disabled",
+        r#"
+echo attempt >> attempts
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"partial reply"},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}'"#,
+        |dir| {
+            fs::write(dir.join("models.json"),r#"{"providers":{"fixture":{"baseUrl":"http://fixture.invalid","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
+            fs::write(dir.join("settings.json"),r#"{"defaultProvider":"fixture","defaultModel":"small","compaction":{"keepRecentTokens":2,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+        },
+    );
+    c.send(object! {"type":"set_auto_compaction",enabled:false,id:"disable"});
+    assert_eq!(c.until("id", "disable")["success"], true);
+    c.send(object! {"type":"prompt",message:"please finish this task"});
+    let mut kinds = Vec::new();
+    loop {
+        let frame = c.next();
+        kinds.push(frame["type"].as_str().unwrap_or("").to_owned());
+        if frame["type"] == "agent_settled" {
+            break;
+        }
+    }
+    assert!(
+        !kinds.iter().any(|kind| kind.starts_with("compaction_")),
+        "{kinds:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(c.dir.join("attempts")).unwrap(),
+        "attempt\n"
+    );
+    assert!(
+        c.cmd("get_messages")["data"]["messages"]
+            .dump()
+            .contains("partial reply")
+    );
+}
+
 #[test]
 fn truncated_output_retries_after_compaction_and_returns_the_completed_reply() {
     let mut c = Client::configured(

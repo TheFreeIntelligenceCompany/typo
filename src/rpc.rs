@@ -409,6 +409,28 @@ impl Server {
         self.agent = Some(agent);
         Ok(())
     }
+    fn discover_resources(&mut self, reason: &str) -> Result<(), Error> {
+        if !self.listens("resources_discover") {
+            return Ok(());
+        }
+        let event = self.idle()?.discovery_event(reason);
+        let resources = self.session_hook(event)?;
+        let agent = self.agent.as_mut().ok_or("Agent is busy")?;
+        agent.apply_discovered_resources(&resources)?;
+        self.prompt_resources = agent.prompt_resources.clone();
+        self.system_prompt = agent.export_context().0.clone();
+        self.commands = agent.commands();
+        if let Some(alias) = &self.extension_commands.llama_command
+            && let Some(command) = self
+                .commands
+                .iter_mut()
+                .find(|command| command["sourceInfo"]["path"] == "builtin:llama.cpp")
+        {
+            command["name"] = alias.as_str().into();
+        }
+        self.theme_files = agent.settings.theme_files.clone();
+        Ok(())
+    }
     fn replace(&mut self, session: Session, reason: &str) -> Result<(), Error> {
         self.replace_preserving(session, reason, None)
     }
@@ -430,7 +452,8 @@ impl Server {
             self.args.relative_session_dir = None;
         }
         self.relative_session_file = self.args.relative_session_dir.is_some();
-        self.session_hook(start).map(|_| ())
+        self.session_hook(start)?;
+        self.discover_resources("startup")
     }
 
     fn notify_session(&mut self, event: Value) -> Result<(), Error> {
@@ -2028,6 +2051,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         let _ = tx.send(Input::Eof);
     });
     s.session_hook(object! {"type":"session_start",reason:"startup"})?;
+    s.discover_resources("startup")?;
     s.startup_active = false;
     #[cfg(unix)]
     let signals = {

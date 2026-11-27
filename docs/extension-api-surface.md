@@ -60,10 +60,15 @@ Hook and action parity exercised in both binaries:
 - `agent_start`, `turn_start`, `message_start/update/end`, `tool_call`,
   `tool_execution_start/end`, `tool_result`, `turn_end`,
   `agent_before_settle`, `agent_settled`, `agent_end`, `session_start`,
-  `session_shutdown`;
+  `session_shutdown`, `resources_discover`, `ui_prompt_start` /
+  `ui_prompt_end`;
 - `tool_call` input mutation, `tool_result` content/details replacement,
   `message_end` assistant-text replacement, custom message insertion;
-- session name/label/custom entry persistence and the saved transcript.
+- session name/label/custom entry persistence and the saved transcript;
+- startup `resources_discover` paths applied to a prompt template and skill,
+  including `getCommands()` and the system prompt. The [terminal theme fixture](../tests/fixtures/theme_resources.py) checks the discovered theme name and path through `ctx.ui.getAllThemes()`;
+- UI prompt lifecycle through select, confirm (cancelled), input, editor and
+  custom dialogs, including the returned values and event order.
 
 `tool_execution_update`, `project_trust`, `user_bash`, `model_select`,
 `thinking_level_select`, and `mcp_servers_change` are implemented in the port
@@ -88,7 +93,7 @@ The calls return Pi's shapes (`{cancelled}`; `reload()` returns `undefined`),
 old command contexts become stale after a successful replacement/reload, and
 the new context remains usable inside `withSession`.
 
-## Differences found
+## Comparison results
 
 ### Registry operations and named provider authentication
 
@@ -129,52 +134,26 @@ specific Anthropic/Bedrock/Vertex/Cloudflare resolvers, OAuth `toAuth` and
 Copilot filtering, login prompts and cancellation, Radius refresh, and
 image and classifier requests on both executables. Loopback comparisons cover OpenRouter images, TypeSafe classification and Cloudflare Workers AI classification. Catalog OAuth login is covered separately by [package-sdk-oauth-login.py](../tests/reference/package-sdk-oauth-login.py), which drives the bundled browser, manual-code and device flows through synthetic interaction callbacks and stubbed fetch. JavaScript transport callbacks remain open. Named-provider authentication through the context model registry has its own comparison above.
 
-### 4. Native provider objects
+### Native provider objects
 
 The registration fixture accepts a provider object in both executables. The registry comparison also registers a native provider, checks its identity and streams a request to a loopback server. Both executables return the same text events, terminal message and registration state after removal.
 
-### 3. `resources_discover` is not emitted
+### Extension resource discovery
 
-Pi fires one `resources_discover` event during startup:
+Pi and Rust emit `resources_discover` at startup and on reload. Extensions can return skill, prompt-template and theme paths. The comparison checks paths and source information through the public extension API.
 
-```json
-{"type":"resources_discover","cwd":"…","reason":"startup"}
-```
+### Blocking extension dialogs
 
-with result shape `{skillPaths?, promptPaths?, themePaths?}`. Rust contains no
-`resources_discover` dispatch and the fixture observes zero events (Pi: one).
-The handler registration itself is accepted by the host, so an extension does
-not fail; it just never runs.
+The extension comparison exercises `ui_prompt_start` and `ui_prompt_end` through select, confirm, input and editor dialogs, including cancellation and a nested prompt.
 
-Impact: extensions cannot add skills, prompt templates, or themes by returning
-paths from this hook. Resource paths supplied through the normal package and
-settings surfaces still work.
-
-### 4. `ui_prompt_start` / `ui_prompt_end` are not emitted
-
-Pi defines both events for the duration of a blocking extension UI prompt:
-
-```ts
-{type:"ui_prompt_start" | "ui_prompt_end", reason:"ui_prompt",
- kind:"select"|"confirm"|"input"|"editor"|"custom", title?:string}
-```
-
-Rust's source has no dispatch for either event name. `ctx.ui.*` dialogs and
-their RPC `extension_ui_request` messages work; only the lifecycle hooks are
-absent. This is source-inspected because the fixture does not open a blocking
-UI prompt.
-
-Impact: extensions cannot observe or bracket user-facing prompts (for example
-to suppress notifications or track attention) through these hooks.
-
-### 5. Built-in `llama.cpp` provider id
+### Built-in `llama.cpp` provider id
 
 Pi's `getRegisteredProviderIds()` includes `llama.cpp`; Rust's does not. The
 fixture filters that one id from the ordinary provider-list comparison and
 asserts the exact difference separately (`gap.builtin_provider.*`). Built-in
 model use itself is outside this fixture's loopback scenario.
 
-### 6. `getAllTools()` ordering
+### `getAllTools()` ordering
 
 Both return the same 11 tools with the same names, parameter-object type,
 exposure, and source. The extension tool is inserted at a different position:
@@ -190,7 +169,7 @@ Pi places extension tools before the model-only `codemode` and `tool_search`
 entries; Rust appends them after. An extension that relies on array index
 rather than name would see the difference.
 
-### 9. System-prompt `docs` section / packaging
+### System-prompt `docs` section / packaging
 
 `before_agent_start` has the same five keys, `systemPromptOptions` now has the
 same 11 keys and types, and the prompt override succeeds in both. The
@@ -254,7 +233,6 @@ corners remain:
 ## Remaining work
 
 2. Check built-in llama.cpp registration. The package-SDK comparison exercises built-in provider callbacks.
-3. Compare discovery and blocking-dialog events through C7.
 4. Match `getAllTools()` ordering.
 5. Verify the packaged documentation layout against the pinned release.
 5. Close the provider-backed branch-summary and `setup`/SessionManager gaps in

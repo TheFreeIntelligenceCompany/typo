@@ -22,6 +22,7 @@ impl Scan {
     }
 }
 
+#[derive(Clone)]
 struct Skill {
     name: String,
     description: String,
@@ -41,16 +42,16 @@ pub(crate) struct Diagnostic {
     pub path: PathBuf,
     pub collision: Option<Collision>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Skills {
     items: Vec<Skill>,
     by_name: HashMap<String, usize>,
+    files: HashSet<PathBuf>,
     pub commands: Vec<json::JsonValue>,
     diagnostics: Vec<Diagnostic>,
 }
 struct Discovery {
     skills: Skills,
-    files: HashSet<PathBuf>,
     collisions: Vec<Diagnostic>,
 }
 
@@ -58,7 +59,6 @@ impl Skills {
     pub fn load(r: &Resources, disabled: bool, extra: &[String]) -> Self {
         let mut discovery = Discovery {
             skills: Self::default(),
-            files: HashSet::new(),
             collisions: Vec::new(),
         };
         for root in crate::resource_paths::roots(r, "skills", disabled, extra) {
@@ -92,6 +92,28 @@ impl Skills {
         }
         discovery.skills.diagnostics.extend(discovery.collisions);
         discovery.skills
+    }
+
+    pub fn add_discovered(&mut self, path: &Path, source: &str, base_dir: Option<&Path>) {
+        let mut discovery = Discovery {
+            skills: std::mem::take(self),
+            collisions: Vec::new(),
+        };
+        let paths = if path.is_dir() {
+            discovered_paths(path, false)
+        } else {
+            vec![path.to_owned()]
+        };
+        for file in paths {
+            if file.is_file() {
+                discovery.add_with_info(
+                    &file,
+                    crate::resource_paths::discovered_info(&file, source, base_dir),
+                );
+            }
+        }
+        discovery.skills.diagnostics.extend(discovery.collisions);
+        *self = discovery.skills;
     }
 
     pub(crate) fn diagnostics(&self) -> &[Diagnostic] {
@@ -175,11 +197,17 @@ pub(crate) fn discovered_paths(dir: &Path, agents: bool) -> Vec<PathBuf> {
 
 impl Discovery {
     fn add(&mut self, path: &Path, root: &crate::resource_paths::Root) {
-        if !root.enabled(path) || path.extension().is_none_or(|e| e != "md") {
+        if !root.enabled(path) {
+            return;
+        }
+        self.add_with_info(path, root.info(path));
+    }
+    fn add_with_info(&mut self, path: &Path, source_info: json::JsonValue) {
+        if path.extension().is_none_or(|e| e != "md") {
             return;
         }
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        if self.files.contains(&canonical) {
+        if self.skills.files.contains(&canonical) {
             return;
         }
         let declared = path.file_name().is_some_and(|name| name == "SKILL.md");
@@ -266,11 +294,10 @@ impl Discovery {
                 }),
             });
         } else {
-            self.files.insert(canonical);
+            self.skills.files.insert(canonical);
             self.skills
                 .by_name
                 .insert(name.to_owned(), self.skills.items.len());
-            let source_info = root.info(path);
             self.skills.commands.push(json::object!{name:format!("skill:{name}"),description:description,source:"skill",sourceInfo:source_info.clone()});
             self.skills.items.push(Skill {
                 name: name.into(),

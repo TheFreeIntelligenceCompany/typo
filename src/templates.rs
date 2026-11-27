@@ -155,7 +155,7 @@ fn collect_directory(
     rules.truncate(inherited);
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Templates {
     bodies: BTreeMap<String, String>,
     pub(crate) argument_hints: BTreeMap<String, String>,
@@ -185,44 +185,70 @@ impl Templates {
                 if !root.enabled(&file) {
                     continue;
                 }
-                if !file.is_file() || file.extension().is_none_or(|s| s != "md") {
-                    continue;
-                }
-                let Some(name) = file.file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                match read_frontmatter(&file) {
-                    Ok((fields, body)) => {
-                        if templates.bodies.contains_key(name) {
-                            continue;
-                        }
-                        let description = fields["description"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| {
-                                let line = body
-                                    .lines()
-                                    .find(|line| !line.trim_matches(pi_port::ecmascript_whitespace).is_empty())
-                                    .unwrap_or("");
-                                let units: Vec<_> = line.encode_utf16().take(61).collect();
-                                if units.len() > 60 {
-                                    format!("{}...", String::from_utf16_lossy(&units[..60]))
-                                } else {
-                                    line.to_owned()
-                                }
-                            });
-                        templates.commands.push(json::object!{name:name,description:description,source:"prompt",sourceInfo:root.info(&file)});
-                        if let Some(hint) = fields["argument-hint"].as_str().filter(|h| !h.is_empty()) {
-                            templates.argument_hints.insert(name.to_owned(), hint.to_owned());
-                        }
-                        templates.bodies.insert(name.to_owned(), body);
-                    }
-                    Err(e) => templates.diagnostics.push((file, e.to_string())),
-                }
+                templates.add_file(&file, root.info(&file));
             }
         }
         templates
+    }
+
+    /// Add a prompt-template file or directory returned by an extension's
+    /// `resources_discover` handler. Pi scans discovered directories one level
+    /// deep, without descending into subdirectories.
+    pub fn add_discovered(&mut self, path: &Path, source: &str, base_dir: Option<&Path>) {
+        let info = |file: &Path| crate::resource_paths::discovered_info(file, source, base_dir);
+        if path.is_dir() {
+            let mut files: Vec<_> = fs::read_dir(path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|file| file.is_file())
+                .collect();
+            files.sort();
+            for file in files {
+                self.add_file(&file, info(&file));
+            }
+        } else if path.is_file() {
+            self.add_file(path, info(path));
+        }
+    }
+
+    fn add_file(&mut self, file: &Path, source_info: json::JsonValue) {
+        if !file.is_file() || file.extension().is_none_or(|s| s != "md") {
+            return;
+        }
+        let Some(name) = file.file_stem().and_then(|s| s.to_str()) else {
+            return;
+        };
+        match read_frontmatter(file) {
+            Ok((fields, body)) => {
+                if self.bodies.contains_key(name) {
+                    return;
+                }
+                let description = fields["description"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let line = body
+                            .lines()
+                            .find(|line| !line.trim_matches(pi_port::ecmascript_whitespace).is_empty())
+                            .unwrap_or("");
+                        let units: Vec<_> = line.encode_utf16().take(61).collect();
+                        if units.len() > 60 {
+                            format!("{}...", String::from_utf16_lossy(&units[..60]))
+                        } else {
+                            line.to_owned()
+                        }
+                    });
+                self.commands.push(json::object!{name:name,description:description,source:"prompt",sourceInfo:source_info});
+                if let Some(hint) = fields["argument-hint"].as_str().filter(|h| !h.is_empty()) {
+                    self.argument_hints.insert(name.to_owned(), hint.to_owned());
+                }
+                self.bodies.insert(name.to_owned(), body);
+            }
+            Err(e) => self.diagnostics.push((file.to_owned(), e.to_string())),
+        }
     }
     pub fn expand(&self, text: String) -> String {
         if let Some(command) = text.strip_prefix('/') {

@@ -506,6 +506,8 @@ const controllers = new Map();
 const requestContexts = new Map();
 const commands = new Map();
 let sessionCommands;
+let sessionCommandList;
+let sessionLlamaCommand;
 let runtimeState;
 // Bedrock's SDK payload uses Uint8Array for blobs. The Rust transport carries them as base64.
 function convertBedrockBlobs(payload, convert) {
@@ -548,11 +550,13 @@ function assertActive(requestId) {
     if (staleMessage && !store?.allowStale) throw Error(staleMessage);
     if (!controllers.has(requestId)) throw Error("Extension context is no longer active");
 }
+let uiPromptDepth = 0;
+let activeUIPrompt;
 
 function reportError(path,event,err,ctx,update) {
     rememberExtensionError(path,err);
     const error = err instanceof Error ? err.message : String(err);
-    if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error,stack:err?.stack});
+    if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error});
     else console.error("Extension error (" + path + "): " + error);
 }
 
@@ -2349,6 +2353,8 @@ async function initialize(request) {
         let index = llamaCount + 1;
         do { llamaCommand = "llama:" + index++; } while (commands.has(llamaCommand));
     }
+    sessionCommandList = listed;
+    sessionLlamaCommand = llamaCommand;
     sessionCommands = [...listed, ...request.resourceCommands.map(command =>
         llamaCommand && command.sourceInfo?.path === "builtin:llama.cpp"
             ? {...command, name:llamaCommand}
@@ -2497,6 +2503,32 @@ const noninteractiveControls = {
     setToolsExpanded(){}
 };
 
+function withUIPrompt(kind,title,run) {
+    const promptContext = extensionContext.getStore()?.ctx;
+    const outerPrompt = uiPromptDepth++ === 0;
+    if (outerPrompt) {
+        activeUIPrompt = {kind,title};
+        emitUIPromptEvent({type:"ui_prompt_start",reason:"ui_prompt",kind,...(title ? {title} : {})},promptContext);
+    }
+    const finish = () => {
+        if (--uiPromptDepth > 0) return;
+        uiPromptDepth = 0;
+        const prompt = activeUIPrompt ?? {kind,title};
+        activeUIPrompt = undefined;
+        emitUIPromptEvent({type:"ui_prompt_end",reason:"ui_prompt",kind:prompt.kind,...(prompt.title ? {title:prompt.title} : {})},promptContext);
+    };
+    try {
+        return run().finally(finish);
+    } catch (err) {
+        finish();
+        throw err;
+    }
+}
+function emitUIPromptEvent(event,ctx) {
+    queueMicrotask(() => {
+        if (ctx) void emit(event,ctx);
+    });
+}
 function commandContext(data,signal,update,terminalDialog) {
     const ctx = buildCommandContext(data,signal,update,terminalDialog);
     const active = extensionContext.getStore();
@@ -2506,6 +2538,10 @@ function commandContext(data,signal,update,terminalDialog) {
 function buildCommandContext(data, signal, update, terminalDialog) {
     if (data.mode==="tui") publishWorkingStyle(data.thinkingLevel ?? "off");
     const rpc = data.mode === "rpc";
+    // Pi wraps only the RPC and TUI UI contexts. Print and JSON sessions use a
+    // no-op UI context, so their dialogs do not emit ui_prompt_start/end.
+    const uiPrompt = (kind, title, run) =>
+        rpc || data.mode === "tui" ? withUIPrompt(kind, title, run) : run();
     const draft = data.editorDraft;
     const leafId = () => Object.hasOwn(data,"leafId") ? data.leafId : data.entries.at(-1)?.id ?? null;
     const updateDraft = (text, paste) => {
@@ -2625,9 +2661,6 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 setWorkingMessage:message=>write(JSON.stringify({workingStatus:{message:message ?? null}})+"\n"),
                 setWorkingVisible:visible=>write(JSON.stringify({workingStatus:{visible}})+"\n"),
                 setWorkingIndicator:indicator=>write(JSON.stringify({workingStatus:{indicator:indicator ?? null}})+"\n"),
-                custom:(factory,options)=>customUi.show({id:randomUUID(),factory,options,theme:themeApi.theme,
-                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,safeLine:safeRendererLine,bindings:componentBindings,
-                    matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth}),
                 addAutocompleteProvider:registerCompletion,
                 setHeader:factory=>setTerminalHeader(factory,data),
                 setFooter:factory=>setTerminalFooter(factory,data),
@@ -2644,11 +2677,16 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 ...noninteractiveControls,
                 setTheme(){return {success:false,error:rpc ? "Theme switching not supported in RPC mode" : "UI not available"};}
             }),
+            custom:(factory,options)=>uiPrompt("custom",undefined,()=>data.mode==="tui"
+                ? customUi.show({id:randomUUID(),factory,options,theme:themeApi.theme,
+                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,safeLine:safeRendererLine,bindings:componentBindings,
+                    matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth})
+                : Promise.resolve()),
             notify:(message,notifyType)=>{if(rpc || data.mode==="tui") uiRequest("notify",{message,notifyType});},
-            select:(title,options,opts)=>dialog("select",{title,options},opts),
-            input:(title,placeholder,opts)=>dialog("input",{title,placeholder},opts),
-            confirm:(title,message,opts)=>dialog("confirm",{title,message},opts),
-            editor:(title,prefill)=>dialog("editor",{title,prefill}),
+            select:(title,options,opts)=>uiPrompt("select",title,()=>dialog("select",{title,options},opts)),
+            input:(title,placeholder,opts)=>uiPrompt("input",title,()=>dialog("input",{title,placeholder},opts)),
+            confirm:(title,message,opts)=>uiPrompt("confirm",title,()=>dialog("confirm",{title,message},opts)),
+            editor:(title,prefill)=>uiPrompt("editor",title,()=>dialog("editor",{title,prefill})),
             setStatus:(statusKey,statusText)=>{
                 if(rpc) uiRequest("setStatus",{statusKey,statusText});
                 if(data.mode==="tui") {
@@ -3054,6 +3092,15 @@ async function handle(request) {
     if (request.op === "abort") { controllers.get(requestId)?.abort(); return; }
     if (request.op === "provider_ready") { providerResumes.get(requestId)?.(request.pending); return; }
     if (request.op === "ui_response") { dialogs.get(request.reply.id)?.(request.reply); return; }
+    if (request.op === "resource_commands") {
+        sessionCommands = [...(sessionCommandList ?? []), ...request.commands.map(command =>
+            sessionLlamaCommand && command.sourceInfo?.path === "builtin:llama.cpp"
+                ? {...command, name:sessionLlamaCommand}
+                : command
+        )];
+        return;
+    }
+    if (request.op === "add_themes") { themeApi.addThemes(request.themes); return; }
     try {
         if(request.op==="editor_event"){
             send({result:editorEvent(request)});
@@ -3304,6 +3351,24 @@ async function handle(request) {
                 const ctx = commandContext(data,active.signal,update,terminalDialog);
                 delete ctx.waitForIdle;
                 const event = request.event;
+                if (event.type === "resources_discover") {
+                    const skillPaths = [], promptPaths = [], themePaths = [];
+                    for (const {path: extensionPath, handler} of hooks.get("resources_discover") ?? []) {
+                        try {
+                            const result = await handler(event, ctx);
+                            if (result?.skillPaths?.length)
+                                skillPaths.push(...result.skillPaths.map(path => ({path, extensionPath})));
+                            if (result?.promptPaths?.length)
+                                promptPaths.push(...result.promptPaths.map(path => ({path, extensionPath})));
+                            if (result?.themePaths?.length)
+                                themePaths.push(...result.themePaths.map(path => ({path, extensionPath})));
+                        } catch (err) {
+                            reportError(extensionPath, "resources_discover", err, ctx, update);
+                        }
+                    }
+                    send({result:{skillPaths,promptPaths,themePaths}});
+                    return;
+                }
                 if (event.type === "input" && !Object.hasOwn(event, "streamingBehavior")) event.streamingBehavior = undefined;
                 if (event.type === "session_tree") {
                     if (!Object.hasOwn(event, "summaryEntry")) event.summaryEntry = undefined;

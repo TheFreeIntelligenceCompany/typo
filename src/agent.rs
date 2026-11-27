@@ -257,6 +257,7 @@ impl AgentSettings {
     }
 }
 
+#[derive(Clone)]
 pub struct PromptResources {
     pub providers: crate::catalog::ProviderRegistrations,
     pub resolved_project_trust: bool,
@@ -276,6 +277,41 @@ pub struct PromptResources {
     pub(crate) skills: skills::Skills,
 }
 impl PromptResources {
+    /// Recompute the skills section after `resources_discover` adds skills.
+    pub(crate) fn refresh_skills(&mut self, declared: &[&str]) {
+        let section = self.skills.section(declared);
+        let existing = self.system_message["sections"]
+            .entries()
+            .map(|(name, value)| (name.to_owned(), value.clone()))
+            .collect::<Vec<_>>();
+        // Rebuild the section object so a newly added skills section lands
+        // before cwd, matching system_prompt::build's order. Updating an
+        // existing key in place would otherwise leave a first-time section
+        // after cwd.
+        let mut sections = json::JsonValue::new_object();
+        for (name, value) in existing {
+            if name == "cwd" && !section.is_empty() && !sections.has_key("skills") {
+                sections["skills"] = section.clone().into();
+            }
+            if name == "skills" {
+                if !section.is_empty() {
+                    sections["skills"] = section.clone().into();
+                }
+            } else {
+                sections[name.as_str()] = value;
+            }
+        }
+        if !section.is_empty() && !sections.has_key("skills") {
+            sections["skills"] = section.into();
+        }
+        self.system = sections
+            .entries()
+            .filter_map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.system_message["sections"] = sections;
+    }
+
     pub fn expand(
         &self,
         text: String,
@@ -786,7 +822,7 @@ impl Agent {
         let clear_widgets = sink.mode() == "tui" && event["type"] == "session_shutdown";
         let result = if self.listens(event["type"].as_str().unwrap_or("")) {
             let context = self.extension_context(sink)?;
-            self.lifecycle_with_session_actions(event, context, sink)
+            self.lifecycle_with_session_actions(event.clone(), context, sink)
                 .map(|_| ())
         } else {
             Ok(())
@@ -794,7 +830,141 @@ impl Agent {
         if clear_widgets {
             self.extension_commands().clear_widgets()?;
         }
-        result
+        result?;
+        if event["type"] == "session_start" {
+            let reason = if event["reason"] == "reload" {
+                "reload"
+            } else {
+                "startup"
+            };
+            self.discover_resources(reason, sink)?;
+        }
+        Ok(())
+    }
+
+    /// Ask extensions for temporary resource paths and apply them to the live
+    /// prompt resources. Pi emits this once after every session start.
+    pub(crate) fn discover_resources(&mut self, reason: &str, sink: &Events) -> Result<(), Error> {
+        if !self.listens("resources_discover") {
+            return Ok(());
+        }
+        let result = self.session_event_result(self.discovery_event(reason), sink)?;
+        self.apply_discovered_resources(&result)
+    }
+
+    pub(crate) fn discovery_event(&self, reason: &str) -> Value {
+        object! {type:"resources_discover", cwd:self.settings.shell.cwd.to_string_lossy().as_ref(), reason:reason}
+    }
+
+    pub(crate) fn apply_discovered_resources(&mut self, result: &Value) -> Result<(), Error> {
+        let cwd = self.settings.shell.cwd.clone();
+        let resolve = |raw: &str| -> Option<std::path::PathBuf> {
+            let normalized = crate::path_input::normalize(raw.trim()).ok()?;
+            crate::path_input::resolve(&cwd, &normalized).ok()
+        };
+        let source = |item: &Value| -> (String, Option<std::path::PathBuf>) {
+            let extension_path = item["extensionPath"].as_str().unwrap_or_default();
+            let synthetic =
+                extension_path.starts_with("builtin:") || extension_path.starts_with('<');
+            let label = if synthetic {
+                extension_path.replace(['<', '>'], "")
+            } else {
+                std::path::Path::new(extension_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(|name| {
+                        name.strip_suffix(".ts")
+                            .or_else(|| name.strip_suffix(".js"))
+                            .unwrap_or(name)
+                    })
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(extension_path)
+                    .to_owned()
+            };
+            let base = (!synthetic)
+                .then(|| resolve(extension_path))
+                .flatten()
+                .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+            (format!("extension:{label}"), base)
+        };
+
+        let mut templates_changed = false;
+        for item in result["skillPaths"].members() {
+            let Some(path) = item["path"].as_str().and_then(resolve) else {
+                continue;
+            };
+            let (label, base) = source(item);
+            std::sync::Arc::make_mut(&mut self.prompt_resources)
+                .skills
+                .add_discovered(&path, &label, base.as_deref());
+        }
+        for item in result["promptPaths"].members() {
+            let Some(path) = item["path"].as_str().and_then(resolve) else {
+                continue;
+            };
+            let (label, base) = source(item);
+            std::sync::Arc::make_mut(&mut self.prompt_resources)
+                .templates
+                .add_discovered(&path, &label, base.as_deref());
+            templates_changed = true;
+        }
+
+        let declared: Vec<_> = self
+            .definitions
+            .members()
+            .filter_map(|definition| definition["function"]["name"].as_str())
+            .collect();
+        let skills_changed = result["skillPaths"].members().next().is_some();
+        if skills_changed {
+            let previous = self.prompt_resources.system.clone();
+            std::sync::Arc::make_mut(&mut self.prompt_resources).refresh_skills(&declared);
+            let system = self.prompt_resources.system.clone();
+            let sections = self.prompt_resources.system_message["sections"].clone();
+            if !self.messages.is_empty() && self.messages[0]["role"] == "system" {
+                self.messages[0]["content"] = system.as_str().into();
+                self.messages[0]["sections"] = sections;
+            }
+            self.estimate
+                .replace_system(&previous, &self.definitions, &system, &self.definitions);
+        }
+        if skills_changed || templates_changed {
+            let llama = self
+                .prompt_resources
+                .providers
+                .llama
+                .then(crate::llama::command);
+            let mcp = self.mcp_status().map(|_| crate::mcp::command_metadata());
+            let commands = llama
+                .into_iter()
+                .chain(mcp)
+                .chain(self.prompt_resources.templates.commands.iter().cloned())
+                .chain(self.prompt_resources.skills.commands.iter().cloned())
+                .collect::<Vec<_>>();
+            self.extensions.update_resource_commands(&commands)?;
+        }
+
+        let mut themes = object! {};
+        for item in result["themePaths"].members() {
+            let Some(path) = item["path"].as_str().and_then(resolve) else {
+                continue;
+            };
+            for (name, file, document) in crate::export::discovered_themes(&path) {
+                // Both the pre-existing theme registry and earlier discovery
+                // paths win collisions, matching Pi's first-loaded theme rule.
+                if themes.has_key(&name) || self.settings.theme_files.contains_key(&name) {
+                    continue;
+                }
+                self.settings.theme_files.insert(name.clone(), file.clone());
+                themes[name] = object! {
+                    path: file.to_string_lossy().as_ref(),
+                    document: document
+                };
+            }
+        }
+        if !themes.is_empty() {
+            self.extensions.add_themes(&themes)?;
+        }
+        Ok(())
     }
 
     pub fn before_fork(entry_id: &str, clone: bool) -> Value {

@@ -25,6 +25,17 @@ pub struct Root<'a> {
     pub explicit: bool,
     provenance: Option<Rc<HashMap<PathBuf, Provenance>>>,
 }
+/// Source metadata for a path supplied by an extension's `resources_discover`
+/// handler. Pi labels these as temporary top-level resources owned by the
+/// extension that returned them.
+pub fn discovered_info(path: &Path, source: &str, base_dir: Option<&Path>) -> Value {
+    let mut info = object! {path:path.to_string_lossy().as_ref(),source:source,scope:"temporary",origin:"top-level"};
+    if let Some(base) = base_dir {
+        info["baseDir"] = base.to_string_lossy().as_ref().into();
+    }
+    info
+}
+
 impl Root<'_> {
     pub fn scope_is_discovered(&self) -> bool {
         self.scope != "temporary"

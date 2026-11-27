@@ -123,6 +123,48 @@ pub(crate) fn theme_files(
     files
 }
 
+/// Load theme JSON files supplied by an extension's `resources_discover`
+/// handler. Directories are scanned one level deep, matching Pi's theme path
+/// loader. Only documents with a non-empty declared name enter the registry.
+pub(crate) fn discovered_themes(path: &Path) -> Vec<(String, PathBuf, Value)> {
+    let mut files = Vec::new();
+    if path.is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            files.extend(entries.flatten().map(|entry| entry.path()).filter(|file| {
+                file.is_file()
+                    && file
+                        .extension()
+                        .is_some_and(|extension| extension == "json")
+            }));
+            files.sort();
+        }
+    } else if path.is_file()
+        && path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+    {
+        files.push(path.to_owned());
+    }
+    let mut themes = Vec::new();
+    for file in files {
+        let Some(document) = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| json::parse(text.trim_start_matches('\u{feff}')).ok())
+        else {
+            continue;
+        };
+        let Some(name) = document["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        themes.push((name.to_owned(), file, document));
+    }
+    themes
+}
+
 pub(crate) fn extension_themes(
     resources: &crate::resources::Resources,
     args: &pi_port::Args,

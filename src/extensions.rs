@@ -2514,6 +2514,20 @@ impl Extensions {
     ) -> Result<Value, Error> {
         self.commands.lifecycle(event, context, cancel, update)
     }
+    pub(crate) fn update_resource_commands(&self, commands: &[Value]) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"resource_commands",commands:commands})?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn add_themes(&self, themes: &Value) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"add_themes",themes:themes.clone()})?;
+        }
+        Ok(())
+    }
+
     pub fn script_functions(&self) -> &[Value] {
         &self.script_functions
     }

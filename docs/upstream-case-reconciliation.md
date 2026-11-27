@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 862 normalized keys
+- Rust tests indexed: 891 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -129,35 +129,35 @@ Cases in `packages/coding-agent/test/ansi-utils.test.ts`:
 - L97 `strips single-byte ESC sequences without leaking final bytes` → **UNVERIFIED** —
 - L106 `strips common ANSI sequences used in tool output` → **UNVERIFIED** —
 
-| `args.test.ts` | 80 | DIFF | 0/80/0/0/0 |
+| `args.test.ts` | 80 | DIFF | 25/55/0/0/0 |
 
 Cases in `packages/coding-agent/test/args.test.ts`:
 
-- L6 `parses --version flag` → **RUST** tests/arguments.rs::parses_version_flag_1
-- L11 `parses -v shorthand` → **RUST** tests/arguments.rs::parses_v_shorthand_2
-- L16 `--version takes precedence over other args` → **RUST** tests/arguments.rs::_version_takes_precedence_over_other_args_3
-- L25 `parses --help flag` → **RUST** tests/arguments.rs::parses_help_flag_4
-- L30 `parses -h shorthand` → **RUST** tests/arguments.rs::parses_h_shorthand_5
-- L37 `parses --print flag` → **RUST** tests/arguments.rs::parses_print_flag_6
-- L42 `parses -p shorthand` → **RUST** tests/arguments.rs::parses_p_shorthand_7
-- L47 `parses prompt after -p even when it starts with YAML frontmatter` → **RUST** tests/arguments.rs::parses_prompt_after_p_even_when_it_starts_with_yaml_frontmatter_8
-- L55 `does not consume options after -p as prompts` → **RUST** tests/arguments.rs::does_not_consume_options_after_p_as_prompts_9
-- L64 `parses --continue flag` → **RUST** tests/arguments.rs::parses_continue_flag_10
-- L69 `parses -c shorthand` → **RUST** tests/arguments.rs::parses_c_shorthand_11
-- L76 `parses --resume flag` → **RUST** tests/arguments.rs::parses_resume_flag_12
-- L81 `parses -r shorthand` → **RUST** tests/arguments.rs::parses_r_shorthand_13
-- L88 `parses --provider` → **RUST** tests/arguments.rs::parses_provider_14
-- L93 `parses --model` → **RUST** tests/arguments.rs::parses_model_15
-- L98 `parses --api-key` → **RUST** tests/arguments.rs::parses_api_key_16
-- L103 `parses --system-prompt` → **RUST** tests/arguments.rs::parses_system_prompt_17
-- L108 `parses --append-system-prompt` → **RUST** tests/arguments.rs::parses_append_system_prompt_18
-- L113 `parses multiple --append-system-prompt flags` → **RUST** tests/arguments.rs::parses_multiple_append_system_prompt_flags_19
-- L118 `parses --session` → **RUST** tests/arguments.rs::parses_session_20
-- L123 `parses --session-id` → **RUST** tests/arguments.rs::parses_session_id_21
-- L128 `parses --fork` → **RUST** tests/arguments.rs::parses_fork_22
-- L134 `parses --export` → **RUST** tests/arguments.rs::parses_export_23
-- L139 `parses --thinking` → **RUST** tests/arguments.rs::parses_thinking_24
-- L144 `parses --models as comma-separated list` → **RUST** tests/arguments.rs::parses_models_as_comma_separated_list_25
+- L6 `parses --version flag` → **REVIEWED** tests/arguments.rs::parses_version_flag_1
+- L11 `parses -v shorthand` → **REVIEWED** tests/arguments.rs::parses_v_shorthand_2
+- L16 `--version takes precedence over other args` → **REVIEWED** tests/arguments.rs::_version_takes_precedence_over_other_args_3
+- L25 `parses --help flag` → **REVIEWED** tests/arguments.rs::parses_help_flag_4
+- L30 `parses -h shorthand` → **REVIEWED** tests/arguments.rs::parses_h_shorthand_5
+- L37 `parses --print flag` → **REVIEWED** tests/arguments.rs::parses_print_flag_6
+- L42 `parses -p shorthand` → **REVIEWED** tests/arguments.rs::parses_p_shorthand_7
+- L47 `parses prompt after -p even when it starts with YAML frontmatter` → **REVIEWED** tests/arguments.rs::parses_prompt_after_p_even_when_it_starts_with_yaml_frontmatter_8
+- L55 `does not consume options after -p as prompts` → **REVIEWED** tests/arguments.rs::does_not_consume_options_after_p_as_prompts_9
+- L64 `parses --continue flag` → **REVIEWED** tests/arguments.rs::parses_continue_flag_10
+- L69 `parses -c shorthand` → **REVIEWED** tests/arguments.rs::parses_c_shorthand_11
+- L76 `parses --resume flag` → **REVIEWED** tests/arguments.rs::parses_resume_flag_12
+- L81 `parses -r shorthand` → **REVIEWED** tests/arguments.rs::parses_r_shorthand_13
+- L88 `parses --provider` → **REVIEWED** tests/arguments.rs::parses_provider_14
+- L93 `parses --model` → **REVIEWED** tests/arguments.rs::parses_model_15
+- L98 `parses --api-key` → **REVIEWED** tests/arguments.rs::parses_api_key_16
+- L103 `parses --system-prompt` → **REVIEWED** tests/arguments.rs::parses_system_prompt_17
+- L108 `parses --append-system-prompt` → **REVIEWED** tests/arguments.rs::parses_append_system_prompt_18
+- L113 `parses multiple --append-system-prompt flags` → **REVIEWED** tests/arguments.rs::parses_multiple_append_system_prompt_flags_19
+- L118 `parses --session` → **REVIEWED** tests/arguments.rs::parses_session_20
+- L123 `parses --session-id` → **REVIEWED** tests/arguments.rs::parses_session_id_21
+- L128 `parses --fork` → **REVIEWED** tests/arguments.rs::parses_fork_22
+- L134 `parses --export` → **REVIEWED** tests/arguments.rs::parses_export_23
+- L139 `parses --thinking` → **REVIEWED** tests/arguments.rs::parses_thinking_24
+- L144 `parses --models as comma-separated list` → **REVIEWED** tests/arguments.rs::parses_models_as_comma_separated_list_25
 - L169 `reports a missing --mode value` → **RUST** tests/arguments.rs::reports_a_missing_mode_value_31
 - L176 `does not consume another option as a --mode value` → **RUST** tests/arguments.rs::does_not_consume_another_option_as_a_mode_value_32
 - L184 `reports an invalid --mode value after a valid one` → **RUST** tests/arguments.rs::reports_an_invalid_mode_value_after_a_valid_one_33
@@ -548,13 +548,13 @@ Cases in `packages/coding-agent/test/experimental-cli-command.test.ts`:
 - L80 `parses client model and plugin configuration` → **UNVERIFIED** —
 - L141 `rejects unsupported options without parsing them through the stable CLI` → **UNVERIFIED** —
 
-| `experimental-cli-entry.test.ts` | 3 | UNRESOLVED | 0/0/0/0/3 |
+| `experimental-cli-entry.test.ts` | 3 | RUST | 0/0/3/0/0 |
 
 Cases in `packages/coding-agent/test/experimental-cli-entry.test.ts`:
 
-- L49 `does not dispatch experimental commands from the stable entrypoint` → **UNVERIFIED** —
-- L55 `keeps experimental dispatch in the development entrypoint` → **UNVERIFIED** —
-- L62 `falls back to the stable CLI when experiments are disabled` → **UNVERIFIED** —
+- L49 `does not dispatch experimental commands from the stable entrypoint` → **DIFF** Stable-entry case: [tests/arguments.rs::stable_entrypoint_treats_server_as_a_message_so_version_wins_90](../tests/arguments.rs) + DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py); the experimental server/client entrypoint itself is TS-only (B1)
+- L55 `keeps experimental dispatch in the development entrypoint` → **DIFF** Stable-entry case: [tests/arguments.rs::stable_entrypoint_treats_server_as_a_message_so_version_wins_90](../tests/arguments.rs) + DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py); the experimental server/client entrypoint itself is TS-only (B1)
+- L62 `falls back to the stable CLI when experiments are disabled` → **DIFF** Stable-entry case: [tests/arguments.rs::stable_entrypoint_treats_server_as_a_message_so_version_wins_90](../tests/arguments.rs) + DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py); the experimental server/client entrypoint itself is TS-only (B1)
 
 | `experimental-cli-resolution.test.ts` | 2 | UNRESOLVED | 0/0/0/0/2 |
 
@@ -1616,12 +1616,12 @@ Cases in `packages/coding-agent/test/status-indicator.test.ts`:
 - L66 `embeds compaction, summary, and retry labels within the border width` → **UNVERIFIED** —
 - L98 `disposes retry countdown updates` → **UNVERIFIED** —
 
-| `stdout-cleanliness.test.ts` | 2 | UNRESOLVED | 0/0/0/0/2 |
+| `stdout-cleanliness.test.ts` | 2 | DIFF | 0/0/2/0/0 |
 
 Cases in `packages/coding-agent/test/stdout-cleanliness.test.ts`:
 
-- L90 `prints plain --help to stdout when stdout is redirected` → **UNVERIFIED** —
-- L100 `keeps stdout empty for --mode json --help while routing trusted startup chatter to stderr` → **UNVERIFIED** —
+- L90 `prints plain --help to stdout when stdout is redirected` → **DIFF** DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py) (compiled reference binary keeps --help on stdout in every mode; the Node-source test's stderr routing does not reproduce in the Bun binary) + [tests/packages.rs::mode_help_preserves_release_stdout_and_routes_package_progress_to_stderr](../tests/packages.rs)
+- L100 `keeps stdout empty for --mode json --help while routing trusted startup chatter to stderr` → **DIFF** DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py) (compiled reference binary keeps --help on stdout in every mode; the Node-source test's stderr routing does not reproduce in the Bun binary) + [tests/packages.rs::mode_help_preserves_release_stdout_and_routes_package_progress_to_stderr](../tests/packages.rs)
 
 | `suite/agent-session-bash-persistence.test.ts` | 11 | RUST | 0/0/0/0/11 |
 
@@ -2074,7 +2074,7 @@ Cases in `packages/coding-agent/test/suite/regressions/7253-manual-compact-durin
 
 - L26 `persists the aborted response before running the requested manual compaction` → **UNVERIFIED** —
 
-| `suite/regressions/7269-cli-end-of-options.test.ts` | 1 | UNRESOLVED | 0/0/0/0/1 |
+| `suite/regressions/7269-cli-end-of-options.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
 Cases in `packages/coding-agent/test/suite/regressions/7269-cli-end-of-options.test.ts`:
 
@@ -4077,10 +4077,10 @@ Cases in `packages/tui/test/wheel-scroll.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 4
-- RUST: 80
-- DIFF: 399
+- REVIEWED: 29
+- RUST: 55
+- DIFF: 404
 - TS-ONLY: 37
-- UNVERIFIED: 4524
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (5040 entries)
+- UNVERIFIED: 4519
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (5015 entries)
 

@@ -36,6 +36,39 @@ REVIEWED = {
                      "keeps common streaming emoji intermediates at stable width")},
 }
 
+# Pinned input vectors and field assertions verified against the Rust parser tests.
+ARGUMENT_CASES = {
+    "parses --version flag": "parses_version_flag_1",
+    "parses -v shorthand": "parses_v_shorthand_2",
+    "--version takes precedence over other args": "_version_takes_precedence_over_other_args_3",
+    "parses --help flag": "parses_help_flag_4",
+    "parses -h shorthand": "parses_h_shorthand_5",
+    "parses --print flag": "parses_print_flag_6",
+    "parses -p shorthand": "parses_p_shorthand_7",
+    "parses prompt after -p even when it starts with YAML frontmatter": "parses_prompt_after_p_even_when_it_starts_with_yaml_frontmatter_8",
+    "does not consume options after -p as prompts": "does_not_consume_options_after_p_as_prompts_9",
+    "parses --continue flag": "parses_continue_flag_10",
+    "parses -c shorthand": "parses_c_shorthand_11",
+    "parses --resume flag": "parses_resume_flag_12",
+    "parses -r shorthand": "parses_r_shorthand_13",
+    "parses --provider": "parses_provider_14",
+    "parses --model": "parses_model_15",
+    "parses --api-key": "parses_api_key_16",
+    "parses --system-prompt": "parses_system_prompt_17",
+    "parses --append-system-prompt": "parses_append_system_prompt_18",
+    "parses multiple --append-system-prompt flags": "parses_multiple_append_system_prompt_flags_19",
+    "parses --session": "parses_session_20",
+    "parses --session-id": "parses_session_id_21",
+    "parses --fork": "parses_fork_22",
+    "parses --export": "parses_export_23",
+    "parses --thinking": "parses_thinking_24",
+    "parses --models as comma-separated list": "parses_models_as_comma_separated_list_25",
+}
+REVIEWED.update({
+    ("packages/coding-agent/test/args.test.ts", title): f"tests/arguments.rs::{symbol}"
+    for title, symbol in ARGUMENT_CASES.items()
+})
+
 CASE_RE = re.compile(
     r"""\b(?:test|it)(?:\.(?:skip|only|todo|concurrent|sequential))?\s*\(\s*(['"`])((?:\\.|(?!\1).)*)\1"""
 )

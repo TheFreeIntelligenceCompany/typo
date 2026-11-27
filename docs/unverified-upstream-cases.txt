@@ -62,31 +62,6 @@ packages/coding-agent/test/ansi-utils.test.ts:83 :: throws the same TypeError as
 packages/coding-agent/test/ansi-utils.test.ts:93 :: strips RIS without leaking the final byte
 packages/coding-agent/test/ansi-utils.test.ts:97 :: strips single-byte ESC sequences without leaking final bytes
 packages/coding-agent/test/ansi-utils.test.ts:106 :: strips common ANSI sequences used in tool output
-packages/coding-agent/test/args.test.ts:6 :: parses --version flag
-packages/coding-agent/test/args.test.ts:11 :: parses -v shorthand
-packages/coding-agent/test/args.test.ts:16 :: --version takes precedence over other args
-packages/coding-agent/test/args.test.ts:25 :: parses --help flag
-packages/coding-agent/test/args.test.ts:30 :: parses -h shorthand
-packages/coding-agent/test/args.test.ts:37 :: parses --print flag
-packages/coding-agent/test/args.test.ts:42 :: parses -p shorthand
-packages/coding-agent/test/args.test.ts:47 :: parses prompt after -p even when it starts with YAML frontmatter
-packages/coding-agent/test/args.test.ts:55 :: does not consume options after -p as prompts
-packages/coding-agent/test/args.test.ts:64 :: parses --continue flag
-packages/coding-agent/test/args.test.ts:69 :: parses -c shorthand
-packages/coding-agent/test/args.test.ts:76 :: parses --resume flag
-packages/coding-agent/test/args.test.ts:81 :: parses -r shorthand
-packages/coding-agent/test/args.test.ts:88 :: parses --provider
-packages/coding-agent/test/args.test.ts:93 :: parses --model
-packages/coding-agent/test/args.test.ts:98 :: parses --api-key
-packages/coding-agent/test/args.test.ts:103 :: parses --system-prompt
-packages/coding-agent/test/args.test.ts:108 :: parses --append-system-prompt
-packages/coding-agent/test/args.test.ts:113 :: parses multiple --append-system-prompt flags
-packages/coding-agent/test/args.test.ts:118 :: parses --session
-packages/coding-agent/test/args.test.ts:123 :: parses --session-id
-packages/coding-agent/test/args.test.ts:128 :: parses --fork
-packages/coding-agent/test/args.test.ts:134 :: parses --export
-packages/coding-agent/test/args.test.ts:139 :: parses --thinking
-packages/coding-agent/test/args.test.ts:144 :: parses --models as comma-separated list
 packages/coding-agent/test/args.test.ts:169 :: reports a missing --mode value
 packages/coding-agent/test/args.test.ts:176 :: does not consume another option as a --mode value
 packages/coding-agent/test/args.test.ts:184 :: reports an invalid --mode value after a valid one

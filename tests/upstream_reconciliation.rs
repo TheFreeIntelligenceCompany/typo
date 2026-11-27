@@ -1,0 +1,68 @@
+//! B20 audit invariants: the case reconciliation must account for every
+//! indexed upstream test file and keep its unverified list in sync.
+//! These tests read only committed docs; they need no upstream tree or binary.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .unwrap_or_else(|e| panic!("cannot read {path}: {e}"))
+}
+
+#[test]
+fn reconciliation_covers_every_indexed_package() {
+    let doc = read("docs/upstream-case-reconciliation.md");
+    for pkg in [
+        "packages/coding-agent/test",
+        "packages/agent/test",
+        "packages/ai/test",
+        "packages/tui/test",
+    ] {
+        assert!(doc.contains(pkg), "reconciliation missing section {pkg}");
+    }
+    // The walk found 519 files in the v1.0.0 tag tree; the inventory indexes 520
+    // (one stale entry, trace-pi-burst-local.test.ts, recorded in the doc).
+    assert!(
+        doc.contains("Upstream test files walked: 519"),
+        "file count drifted; regenerate with tests/reference/reconcile_upstream_cases.py"
+    );
+    assert!(
+        doc.contains("trace-pi-burst-local.test.ts"),
+        "stale inventory entry not recorded"
+    );
+}
+
+#[test]
+fn unverified_list_matches_reconciliation_summary() {
+    let doc = read("docs/upstream-case-reconciliation.md");
+    let list = read("docs/unverified-upstream-cases.txt");
+    let listed: BTreeSet<&str> = list.lines().filter(|l| !l.trim().is_empty()).collect();
+    // Every listed entry is `packages/.../file.test.ts:LINE :: title`.
+    for line in &listed {
+        assert!(
+            line.contains(".test.ts:"),
+            "malformed unverified entry: {line}"
+        );
+        assert!(line.contains(" :: "), "malformed unverified entry: {line}");
+    }
+    let summary_line = doc
+        .lines()
+        .find(|l| l.contains("Auditable unverified list"))
+        .expect("summary missing unverified line");
+    let claimed: usize = summary_line
+        .rsplit('(')
+        .next()
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .expect("cannot parse unverified count");
+    assert_eq!(
+        claimed,
+        listed.len(),
+        "unverified count drifted; regenerate the reconciliation"
+    );
+    assert!(
+        claimed > 0,
+        "unverified list must stay explicit, never silently empty"
+    );
+}

@@ -5478,7 +5478,8 @@ fi"#,
     c.send(object! {"type":"prompt",id:"stop",message:"/stop"});
     let mut stopped = false;
     let mut handled = false;
-    while !stopped || !handled {
+    let mut settled = false;
+    while !stopped || !handled || !settled {
         let event = c.next();
         if event["type"] == "agent_end" {
             let reply = &event["messages"][2];
@@ -5488,6 +5489,8 @@ fi"#,
         } else if event["id"] == "stop" {
             assert_eq!(event["data"]["disposition"], "handled");
             handled = true;
+        } else if event["type"] == "agent_settled" {
+            settled = true;
         }
     }
     c.send(object! {"type":"prompt",message:"second"});

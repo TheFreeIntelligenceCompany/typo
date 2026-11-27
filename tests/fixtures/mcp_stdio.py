@@ -76,7 +76,10 @@ for line in sys.stdin:
                          {"progressToken": token, "progress": 1, "total": 3},
                          {"progressToken": token, "progress": 2, "message": "Finishing"}]:
             send({"method": "notifications/progress", "params": progress})
-        assert req["params"]["name"] == current_tool
+        if req["params"]["name"] != current_tool:
+            send({"id": req["id"], "error": {"code": -32601,
+                  "message": "Tool mcp__peer__" + req["params"]["name"] + " not found"}})
+            continue
         count = req["params"]["arguments"]["count"]
         assert type(count) is int
         replacement = os.environ.get("MCP_REPLACE_WITH")

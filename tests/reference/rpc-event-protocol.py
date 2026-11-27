@@ -324,7 +324,8 @@ def run(binary):
                   "('steer' or 'followUp') to queue the message.", frame)
             s.send({"type": "steer", "id": "s-stream", "message": "steer in"})
             frames = s.until_id("s-stream")
-            check("streaming steer queued", frames[0]["type"] == "queue_update"
+            queued = [f["steering"] for f in frames[:-1] if f["type"] == "queue_update"]
+            check("streaming steer queued", queued == [["steer in"]]
                   and frames[-1]["data"] == {"disposition": "queued"}, frames)
             s.send({"type": "follow_up", "id": "f-stream", "message": "follow in"})
             s.until_id("f-stream")
@@ -340,20 +341,22 @@ def run(binary):
             s.until_id("f-after")
             Provider.hold.set()
             frames = s.until_type("agent_settled")
-            starts = [f for f in frames if f["type"] == "agent_start"]
-            check("queued follow-up runs before settle", len(starts) == 1, frames)
+            boundaries = [f["type"] for f in frames if f["type"] in
+                          {"agent_start", "turn_start", "turn_end", "agent_end", "agent_settled"}]
+            inputs = [f["message"]["content"] for f in frames if f["type"] == "message_start"
+                      and f["message"]["role"] == "user"]
+            check("queued follow-up runs before settle",
+                  boundaries == ["turn_end", "turn_start", "turn_end", "agent_end", "agent_settled"]
+                  and inputs == [[{"type": "text", "text": "follow after"}]], (boundaries, inputs))
             # Abort a held turn: response after agent_end, exactly once.
             Provider.hold.clear()
             s.send({"type": "prompt", "id": "p-hold2", "message": HOLD})
             s.until_id("p-hold2")
             s.until_type("turn_start")
             s.send({"type": "abort", "id": "abort-stream"})
-            frames = []
-            while True:
-                frame = s.receive()
-                frames.append(frame)
-                if frame.get("type") == "agent_settled":
-                    break
+            frames = s.until_type("agent_settled")
+            if not any(f.get("id") == "abort-stream" for f in frames):
+                frames.extend(s.until_id("abort-stream"))
             kinds = [f["type"] for f in frames]
             aborts = [f for f in frames if f.get("id") == "abort-stream"]
             check("abort answers once after agent_end",

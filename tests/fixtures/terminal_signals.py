@@ -55,6 +55,12 @@ def wait_idle(master, pending, proc, timeout=30):
     raise AssertionError(bytes(pending[-2000:]))
 
 
+def sleeper_command(root):
+    name = "pi-sleeper-" + root.name
+    (root / name).symlink_to("/bin/sleep")
+    return "./" + name + " 47"
+
+
 def sleep_pids(token):
     out = subprocess.run(["pgrep", "-f", token], capture_output=True, text=True).stdout.split()
     return [p for p in out if int(p) != os.getpid()]
@@ -101,21 +107,22 @@ with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     proc, master, slave, original, pending = start(root)
     try:
-        os.write(master, b"!sleep 47\r")
+        token = sleeper_command(root)
+        os.write(master, ("!" + token + "\r").encode())
         deadline = time.monotonic() + 10
-        while not sleep_pids("sleep 47"):
+        while not sleep_pids(token):
             assert time.monotonic() < deadline
             read_available(master, pending, 0.2)
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=5) == 0
         time.sleep(0.3)
-        assert sleep_pids("sleep 47") == []
+        assert sleep_pids(token) == []
         assert (root / "closed").read_text() == "quit"
         assert_restored(slave, original)
     finally:
         if proc.poll() is None:
             proc.kill(); proc.wait()
-        for pid in sleep_pids("sleep 47"):
+        for pid in sleep_pids(token):
             try: os.kill(int(pid), signal.SIGKILL)
             except ProcessLookupError: pass
         os.close(master); os.close(slave)
@@ -126,9 +133,10 @@ with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     proc, master, slave, original, pending = start(root)
     try:
-        os.write(master, b"!sleep 46\r")
+        token = sleeper_command(root)
+        os.write(master, ("!" + token + "\r").encode())
         deadline = time.monotonic() + 10
-        while not sleep_pids("sleep 46"):
+        while not sleep_pids(token):
             assert time.monotonic() < deadline
             read_available(master, pending, 0.2)
         os.write(master, b"\x03")
@@ -137,7 +145,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert time.monotonic() < deadline, bytes(pending[-1000:])
             read_available(master, pending, 0.2)
         time.sleep(0.3)
-        assert sleep_pids("sleep 46") == []
+        assert sleep_pids(token) == []
         pasted = "original " * 200
         os.write(master, b"\x1b[200~" + pasted.encode() + b"\x1b[201~")
         wait_idle(master, pending, proc, timeout=10)
@@ -152,7 +160,7 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         if proc.poll() is None:
             proc.kill(); proc.wait()
-        for pid in sleep_pids("sleep 46"):
+        for pid in sleep_pids(token):
             try: os.kill(int(pid), signal.SIGKILL)
             except ProcessLookupError: pass
         os.close(master); os.close(slave)

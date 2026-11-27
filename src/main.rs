@@ -423,10 +423,6 @@ fn run(mut args: Args) -> Result<(), Error> {
     }
     let json_mode = args.mode.as_deref() == Some("json");
     let mut sink = events::Events::new(json_mode);
-    #[cfg(unix)]
-    let _signal_handle = terminal::install_signal_handler(std::sync::Arc::new(
-        std::sync::Mutex::new(sink.cancel.clone()),
-    ))?;
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
         io::stdin().read_to_end(&mut stdin)?;
@@ -455,6 +451,10 @@ fn run(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
+    #[cfg(unix)]
+    let _signal_handle = terminal::install_signal_handler(std::sync::Arc::new(
+        std::sync::Mutex::new(sink.cancel.clone()),
+    ))?;
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),

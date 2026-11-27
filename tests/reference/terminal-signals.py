@@ -72,6 +72,12 @@ def wait_idle(master, pending, proc, timeout=20):
     raise AssertionError(("startup never idled", bytes(pending[-2000:])))
 
 
+def sleeper_command(root):
+    name = "pi-sleeper-" + root.name
+    (root / name).symlink_to("/bin/sleep")
+    return "./" + name + " 47"
+
+
 def sleep_pids(token):
     out = subprocess.run(["pgrep", "-f", token], capture_output=True, text=True).stdout.split()
     return [p for p in out if int(p) != os.getpid()]
@@ -126,7 +132,7 @@ def run(binary):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             proc, master, slave, original, pending = start(binary, root)
-            token = "sleep 47" if name == "shell-term" else "sleep 46"
+            token = sleeper_command(root)
             try:
                 os.write(master, ("!" + token + "\r").encode())
                 deadline = time.monotonic() + 10

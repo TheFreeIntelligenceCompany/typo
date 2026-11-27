@@ -40,13 +40,21 @@ pub(crate) fn set_process_signal(signal: i32) -> bool {
         )
         .is_ok()
 }
+#[cfg(unix)]
+pub(crate) struct SignalHandler(signal_hook::iterator::Handle);
+#[cfg(unix)]
+impl Drop for SignalHandler {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
 /// Mirror upstream `InteractiveMode.registerSignalHandlers` (and print mode):
 /// SIGTERM/SIGHUP abort in-flight work and unwind through normal shutdown so
 /// the session_shutdown hook runs and the terminal is restored.
 #[cfg(unix)]
 pub(crate) fn install_signal_handler(
     cancel: std::sync::Arc<std::sync::Mutex<crate::provider::Cancellation>>,
-) -> Result<signal_hook::iterator::Handle, Error> {
+) -> Result<SignalHandler, Error> {
     use signal_hook::{
         consts::{SIGHUP, SIGTERM},
         iterator::Signals,
@@ -60,7 +68,7 @@ pub(crate) fn install_signal_handler(
             }
         }
     });
-    Ok(handle)
+    Ok(SignalHandler(handle))
 }
 #[cfg(unix)]
 type InputMode = rustix::termios::Termios;
@@ -1132,34 +1140,6 @@ impl Drop for Terminal {
         if MODES.with_borrow(Vec::is_empty) {
             TYPEAHEAD.with_borrow_mut(VecDeque::clear);
         }
-    }
-}
-#[cfg(all(test, unix))]
-mod signal_tests {
-    use super::*;
-    #[test]
-    fn termination_signal_aborts_cancellation_and_turns_terminal_reads_into_eof() {
-        let cancel = crate::provider::Cancellation::default();
-        let cell = std::sync::Arc::new(std::sync::Mutex::new(cancel.clone()));
-        let handle = install_signal_handler(cell).unwrap();
-        std::process::Command::new("/bin/kill")
-            .args(["-TERM", &std::process::id().to_string()])
-            .status()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while process_signal() == 0 {
-            assert!(std::time::Instant::now() < deadline, "signal handler did not run");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(process_signal(), signal_hook::consts::SIGTERM);
-        assert!(cancel.aborted());
-        assert!(!set_process_signal(signal_hook::consts::SIGHUP), "first signal wins");
-        let file = File::open("/dev/null").unwrap();
-        let output = File::open("/dev/null").unwrap();
-        let mut terminal = Terminal::reader(file, output, Mode::InlineEditor, String::new());
-        assert!(matches!(terminal.read_key().unwrap(), Key::Eof));
-        handle.close();
-        PROCESS_SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
     }
 }
 #[derive(Clone, Copy, PartialEq)]

@@ -121,5 +121,10 @@ mod tests {
             .unwrap(),
             "https://proxy.invalid/gateway/responses?route=x&api-version=preview%202"
         );
+        // Loopback fixture bases keep the /responses suffix and version query.
+        assert_eq!(
+            response_url("http://127.0.0.1:9999", "v1").unwrap(),
+            "http://127.0.0.1:9999/responses?api-version=v1"
+        );
     }
 }

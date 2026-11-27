@@ -457,3 +457,82 @@ impl Response {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::Events;
+
+    fn model() -> Value {
+        object! {id:"m",provider:"local-mistral",api:"mistral-conversations",cost:{}}
+    }
+
+    #[test]
+    fn wire_renames_camel_case_fields_to_mistral_snake_case() {
+        let mut body = object! {model:"m",stream:true,maxTokens:128,toolChoice:"auto",messages:[
+            {role:"assistant",toolCalls:[{id:"call12345",type:"function",function:{name:"read",arguments:"{}"}}]},
+            {role:"tool",toolCallId:"call12345",content:[{type:"text",text:"hi",imageUrl:"u"}]}
+        ]};
+        wire(&mut body);
+        assert_eq!(body["max_tokens"].as_u64(), Some(128));
+        assert_eq!(body["tool_choice"].as_str(), Some("auto"));
+        assert!(body["messages"][0]["tool_calls"].is_array());
+        assert_eq!(body["messages"][1]["tool_call_id"].as_str(), Some("call12345"));
+        assert_eq!(body["messages"][1]["content"][0]["image_url"].as_str(), Some("u"));
+    }
+
+    #[test]
+    fn call_id_normalizes_to_nine_alphanumerics() {
+        assert_eq!(call_id("call12345", 0), "call12345");
+        let generated = call_id("toolcall:0", 0);
+        assert_eq!(generated.len(), 9);
+        assert!(generated.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert_ne!(call_id("toolcall:0", 0), call_id("toolcall:0", 1));
+    }
+
+    #[test]
+    fn stream_text_and_usage_finish_as_stop() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        response
+            .event(
+                &object! {id:"c1",choices:[{delta:{content:"hel"}}]},
+                &model(),
+                &events,
+            )
+            .unwrap();
+        response.event(&object! {id:"c1",choices:[{delta:{content:"lo"},finish_reason:"stop"}],usage:{prompt_tokens:5,completion_tokens:2,total_tokens:7}}, &model(), &events).unwrap();
+        let (message, stop) = response.finish(&model(), &events).unwrap();
+        assert_eq!(stop, "stop");
+        assert_eq!(message["content"][0]["text"].as_str(), Some("hello"));
+    }
+
+    #[test]
+    fn stream_tool_call_finishes_as_tool_calls() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        response.event(&object! {id:"c1",choices:[{delta:{tool_calls:[{index:0,id:"call12345",function:{name:"read",arguments:"{\"path\":"}}]}}]}, &model(), &events).unwrap();
+        response.event(&object! {id:"c1",choices:[{delta:{tool_calls:[{index:0,function:{arguments:"\"marker.txt\"}"}}]},finish_reason:"tool_calls"}]}, &model(), &events).unwrap();
+        let (message, stop) = response.finish(&model(), &events).unwrap();
+        assert_eq!(stop, "tool_calls");
+        assert_eq!(message["content"][0]["name"].as_str(), Some("read"));
+        assert_eq!(message["content"][0]["arguments"]["path"].as_str(), Some("marker.txt"));
+    }
+
+    #[test]
+    fn stream_error_and_missing_finish_reason_are_errors() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        assert!(
+            response
+                .event(&object! {error:{message:"boom"}}, &model(), &events)
+                .is_err()
+        );
+        let mut unfinished = Response::default();
+        assert!(unfinished.finish(&model(), &events).is_err());
+        assert_eq!(
+            http_error(503, "Service Unavailable", "slow down"),
+            "Mistral API error (503): slow down"
+        );
+    }
+}

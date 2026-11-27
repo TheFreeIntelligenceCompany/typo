@@ -2,16 +2,21 @@
 """Loopback differential: Pi 1.0.0 vs Rust port on direct-provider wire shapes.
 
 Usage: python3 direct-provider-loopback.py /path/to/pi /path/to/pi-port
-Serves deterministic SSE for openai-completions, anthropic-messages and
-google-generative-ai on 127.0.0.1, runs streaming + read-tool + resume
-scenarios in both CLIs, and compares normalized events and request bodies.
-Also runs RPC retry/cancellation scenarios per API: a transient HTTP 503
-then success, exhausted retries, a permanent quota error (no retry),
-abort during streaming, and abort_retry during retry backoff. Provider
-(SDK) retries are disabled (retry.provider.maxRetries=0) so only the
-agent-level retry policy is observed. Loopback only; no real credentials.
+Serves deterministic responses for all ten advertised chat APIs on
+127.0.0.1 (SSE for nine; binary Amazon Event Stream frames for
+bedrock-converse-stream), runs streaming + read-tool + resume scenarios
+in both CLIs, and compares normalized events and request bodies.
+Also runs RPC retry/cancellation scenarios per SSE API: a transient
+HTTP 503 then success, exhausted retries, a permanent quota error (no
+retry), abort during streaming, and abort_retry during retry backoff.
+Bedrock is happy-path only here: the AWS SDK retries transport errors
+inside Pi, so request counts cannot isolate the agent retry policy.
+Provider (SDK) retries are disabled (retry.provider.maxRetries=0) so
+only the agent-level retry policy is observed. Loopback only; synthetic
+credentials only (a fixture AWS key pair and an unsigned Codex JWT
+whose payload carries a fixture chatgpt_account_id).
 """
-import json, os, queue, subprocess, sys, tempfile, threading, time
+import base64, json, os, queue, subprocess, sys, tempfile, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -63,9 +68,27 @@ def gemini_body(body):
         chunk = {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "read", "args": {"path": "marker.txt"}}}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 5, "totalTokenCount": 5}}
     return f"data: {json.dumps(chunk)}\n\n"
 
+RESPONSES_APIS = ("openai-responses", "azure-openai-responses", "openai-codex-responses")
+GOOGLE_APIS = ("google-generative-ai", "google-vertex")
+
+def happy_body(api, body):
+    """Streaming tool-call (or follow-up text) response bytes for one API."""
+    if api == "openai-completions" or api == "mistral-conversations":
+        return chat_body(body).encode()
+    if api == "anthropic-messages":
+        return anthropic_body(body).encode()
+    if api in GOOGLE_APIS:
+        return gemini_body(body).encode()
+    if api in RESPONSES_APIS:
+        tool = "function_call_output" not in json.dumps(body)
+        return responses_events(text_marker=MARKER, tool=tool).encode()
+    if api == "bedrock-converse-stream":
+        return bedrock_body(body)
+    return pi_messages_body(body).encode()
+
 def text_body(api, body):
     """Single-turn success text (no tool call) for retry/cancel scenarios."""
-    if api == "openai-completions":
+    if api in ("openai-completions", "mistral-conversations"):
         return sse([{"id": "c9", "model": body.get("model", "m"), "choices": [{"delta": {"content": MARKER}, "finish_reason": "stop"}]}, "[DONE]"])
     if api == "anthropic-messages":
         events = [
@@ -77,40 +100,179 @@ def text_body(api, body):
             {"type": "message_stop"},
         ]
         return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+    if api in RESPONSES_APIS:
+        return responses_events(text_marker=MARKER, tool=False)
+    if api == "pi-messages":
+        usage = {"input": 5, "output": 2, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 7}
+        return _sse_data([
+            {"type": "start"},
+            {"type": "text_start", "contentIndex": 0},
+            {"type": "text_delta", "contentIndex": 0, "delta": MARKER},
+            {"type": "text_end", "contentIndex": 0, "content": MARKER},
+            {"type": "done", "reason": "stop", "usage": usage},
+        ])
     chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": MARKER}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7}}
     return f"data: {json.dumps(chunk)}\n\n"
 
 def partial_body(api):
-    if api == "openai-completions":
-        return sse([{"id": "c1", "model": "m", "choices": [{"delta": {"content": "partial-"}}]}])
+    """First chunk of a held-open stream for the abort scenario."""
+    if api in ("openai-completions", "mistral-conversations"):
+        return sse([{"id": "c1", "model": "m", "choices": [{"delta": {"content": "partial-"}}]}]).encode()
     if api == "anthropic-messages":
         events = [
             {"type": "message_start", "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 5, "output_tokens": 1}}},
             {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
             {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "partial-"}},
         ]
-        return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+        return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+    if api in RESPONSES_APIS:
+        return _sse_data([
+            {"type": "response.created", "response": {"id": "resp_3", "status": "in_progress"}},
+            {"type": "response.output_item.added", "output_index": 0,
+             "item": {"type": "message", "id": "msg_3", "role": "assistant", "content": []}},
+            {"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "item_id": "msg_3", "delta": "partial-"},
+        ]).encode()
+    if api == "pi-messages":
+        return _sse_data([
+            {"type": "start"},
+            {"type": "text_start", "contentIndex": 0},
+            {"type": "text_delta", "contentIndex": 0, "delta": "partial-"},
+        ]).encode()
     chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": "partial-"}]}}], "usageMetadata": {"promptTokenCount": 5}}
-    return f"data: {json.dumps(chunk)}\n\n"
+    return f"data: {json.dumps(chunk)}\n\n".encode()
+
+def _b64url(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+# Synthetic Codex credential: both CLIs extract the account id from the
+# JWT payload claim; the signature is never verified on this path.
+CODEX_KEY = ".".join([
+    _b64url(b'{"alg":"none","typ":"JWT"}'),
+    _b64url(json.dumps({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-fixture"}, "exp": 4102444800}).encode()),
+    _b64url(b"fixture"),
+])
+
+def _sse_data(events):
+    return "".join(f"data: {json.dumps(e)}\n\n" for e in events)
+
+def responses_events(text_marker=None, tool=False):
+    """OpenAI Responses SSE (also azure/codex-responses on the wire)."""
+    if tool:
+        call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read",
+                "arguments": "", "status": "in_progress"}
+        done_call = dict(call, arguments='{"path":"marker.txt"}', status="completed")
+        usage = {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8}
+        return _sse_data([
+            {"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}},
+            {"type": "response.output_item.added", "output_index": 0, "item": call},
+            {"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_1", "delta": '{"path":"marker.txt"}'},
+            {"type": "response.output_item.done", "output_index": 0, "item": done_call},
+            {"type": "response.completed", "response": {"id": "resp_1", "status": "completed", "output": [done_call], "usage": usage}},
+        ])
+    item = {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text_marker, "annotations": []}]}
+    usage = {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+    return _sse_data([
+        {"type": "response.created", "response": {"id": "resp_2", "status": "in_progress"}},
+        {"type": "response.output_item.added", "output_index": 0,
+         "item": {"type": "message", "id": "msg_1", "role": "assistant", "content": []}},
+        {"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "item_id": "msg_1", "delta": text_marker},
+        {"type": "response.output_item.done", "output_index": 0, "item": item},
+        {"type": "response.completed", "response": {"id": "resp_2", "status": "completed", "output": [item], "usage": usage}},
+    ])
+
+def bedrock_frame(payload_obj, event_type=None, exception_type=None, message_type="event"):
+    """One Amazon Event Stream frame with valid prelude/message CRC32s."""
+    headers = b""
+    def header(name, value):
+        n, v = name.encode(), value.encode()
+        return bytes([len(n)]) + n + bytes([7]) + len(v).to_bytes(2, "big") + v
+    headers += header(":message-type", message_type)
+    if event_type: headers += header(":event-type", event_type)
+    if exception_type: headers += header(":exception-type", exception_type)
+    payload = json.dumps(payload_obj).encode()
+    prelude = (12 + len(headers) + len(payload) + 4).to_bytes(4, "big") + len(headers).to_bytes(4, "big")
+    prelude += (zlib.crc32(prelude) & 0xFFFFFFFF).to_bytes(4, "big")
+    frame = prelude + headers + payload
+    return frame + (zlib.crc32(frame) & 0xFFFFFFFF).to_bytes(4, "big")
+
+def bedrock_body(body):
+    if "toolResult" in json.dumps(body):
+        frames = [
+            ("messageStart", {"role": "assistant"}),
+            ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"text": MARKER}}),
+            ("contentBlockStop", {"contentBlockIndex": 0}),
+            ("messageStop", {"stopReason": "end_turn"}),
+            ("metadata", {"usage": {"inputTokens": 5, "outputTokens": 2, "totalTokens": 7}}),
+        ]
+    else:
+        frames = [
+            ("messageStart", {"role": "assistant"}),
+            ("contentBlockStart", {"contentBlockIndex": 0, "start": {"toolUse": {"toolUseId": "toolu_1", "name": "read"}}}),
+            ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"toolUse": {"input": '{"path": "marker.txt"}'}}}),
+            ("contentBlockStop", {"contentBlockIndex": 0}),
+            ("messageStop", {"stopReason": "tool_use"}),
+            ("metadata", {"usage": {"inputTokens": 5, "outputTokens": 3, "totalTokens": 8}}),
+        ]
+    return b"".join(bedrock_frame(payload, event_type=name) for name, payload in frames)
+
+def pi_messages_body(body):
+    usage = {"input": 5, "output": 3, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 8}
+    if "toolResult" in json.dumps(body):
+        events = [
+            {"type": "start"},
+            {"type": "text_start", "contentIndex": 0},
+            {"type": "text_delta", "contentIndex": 0, "delta": MARKER},
+            {"type": "text_end", "contentIndex": 0, "content": MARKER},
+            {"type": "done", "reason": "stop", "usage": usage},
+        ]
+    else:
+        events = [
+            {"type": "start"},
+            {"type": "toolcall_start", "contentIndex": 0, "id": "toolu_1", "toolName": "read"},
+            {"type": "toolcall_delta", "contentIndex": 0, "delta": '{"path":"marker.txt"}'},
+            {"type": "toolcall_end", "contentIndex": 0,
+             "toolCall": {"type": "toolCall", "id": "toolu_1", "name": "read", "arguments": {"path": "marker.txt"}}},
+            {"type": "done", "reason": "toolUse", "usage": usage},
+        ]
+    return _sse_data(events)
 
 def error_payload(api, status, message):
     if api == "anthropic-messages":
         kind = "overloaded_error" if status >= 500 else "invalid_request_error"
         return {"type": "error", "error": {"type": kind, "message": message}}
-    if api == "google-generative-ai":
+    if api in ("google-generative-ai", "google-vertex"):
         return {"error": {"code": status, "message": message, "status": "UNAVAILABLE" if status >= 500 else "INVALID_ARGUMENT"}}
+    if api == "bedrock-converse-stream":
+        return {"message": message}
     return {"error": {"message": message, "code": status}}
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def route_api(self):
+        """Map request path/headers to an advertised API (most specific first)."""
+        parts = urlsplit(self.path)
+        path, query = parts.path, parts.query
+        if "/converse-stream" in path: return "bedrock-converse-stream"
+        if path.endswith("/codex/responses"): return "openai-codex-responses"
+        if ":streamGenerateContent" in path:
+            return "google-vertex" if "/vertex" in path else "google-generative-ai"
+        if path.endswith("/v1/chat/completions"): return "mistral-conversations"
+        if path.endswith("/chat/completions"): return "openai-completions"
+        if path.endswith("/v1/messages"): return "anthropic-messages"
+        if path.endswith("/messages"): return "pi-messages"
+        if path.endswith("/responses"):
+            # Azure SDK clients send an `api-key` header (Pi) and/or an
+            # api-version query (Rust); OpenAI Responses sends neither.
+            if self.headers.get("api-key") or "api-version" in query:
+                return "azure-openai-responses"
+            return "openai-responses"
+        return None
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(n) or b"{}")
-        path = urlsplit(self.path).path
-        if path.endswith("/chat/completions"): api = "openai-completions"
-        elif path.endswith("/messages"): api = "anthropic-messages"
-        elif ":streamGenerateContent" in path: api = "google-generative-ai"
-        else:
+        api = self.route_api()
+        if api is None:
             self.send_error(404)
             return
         text = json.dumps(body)
@@ -119,12 +281,13 @@ class Handler(BaseHTTPRequestHandler):
             REQUESTS.append((api, body))
             COUNTS[(api, scenario)] = COUNTS.get((api, scenario), 0) + 1
             count = COUNTS[(api, scenario)]
+        content_type = "application/vnd.amazon.eventstream" if api == "bedrock-converse-stream" else "text/event-stream"
         if scenario == "slowstream":
             self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Type", content_type)
             self.end_headers()
             try:
-                self.wfile.write(partial_body(api).encode())
+                self.wfile.write(partial_body(api))
                 self.wfile.flush()
                 SLOW_RELEASE.wait(timeout=20)
                 self.wfile.write(text_body(api, body).encode())
@@ -140,27 +303,53 @@ class Handler(BaseHTTPRequestHandler):
                 data = json.dumps(error_payload(api, status, message)).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
+                if api == "bedrock-converse-stream":
+                    kind = "ServiceUnavailableException" if status >= 500 else "ValidationException"
+                    self.send_header("x-amzn-errortype", kind)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
                 return
-            out = text_body(api, body)
-        elif api == "openai-completions": out = chat_body(body)
-        elif api == "anthropic-messages": out = anthropic_body(body)
-        else: out = gemini_body(body)
-        data = out.encode()
+            data = text_body(api, body).encode()
+        else:
+            data = happy_body(api, body)
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
-APIS = [("local-oai", "openai-completions"), ("local-ant", "anthropic-messages"), ("local-gem", "google-generative-ai")]
+# (provider, api, baseUrl path suffix, apiKey). The vertex suffix keeps its
+# :streamGenerateContent path distinct from google-generative-ai.
+APIS = [
+    ("local-oai", "openai-completions", "", "fixture"),
+    ("local-ant", "anthropic-messages", "", "fixture"),
+    ("local-gem", "google-generative-ai", "", "fixture"),
+    ("local-resp", "openai-responses", "", "fixture"),
+    ("local-azure", "azure-openai-responses", "", "fixture"),
+    ("local-codex", "openai-codex-responses", "", CODEX_KEY),
+    ("local-mistral", "mistral-conversations", "", "fixture"),
+    ("local-vertex", "google-vertex", "/vertex", "fixture"),
+    ("local-bedrock", "bedrock-converse-stream", "", "fixture"),
+    ("local-pi", "pi-messages", "", "fixture"),
+]
+# Bedrock excluded: Pi's AWS SDK retries transport failures internally,
+# so request counts cannot isolate the agent-level retry policy.
+RPC_APIS = [entry for entry in APIS if entry[1] != "bedrock-converse-stream"]
+
+FIXTURE_ENV = {
+    "AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
+    "AWS_REGION": "us-east-1", "AWS_DEFAULT_REGION": "us-east-1",
+}
+
+def models_json(port):
+    return {"providers": {p: {"api": a, "baseUrl": f"http://127.0.0.1:{port}{suffix}",
+                              "apiKey": key, "models": [{"id": "m"}]} for p, a, suffix, key in APIS}}
 
 def run_cli(exe, agent_dir, work, provider, model, extra):
     env = dict(PATH=os.environ["PATH"], PI_CODING_AGENT_DIR=agent_dir,
                PI_CODING_AGENT_SESSION_DIR=os.path.join(agent_dir, "sessions"), HOME=agent_dir,
-               PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+               PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", **FIXTURE_ENV)
     cmd = [exe, "--mode", "json", "--no-extensions", "--no-skills", "--no-context-files",
            "--provider", provider, "--model", model] + extra
     p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=20)
@@ -189,7 +378,7 @@ class Rpc:
     def __init__(self, exe, agent, work, provider):
         env = dict(PATH=os.environ["PATH"], PI_CODING_AGENT_DIR=agent,
                    PI_CODING_AGENT_SESSION_DIR=os.path.join(agent, "sessions"), HOME=agent,
-                   PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+                   PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", **FIXTURE_ENV)
         self.proc = subprocess.Popen([exe, "--mode", "rpc", "--no-extensions", "--no-skills",
                                       "--no-context-files", "--provider", provider, "--model", "m"],
                                      cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -297,7 +486,7 @@ EXPECTED = {
 }
 
 def check_rpc_scenarios(pi, rust, base_models, failures):
-    for provider, api in APIS:
+    for provider, api, _suffix, _key in RPC_APIS:
         for scenario in ("retryonce", "always503", "perm400", "abort_stream", "abort_retry"):
             got = {}
             for label, exe in [("pi", pi), ("rust", rust)]:
@@ -319,8 +508,12 @@ def check_rpc_scenarios(pi, rust, base_models, failures):
                 failures.append(f"{api}/abort_stream final stop pi={a['assistants']}")
 
 def tool_names(api, request):
+    if api == "bedrock-converse-stream":
+        return [t.get("toolSpec", {}).get("name") for t in request.get("toolConfig", {}).get("tools", [])]
+    if api == "pi-messages":
+        return []  # gateway protocol carries no tool declarations
     tools = request.get("tools", [])
-    if api == "google-generative-ai":
+    if api in GOOGLE_APIS:
         tools = [tool for group in tools for tool in group.get("functionDeclarations", [])]
     return [tool.get("function", tool).get("name") for tool in tools]
 
@@ -332,9 +525,8 @@ def main():
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failures = []
-    for provider, api in APIS:
-        base = f"http://127.0.0.1:{port}"
-        models = {"providers": {p: {"api": a, "baseUrl": base, "apiKey": "fixture", "models": [{"id": "m"}]} for p, a in APIS}}
+    models = models_json(port)
+    for provider, api, _suffix, _key in APIS:
         summaries = {}
         for label, exe in [("pi", pi), ("rust", rust)]:
             with tempfile.TemporaryDirectory(prefix=f"dp-{label}-") as root:
@@ -365,11 +557,10 @@ def main():
             k1, k2 = sorted(r1[0].keys()), sorted(r2[0].keys())
             stream1, stream2 = r1[0].get("stream"), r2[0].get("stream")
             tools1, tools2 = tool_names(api, r1[0]), tool_names(api, r2[0])
-            if k1 != k2 or stream1 != stream2 or tools1 != tools2 or "read" not in tools1:
+            if k1 != k2 or stream1 != stream2 or tools1 != tools2 or (api != "pi-messages" and "read" not in tools1):
                 failures.append(f"{api} request shape differs: {(k1, stream1, tools1)} vs {(k2, stream2, tools2)}")
             print(f"[{api}] request0 keys pi={k1} rust={k2} stream pi={stream1} rust={stream2} tools pi={tools1} rust={tools2}")
-    base_models = {"providers": {p: {"api": a, "baseUrl": f"http://127.0.0.1:{port}", "apiKey": "fixture", "models": [{"id": "m"}]} for p, a in APIS}}
-    check_rpc_scenarios(pi, rust, base_models, failures)
+    check_rpc_scenarios(pi, rust, models, failures)
     server.shutdown()
     server.server_close()
     if failures:

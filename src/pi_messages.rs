@@ -200,3 +200,101 @@ impl Response {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::Events;
+
+    fn model() -> Value {
+        object! {id:"m",provider:"local-pi",api:"pi-messages"}
+    }
+
+    #[test]
+    fn text_stream_finishes_as_stop() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        assert!(
+            response
+                .event(&object! {type:"start"}, &events)
+                .unwrap()
+                .is_none()
+        );
+        response
+            .event(&object! {type:"text_start",contentIndex:0}, &events)
+            .unwrap();
+        response
+            .event(
+                &object! {type:"text_delta",contentIndex:0,delta:"lumen-68453"},
+                &events,
+            )
+            .unwrap();
+        response
+            .event(
+                &object! {type:"text_end",contentIndex:0,content:"lumen-68453"},
+                &events,
+            )
+            .unwrap();
+        let (message, stop) = response
+            .event(
+                &object! {type:"done",reason:"stop",usage:{input:5,output:2,totalTokens:7}},
+                &events,
+            )
+            .unwrap()
+            .expect("terminal event completes the message");
+        assert_eq!(stop, "stop");
+        assert_eq!(message["content"][0]["text"].as_str(), Some("lumen-68453"));
+    }
+
+    #[test]
+    fn tool_stream_finishes_as_tool_calls() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        response
+            .event(
+                &object! {type:"toolcall_start",contentIndex:0,id:"toolu_1",toolName:"read"},
+                &events,
+            )
+            .unwrap();
+        response
+            .event(
+                &object! {type:"toolcall_delta",contentIndex:0,delta:"{\"path\":\"marker.txt\"}"},
+                &events,
+            )
+            .unwrap();
+        response.event(&object! {type:"toolcall_end",contentIndex:0,toolCall:{type:"toolCall",id:"toolu_1",name:"read",arguments:{path:"marker.txt"}}}, &events).unwrap();
+        let (message, stop) = response
+            .event(
+                &object! {type:"done",reason:"toolUse",usage:{input:5,output:3,totalTokens:8}},
+                &events,
+            )
+            .unwrap()
+            .expect("terminal event completes the message");
+        assert_eq!(stop, "tool_calls");
+        assert_eq!(message["content"][0]["name"].as_str(), Some("read"));
+    }
+
+    #[test]
+    fn error_terminal_and_http_error_carry_diagnostics() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        let error = response
+            .event(
+                &object! {type:"error",reason:"stop",errorMessage:"gateway down"},
+                &events,
+            )
+            .unwrap_err();
+        assert_eq!(error.to_string(), "gateway down");
+        let mut failed = Response::default();
+        let error = failed.http_error(
+            503,
+            "Service Unavailable",
+            r#"{"error":{"message":"busy","code":"overloaded"}}"#,
+            "http://127.0.0.1/messages",
+            &model(),
+        );
+        assert!(error.to_string().contains("503"));
+        assert!(error.to_string().contains("busy"));
+        assert_eq!(failed.metadata["diagnostics"][0]["type"].as_str(), Some("pi_messages_response_failure"));
+    }
+}

@@ -45,16 +45,6 @@ def read_available(master, pending, timeout=0.2):
     return pending
 
 
-def wait_for(master, pending, marker, proc, timeout=20):
-    deadline = time.monotonic() + timeout
-    while marker not in pending:
-        assert time.monotonic() < deadline, (marker, proc.poll(), bytes(pending[-2000:]))
-        assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], (
-            marker, proc.poll(), bytes(pending[-2000:]))
-        pending.extend(os.read(master, 16384))
-    return pending
-
-
 def wait_idle(master, pending, proc, timeout=20):
     deadline = time.monotonic() + timeout
     last = -1
@@ -144,10 +134,19 @@ def run(binary):
                     result = finish(proc, master, slave, original, pending)
                 else:
                     os.write(master, interrupt)
-                    wait_for(master, pending, b"cancelled", proc)
-                    result = {"exit": None}
+                    read_available(master, pending, 0.4)
+                    still_running = bool(sleep_pids(token))
+                    if still_running:
+                        os.write(master, b"\x1b")
+                    deadline = time.monotonic() + 10
+                    while sleep_pids(token):
+                        assert time.monotonic() < deadline, "shell child still running after Escape"
+                        read_available(master, pending, 0.2)
+                    wait_idle(master, pending, proc)
+
                     os.write(master, b"\x03\x03")
                     result = finish(proc, master, slave, original, pending)
+                    result["running_after_ctrl_c"] = still_running
                 time.sleep(0.3)
                 result["sleep_reaped"] = sleep_pids(token) == []
                 marker = root / "closed"
@@ -195,12 +194,12 @@ def main():
         for name, r in report[label].items():
             shown = {k: v for k, v in r.items() if k != "tail"}
             print(f"  {name}: {json.dumps(shown, default=str)}")
-    compared = ["exit", "shutdown_marker", "leave_alt_screen", "termios_restored", "sleep_reaped", "alive_after"]
+    compared = ["exit", "shutdown_marker", "leave_alt_screen", "bracketed_paste_off", "termios_restored", "sleep_reaped", "running_after_ctrl_c", "alive_after", "paste_marker"]
     failures = []
     for name in report["pi"]:
         for key in compared:
             a, b = report["pi"][name].get(key), report["rust"][name].get(key)
-            if a is not None and b is not None and a != b:
+            if a != b:
                 failures.append(f"{name}.{key}: pi={a!r} rust={b!r}")
     if failures:
         print("MISMATCHES:")

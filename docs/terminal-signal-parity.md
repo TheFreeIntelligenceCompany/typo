@@ -11,37 +11,17 @@ internals with no wire/PTY surface are not claimed.
 | `packages/coding-agent/src/modes/rpc/rpc-mode.ts` signal handlers — SIGTERM skips stdout flush, SIGHUP flushes after disposal, exits 143/129 | Already implemented in [src/rpc.rs](../src/rpc.rs) + [src/rpc/output.rs](../src/rpc/output.rs); regressions `termination_signals_clean_up_rpc_children_and_run_shutdown_hooks` (143/129, shutdown hook, shell child reaped) and `signals_run_shutdown_while_a_history_response_has_no_reader` in [tests/rpc.rs](../tests/rpc.rs). Not changed by B18. |
 | `packages/coding-agent/src/modes/print-mode.ts` signal handlers — dispose, exit 143/129 | Print/JSON mode in [src/main.rs](../src/main.rs) now installs the same handler, aborts in-flight prompts, emits `session_shutdown`, then exits `128 + signal`. No PTY; verified by code path plus the interactive/RPC signal regressions (no separate executable print-signal fixture yet — see gaps). |
 | Interactive Ctrl+C (raw mode, `-isig` off): byte `0x03` → first press clears the draft, a pair within 500 ms exits (`CustomEditor`/`app.interrupt`) | [src/editor.rs](../src/editor.rs) `Key::Interrupt` handling; PTY coverage in [tests/fixtures/editor.py](../tests/fixtures/editor.py) and the Ctrl+C section of [tests/fixtures/terminal_signals.py](../tests/fixtures/terminal_signals.py). Selector Ctrl+C maps to `Key::Cancel`/`Interrupt` per mode in [src/terminal.rs](../src/terminal.rs) `control_key`. |
-| Ctrl+C during `!` user shell (`BashInput` in upstream TUI/shell execution) cancels the command, kills its process group, prompt returns | [src/terminal.rs](../src/terminal.rs) `BashInput::poll` (paste-aware, byte `0x03` outside paste aborts) + process-group `SIGKILL` in [src/shell.rs](../src/shell.rs); PTY coverage in [tests/fixtures/user_bash.py](../tests/fixtures/user_bash.py) (`LOCAL-waiting` cancelled, no leaked file) and [tests/fixtures/terminal_signals.py](../tests/fixtures/terminal_signals.py) (sleep reaped). |
+| User shell cancellation | With the default keys, Ctrl+C left the running shell child alive in both executables. Escape cancelled it and reaped the child. The PTY comparison checks both observations. |
 | Shell abort/timeout kills the whole process tree (`killProcessTree`: `kill(-pid, SIGKILL)` on Unix, `taskkill /F /T` on Windows; `waitForChildProcess` 100 ms post-exit idle grace) | [src/shell.rs](../src/shell.rs) spawns in a new process group and group-kills on abort/timeout; Windows uses the shell Job Object then `taskkill /F /T`. [src/shell/output_pipe.rs](../src/shell/output_pipe.rs) implements the same 100 ms idle grace (`output_extends_the_idle_deadline_after_exit`, `a_quiet_pipe_gets_a_full_grace_period_after_exit`). |
 | Resize (SIGWINCH / `onResize`) re-renders with the caret preserved; no keypress needed | Terminal polls dimensions in `wait_key`/`read_key` and returns `Key::Resize`; editor viewport reloads the transcript. PTY coverage: resize section of [tests/fixtures/editor.py](../tests/fixtures/editor.py) (caret moves `\r\x1b[25C` → `\r\x1b[5C` at 13 columns) and [tests/fixtures/terminal_signals.py](../tests/fixtures/terminal_signals.py). Polling instead of a SIGWINCH handler is an implementation difference with the same observable outcome. |
 | Bracketed paste (`ESC[200~`…`ESC[201~`): multiline paste is one editor action, shown as `[paste #N chars]`, control bytes inside a paste do not interrupt, trailing typeahead after a nested picker is preserved | [src/terminal.rs](../src/terminal.rs) `paste_bytes`/`normalize_paste`, `BashInput` paste tracking; extensive PTY cases in [tests/fixtures/editor.py](../tests/fixtures/editor.py) and paste sections of [tests/fixtures/user_bash.py](../tests/fixtures/user_bash.py) / [tests/fixtures/terminal_signals.py](../tests/fixtures/terminal_signals.py). |
-| Raw-mode restoration and output flushing on every exit path (quit, Ctrl+D, double Ctrl+C, signal, PTY loss): termios flags restored, alt-screen left, bracketed paste off, cursor shown, final output flushed | `Terminal::leave`/`Drop` in [src/terminal.rs](../src/terminal.rs) restores the saved `stty -g` mode (Windows: `RawInput` drop restores the console mode, VT output drop restores output mode in [src/windows_console.rs](../src/windows_console.rs)); [tests/fixtures/editor.py](../tests/fixtures/editor.py) asserts `tcgetattr` equality and alt-screen leave after quit paths and after PTY-master loss. Signal paths are asserted by [tests/fixtures/terminal_signals.py](../tests/fixtures/terminal_signals.py). RPC stdout flushing under SIGTERM/SIGHUP is covered by the RPC regressions above. |
+| Raw-mode restoration and output flushing on every exit path (quit, Ctrl+D, double Ctrl+C, signal, PTY loss): termios flags restored, alt-screen left, bracketed paste off, cursor shown, final output flushed | `Terminal::leave`/`Drop` in [src/terminal.rs](../src/terminal.rs) restores the saved termios attributes (Windows: `RawInput` drop restores the console mode, VT output drop restores output mode in [src/windows_console.rs](../src/windows_console.rs)); [tests/fixtures/editor.py](../tests/fixtures/editor.py) asserts `tcgetattr` equality and alt-screen leave after quit paths and after PTY-master loss. Signal paths are asserted by [tests/fixtures/terminal_signals.py](../tests/fixtures/terminal_signals.py). RPC stdout flushing under SIGTERM/SIGHUP is covered by the RPC regressions above. |
 | `packages/tui/test/terminal.test.ts`, `stdin-buffer.test.ts`, `keys.test.ts` (Kitty negotiation, escape timeouts, key decoding) | TS-internal protocol negotiation; observable key decoding is covered by the PTY editor cases in [tests/fixtures/editor.py](../tests/fixtures/editor.py) (Kitty CSI-u, modifyOtherKeys, Cyrillic base-layout keys). No separate Rust claim for the negotiation handshake bytes. |
 | Ctrl+Z suspend (`interactive-mode-suspend.test.ts`, `handleCtrlZ`) | **Gap:** Rust maps byte `0x1a` to `Key::Ignore`; no SIGTSTP suspend/resume. Recorded as a remaining gap, not parity. |
 | Native Windows console (Ctrl+C/resize/paste, raw restore) | **Unverified natively:** code exists ([src/windows_console.rs](../src/windows_console.rs), Windows branches in [src/terminal.rs](../src/terminal.rs)) but this host is macOS and no native Windows terminal was available. Requires the interactive checklist in [docs/platform-verification.md](platform-verification.md) on a real Windows terminal. Cross-compilation alone is not evidence. |
 
-## Evidence in this pass (macOS arm64, this worktree)
+## Integrated macOS arm64 verification
 
-```sh
-cargo build --locked
-cargo test --locked termination_signal_aborts   # new unit test: real SIGTERM to self
-cargo test --locked --bin pi-port               # full unit suite
-cargo test --locked --test rpc termination_signals_clean_up_rpc_children_and_run_shutdown_hooks
-cargo test --locked --test rpc signals_run_shutdown_while_a_history_response_has_no_reader
-cargo test --locked output_pipe
-cargo check --locked --target x86_64-pc-windows-gnu
-python3 tests/reference/terminal-signals.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
-```
+The host ran `tests/reference/terminal-signals.py` against official Pi 1.0.0 and the Rust CLI built at `60661aa`. All five scenarios matched. SIGTERM and SIGHUP at idle restored termios and ran the shutdown hook. SIGTERM during a shell command also reaped the child. The default Ctrl+C and Escape bindings produced the same child lifetime, and both executables survived paste and resize before restoring terminal settings on exit.
 
-Results: build passed; unit suite 216 passed (including the new signal
-test); both RPC signal regressions passed; both `output_pipe` grace tests
-passed. The PTY differential and the new PTY fixture could **not** execute
-in this sandbox: `pty.openpty()` raises `OSError: out of pty devices`
-(confirmed directly, same environment failure recorded in
-[upstream-compatibility-inventory.md](upstream-compatibility-inventory.md)),
-so interactive PTY observables are asserted by the committed fixture for a
-PTY-capable host/CI runner, not re-claimed as run here. The Windows
-cross-check is blocked by the missing `x86_64-w64-mingw32-gcc` (cc-rs),
-the same blocker recorded in
-[platform-verification.md](platform-verification.md); native Windows
-console behavior remains unverified.
+The native Windows interactive console checklist remains open. [Platform verification](platform-verification.md)

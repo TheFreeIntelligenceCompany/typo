@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp:
             except ProcessLookupError: pass
         os.close(master); os.close(slave)
 
-# Ctrl+C during a user shell command cancels it; resize and paste keep the
+# Exercise shell input and cancel with Escape if still active. Resize and paste keep the
 # editor alive; a double Ctrl+C then exits with the terminal restored.
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
@@ -141,7 +141,10 @@ with tempfile.TemporaryDirectory() as tmp:
             read_available(master, pending, 0.2)
         os.write(master, b"\x03")
         deadline = time.monotonic() + 10
-        while b"cancelled" not in pending:
+        read_available(master, pending, 0.4)
+        if sleep_pids(token):
+            os.write(master, b"\x1b")
+        while sleep_pids(token):
             assert time.monotonic() < deadline, bytes(pending[-1000:])
             read_available(master, pending, 0.2)
         time.sleep(0.3)

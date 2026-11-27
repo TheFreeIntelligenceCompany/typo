@@ -836,6 +836,27 @@ export default pi=>{
 }
 
 #[test]
+fn rpc_replays_numeric_session_parents() {
+    let mut c = Client::configured("numeric-session-ids", ANSWER, |dir| {
+        let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};
+        let parent = object! {"type":"message",id:42,parentId:Value::Null,
+        message:{role:"user",content:"numeric parent"}};
+        let child = object! {"type":"message",id:"child",parentId:42,
+        message:{role:"user",content:"child"}};
+        fs::write(
+            dir.join("fixture-sessions/source.jsonl"),
+            format!("{header}\n{parent}\n{child}\n"),
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"open"});
+    assert_eq!(c.until("id", "open")["success"], true);
+    let messages = c.cmd("get_messages");
+    assert_eq!(messages["data"]["messages"][0]["content"], "numeric parent");
+    assert_eq!(messages["data"]["messages"][1]["content"], "child");
+}
+
+#[test]
 fn rpc_loads_sessions_with_idless_entries() {
     let mut c = Client::configured("idless-session", ANSWER, |dir| {
         let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};

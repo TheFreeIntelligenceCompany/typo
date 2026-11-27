@@ -279,8 +279,9 @@ impl Server {
         }
     }
     fn reproject_messages(&mut self) -> Result<(), Error> {
-        let leaf = self.entries.last().and_then(|entry| entry["id"].as_str());
-        let mut branch: Vec<_> = crate::session::branch_entries(&self.entries, leaf).collect();
+        let leaf = self.entries.last().map(|entry| entry["id"].clone());
+        let mut branch: Vec<_> =
+            crate::session::branch_entries_value(&self.entries, leaf).collect();
         branch.reverse();
         self.messages = crate::session_message::project(branch)?;
         Ok(())

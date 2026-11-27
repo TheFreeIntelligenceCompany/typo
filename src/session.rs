@@ -434,15 +434,26 @@ pub fn branch_entries<'a>(
     entries: &'a [Value],
     leaf: Option<&'a str>,
 ) -> impl Iterator<Item = &'a Value> {
+    branch_entries_value(entries, leaf.map(Value::from))
+}
+
+pub(crate) fn branch_entries_value(
+    entries: &[Value],
+    leaf: Option<Value>,
+) -> impl Iterator<Item = &Value> {
     let mut cursor = leaf;
     let mut by_id: HashMap<_, _> = entries
         .iter()
-        .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
+        .filter(|entry| entry.has_key("id"))
+        .map(|entry| (entry["id"].dump(), entry))
         .collect();
     std::iter::from_fn(move || {
         let id = cursor.take()?;
-        let entry = by_id.remove(id)?;
-        cursor = entry["parentId"].as_str();
+        if id.is_null() || id == false || id.as_f64() == Some(0.0) || id == "" {
+            return None;
+        }
+        let entry = by_id.remove(&id.dump())?;
+        cursor = Some(entry["parentId"].clone());
         Some(entry)
     })
 }
@@ -711,7 +722,7 @@ impl Session {
             .filter(|name| !name.is_empty())
     }
     pub fn branch_entries(&self) -> impl Iterator<Item = &Value> {
-        branch_entries(&self.transcript, self.leaf.as_str())
+        branch_entries_value(&self.transcript, Some(self.leaf.clone()))
     }
     pub fn branch_model(&self, is_virtual: impl Fn(&str, &str) -> bool) -> Option<(&str, &str)> {
         let mut branch = self.branch_entries();
@@ -1183,17 +1194,17 @@ impl Session {
                 entries.insert(id, index);
             }
         }
-        let mut cursor = leaf.as_str();
-        let mut visited = HashSet::new();
-        let mut ancestry = Vec::new();
-        while let Some(id) = cursor {
-            if !visited.insert(id) {
+        let mut ancestry: Vec<_> = branch_entries_value(&transcript, Some(leaf.clone())).collect();
+        if let Some(last) = ancestry.last() {
+            let parent = &last["parentId"];
+            if !parent.is_null()
+                && parent != false
+                && parent.as_f64() != Some(0.0)
+                && parent != ""
+                && ancestry.iter().any(|entry| entry["id"] == *parent)
+            {
                 return Err("Cycle in session tree".into());
             }
-            let Some(index) = entries.get(id) else { break };
-            let entry = &transcript[*index];
-            ancestry.push(entry);
-            cursor = entry["parentId"].as_str();
         }
         ancestry.reverse();
         let history = session_message::project(ancestry)?;

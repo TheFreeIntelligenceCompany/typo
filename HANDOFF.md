@@ -93,6 +93,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 ## Commands
 
+See [RELEASE_AUDIT.md](RELEASE_AUDIT.md) for the baseline packaging audit and the extended resume and loopback workloads.
+
 ```sh
 cargo test --locked --no-fail-fast
 cargo build --locked --release

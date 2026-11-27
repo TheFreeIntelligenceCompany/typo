@@ -16,7 +16,7 @@ import tempfile
 import threading
 
 
-def run(binary):
+def run(binary, scenario):
     with tempfile.TemporaryDirectory() as temporary:
         root = pathlib.Path(temporary)
         agent = root / "agent"
@@ -32,10 +32,13 @@ def run(binary):
                             "index": index,
                             "id": call_id,
                             "type": "function",
-                            "function": {"name": "bash", "arguments": json.dumps({"command": command})},
+                            "function": {
+                                "name": "bash" if scenario == "builtin" else "probe",
+                                "arguments": json.dumps({"command": command} if scenario == "builtin" else {"delay": delay}),
+                            },
                         }
-                        for index, (call_id, command) in enumerate(
-                            [("slow", "sleep 0.7; printf slow"), ("fast", "printf fast")]
+                        for index, (call_id, command, delay) in enumerate(
+                            [("slow", "sleep 0.7; printf slow", 700), ("fast", "printf fast", 0)]
                         )
                     ]
                     chunk = {"choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]}
@@ -61,9 +64,23 @@ def run(binary):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
+            extension_args = []
+            if scenario != "builtin":
+                extension = root / "probe.mjs"
+                mode = 'executionMode: "sequential",' if scenario == "sequential" else ""
+                extension.write_text('''export default pi => pi.registerTool({
+  name: "probe", label: "Probe", description: "Wait before returning",
+  parameters: {type: "object", properties: {delay: {type: "number"}}, required: ["delay"]},
+  %s
+  async execute(id, args) {
+    await new Promise(resolve => setTimeout(resolve, args.delay));
+    return {content: [{type: "text", text: id}], details: {}};
+  }
+});''' % mode)
+                extension_args = ["--extension", str(extension)]
             env = dict(os.environ, HOME=temporary, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
             process = subprocess.run(
-                [binary, "--mode", "json", "--no-session", "--provider", "local", "--model", "test", "hello"],
+                [binary, "--mode", "json", "--no-session", "--provider", "local", "--model", "test", *extension_args, "hello"],
                 cwd=root, env=env, capture_output=True, text=True, timeout=20, check=True,
             )
             events = [json.loads(line) for line in process.stdout.splitlines()]
@@ -82,8 +99,14 @@ def run(binary):
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    reference, candidate = (run(str(pathlib.Path(path).resolve())) for path in sys.argv[1:])
-    print("Pi:", reference)
-    print("Rust:", candidate)
-    if reference != candidate:
+    reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
+    differences = []
+    for scenario in ("builtin", "extension", "sequential"):
+        reference = run(reference_path, scenario)
+        candidate = run(candidate_path, scenario)
+        print(scenario, "Pi:", reference)
+        print(scenario, "Rust:", candidate)
+        if reference != candidate:
+            differences.append(scenario)
+    if differences:
         sys.exit("Tool execution behavior differs")

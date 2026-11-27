@@ -507,7 +507,12 @@ pub(crate) fn chat(
         }
     }
     if let Some(level) = options["reasoning"].as_str() {
-        connection.thinking = crate::thinking::clamp(&descriptor, level);
+        connection.thinking = if descriptor["api"] == "bedrock-converse-stream" {
+            // The Bedrock SDK maps the caller's effort using the physical model.
+            crate::thinking::LEVELS.into_iter().find(|&value| value == level).unwrap_or("off")
+        } else {
+            crate::thinking::clamp(&descriptor, level)
+        };
     }
     if let Some(transport) = options["transport"].as_str() {
         connection.transport = transport.into();

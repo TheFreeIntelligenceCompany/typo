@@ -2209,8 +2209,6 @@ packages/agent/test/agent-loop.test.ts:1923 :: should allow afterToolCall to mar
 packages/agent/test/agent-loop.test.ts:1972 :: should throw when context has no messages
 packages/agent/test/agent-loop.test.ts:1990 :: should continue from existing context without emitting user message events
 packages/agent/test/agent-loop.test.ts:2031 :: should allow custom message types as last message (caller responsibility)
-packages/agent/test/agent-loop.test.ts:2126 :: validates, runs the hooks, and reports failures as error outcomes
-packages/agent/test/agent-loop.test.ts:2173 :: lets afterToolCall replace structured content and drops it when only content is replaced
 packages/agent/test/agent.test.ts:107 :: uses the configured default when a legacy caller omits streamFn
 packages/agent/test/agent.test.ts:128 :: should create an agent instance with default state
 packages/agent/test/agent.test.ts:142 :: should create an agent instance with custom initial state

@@ -106,6 +106,7 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
             ],
         ),
         ("toolValidation", &["vendor/typebox/validation.mjs"]),
+        ("agentCore", &["src/extensions/agent-core.mjs"]),
         (
             "modelStream",
             &[

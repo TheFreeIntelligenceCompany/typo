@@ -905,6 +905,7 @@ export default exports_value;
         export const builtinModels = options => requireBuiltin().builtinModels(options);
         export const radiusProvider = options => requireBuiltin().radiusProvider(options);
     `;
+    const agentCore = `import {validateToolArguments} from ${JSON.stringify(validationUrl)};\n` + request.agentCore;
     const modules = new Map([
         ["typebox", request.typebox],
         ["typebox/compile", typeboxCompile],
@@ -914,8 +915,8 @@ export default exports_value;
         ["@sinclair/typebox/value", typeboxValue],
         ["@mariozechner/pi-tui", request.renderComponents],
         ["@earendil-works/pi-tui", request.renderComponents],
-        ["@earendil-works/pi-agent-core", "// In-process agent runtime is TypeScript-only; types erase at runtime."],
-        ["@mariozechner/pi-agent-core", "// In-process agent runtime is TypeScript-only; types erase at runtime."],
+        ["@earendil-works/pi-agent-core", agentCore],
+        ["@mariozechner/pi-agent-core", agentCore],
         ["@earendil-works/pi-coding-agent", `
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];

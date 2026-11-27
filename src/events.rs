@@ -291,13 +291,16 @@ impl Events {
         }
         Ok(())
     }
+    pub(crate) fn codemode_progress(calls: &[Value]) -> Value {
+        object! {content:Value::new_array(),details:{calls:calls.to_vec()}}
+    }
     pub fn tool_update(&self, call: &Value, args: &Value, calls: &[Value]) -> Result<(), Error> {
         if !self.enabled && self.channel.is_none() && !self.terminal {
             return Ok(());
         }
         self.emit(object! {
             "type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:call["function"]["name"].clone(),
-            args:args.clone(),partialResult:{content:Value::new_array(),details:{calls:calls.to_vec()}}
+            args:args.clone(),partialResult:Self::codemode_progress(calls)
         })
     }
     pub(crate) fn dequeue(&self, allow_follow: bool) -> Result<Vec<crate::rpc::TurnInput>, Error> {

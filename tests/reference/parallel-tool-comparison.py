@@ -27,6 +27,9 @@ def run(binary, scenario):
         multi_peer = scenario.startswith("mcp-peers")
         mixed_mcp = scenario.startswith("mcp-cross-")
         http_mcp = scenario.startswith("mcp-http")
+        parallel_script = scenario.startswith("codemode-parallel")
+        parallel_script_mcp = scenario.startswith("codemode-parallel-mcp")
+        script_cancel = scenario == "codemode-parallel-mcp-cancel"
         http_timeout = scenario == "mcp-http-timeout"
         expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
@@ -65,11 +68,15 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
-                    if scenario in ("codemode-nested", "codemode-parallel"):
+                    if scenario == "codemode-nested" or parallel_script:
                         if scenario == "codemode-nested":
                             source = ('text(await tools.read({path:"sample.txt"})); '
                                       'text(await tools.bash({command:"printf one; sleep 0.3; printf two"})); '
                                       'await tools.read({path:"missing.txt"});')
+                        elif parallel_script_mcp:
+                            source = 'text(await tools.mcp__docs__probe({label:"slow"})); text("overlapped");'
+                            if script_cancel:
+                                source = '// @options: {"timeout_ms":800}\n' + source
                         else:
                             command = ('i=0; while [ "$i" -lt 40 ]; do '
                                        'if [ -f sibling-called ]; then sleep 0.15; printf overlapped; exit; fi; '
@@ -78,9 +85,17 @@ def run(binary, scenario):
                         calls = [{"index": 0, "id": "script", "type": "function", "function": {
                             "name": "codemode", "arguments": json.dumps({"code": source}),
                         }}]
-                        if scenario == "codemode-parallel":
+                        if parallel_script:
+                            sibling_name = "bash"
+                            sibling_args = {"command": "touch sibling-called; printf sibling"}
+                            if scenario == "codemode-parallel-scripts":
+                                sibling_name = "codemode"
+                                sibling_args = {"code": 'text(await tools.bash({command:"touch sibling-called; printf sibling"}));'}
+                            elif parallel_script_mcp:
+                                sibling_name = "mcp__docs__probe"
+                                sibling_args = {"label": "fast"}
                             calls.append({"index": 1, "id": "sibling", "type": "function", "function": {
-                                "name": "bash", "arguments": json.dumps({"command": "touch sibling-called; printf sibling"}),
+                                "name": sibling_name, "arguments": json.dumps(sibling_args),
                             }})
                     if scenario.startswith("mcp"):
                         tool_inputs = [("slow", {"label": "slow"}), ("fast", {"label": "fast"})]
@@ -208,7 +223,7 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
-            if scenario.startswith("mcp"):
+            if scenario.startswith("mcp") or parallel_script_mcp:
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 servers = {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
@@ -233,14 +248,17 @@ def run(binary, scenario):
                                        "exposure": "direct"}
                     if http_timeout:
                         servers["docs"]["timeout"] = 0.5
+                elif script_cancel:
+                    servers["docs"]["env"]["MCP_NESTED_CANCEL"] = "1"
+                    servers["docs"]["timeout"] = 3
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario in ("codemode-nested", "codemode-parallel"):
-                extension_args = ["--tools", "codemode,read,bash"]
+            elif scenario == "codemode-nested" or parallel_script:
+                extension_args = ["--tools", "codemode,mcp__docs__probe" if parallel_script_mcp else "codemode,read,bash"]
             elif scenario in ("mcp-cross-extension", "mcp-cross-sequential"):
                 sequential = str(scenario == "mcp-cross-sequential").lower()
                 extension = root / "mixed.mjs"
@@ -346,7 +364,7 @@ export default pi => { %s pi.registerTool({
                 transcript = [event["message"]["toolCallId"] for event in events
                               if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
                 return timeline, transcript
-            if scenario == "codemode-parallel":
+            if parallel_script:
                 execution = [(e["type"], e["toolCallId"]) for e in events
                              if e["type"] in ("tool_execution_start", "tool_execution_end")
                              and not e.get("parentToolCallId")]
@@ -356,6 +374,11 @@ export default pi => { %s pi.registerTool({
                     for e in events if e["type"] == "message_end"
                     and (m := e["message"]).get("role") == "toolResult"
                 ]
+                if script_cancel:
+                    contents = [block.get("text", "") for e in events if e["type"] == "message_end"
+                                and e["message"].get("toolCallId") == "sibling"
+                                for block in e["message"]["content"]]
+                    return results, "fast survived nested cancellation" in contents
                 return execution, results
             execution = [(event["type"], event["toolCallId"]) for event in events
                          if event["type"] in ("tool_execution_start", "tool_execution_end")]
@@ -408,6 +431,8 @@ if __name__ == "__main__":
         "mcp-cross-sequential",
         "mcp-http", "mcp-http-sse", "mcp-http-timeout", "mcp-http-error",
         "codemode-nested",
+        "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
+        "codemode-parallel-mcp-cancel",
     )
     for scenario in scenarios:
         reference = run(reference_path, scenario)

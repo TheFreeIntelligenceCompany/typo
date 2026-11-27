@@ -5142,11 +5142,12 @@ export default pi => {
         .filter(|e| e["type"] == "tool_execution_end" && !e.has_key("parentToolCallId"))
         .collect();
     assert_eq!(ends.len(), 7);
-    assert_eq!(ends[0]["isError"], true);
-    assert_eq!(ends[1]["result"]["details"]["first"], true);
-    assert_eq!(ends[3]["isError"], false);
-    assert_eq!(ends[5]["isError"], true);
-    assert_eq!(ends[6]["result"]["terminate"], true);
+    let end = |id: &str| *ends.iter().find(|e| e["toolCallId"] == id).unwrap();
+    assert_eq!(end("bad")["isError"], true);
+    assert_eq!(end("ok")["result"]["details"]["first"], true);
+    assert_eq!(end("readfail")["isError"], false);
+    assert_eq!(end("exception")["isError"], true);
+    assert_eq!(end("last")["result"]["terminate"], true);
     let nested = events
         .iter()
         .find(|e| e["type"] == "tool_execution_end" && e["toolCallId"] == "nested/1")

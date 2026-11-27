@@ -114,9 +114,15 @@ mod batch_tests {
 
 pub(super) struct Batch {
     method: &'static str,
-    pending: std::collections::BTreeMap<u64, (usize, Instant)>,
+    pending: std::collections::BTreeMap<u64, PendingCall>,
     buffered: Option<BatchFrame>,
     http_replies: BatchReplies,
+}
+
+struct PendingCall {
+    index: usize,
+    started: Instant,
+    cancel: Option<crate::provider::Cancellation>,
 }
 
 impl Batch {
@@ -130,12 +136,12 @@ impl Batch {
     }
 
     pub(super) fn pending_indices(self) -> impl Iterator<Item = usize> {
-        self.pending.into_values().map(|(index, _)| index)
+        self.pending.into_values().map(|call| call.index)
     }
 
     fn complete(&mut self, id: u64) -> Option<usize> {
         self.http_replies.finish(id);
-        self.pending.remove(&id).map(|(index, _)| index)
+        self.pending.remove(&id).map(|call| call.index)
     }
 }
 
@@ -242,6 +248,7 @@ impl Client {
         batch: &mut Batch,
         index: usize,
         mut params: Value,
+        cancel: Option<crate::provider::Cancellation>,
     ) -> Result<(), Error> {
         self.next_id += 1;
         let id = self.next_id;
@@ -259,7 +266,14 @@ impl Client {
             }
         };
         // Report requests that expire together in the order they were sent.
-        batch.pending.insert(id, (index, started));
+        batch.pending.insert(
+            id,
+            PendingCall {
+                index,
+                started,
+                cancel,
+            },
+        );
         Ok(())
     }
 
@@ -275,7 +289,7 @@ impl Client {
                 let wait = batch
                     .pending
                     .values()
-                    .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
+                    .map(|call| self.timeout.saturating_sub(call.started.elapsed()))
                     .min()
                     .unwrap_or(Duration::ZERO)
                     .min(max_wait);
@@ -306,10 +320,16 @@ impl Client {
                 .as_ref()
                 .map_or_else(Instant::now, |frame| frame.received);
             self.expire_tool_refresh(now);
-            let expired = batch.pending.iter().find_map(|(&id, &(_, start))| {
-                (aborted || now.saturating_duration_since(start) >= self.timeout).then_some(id)
+            let expired = batch.pending.iter().find_map(|(&id, call)| {
+                let aborted = aborted
+                    || call
+                        .cancel
+                        .as_ref()
+                        .is_some_and(crate::provider::Cancellation::aborted);
+                (aborted || now.saturating_duration_since(call.started) >= self.timeout)
+                    .then_some((id, aborted))
             });
-            if let Some(id) = expired {
+            if let Some((id, aborted)) = expired {
                 let index = batch.complete(id).expect("pending request");
                 let reason = if aborted {
                     "Aborted"
@@ -364,10 +384,13 @@ impl Client {
                 if notification == "notifications/progress"
                     && msg["params"]["progress"].is_number()
                     && let Some(id) = msg["params"]["progressToken"].as_u64()
-                    && let Some((index, start)) = batch.pending.get_mut(&id)
+                    && let Some(call) = batch.pending.get_mut(&id)
                 {
-                    *start = frame.received;
-                    return Ok(Some(BatchEvent::Progress(*index, msg["params"].clone())));
+                    call.started = frame.received;
+                    return Ok(Some(BatchEvent::Progress(
+                        call.index,
+                        msg["params"].clone(),
+                    )));
                 }
                 self.handle_method(notification, &msg, true)?;
                 if matches!(self.transport, Transport::Stdio(_)) {
@@ -412,7 +435,7 @@ impl Client {
         let mut results = vec![None; requests.len()];
         let mut batch = Batch::new(method);
         for (index, request) in requests.into_iter().enumerate() {
-            self.start_batch_request(&mut batch, index, request)?;
+            self.start_batch_request(&mut batch, index, request, None)?;
         }
         while let Some(event) =
             self.next_batch_event(&mut batch, cancel, Duration::from_millis(5))?

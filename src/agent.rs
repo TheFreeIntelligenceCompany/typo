@@ -35,6 +35,30 @@ enum ParallelToolKind {
     Builtin,
     Extension,
     Mcp,
+    CodeMode,
+}
+
+type ToolReply = std::sync::mpsc::SyncSender<Result<Value, String>>;
+
+struct NestedToolRequest {
+    parent_index: usize,
+    function: Value,
+    id: Value,
+    args: Value,
+    cancel: provider::Cancellation,
+    running: Vec<Value>,
+    started: bool,
+    reply: ToolReply,
+}
+
+struct ParallelNestedTool {
+    parent_index: usize,
+    name: String,
+    id: Value,
+    args: Value,
+    cancel: provider::Cancellation,
+    result_event: Option<Value>,
+    reply: ToolReply,
 }
 
 enum ParallelExtensionMessage {
@@ -45,6 +69,8 @@ enum ParallelExtensionMessage {
         std::sync::mpsc::SyncSender<Result<Value, String>>,
     ),
     Done(usize, Result<Value, String>, bool),
+    RunNested(NestedToolRequest),
+    CodeModeDone(usize, Result<(Value, Value), String>),
 }
 fn failed_tool(message: impl ToString) -> Value {
     object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
@@ -1504,7 +1530,9 @@ impl Agent {
             {
                 return Ok(None);
             }
-            let kind = if self.extensions.registered.contains(name) {
+            let kind = if name == "codemode" && self.mcp.codemode {
+                ParallelToolKind::CodeMode
+            } else if self.extensions.registered.contains(name) {
                 if !self.extensions.contains(name)
                     || self.extensions.model_only(name)
                     || self.extensions.requires_sequential_tool_execution(name)
@@ -1555,6 +1583,11 @@ impl Agent {
                     }
                     ParallelToolKind::Mcp => self.mcp.validate_arguments(name, args.clone()),
                     ParallelToolKind::Builtin => tools::validate(name, args.clone()),
+                    ParallelToolKind::CodeMode => crate::tool_arguments::validate(
+                        name,
+                        args.clone(),
+                        &crate::codemode::definition()["function"]["parameters"],
+                    ),
                 }
                 .map(|input| PreparedToolCall::Ready {
                     input,
@@ -1618,25 +1651,22 @@ impl Agent {
         let mut mutation_queues = std::collections::HashMap::new();
         let mut mutation_waits = Vec::with_capacity(jobs.len());
         for (index, (_, name, _, kind)) in jobs.iter().enumerate() {
-            let key = prepared[index]
+            let wait = prepared[index]
                 .as_ref()
-                .filter(|_| {
-                    *kind == ParallelToolKind::Builtin && matches!(name.as_str(), "write" | "edit")
-                })
-                .and_then(|args| args["path"].as_str())
-                .and_then(|path| tools::resolve_path(&shell.cwd, path).ok())
-                .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
-            let wait = key.map(|key| {
-                let (release, next) = std::sync::mpsc::channel();
-                let previous = mutation_queues.insert(key, next);
-                (previous, release)
-            });
+                .filter(|_| *kind == ParallelToolKind::Builtin)
+                .and_then(|args| {
+                    Self::parallel_mutation_wait(&mut mutation_queues, &shell.cwd, name, args)
+                });
             mutation_waits.push(wait);
         }
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
-            let mut mcp_calls = Vec::new();
-            let mut mcp_indices = Vec::new();
+            let mut mcp = None;
+            let mut nested = std::collections::HashMap::<usize, ParallelNestedTool>::new();
+            let mut next_nested_index = jobs.len();
+            let mut deferred_resources = std::collections::VecDeque::new();
+            let mut sequential_nested = None;
+            let mut deferred_sequential = std::collections::VecDeque::new();
             for (index, ((call, name, original_args, kind), wait)) in
                 jobs.iter().zip(mutation_waits.into_iter()).enumerate()
             {
@@ -1644,8 +1674,72 @@ impl Agent {
                     continue;
                 };
                 if *kind == ParallelToolKind::Mcp {
-                    mcp_indices.push(index);
-                    mcp_calls.push((name.clone(), args.clone()));
+                    if sink.cancel.aborted() {
+                        sender.send(ParallelExtensionMessage::Done(
+                            index,
+                            Err("Operation aborted".into()),
+                            false,
+                        ))?;
+                    } else if let Err(error) = self.mcp.enqueue_server_call(
+                        mcp.get_or_insert_with(Default::default),
+                        index,
+                        name,
+                        args.clone(),
+                        None,
+                    ) {
+                        sender.send(ParallelExtensionMessage::Done(
+                            index,
+                            Err(error.to_string()),
+                            true,
+                        ))?;
+                    }
+                    continue;
+                }
+                if *kind == ParallelToolKind::CodeMode {
+                    let bindings = self.codemode_bindings();
+                    let cancel = sink.cancel.clone();
+                    let sender = sender.clone();
+                    scope.spawn(move || {
+                        if cancel.aborted() {
+                            let _ = sender.send(ParallelExtensionMessage::Done(
+                                index,
+                                Err("Operation aborted".into()),
+                                false,
+                            ));
+                            return;
+                        }
+                        let result = crate::codemode::execute(
+                            args.clone(),
+                            bindings,
+                            call["id"].as_str().unwrap_or(""),
+                            &cancel,
+                            |calls| {
+                                sender.send(ParallelExtensionMessage::Update(
+                                    index,
+                                    object! {partialResult:Events::codemode_progress(calls)},
+                                ))?;
+                                Ok(())
+                            },
+                            |function, id, args, cancel, calls| {
+                                let (reply, response) = std::sync::mpsc::sync_channel(1);
+                                sender.send(ParallelExtensionMessage::RunNested(
+                                    NestedToolRequest {
+                                        parent_index: index,
+                                        function: function.clone(),
+                                        id: id.clone(),
+                                        args,
+                                        cancel: cancel.clone(),
+                                        running: calls.to_vec(),
+                                        started: false,
+                                        reply,
+                                    },
+                                ))?;
+                                response.recv()?.map_err(Into::into)
+                            },
+                        )
+                        .map_err(|error| error.to_string());
+                        let _ = sender.send(ParallelExtensionMessage::CodeModeDone(index, result));
+                    });
                     continue;
                 }
                 if *kind == ParallelToolKind::Builtin
@@ -1655,9 +1749,7 @@ impl Agent {
                 {
                     Self::emit_shell_start(call, name, original_args, sink)?;
                 }
-                let updates = sender.clone();
-                let actions = sender.clone();
-                let completion = sender.clone();
+                let sender = sender.clone();
                 let extensions = self.extensions.clone();
                 let context = if *kind == ParallelToolKind::Extension {
                     let mut context = extension_context.clone().expect("extension context");
@@ -1681,104 +1773,55 @@ impl Agent {
                     }
                     let ran = !cancel.aborted();
                     let result = if !ran {
-                        Err("Operation aborted".to_owned())
+                        Err("Operation aborted".into())
                     } else if *kind == ParallelToolKind::Extension {
-                        extensions
-                            .call_with_validation(
-                                name,
-                                &call["id"],
-                                args.clone(),
-                                context,
-                                &cancel,
-                                |event| {
-                                    updates
-                                        .send(ParallelExtensionMessage::Update(index, event))
-                                        .map_err(|error| error.to_string().into())
-                                },
-                                &mut |action| {
-                                    let (reply, response) = std::sync::mpsc::sync_channel(1);
-                                    actions
-                                        .send(ParallelExtensionMessage::Action(action, reply))
-                                        .map_err(|error| error.to_string())?;
-                                    response
-                                        .recv()
-                                        .map_err(|error| error.to_string())?
-                                        .map_err(Into::into)
-                                },
-                                true,
-                            )
-                            .map_err(|error| error.to_string())
-                    } else if matches!(name.as_str(), "bash" | "powershell") {
-                        match args["command"].as_str() {
-                            Some(command) => crate::shell::tool_with_output_updates(
-                                name == "powershell",
-                                &shell,
-                                command,
-                                args["timeout"].as_f64(),
-                                &cancel,
-                                move |partial| {
-                                    let _ = updates.send(ParallelExtensionMessage::Update(
-                                        index,
-                                        object! {partialResult:partial},
-                                    ));
-                                },
-                            )
-                            .map_err(|error| error.to_string()),
-                            None => Err("Expected string field command".to_owned()),
-                        }
+                        Self::run_parallel_extension(
+                            &extensions,
+                            name,
+                            &call["id"],
+                            args.clone(),
+                            context,
+                            &cancel,
+                            index,
+                            &sender,
+                        )
                     } else {
-                        tools::execute_prepared(name, args, &cancel, &model, resize, &shell)
-                            .map_err(|error| error.to_string())
+                        Self::run_parallel_builtin(
+                            name, args, &cancel, &model, resize, &shell, index, &sender, false,
+                        )
                     };
                     if let Some((_, release)) = wait {
                         let _ = release.send(());
                     }
-                    let _ = completion.send(ParallelExtensionMessage::Done(index, result, ran));
+                    let _ = sender.send(ParallelExtensionMessage::Done(
+                        index,
+                        result.map_err(|e| e.to_string()),
+                        ran,
+                    ));
                 });
             }
-            let mut mcp = if mcp_calls.is_empty() {
-                None
-            } else if sink.cancel.aborted() {
-                for &index in &mcp_indices {
-                    sender.send(ParallelExtensionMessage::Done(
-                        index,
-                        Err("Operation aborted".to_owned()),
-                        false,
-                    ))?;
-                }
-                None
-            } else {
-                match self.mcp.start_server_batch(mcp_calls) {
-                    Ok(batch) => Some(batch),
-                    Err(error) => {
-                        let error = error.to_string();
-                        for &index in &mcp_indices {
-                            sender.send(ParallelExtensionMessage::Done(
-                                index,
-                                Err(error.clone()),
-                                true,
-                            ))?;
-                        }
-                        None
-                    }
-                }
-            };
             let mut completed = ordered.iter().filter(|result| result.is_some()).count();
             let mut failure: Option<String> = None;
             while completed < jobs.len() {
-                let message = if let Some(active) = mcp.as_mut() {
+                let message = if sequential_nested.is_none()
+                    && let Some(request) = deferred_sequential.pop_front()
+                {
+                    ParallelExtensionMessage::RunNested(request)
+                } else if mcp.is_none() && !deferred_resources.is_empty() {
+                    ParallelExtensionMessage::RunNested(deferred_resources.pop_front().unwrap())
+                } else if let Some(active) = mcp.as_mut() {
                     match receiver.try_recv() {
                         Ok(message) => message,
                         Err(std::sync::mpsc::TryRecvError::Empty) => {
                             match self.mcp.next_server_batch_event(active, &sink.cancel) {
                                 Some(crate::mcp::BatchEvent::Progress(index, partial)) => {
                                     ParallelExtensionMessage::Update(
-                                        mcp_indices[index],
+                                        index,
                                         object! {partialResult:partial},
                                     )
                                 }
                                 Some(crate::mcp::BatchEvent::Completed(index, result)) => {
-                                    ParallelExtensionMessage::Done(mcp_indices[index], result, true)
+                                    ParallelExtensionMessage::Done(index, result, true)
                                 }
                                 Some(crate::mcp::BatchEvent::Waiting) => continue,
                                 None => {
@@ -1792,7 +1835,206 @@ impl Agent {
                 } else {
                     receiver.recv()?
                 };
+                let message = match message {
+                    ParallelExtensionMessage::CodeModeDone(index, result) => {
+                        let result = result.and_then(|(result, writes)| {
+                            self.commit_codemode_writes(writes, sink)
+                                .map(|()| result)
+                                .map_err(|error| error.to_string())
+                        });
+                        ParallelExtensionMessage::Done(index, result, true)
+                    }
+                    message => message,
+                };
                 match message {
+                    ParallelExtensionMessage::CodeModeDone(_, _) => unreachable!(),
+                    ParallelExtensionMessage::RunNested(mut request) => {
+                        let Some(name) = request.function["name"].as_str() else {
+                            let _ = request.reply.send(Err("Missing nested tool name".into()));
+                            continue;
+                        };
+                        let (parent, _, arguments, _) = &jobs[request.parent_index];
+                        let report_running =
+                            || sink.tool_update(parent, arguments, &request.running);
+                        let is_extension = self
+                            .extensions
+                            .script_functions()
+                            .iter()
+                            .any(|entry| entry["name"] == name);
+                        let is_builtin = self.prompt_resources.enabled.contains(&name);
+                        if !is_extension && !is_builtin && !self.mcp.is_server_tool(name) {
+                            // Resource helpers run several synchronous requests on the registry.
+                            // Drain the shared server streams before giving a helper ownership.
+                            if mcp.is_some() {
+                                deferred_resources.push_back(request);
+                                continue;
+                            }
+                            let result = self.execute_codemode_call(
+                                &parent["id"],
+                                &request.function,
+                                &request.id,
+                                request.args,
+                                &request.cancel,
+                                sink,
+                                report_running,
+                            );
+                            let _ = request
+                                .reply
+                                .send(result.map_err(|error| error.to_string()));
+                            continue;
+                        }
+
+                        if !request.started {
+                            self.emit_nested_start(
+                                &parent["id"],
+                                name,
+                                &request.id,
+                                &request.args,
+                                sink,
+                            )?;
+                            report_running()?;
+                            request.started = true;
+                        }
+                        let sequential = is_extension
+                            && self.extensions.requires_sequential_tool_execution(name);
+                        if sequential && sequential_nested.is_some() {
+                            deferred_sequential.push_back(request);
+                            continue;
+                        }
+                        let index = next_nested_index;
+                        next_nested_index += 1;
+                        let preparation = self.prepare_parallel_nested(
+                            name,
+                            &parent["id"],
+                            &request,
+                            is_extension,
+                            is_builtin,
+                            sink,
+                        );
+                        let name = name.to_owned();
+                        let (input, result_event) = match preparation {
+                            Ok(PreparedToolCall::Ready {
+                                input,
+                                result_event,
+                            }) => (input, result_event),
+                            immediate => {
+                                let result = match immediate {
+                                    Ok(PreparedToolCall::Blocked(payload)) => Ok(payload),
+                                    Err(error) => Err(error),
+                                    Ok(PreparedToolCall::Ready { .. }) => unreachable!(),
+                                };
+                                let result = self.emit_nested_end(
+                                    &parent["id"],
+                                    &name,
+                                    &request.id,
+                                    result,
+                                    sink,
+                                );
+                                let _ = request
+                                    .reply
+                                    .send(result.map_err(|error| error.to_string()));
+                                continue;
+                            }
+                        };
+                        let cancel = request.cancel.clone();
+                        let id = request.id.clone();
+                        nested.insert(
+                            index,
+                            ParallelNestedTool {
+                                parent_index: request.parent_index,
+                                name: name.clone(),
+                                id: request.id,
+                                args: request.args,
+                                cancel: request.cancel,
+                                result_event,
+                                reply: request.reply,
+                            },
+                        );
+                        if !is_extension && !is_builtin {
+                            if let Err(error) = self.mcp.enqueue_server_call(
+                                mcp.get_or_insert_with(Default::default),
+                                index,
+                                &name,
+                                input,
+                                Some(cancel),
+                            ) {
+                                sender.send(ParallelExtensionMessage::Done(
+                                    index,
+                                    Err(error.to_string()),
+                                    true,
+                                ))?;
+                            }
+                            continue;
+                        }
+                        if sequential {
+                            sequential_nested = Some(index);
+                        }
+                        let context = if is_extension {
+                            self.tool_context(sink)?
+                        } else {
+                            Value::Null
+                        };
+                        let extensions = self.extensions.clone();
+                        let shell = self.contextual_shell(self.selected()?);
+                        let wait = if is_builtin {
+                            Self::parallel_mutation_wait(
+                                &mut mutation_queues,
+                                &shell.cwd,
+                                &name,
+                                &input,
+                            )
+                        } else {
+                            None
+                        };
+                        let model = if name == "read" {
+                            let connection = self.selected()?;
+                            crate::context::routed_model(
+                                &connection.descriptor,
+                                self.session
+                                    .iter()
+                                    .flat_map(session::Session::branch_entries),
+                                &self.prompt_resources.providers,
+                            )
+                            .unwrap_or_else(|| connection.descriptor.clone())
+                        } else {
+                            self.selected()?.descriptor.clone()
+                        };
+                        let sender = sender.clone();
+                        let resize = self.settings.resize_images;
+                        scope.spawn(move || {
+                            if let Some((Some(previous), _)) = &wait {
+                                let _ = previous.recv();
+                            }
+                            let ran = !cancel.aborted();
+                            let result = if !ran {
+                                Err("Operation aborted".into())
+                            } else if is_extension {
+                                Self::run_parallel_extension(
+                                    &extensions,
+                                    &name,
+                                    &id,
+                                    input,
+                                    context,
+                                    &cancel,
+                                    index,
+                                    &sender,
+                                )
+                            } else {
+                                Self::run_parallel_builtin(
+                                    &name, &input, &cancel, &model, resize, &shell, index, &sender,
+                                    true,
+                                )
+                            };
+                            if let Some((_, release)) = wait {
+                                let _ = release.send(());
+                            }
+                            let _ = sender.send(ParallelExtensionMessage::Done(
+                                index,
+                                result.map_err(|e| e.to_string()),
+                                ran,
+                            ));
+                        });
+                    }
                     ParallelExtensionMessage::Action(action, reply) => {
                         let result = self
                             .handle_extension_action(action, sink)
@@ -1800,6 +2042,24 @@ impl Agent {
                         let _ = reply.send(result);
                     }
                     ParallelExtensionMessage::Update(index, mut event) => {
+                        if let Some(child) = nested.get(&index) {
+                            if event.has_key("partialResult") {
+                                let result = Self::emit_nested_update(
+                                    &jobs[child.parent_index].0["id"],
+                                    &child.name,
+                                    &child.id,
+                                    &child.args,
+                                    event.remove("partialResult"),
+                                    sink,
+                                );
+                                if let Err(error) = result {
+                                    failure.get_or_insert_with(|| error.to_string());
+                                }
+                            } else if let Err(error) = sink.emit(event) {
+                                failure.get_or_insert_with(|| error.to_string());
+                            }
+                            continue;
+                        }
                         let (call, name, args, _) = &jobs[index];
                         if event.has_key("partialResult") {
                             let rendered = event.remove("rendered");
@@ -1818,12 +2078,17 @@ impl Agent {
                         }
                     }
                     ParallelExtensionMessage::Done(index, result, ran) => {
-                        if ran && let Some(mut event) = result_events[index].take() {
+                        let (result_event, cancel) = if let Some(child) = nested.get_mut(&index) {
+                            (child.result_event.take(), &child.cancel)
+                        } else {
+                            (result_events[index].take(), &sink.cancel)
+                        };
+                        if ran && let Some(mut event) = result_event {
                             let payload =
                                 Self::result_hook_input(result.map_err(Into::into), &mut event);
                             let context = self.tool_context(sink)?;
                             let extensions = self.extensions.clone();
-                            let cancel = sink.cancel.clone();
+                            let cancel = cancel.clone();
                             let sender = sender.clone();
                             let (sent, started) = std::sync::mpsc::channel();
                             scope.spawn(move || {
@@ -1863,6 +2128,20 @@ impl Agent {
                                 .map(|()| value)
                                 .map_err(|error| error.to_string())
                         });
+                        if let Some(child) = nested.remove(&index) {
+                            if sequential_nested == Some(index) {
+                                sequential_nested = None;
+                            }
+                            let result = self.emit_nested_end(
+                                &jobs[child.parent_index].0["id"],
+                                &child.name,
+                                &child.id,
+                                result.map_err(Into::into),
+                                sink,
+                            );
+                            let _ = child.reply.send(result.map_err(|error| error.to_string()));
+                            continue;
+                        }
                         let is_error = result
                             .as_ref()
                             .map_or(true, |value| value["isError"] == true);
@@ -1886,6 +2165,211 @@ impl Agent {
                 .collect(),
         ))
     }
+    fn parallel_mutation_wait(
+        queues: &mut std::collections::HashMap<std::path::PathBuf, std::sync::mpsc::Receiver<()>>,
+        cwd: &std::path::Path,
+        name: &str,
+        args: &Value,
+    ) -> Option<(
+        Option<std::sync::mpsc::Receiver<()>>,
+        std::sync::mpsc::Sender<()>,
+    )> {
+        if !matches!(name, "write" | "edit") {
+            return None;
+        }
+        let path = tools::resolve_path(cwd, args["path"].as_str()?).ok()?;
+        let key = std::fs::canonicalize(&path).unwrap_or(path);
+        let (release, next) = std::sync::mpsc::channel();
+        Some((queues.insert(key, next), release))
+    }
+
+    fn run_parallel_extension(
+        extensions: &crate::extensions::Extensions,
+        name: &str,
+        id: &Value,
+        args: Value,
+        context: Value,
+        cancel: &provider::Cancellation,
+        index: usize,
+        sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
+    ) -> Result<Value, Error> {
+        extensions.call_with_validation(
+            name,
+            id,
+            args,
+            context,
+            cancel,
+            |event| {
+                sender
+                    .send(ParallelExtensionMessage::Update(index, event))
+                    .map_err(Into::into)
+            },
+            &mut |action| {
+                let (reply, response) = std::sync::mpsc::sync_channel(1);
+                sender.send(ParallelExtensionMessage::Action(action, reply))?;
+                response.recv()?.map_err(Into::into)
+            },
+            true,
+        )
+    }
+
+    fn run_parallel_builtin(
+        name: &str,
+        args: &Value,
+        cancel: &provider::Cancellation,
+        model: &Value,
+        resize: bool,
+        shell: &crate::shell::Settings,
+        index: usize,
+        sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
+        report_shell_start: bool,
+    ) -> Result<Value, Error> {
+        if !matches!(name, "bash" | "powershell") {
+            return tools::execute_prepared(name, args, cancel, model, resize, shell);
+        }
+        let command = args["command"]
+            .as_str()
+            .ok_or("Expected string field command")?;
+        let sender = sender.clone();
+        if report_shell_start {
+            sender.send(ParallelExtensionMessage::Update(
+                index,
+                object! {partialResult:{content:[]}},
+            ))?;
+        }
+        crate::shell::tool_with_output_updates(
+            name == "powershell",
+            shell,
+            command,
+            args["timeout"].as_f64(),
+            cancel,
+            move |partial| {
+                let _ = sender.send(ParallelExtensionMessage::Update(
+                    index,
+                    object! {partialResult:partial},
+                ));
+            },
+        )
+    }
+
+    fn prepare_parallel_nested(
+        &mut self,
+        name: &str,
+        parent: &Value,
+        request: &NestedToolRequest,
+        is_extension: bool,
+        is_builtin: bool,
+        sink: &Events,
+    ) -> Result<PreparedToolCall, Error> {
+        if request.cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        if self.extensions.listens("tool_call") || self.extensions.listens("tool_result") {
+            return self.prepare_tool_call(
+                ToolInvocation {
+                    name,
+                    id: &request.id,
+                    nested: Some((parent, &request.function)),
+                },
+                request.args.clone(),
+                &request.cancel,
+                sink,
+            );
+        }
+        let input = if is_extension {
+            self.extensions
+                .validate_tool(name, request.args.clone(), &request.cancel)
+        } else if is_builtin {
+            tools::validate(name, request.args.clone())
+        } else {
+            self.mcp.validate_arguments(name, request.args.clone())
+        }?;
+        Ok(PreparedToolCall::Ready {
+            input,
+            result_event: None,
+        })
+    }
+
+    fn emit_nested_start(
+        &self,
+        parent: &Value,
+        name: &str,
+        id: &Value,
+        args: &Value,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        self.emit_lifecycle(
+            object! {"type":"tool_execution_start",toolCallId:id.clone(),toolName:name,
+            args:args.clone(),parentToolCallId:parent.clone()},
+            sink,
+        )
+    }
+
+    fn emit_nested_update(
+        parent: &Value,
+        name: &str,
+        id: &Value,
+        args: &Value,
+        partial: Value,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        sink.emit(
+            object! {"type":"tool_execution_update",toolCallId:id.clone(),
+            toolName:name,args:args.clone(),partialResult:partial,parentToolCallId:parent.clone()},
+        )
+    }
+
+    fn emit_nested_end(
+        &self,
+        parent: &Value,
+        name: &str,
+        id: &Value,
+        result: Result<Value, Error>,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let (payload, is_error) = match &result {
+            Ok(payload) => (payload.clone(), payload["isError"] == true),
+            Err(error) => (
+                object! {content:[{"type":"text",text:error.to_string()}],details:{}},
+                true,
+            ),
+        };
+        self.emit_lifecycle(
+            object! {"type":"tool_execution_end",toolCallId:id.clone(),toolName:name,
+            result:payload,isError:is_error,parentToolCallId:parent.clone()},
+            sink,
+        )?;
+        result
+    }
+
+    fn codemode_bindings(&self) -> crate::codemode::Bindings {
+        let mut available = self.mcp.script_tools(&self.prompt_resources.enabled);
+        available.retain(|f| {
+            !self
+                .extensions
+                .registered
+                .contains(f["name"].as_str().unwrap_or(""))
+        });
+        available.extend_from_slice(self.extensions.script_functions());
+        crate::codemode::Bindings {
+            tools: available,
+            store: crate::codemode::store(self.session.as_ref()),
+            providers: self.prompt_resources.providers.clone(),
+        }
+    }
+
+    fn commit_codemode_writes(&mut self, writes: Value, sink: &Events) -> Result<(), Error> {
+        if let Some(session) = &mut self.session
+            && (!writes["set"].is_empty() || !writes["delete"].is_empty())
+        {
+            session
+                .append_entry(object! {"type":"custom",customType:"codemode-store",data:writes})?;
+            let entry = session.transcript.last().unwrap().clone();
+            sink.emit(object! {"type":"entry_appended",entry:entry})?;
+        }
+        Ok(())
+    }
+
     fn execute_codemode_call(
         &mut self,
         parent: &Value,
@@ -1899,16 +2383,9 @@ impl Agent {
         let name = function["name"]
             .as_str()
             .ok_or("Missing nested tool name")?;
-        self.emit_lifecycle(
-            object! {"type":"tool_execution_start",toolCallId:id.clone(),toolName:name,
-            args:args.clone(),parentToolCallId:parent.clone()},
-            sink,
-        )?;
+        self.emit_nested_start(parent, name, id, &args, sink)?;
         report_running()?;
-        let update = |partial: Value| {
-            sink.emit(object! {"type":"tool_execution_update",toolCallId:id.clone(),
-                toolName:name,args:args.clone(),partialResult:partial,parentToolCallId:parent.clone()})
-        };
+        let update = |partial| Self::emit_nested_update(parent, name, id, &args, partial, sink);
         let invocation = ToolInvocation {
             name,
             id,
@@ -1948,19 +2425,7 @@ impl Agent {
                 agent.mcp.call(name, args, cancel, update)
             }
         });
-        let (payload, is_error) = match &result {
-            Ok(payload) => (payload.clone(), payload["isError"] == true),
-            Err(error) => (
-                object! {content:[{"type":"text",text:error.to_string()}],details:{}},
-                true,
-            ),
-        };
-        self.emit_lifecycle(
-            object! {"type":"tool_execution_end",toolCallId:id.clone(),toolName:name,
-            result:payload,isError:is_error,parentToolCallId:parent.clone()},
-            sink,
-        )?;
-        result
+        self.emit_nested_end(parent, name, id, result, sink)
     }
 
     fn dispatch_tool(
@@ -1981,22 +2446,9 @@ impl Agent {
             return Err(format!("Tool {name} not found").into());
         }
         if name == "codemode" && self.mcp.codemode {
-            let mut available = self.mcp.script_tools(&self.prompt_resources.enabled);
-            available.retain(|f| {
-                !self
-                    .extensions
-                    .registered
-                    .contains(f["name"].as_str().unwrap_or(""))
-            });
-            available.extend_from_slice(self.extensions.script_functions());
-            let store = crate::codemode::store(self.session.as_ref());
             let (result, writes) = crate::codemode::execute(
                 arguments.clone(),
-                crate::codemode::Bindings {
-                    tools: available,
-                    store,
-                    providers: self.prompt_resources.providers.clone(),
-                },
+                self.codemode_bindings(),
                 call["id"].as_str().unwrap_or(""),
                 &sink.cancel,
                 |calls| sink.tool_update(call, &arguments, calls),
@@ -2012,15 +2464,7 @@ impl Agent {
                     )
                 },
             )?;
-            if let Some(session) = &mut self.session
-                && (!writes["set"].is_empty() || !writes["delete"].is_empty())
-            {
-                session.append_entry(
-                    object! {"type":"custom",customType:"codemode-store",data:writes},
-                )?;
-                let entry = session.transcript.last().unwrap().clone();
-                sink.emit(object! {"type":"entry_appended",entry:entry})?;
-            }
+            self.commit_codemode_writes(writes, sink)?;
             return Ok(result);
         }
         if self.extensions.contains(name) {
@@ -2117,7 +2561,10 @@ impl Agent {
                     ParallelExtensionMessage::Done(_, result, _) => {
                         return result.map_err(Into::into);
                     }
-                    ParallelExtensionMessage::Action(_, _) | ParallelExtensionMessage::Event(_) => {
+                    ParallelExtensionMessage::Action(_, _)
+                    | ParallelExtensionMessage::Event(_)
+                    | ParallelExtensionMessage::RunNested(_)
+                    | ParallelExtensionMessage::CodeModeDone(_, _) => {
                         unreachable!()
                     }
                 }

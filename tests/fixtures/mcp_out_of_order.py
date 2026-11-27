@@ -18,6 +18,7 @@ def finish(call, label):
 
 
 peer = os.environ.get("MCP_BATCH_PEER")
+wait_for_nested_cancellation = os.environ.get("MCP_NESTED_CANCEL")
 pending = []
 timed_out = None
 saw_timeout_cancel = False
@@ -55,6 +56,8 @@ for line in sys.stdin:
             send({"jsonrpc":"2.0", "id":request["id"], "result":{"content":[{"type":"text", "text":label}]}})
             continue
         pending.append(request)
+        if wait_for_nested_cancellation:
+            continue
         if len(pending) == 2 and not os.environ.get("MCP_BATCH_HOLD"):
             if os.environ.get("MCP_BATCH_NOISE"):
                 print("fixture diagnostic", flush=True)
@@ -70,6 +73,11 @@ for line in sys.stdin:
                 finish(call, label)
                 if os.environ.get("MCP_BATCH_DISCONNECT") == "after-result":
                     sys.exit(0)
+    elif method == "notifications/cancelled" and wait_for_nested_cancellation:
+        calls = {call["params"]["arguments"]["label"]: call for call in pending}
+        assert request["params"]["requestId"] == calls["slow"]["id"]
+        finish(calls["fast"], "fast survived nested cancellation")
+        pending.clear()
     elif method == "notifications/cancelled" and timed_out is not None:
         assert request["params"] == {"requestId": timed_out, "reason": "Request timed out"}
         send({"jsonrpc":"2.0", "id":timed_out, "result":{"content":[{"type":"text", "text":"late reply"}]}})

@@ -36,6 +36,8 @@ enum ParallelToolKind {
     Extension,
     Mcp,
     CodeMode,
+    Search,
+    Unavailable,
 }
 
 struct NestedToolRequest {
@@ -1524,23 +1526,24 @@ impl Agent {
             let Some(name) = call["function"]["name"].as_str() else {
                 return Ok(None);
             };
-            if !self
+            let declared = self
                 .definitions
                 .members()
-                .any(|tool| tool["function"]["name"] == name)
-            {
-                return Ok(None);
-            }
-            let kind = if name == "codemode" && self.mcp.codemode {
+                .any(|tool| tool["function"]["name"] == name);
+            let kind = if !declared {
+                ParallelToolKind::Unavailable
+            } else if name == "codemode" && self.mcp.codemode {
                 ParallelToolKind::CodeMode
             } else if self.extensions.registered.contains(name) {
-                if !self.extensions.contains(name)
-                    || self.extensions.model_only(name)
-                    || self.extensions.requires_sequential_tool_execution(name)
-                {
+                if !self.extensions.contains(name) {
+                    ParallelToolKind::Unavailable
+                } else if self.extensions.requires_sequential_tool_execution(name) {
                     return Ok(None);
+                } else {
+                    ParallelToolKind::Extension
                 }
-                ParallelToolKind::Extension
+            } else if self.mcp.can_search(name) {
+                ParallelToolKind::Search
             } else if self.mcp.contains(name) {
                 if !self.mcp.supports_parallel_call(name) {
                     return Ok(None);
@@ -1572,7 +1575,7 @@ impl Agent {
                     input: args.clone(),
                     result_event: None,
                 })
-            } else if has_hooks {
+            } else if has_hooks && *kind != ParallelToolKind::Unavailable {
                 self.prepare_tool_call(
                     ToolInvocation {
                         name,
@@ -1585,6 +1588,7 @@ impl Agent {
                 )
             } else {
                 match kind {
+                    ParallelToolKind::Unavailable => Err(format!("Tool {name} not found").into()),
                     ParallelToolKind::Extension => {
                         self.extensions
                             .validate_tool(name, args.clone(), &sink.cancel)
@@ -1596,6 +1600,17 @@ impl Agent {
                         args.clone(),
                         &crate::codemode::definition()["function"]["parameters"],
                     ),
+                    ParallelToolKind::Search => self
+                        .mcp
+                        .active_definition(name)
+                        .ok_or_else(|| format!("Tool {name} not found").into())
+                        .and_then(|definition| {
+                            crate::tool_arguments::validate(
+                                name,
+                                args.clone(),
+                                &definition["function"]["parameters"],
+                            )
+                        }),
                 }
                 .map(|input| PreparedToolCall::Ready {
                     input,
@@ -1680,6 +1695,17 @@ impl Agent {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
                 };
+                if *kind == ParallelToolKind::Search {
+                    let ran = !sink.cancel.aborted();
+                    let result = if ran {
+                        self.search_tools(args.clone(), sink)
+                            .map_err(|error| error.to_string())
+                    } else {
+                        Err("Operation aborted".into())
+                    };
+                    sender.send(ParallelExtensionMessage::Done(index, result, ran))?;
+                    continue;
+                }
                 if *kind == ParallelToolKind::Mcp {
                     if sink.cancel.aborted() {
                         sender.send(ParallelExtensionMessage::Done(

@@ -2337,6 +2337,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     Some(PreflightFailure::Prompt(cmd, error)) => {
                         write(response(&cmd, Err(error.into())))?
                     }
+                    Some(PreflightFailure::Extension(_, error))
+                        if started && s.cancel.aborted() && error == "Request aborted" => {}
                     Some(PreflightFailure::Extension(event, error)) => write(
                         object! {"type":"extension_error",extensionPath:"<runtime>",event:event,error:error},
                     )?,

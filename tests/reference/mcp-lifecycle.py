@@ -207,7 +207,7 @@ def run(binary, scenario):
             process = subprocess.run(
                 [binary, "--mode", "json", "--no-session", "--provider", "local",
                  "--model", "test", "hello"],
-                cwd=root, env=env, capture_output=True, text=True, timeout=30, check=True,
+                cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=True,
             )
             events = [json.loads(line) for line in process.stdout.splitlines()]
             results = [(event["message"]["toolCallId"], event["message"]["isError"],

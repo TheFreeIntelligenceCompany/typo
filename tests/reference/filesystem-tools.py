@@ -292,7 +292,7 @@ def run(binary, name):
             process = subprocess.run(
                 [binary, "--mode", "json", "--no-session", "--provider", "local",
                  "--model", "test", "--tools", TOOLS, "hello"],
-                cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         finally:
             server.shutdown()
         after = snapshot(root)

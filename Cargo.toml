@@ -47,7 +47,7 @@ icu_segmenter = { version = "=2.2.0", default-features = false, features = ["com
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { path = "vendor/signal-hook", version = "=0.3.18" }
-rustix = { version = "=1.1.6", features = ["fs", "event", "process"] }
+rustix = { version = "=1.1.6", features = ["fs", "event", "process", "termios"] }
 terminal_size = { path = "vendor/terminal_size", version = "=0.1.17" }
 popol = { path = "vendor/popol", version = "=3.0.1" }
 

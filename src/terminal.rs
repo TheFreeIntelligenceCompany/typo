@@ -9,13 +9,12 @@ use std::{
 use std::{
     fs::{File, OpenOptions},
     os::fd::{AsFd, AsRawFd},
-    process::{Command, Stdio},
 };
 
 static INPUT_HOST: std::sync::Mutex<std::sync::Weak<crate::extensions::Host>> =
     std::sync::Mutex::new(std::sync::Weak::new());
 #[cfg(unix)]
-type InputMode = String;
+type InputMode = rustix::termios::Termios;
 #[cfg(windows)]
 type InputMode = u32;
 pub(crate) fn publish_working_frame(active: bool, frame: &str, message: &str, verbatim: bool) {
@@ -89,7 +88,7 @@ pub(crate) struct Terminal {
     #[cfg(windows)]
     pub output: crate::windows_console::Output,
     #[cfg(unix)]
-    restore: String,
+    restore: InputMode,
     #[cfg(windows)]
     raw: Option<crate::windows_console::RawInput>,
     #[cfg(windows)]
@@ -117,7 +116,8 @@ impl BashInput {
         let terminal = {
             let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
             let output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
-            Terminal::reader(input, output, mode, String::new())
+            let restore = rustix::termios::tcgetattr(&input)?;
+            Terminal::reader(input, output, mode, restore)
         };
         #[cfg(windows)]
         let terminal = Terminal::console_reader(false, mode);
@@ -231,29 +231,33 @@ impl Terminal {
         crate::windows_console::wait_input(timeout)
     }
     #[cfg(unix)]
-    fn command(file: &File, args: &[&str]) -> Result<String, Error> {
-        let result = Command::new("stty")
-            .args(args)
-            .stdin(Stdio::from(file.try_clone()?))
-            .output()?;
-        if !result.status.success() {
-            return Err("Could not configure the terminal".into());
-        }
-        Ok(String::from_utf8(result.stdout)?.trim().to_owned())
+    fn restore_input(file: &File, mode: &InputMode) -> Result<(), Error> {
+        use rustix::termios::{LocalModes, OptionalActions, tcsetattr};
+        // On Darwin, re-entering canonical mode without flushing sets PENDIN.
+        // Keep unread input when returning to a parent editor in raw mode.
+        let action = if mode.local_modes.contains(LocalModes::ICANON) {
+            OptionalActions::Flush
+        } else {
+            OptionalActions::Now
+        };
+        tcsetattr(file, action, mode)?;
+        Ok(())
     }
     pub(crate) fn acknowledge_startup(prompt: &str) -> Result<(), Error> {
         #[cfg(unix)]
         {
             let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
-            let restore = Self::command(&input, &["-g"])?;
-            Self::command(&input, &["raw", "-echo", "min", "1", "time", "0"])?;
+            let restore = rustix::termios::tcgetattr(&input)?;
+            let mut raw = restore.clone();
+            raw.make_raw();
+            rustix::termios::tcsetattr(&input, rustix::termios::OptionalActions::Now, &raw)?;
             let result = (|| -> io::Result<()> {
                 writeln!(io::stdout(), "{prompt}\r")?;
                 io::stdout().flush()?;
                 input.read(&mut [0; 1024])?;
                 Ok(())
             })();
-            let restored = Self::command(&input, &[&restore]);
+            let restored = Self::restore_input(&input, &restore);
             result?;
             restored?;
         }
@@ -294,7 +298,7 @@ impl Terminal {
                 })?;
             (tty.try_clone()?, tty)
         };
-        let restore = Self::command(&file, &["-g"])?;
+        let restore = rustix::termios::tcgetattr(&file)?;
         let mut term = Self::reader(file, output, mode, restore);
         term.enter()?;
         Ok(term)
@@ -339,7 +343,7 @@ impl Terminal {
         }
     }
     #[cfg(unix)]
-    fn reader(file: File, output: File, mode: Mode, restore: String) -> Self {
+    fn reader(file: File, output: File, mode: Mode, restore: InputMode) -> Self {
         let (width, height) = Self::dimensions(&file)
             .unwrap_or_else(crate::interactive::fallback_terminal_dimensions);
         let mut readiness = popol::Sources::new();
@@ -393,12 +397,19 @@ impl Terminal {
     }
     pub fn enter(&mut self) -> Result<(), Error> {
         #[cfg(unix)]
-        Self::command(
-            &self.file,
-            &[
-                "-icanon", "-icrnl", "-echo", "-isig", "-ixon", "-iexten", "min", "1", "time", "0",
-            ],
-        )?;
+        {
+            use rustix::termios::{
+                InputModes, LocalModes, OptionalActions, SpecialCodeIndex, tcgetattr, tcsetattr,
+            };
+            let mut raw = tcgetattr(&self.file)?;
+            raw.local_modes.remove(
+                LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG | LocalModes::IEXTEN,
+            );
+            raw.input_modes.remove(InputModes::ICRNL | InputModes::IXON);
+            raw.special_codes[SpecialCodeIndex::VMIN] = 1;
+            raw.special_codes[SpecialCodeIndex::VTIME] = 0;
+            tcsetattr(&self.file, OptionalActions::Now, &raw)?;
+        }
         #[cfg(windows)]
         {
             self.raw = Some(crate::windows_console::RawInput::enter()?);
@@ -437,7 +448,7 @@ impl Terminal {
             // A dialog can sit on top of another raw terminal. Restore the
             // original input and screen while the foreground process owns them.
             #[cfg(unix)]
-            let parent = Self::command(&self.file, &["-g"])?;
+            let parent = rustix::termios::tcgetattr(&self.file)?;
             #[cfg(windows)]
             let parent = crate::windows_console::input_mode()?;
             let alternate =
@@ -466,7 +477,7 @@ impl Terminal {
 
     fn set_input_mode(&self, mode: &InputMode) -> Result<(), Error> {
         #[cfg(unix)]
-        Self::command(&self.file, &[mode])?;
+        Self::restore_input(&self.file, mode)?;
         #[cfg(windows)]
         crate::windows_console::set_input_mode(*mode)?;
         Ok(())
@@ -1057,7 +1068,7 @@ impl Terminal {
                 self.output.flush()?;
             }
             #[cfg(unix)]
-            Self::command(&self.file, &[&self.restore])?;
+            Self::restore_input(&self.file, &self.restore)?;
             if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
                 crate::working_indicator::dialog(false)?;
             }

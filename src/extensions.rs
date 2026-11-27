@@ -2237,6 +2237,29 @@ impl Extensions {
         select_session: &mut HandleSessionAction<'_>,
     ) -> Result<Value, Error> {
         let validated = self.listens("tool_call") || self.listens("tool_result");
+        self.call_with_validation(
+            name,
+            id,
+            args,
+            context,
+            cancel,
+            update,
+            select_session,
+            validated,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn call_with_validation(
+        &self,
+        name: &str,
+        id: &Value,
+        args: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+        validated: bool,
+    ) -> Result<Value, Error> {
         self.host.as_ref().ok_or("Missing extension host")?.request_with_session_actions(
             object! {op:"call",name:name,id:id.clone(),args:args,context:context,validated:validated},
             cancel,

@@ -3059,7 +3059,7 @@ fi
 let preparations = 0;
 export default pi => pi.registerTool({
  name:"probe", description:"parallel test", parameters:{type:"object",properties:{delay:{type:"number"}},required:["delay"]},
- prepareArguments(args) { if (++preparations > 2) throw Error("prepared more than once"); return args; },
+ prepareArguments(args) { if (++preparations > 3) throw Error("prepared more than once"); return args; },
  async execute(id, args, signal, update) {
    update({content:[{type:"text",text:id}]});
    await new Promise(resolve => setTimeout(resolve,args.delay));
@@ -3068,8 +3068,11 @@ export default pi => pi.registerTool({
  }
 });
 "#).unwrap();
-    let calls = [("slow", 700), ("fast", 0)].into_iter().map(|(id, delay)|
-        json::object! {id:id,function:{name:"probe",arguments:json::object!{delay:delay}.dump()}}).collect();
+    let calls = vec![
+        json::object! {id:"slow",function:{name:"probe",arguments:json::object!{delay:700}.dump()}},
+        json::object! {id:"invalid",function:{name:"probe",arguments:json::object!{delay:"bad"}.dump()}},
+        json::object! {id:"fast",function:{name:"probe",arguments:json::object!{delay:0}.dump()}},
+    ];
     fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
     let output = f.command().output().unwrap();
     assert!(
@@ -3087,12 +3090,38 @@ export default pi => pi.registerTool({
         .filter(|event| event["type"] == "tool_execution_end")
         .map(|event| event["toolCallId"].as_str().unwrap())
         .collect();
-    assert_eq!(ends, ["fast", "slow"]);
+    assert_eq!(ends, ["invalid", "fast", "slow"]);
+    let execution: Vec<_> = events
+        .iter()
+        .filter_map(|event| {
+            matches!(
+                event["type"].as_str(),
+                Some("tool_execution_start" | "tool_execution_end")
+            )
+            .then(|| {
+                (
+                    event["type"].as_str().unwrap(),
+                    event["toolCallId"].as_str().unwrap(),
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        execution,
+        [
+            ("tool_execution_start", "slow"),
+            ("tool_execution_start", "invalid"),
+            ("tool_execution_end", "invalid"),
+            ("tool_execution_start", "fast"),
+            ("tool_execution_end", "fast"),
+            ("tool_execution_end", "slow")
+        ]
+    );
     assert!(
         events
             .iter()
             .filter(|event| event["type"] == "tool_execution_end")
-            .all(|event| event["isError"] == false)
+            .all(|event| event["isError"] == (event["toolCallId"] == "invalid"))
     );
     for id in ["slow", "fast"] {
         assert!(

@@ -1605,14 +1605,32 @@ impl Agent {
         }
         self.sync_rpc_selection();
         self.refresh_mcp_tools(sink)?;
-        let context = self.tool_context(sink)?;
-        for (call, name, args) in &jobs {
-            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
-        }
         let mut ordered = vec![None; jobs.len()];
+        let mut prepared = Vec::with_capacity(jobs.len());
+        for (index, (call, name, args)) in jobs.iter().enumerate() {
+            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
+            match self
+                .extensions
+                .validate_tool(name, args.clone(), &sink.cancel)
+            {
+                Ok(args) => prepared.push(Some(args)),
+                Err(error) => {
+                    let message = error.to_string();
+                    let payload =
+                        object! {content:[{"type":"text",text:message.as_str()}],details:{}};
+                    self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true}, sink)?;
+                    ordered[index] = Some((payload, true));
+                    prepared.push(None);
+                }
+            }
+        }
+        let context = self.tool_context(sink)?;
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
-            for (index, (call, name, args)) in jobs.iter().enumerate() {
+            for (index, (call, name, _)) in jobs.iter().enumerate() {
+                let Some(args) = prepared[index].as_ref() else {
+                    continue;
+                };
                 let updates = sender.clone();
                 let actions = sender.clone();
                 let completion = sender.clone();
@@ -1621,7 +1639,7 @@ impl Agent {
                 let cancel = sink.cancel.clone();
                 scope.spawn(move || {
                     let result = extensions
-                        .call(
+                        .call_with_validation(
                             name,
                             &call["id"],
                             args.clone(),
@@ -1642,13 +1660,14 @@ impl Agent {
                                     .map_err(|error| error.to_string())?
                                     .map_err(Into::into)
                             },
+                            true,
                         )
                         .map_err(|error| error.to_string());
                     let _ = completion.send(ParallelExtensionMessage::Done(index, result));
                 });
             }
             drop(sender);
-            let mut completed = 0;
+            let mut completed = ordered.iter().filter(|result| result.is_some()).count();
             let mut failure: Option<String> = None;
             while completed < jobs.len() {
                 let message = receiver.recv().map_err(|error| error.to_string())?;

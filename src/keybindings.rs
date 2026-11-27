@@ -165,7 +165,7 @@ pub struct Bindings {
 impl Bindings {
     pub fn load(mode: crate::terminal::Mode) -> Self {
         let config = crate::resources::agent_dir()
-            .and_then(|dir| crate::resources::config(&dir, "keybindings.json"))
+            .and_then(|dir| crate::keybinding_config::load(&dir))
             .unwrap_or(json::JsonValue::Null);
         let mut actions = if mode.is_selector() { SELECTOR } else { EDITOR }.to_vec();
         if mode == crate::terminal::Mode::SessionSelector {

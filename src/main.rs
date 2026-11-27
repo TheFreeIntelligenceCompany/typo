@@ -314,6 +314,7 @@ mod editor_completion;
 mod editor_layout;
 #[cfg(any(unix, windows))]
 mod editor_viewport;
+mod keybinding_config;
 #[cfg(any(unix, windows))]
 mod keybindings;
 mod shell;
@@ -382,6 +383,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         }
     };
     resources::migrate_managed_binaries(report_migration);
+    keybinding_config::migrate();
     resources::migrate_legacy_prompt_directories(report_migration);
     if args.help {
         let flags = std::env::current_dir()

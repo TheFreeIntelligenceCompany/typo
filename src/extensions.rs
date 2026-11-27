@@ -1740,9 +1740,8 @@ impl Extensions {
             namespaceBuiltinLlama:args.mode.as_deref() == Some("rpc") && resources.providers().llama
         };
         request["componentBindings"] =
-            std::fs::read_to_string(crate::resources::agent_dir()?.join("keybindings.json"))
+            crate::keybinding_config::load(&crate::resources::agent_dir()?)
                 .ok()
-                .and_then(|data| json::parse(&data).ok())
                 .unwrap_or(Value::Null);
         request["themes"] = crate::export::extension_themes(resources, args);
         request["themeSetting"] = resources.initial_theme(args).into();

@@ -2,6 +2,7 @@
 """Compare default tool concurrency in Pi 1.0 and the Rust CLI.
 
 Usage: python3 tests/reference/parallel-tool-comparison.py PI_BINARY RUST_BINARY
+Add an optional scenario name (for example, bash-updates) to compare only that case.
 Both binary paths must be absolute. The loopback provider sends two Bash calls;
 the first sleeps so the second should finish first when execution is parallel.
 """
@@ -51,6 +52,17 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
+                    if scenario == "mcp":
+                        calls = [
+                            {"index": index, "id": call_id, "type": "function", "function": {
+                                "name": "mcp__docs__probe", "arguments": json.dumps({"label": call_id})}}
+                            for index, call_id in enumerate(("slow", "fast"))
+                        ]
+                    if scenario == "bash-updates":
+                        calls = [
+                            {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf one; sleep 0.3; printf two"})}},
+                            {"index": 1, "id": "fast", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
+                        ]
                     chunk = {"choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]}
                 else:
                     chunk = {"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]}
@@ -74,12 +86,17 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
+            if scenario == "mcp":
+                peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
+                (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"docs": {
+                    "command": sys.executable, "args": [str(peer)], "exposure": "direct"
+                }}}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario != "builtin":
+            elif scenario not in ("builtin", "mcp", "bash-updates"):
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
                 hooks = '''pi.on("tool_call", event => { if (event.toolCallId === "fast") event.input.delay = 20; });
@@ -108,21 +125,24 @@ export default pi => { %s pi.registerTool({
                          if event["type"] in ("tool_execution_start", "tool_execution_end")]
             results = [event["message"]["toolCallId"] for event in events
                        if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
+            updates = [(event["toolCallId"], (event.get("partialResult", {}).get("content") or [{}])[0].get("text"))
+                       for event in events if event["type"] == "tool_execution_update" and (scenario != "bash-updates" or event["toolCallId"] == "slow")] if scenario in ("mcp", "bash-updates") else []
             if len(requests) != 2:
                 raise RuntimeError(f"expected two provider requests, got {len(requests)}")
             log = root / "lifecycle"
-            return execution, results, log.read_text().splitlines() if log.exists() else [], (root / "target.txt").read_text() if scenario in ("mutations", "write-parallel") else None
+            return execution, results, updates, log.read_text().splitlines() if log.exists() else [], (root / "target.txt").read_text() if scenario in ("mutations", "write-parallel") else None
         finally:
             server.shutdown()
             server.server_close()
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
+    reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    for scenario in ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle"):
+    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp")
+    for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

@@ -19,6 +19,7 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
         agent.mkdir()
         session = root / "session.jsonl"
         requests = []
+        followup_summaries = []
 
         class Provider(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -28,6 +29,7 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
                     phase, text, tokens = "summary", "fixture checkpoint summary", 20
                 elif "followup fixture text" in messages:
                     phase, text, tokens = "followup", "followup answer", 20
+                    followup_summaries.append("fixture checkpoint summary" in messages)
                 elif "seed fixture history" in messages and "z" * 400 not in messages:
                     phase, text, tokens = "seed", "seed answer", seed_tokens
                 else:
@@ -120,7 +122,7 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
                 event.get("result", {}).get("summary")
                 for event in events if event["type"] == "compaction_end"
             ]
-            return requests, boundaries, summaries
+            return requests, boundaries, summaries, followup_summaries
         finally:
             server.shutdown()
             server.server_close()
@@ -148,6 +150,7 @@ if __name__ == "__main__":
         if queue_followup:
             requests.append("followup")
             boundaries.append(("agent_end", None, False))
-        assert reference == (requests, boundaries, summaries), reference
+        followup_summaries = [should_compact] if queue_followup else []
+        assert reference == (requests, boundaries, summaries, followup_summaries), reference
         if reference != candidate:
             sys.exit("Post-error compaction behavior differs")

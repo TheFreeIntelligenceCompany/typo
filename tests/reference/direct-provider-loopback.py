@@ -270,7 +270,16 @@ class Handler(BaseHTTPRequestHandler):
         return None
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
-        body = json.loads(self.rfile.read(n) or b"{}")
+        data = self.rfile.read(n)
+        if self.headers.get("Content-Encoding", "").lower() == "zstd":
+            try:
+                from compression.zstd import decompress
+            except ImportError:  # Python before 3.14
+                data = subprocess.run(["zstd", "-dc"], input=data,
+                                      capture_output=True, check=True).stdout
+            else:
+                data = decompress(data)
+        body = json.loads(data or b"{}")
         api = self.route_api()
         if api is None:
             self.send_error(404)

@@ -1417,27 +1417,7 @@ impl Agent {
     ) -> Result<Value, Error> {
         let connection = self.selected()?;
         let shell = if matches!(name, "bash" | "powershell") {
-            let mut contextual = self.settings.shell.clone();
-            let session = self.session.as_ref();
-            contextual.session_env = vec![
-                (
-                    "PI_SESSION_ID",
-                    session
-                        .and_then(|s| s.header["id"].as_str())
-                        .map(str::to_owned),
-                ),
-                (
-                    "PI_SESSION_FILE",
-                    session
-                        .and_then(|s| s.path.to_str())
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                ),
-                ("PI_PROVIDER", Some(connection.provider.clone())),
-                ("PI_MODEL", Some(connection.model.clone())),
-                ("PI_REASONING_LEVEL", Some(self.thinking().to_owned())),
-            ];
-            Some(contextual)
+            Some(self.contextual_shell(connection))
         } else {
             None
         };
@@ -1460,6 +1440,118 @@ impl Agent {
             self.settings.resize_images,
             shell.as_ref().unwrap_or(&self.settings.shell),
         )
+    }
+    fn contextual_shell(&self, connection: &Connection) -> crate::shell::Settings {
+        let mut contextual = self.settings.shell.clone();
+        let session = self.session.as_ref();
+        contextual.session_env = vec![
+            (
+                "PI_SESSION_ID",
+                session
+                    .and_then(|s| s.header["id"].as_str())
+                    .map(str::to_owned),
+            ),
+            (
+                "PI_SESSION_FILE",
+                session
+                    .and_then(|s| s.path.to_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            ),
+            ("PI_PROVIDER", Some(connection.provider.clone())),
+            ("PI_MODEL", Some(connection.model.clone())),
+            ("PI_REASONING_LEVEL", Some(self.thinking().to_owned())),
+        ];
+        contextual
+    }
+
+    // The general scheduler must also handle extension hooks, MCP and mixed tool
+    // batches. This first path handles independent built-in shell calls without
+    // hooks, while retaining the existing executor for all other batches.
+    fn parallel_shell_batch(
+        &mut self,
+        calls: &Value,
+        stop: &str,
+        sink: &Events,
+    ) -> Result<Option<Vec<(Value, bool)>>, Error> {
+        if stop == "length"
+            || calls.len() < 2
+            || self.extensions.registered.contains("bash")
+            || self.extensions.registered.contains("powershell")
+            || [
+                "tool_call",
+                "tool_result",
+                "tool_execution_start",
+                "tool_execution_end",
+            ]
+            .iter()
+            .any(|name| self.extensions.listens(name))
+        {
+            return Ok(None);
+        }
+        let mut jobs = Vec::new();
+        for call in calls.members() {
+            let Some(name @ ("bash" | "powershell")) = call["function"]["name"].as_str() else {
+                return Ok(None);
+            };
+            if !self
+                .definitions
+                .members()
+                .any(|tool| tool["function"]["name"] == name)
+            {
+                return Ok(None);
+            }
+            let arguments = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+                .unwrap_or_else(|_| Value::new_object());
+            if tools::validate(name, arguments.clone()).is_err() {
+                return Ok(None);
+            }
+            jobs.push((call.clone(), name.to_owned(), arguments));
+        }
+        self.sync_rpc_selection();
+        self.refresh_mcp_tools(sink)?;
+        let connection = self.selected()?;
+        let shell = self.contextual_shell(connection);
+        let model = connection.descriptor.clone();
+        let resize = self.settings.resize_images;
+        for (call, name, arguments) in &jobs {
+            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:arguments.clone()}, sink)?;
+        }
+        let mut ordered = vec![None; jobs.len()];
+        std::thread::scope(|scope| -> Result<(), Error> {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            for (index, (_, name, arguments)) in jobs.iter().enumerate() {
+                let sender = sender.clone();
+                let shell = shell.clone();
+                let model = model.clone();
+                let cancel = sink.cancel.clone();
+                scope.spawn(move || {
+                    let result =
+                        tools::execute(name, arguments.clone(), &cancel, &model, resize, &shell)
+                            .map_err(|error| error.to_string());
+                    let _ = sender.send((index, result));
+                });
+            }
+            drop(sender);
+            for (index, result) in receiver {
+                let is_error = result
+                    .as_ref()
+                    .map_or(true, |value| value["isError"] == true);
+                let payload = result.unwrap_or_else(
+                    |error| object! {content:[{"type":"text",text:error.as_str()}],details:{}},
+                );
+                let (call, name, _) = &jobs[index];
+                self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error}, sink)?;
+                ordered[index] = Some((payload, is_error));
+            }
+            Ok(())
+        })?;
+        Ok(Some(
+            ordered
+                .into_iter()
+                .map(|result| result.expect("shell worker exited without a result"))
+                .collect(),
+        ))
     }
     fn dispatch_nested(
         &mut self,
@@ -3574,34 +3666,41 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            for call in reply["tool_calls"].members() {
+            let parallel = self.parallel_shell_batch(&reply["tool_calls"], stop, sink)?;
+            for (index, call) in reply["tool_calls"].members().enumerate() {
                 self.sync_rpc_selection();
                 self.refresh_mcp_tools(sink)?;
                 let name = call["function"]["name"]
                     .as_str()
                     .ok_or("Missing tool name")?;
-                let arguments = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
-                    .unwrap_or_else(|_| json::JsonValue::new_object());
-                self.emit_lifecycle(object!{"type":"tool_execution_start",toolName:name,toolCallId:call["id"].clone(),args:arguments.clone()},sink)?;
-                let invocation = ToolInvocation {
-                    name,
-                    id: &call["id"],
-                    nested: None,
-                };
-                let result = if stop == "length" {
-                    Err(format!("Tool call \"{name}\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.").into())
+                let (payload, is_error) = if let Some(results) = &parallel {
+                    results[index].clone()
                 } else {
-                    self.with_tool_hooks(
-                        invocation,
-                        arguments,
-                        &sink.cancel,
-                        sink,
-                        |agent, args| agent.dispatch_tool(call, name, args, sink),
-                    )
+                    let arguments =
+                        json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+                            .unwrap_or_else(|_| json::JsonValue::new_object());
+                    self.emit_lifecycle(object!{"type":"tool_execution_start",toolName:name,toolCallId:call["id"].clone(),args:arguments.clone()},sink)?;
+                    let invocation = ToolInvocation {
+                        name,
+                        id: &call["id"],
+                        nested: None,
+                    };
+                    let result = if stop == "length" {
+                        Err(format!("Tool call \"{name}\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.").into())
+                    } else {
+                        self.with_tool_hooks(
+                            invocation,
+                            arguments,
+                            &sink.cancel,
+                            sink,
+                            |agent, args| agent.dispatch_tool(call, name, args, sink),
+                        )
+                    };
+                    let is_error = result.as_ref().map_or(true, |r| r["isError"] == true);
+                    let payload = result.unwrap_or_else(|e|object!{content:json::array![object!{"type":"text",text:e.to_string()}],details:Value::new_object()});
+                    self.emit_lifecycle(object!{"type":"tool_execution_end",toolName:name,toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error},sink)?;
+                    (payload, is_error)
                 };
-                let is_error = result.as_ref().map_or(true, |r| r["isError"] == true);
-                let payload = result.unwrap_or_else(|e|object!{content:json::array![object!{"type":"text",text:e.to_string()}],details:Value::new_object()});
-                self.emit_lifecycle(object!{"type":"tool_execution_end",toolName:name,toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error},sink)?;
                 terminate_batch &= payload["terminate"] == true;
                 let mut result = payload;
                 result.remove("terminate");

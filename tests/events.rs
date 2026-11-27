@@ -3039,6 +3039,65 @@ esac
 }
 
 #[test]
+fn shell_tool_batch_completes_concurrently_but_records_results_in_call_order() {
+    let f = Fixture::new(
+        "parallel-shell",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+    );
+    let calls = [("slow", "sleep 0.7; printf slow"), ("fast", "printf fast")]
+        .into_iter()
+        .map(|(id, command)| json::object! {id:id,function:{name:"bash",arguments:json::object!{command:command}.dump()}})
+        .collect();
+    fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+    let output = f.command().output().unwrap();
+    assert!(output.status.success());
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let tool_events: Vec<_> = events
+        .iter()
+        .filter_map(|event| {
+            matches!(
+                event["type"].as_str(),
+                Some("tool_execution_start" | "tool_execution_end")
+            )
+            .then(|| {
+                (
+                    event["type"].as_str().unwrap(),
+                    event["toolCallId"].as_str().unwrap(),
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        tool_events,
+        [
+            ("tool_execution_start", "slow"),
+            ("tool_execution_start", "fast"),
+            ("tool_execution_end", "fast"),
+            ("tool_execution_end", "slow")
+        ]
+    );
+    let results: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .map(|event| event["message"]["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(results, ["slow", "fast"]);
+}
+
+#[test]
 fn truncated_tool_calls_are_not_executed_and_the_model_can_retry() {
     let f = Fixture::new(
         "truncated-tool-calls",

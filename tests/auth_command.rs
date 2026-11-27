@@ -228,3 +228,49 @@ printf '%s\n200' '{{"access_token":"{token}","refresh_token":"updated-refresh","
     assert_eq!(records["openai-codex"]["refresh"], "updated-refresh");
     assert_eq!(records["openai-codex"]["access"], token.as_str());
 }
+
+#[test]
+fn startup_consolidates_legacy_credentials_and_keeps_existing_auth() {
+    let p = Profile::new("legacy");
+    p.write(
+        "oauth.json",
+        "\u{feff}{\"shared\":{\"access\":\"fixture-oauth\"}}",
+    );
+    p.write(
+        "settings.json",
+        r#"{"apiKeys":{"shared":"ignored","openai":"fixture-key","invalid":false},"theme":"dark"}"#,
+    );
+    let startup = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .args(["--help", "--offline"])
+            .env("PI_CODING_AGENT_DIR", p.0.join("agent"))
+            .current_dir(&p.0)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        for stream in [output.stdout, output.stderr] {
+            assert!(!String::from_utf8_lossy(&stream).contains("fixture-key"));
+        }
+    };
+    startup();
+    let agent = p.0.join("agent");
+    let original = fs::read_to_string(agent.join("auth.json")).unwrap();
+    assert_eq!(
+        json::parse(&original).unwrap(),
+        object! {shared:{type:"oauth",access:"fixture-oauth"},openai:{type:"api_key",key:"fixture-key"}}
+    );
+    assert!(!agent.join("oauth.json").exists());
+    assert!(agent.join("oauth.json.migrated").is_file());
+    assert_eq!(
+        json::parse(&fs::read_to_string(agent.join("settings.json")).unwrap()).unwrap(),
+        object! {theme:"dark"}
+    );
+
+    p.write("oauth.json", r#"{"openai":{"access":"new source"}}"#);
+    startup();
+    assert_eq!(
+        fs::read_to_string(agent.join("auth.json")).unwrap(),
+        original
+    );
+    assert!(agent.join("oauth.json").is_file());
+}

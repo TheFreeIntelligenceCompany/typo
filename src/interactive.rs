@@ -1074,6 +1074,7 @@ pub fn run(
     args: &Args,
     prompts: Vec<String>,
     mut images: Vec<Value>,
+    migrated_credentials: &[String],
 ) -> Result<(), Error> {
     #[cfg(windows)]
     let _console = crate::windows_console::VirtualTerminalOutput::enable();
@@ -1090,6 +1091,12 @@ pub fn run(
     } else {
         crate::terminal::Mode::InlineEditor
     })?;
+    if !migrated_credentials.is_empty() {
+        println!(
+            "Migrated credentials to auth.json: {}",
+            migrated_credentials.join(", ")
+        );
+    }
     show_model_config_error()?;
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent

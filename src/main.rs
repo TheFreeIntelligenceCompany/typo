@@ -317,6 +317,7 @@ mod editor_viewport;
 mod keybinding_config;
 #[cfg(any(unix, windows))]
 mod keybindings;
+mod legacy_auth;
 mod shell;
 mod skills;
 mod stream;
@@ -371,6 +372,7 @@ fn run(mut args: Args) -> Result<(), Error> {
     {
         return Err("Error: --name requires a non-empty value".into());
     }
+    let migrated_credentials = legacy_auth::migrate();
     session::migrate_agent_root_sessions();
     let metadata_command =
         !args.print && args.mode.is_none() && (args.help || args.list_models.is_some());
@@ -422,7 +424,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         std::mem::take(&mut args.messages),
     );
     if interactive {
-        return interactive::run(agent, &args, prompts, images);
+        return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
     if json_mode {
         sink.emit(match &agent.session {

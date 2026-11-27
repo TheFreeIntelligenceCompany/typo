@@ -85,7 +85,7 @@ def write(path, text):
     path.write_text(text)
 
 
-HEADER = {"type": "session", "version": 3, "id": "tree", "cwd": "/tmp"}
+HEADER = {"type": "session", "version": 3, "id": "tree"}
 BRANCH = [
     {"type": "message", "id": "a", "parentId": None,
      "message": {"role": "user", "content": "start"}},
@@ -173,7 +173,7 @@ def main():
         root = Path(tempfile.mkdtemp(prefix=f"session-storage-{label}-"))
         try:
             # v1 migration: ids minted, linked, hookMessage -> custom, version 3.
-            header = dict(HEADER, id="sess-1", timestamp="2025-01-01T00:00:00Z")
+            header = dict(HEADER, id="sess-1", cwd=str(root), timestamp="2025-01-01T00:00:00Z")
             user = {"type": "message", "timestamp": "2025-01-01T00:00:01Z",
                     "message": {"role": "user", "content": "hi", "timestamp": 1}}
             assistant = {"type": "message", "timestamp": "2025-01-01T00:00:02Z", "message": {
@@ -190,7 +190,7 @@ def main():
             check(f"{label} v1 version", entries[0].get("version") == 3)
             check(f"{label} v1 ids", len(ids) == 4 and len(set(ids)) == 4
                   and all(isinstance(i, str) and re.fullmatch("[0-9a-f]{8}", i) for i in ids), str(ids))
-            check(f"{label} v1 linkage", [e["parentId"] for e in entries[1:5]] == [None, *ids[:3]])
+            check(f"{label} v1 linkage", [e.get("parentId", "<absent>") for e in entries[1:5]] == [None, *ids[:3]])
             check(f"{label} v1 compaction", "firstKeptEntryIndex" not in entries[4]
                   and entries[4].get("firstKeptEntryId") == ids[1])
             check(f"{label} v1 hook role", entries[3]["message"]["role"] == "custom")
@@ -232,7 +232,7 @@ def main():
 
             # Unterminated final record gains a newline on load.
             proj = root / "unterminated"; proj.mkdir()
-            lines = [json.dumps(HEADER), json.dumps(BRANCH[0]), json.dumps(BRANCH[2])]
+            lines = [json.dumps(dict(HEADER, cwd=str(proj))), json.dumps(BRANCH[0]), json.dumps(BRANCH[2])]
             raw_unterminated = "\n".join(lines)
             write(proj / "u.jsonl", raw_unterminated)
             proc = run(binary, proj, ["--session", "u.jsonl"], base_env(proj))
@@ -245,7 +245,7 @@ def main():
 
             # HTML export preserves branch entries and leaf.
             proj = root / "export"; proj.mkdir()
-            raw_export = "\n".join([json.dumps(HEADER)] + [json.dumps(e) for e in BRANCH]) + "\n"
+            raw_export = "\n".join([json.dumps(dict(HEADER, cwd=str(proj)))] + [json.dumps(e) for e in BRANCH]) + "\n"
             write(proj / "tree.jsonl", raw_export)
             proc = run(binary, proj, ["--export", "tree.jsonl"], base_env(proj))
             check(f"{label} export exit", proc.returncode == 0, proc.stderr[:200])
@@ -265,7 +265,7 @@ def main():
             write(destination, "existing destination\n")
             unrelated = '{"type":"record"}\n'
             write(agent / "unrelated.jsonl", unrelated)
-            write(proj / "trigger.jsonl", raw_export)
+            write(proj / "trigger.jsonl", "".join(json.dumps(row) + "\n" for row in [dict(HEADER, cwd=cwd), *BRANCH]))
             for base in [agent, proj / ".pi"]:
                 write(base / "commands" / "legacy.md", "legacy template\n")
             proc = run(binary, proj, ["--export", "trigger.jsonl"], base_env(proj))

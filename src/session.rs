@@ -1209,7 +1209,25 @@ impl Session {
         let session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
         let original = File::open(&path)?;
         original.lock()?;
-        if fs::read(&path)? != raw {
+        #[cfg(windows)]
+        let current = {
+            // LockFileEx denies reads through a second handle, including our own.
+            // Check that the path still names the locked file after waiting for it.
+            let named = File::open(&path)?;
+            let identity = |file: &File| -> std::io::Result<_> {
+                let info = winapi_util::file::information(file)?;
+                Ok((info.volume_serial_number(), info.file_index()))
+            };
+            if identity(&named)? != identity(&original)? {
+                return Err("Session changed during migration".into());
+            }
+            let mut bytes = Vec::with_capacity(raw.len());
+            (&original).read_to_end(&mut bytes)?;
+            bytes
+        };
+        #[cfg(not(windows))]
+        let current = fs::read(&path)?;
+        if current != raw {
             return Err("Session changed during migration".into());
         }
         let temporary = path.with_extension(format!("{}.tmp", uuid()?));

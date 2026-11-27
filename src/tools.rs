@@ -47,23 +47,14 @@ fn string<'a>(args: &'a JsonValue, k: &str) -> Result<&'a str, Error> {
 
 fn fs_error_parts(error: &io::Error) -> Option<(&'static str, &'static str)> {
     use io::ErrorKind::*;
-    // Match Node/libuv wording for errnos whose ErrorKind is unstable or
-    // lossy. Values are the platform errno numbers.
-    #[cfg(target_os = "macos")]
-    const LOOP_ERRNO: i32 = 62;
-    #[cfg(not(target_os = "macos"))]
-    const LOOP_ERRNO: i32 = 40;
-    #[cfg(target_os = "macos")]
-    const NAME_ERRNO: i32 = 63;
-    #[cfg(not(target_os = "macos"))]
-    const NAME_ERRNO: i32 = 36;
-    if let Some(errno) = error.raw_os_error() {
-        match errno {
-            e if e == LOOP_ERRNO => return Some(("ELOOP", "too many symbolic links encountered")),
-            e if e == NAME_ERRNO => return Some(("ENAMETOOLONG", "name too long")),
-            26 => return Some(("ETXTBSY", "text file is busy")),
-            _ => {}
+    #[cfg(unix)]
+    match rustix::io::Errno::from_io_error(error) {
+        Some(rustix::io::Errno::LOOP) => {
+            return Some(("ELOOP", "too many symbolic links encountered"));
         }
+        Some(rustix::io::Errno::NAMETOOLONG) => return Some(("ENAMETOOLONG", "name too long")),
+        Some(rustix::io::Errno::TXTBSY) => return Some(("ETXTBSY", "text file is busy")),
+        _ => {}
     }
     Some(match error.kind() {
         NotFound => ("ENOENT", "no such file or directory"),

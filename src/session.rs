@@ -5,7 +5,7 @@ use std::{
     collections::{BinaryHeap, HashMap, HashSet},
     env,
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -1180,7 +1180,7 @@ impl Session {
         let raw = fs::read(&path)?;
         if raw.is_empty() {
             // An explicitly selected empty file already exists, so initialize it under its lock.
-            let mut file = OpenOptions::new().append(true).open(&path)?;
+            let mut file = OpenOptions::new().write(true).open(&path)?;
             file.lock()?;
             if file.metadata()?.len() != 0 {
                 return Err("Session changed during initialization".into());
@@ -1385,18 +1385,20 @@ impl Session {
             fs::create_dir_all(parent)?
         }
         let mut options = OpenOptions::new();
-        options.append(true);
+        // Windows cannot lock an append-only handle. Seek while holding the
+        // lock so validation and the following write use the same end offset.
+        options.write(true);
         if self.size == 0 {
             options.create_new(true);
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.append(true).mode(0o600);
         }
         let mut file = options.open(&self.path)?;
         file.lock()?;
-        if file.metadata()?.len() != self.size {
+        if file.seek(SeekFrom::End(0))? != self.size {
             return Err("Session changed in another process".into());
         }
         file.write_all(self.pending.as_bytes())?;

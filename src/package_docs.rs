@@ -178,9 +178,15 @@ mod tests {
         // A docs directory alone may belong to an unrelated installation.
         fs::create_dir(root.join("docs")).unwrap();
         assert_eq!(package_dir_from(None, &root.join("pi-port")), None);
-        let body = docs_section_body_for(&lookup_from(Path::new("/pkg")));
-        assert!(body.contains("- Additional docs: /pkg/docs"));
-        assert!(body.contains("- Examples: /pkg/examples (extensions, custom tools, SDK)"));
+        let body = docs_section_body_for(&lookup_from(&root));
+        assert!(body.contains(&format!(
+            "- Additional docs: {}",
+            root.join("docs").display()
+        )));
+        assert!(body.contains(&format!(
+            "- Examples: {} (extensions, custom tools, SDK)",
+            root.join("examples").display()
+        )));
         let _ = fs::remove_dir_all(&root);
     }
 }

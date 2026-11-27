@@ -29,6 +29,19 @@ fn mcp_manager_enables_servers_and_saves_tool_exposure() {
 }
 
 #[test]
+fn terminal_signals_restore_the_terminal_and_reap_shell_children() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/terminal_signals.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn interactive_conversation_on_a_pseudoterminal() {
     let status = Command::new("python3")
         .args([

@@ -3260,6 +3260,7 @@ fn config_resource_precedence_matches_pi_ranking() {
                 "/tests/reference/config-resource-precedence.py"
             ),
             env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
         .unwrap();

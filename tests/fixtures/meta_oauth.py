@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as temp:
             if cancel:
                 os.write(m,b"\x1b")
                 expect(b"> ")
-                assert not (d/"auth.json").exists() and not (d/"polls").exists()
+                assert (d/"auth.json").read_bytes() == b"{}" and not (d/"polls").exists()
         expect(b"Enabling Meta Model API access")
         expect(b"Logged in to")
         expect(b"> ")

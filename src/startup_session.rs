@@ -156,5 +156,6 @@ pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
             .expect("initialized session")
             .rename(pi_port::normalize_session_name(name).ok_or("Empty session name")?)?;
     }
+    resources::initialize_auth_storage();
     Agent::load_in(args, session, &runtime_cwd).map(Some)
 }

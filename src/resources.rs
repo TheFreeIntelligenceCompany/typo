@@ -219,6 +219,19 @@ pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
     }
 }
 
+pub(crate) fn initialize_auth_storage() {
+    let Ok(agent) = agent_dir() else { return };
+    let auth = agent.join("auth.json");
+    if !auth.exists() {
+        let _ = update_json_if(
+            &agent,
+            "auth.json",
+            || Ok(Value::new_object()),
+            |_| Ok(!auth.exists()),
+        );
+    }
+}
+
 /// Serialize read-modify-write operations across harnesses and publish complete JSON atomically.
 pub fn update_global_settings(
     update: impl FnOnce(&mut Value) -> Result<(), Error>,
@@ -300,7 +313,9 @@ pub fn update_json_with_indent(
         {
             output.set_permissions(meta.permissions())?;
         }
-        if indent.bytes().all(|b| b == b' ') {
+        if name == "auth.json" && settings.is_empty() {
+            output.write_all(b"{}")?;
+        } else if indent.bytes().all(|b| b == b' ') {
             writeln!(output, "{}", settings.pretty(indent.len().min(10) as u16))?;
         } else {
             for line in settings.pretty(1).lines() {

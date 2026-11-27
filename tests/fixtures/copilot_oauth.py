@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as directory:
         expect("> ")
         (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("> ")
         (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b")
-        expect("> ");assert not (root/"auth.json").exists()
+        expect("> ");assert (root/"auth.json").read_bytes() == b"{}"
         login();expect("ABCD-EFGH");expect("Enabling models");expect("Logged in to GitHub Copilot");expect("> ")
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]
         assert stored["refresh"]=="github-secret" and stored["enterpriseUrl"]=="company.test"

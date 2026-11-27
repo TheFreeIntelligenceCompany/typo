@@ -50,7 +50,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture reply"},"finish_
                 expect("Waiting for cancellation")
                 os.write(master,b"\x1b")
                 expect("> ")
-                assert not (agent/"auth.json").exists()
+                assert (agent/"auth.json").read_bytes() == b"{}"
                 assert (root/"cancelled").read_text()=="yes"
             else:
                 expect("Paste the authorization code")

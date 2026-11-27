@@ -324,6 +324,9 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             ));
         }
     };
+    if options.kind != Kind::Check || options.refresh {
+        crate::resources::initialize_auth_storage();
+    }
     let registry = ProviderRegistrations::default();
     if options.kind != Kind::Check {
         match options.print(&registry) {

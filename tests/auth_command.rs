@@ -274,3 +274,40 @@ fn startup_consolidates_legacy_credentials_and_keeps_existing_auth() {
     );
     assert!(agent.join("oauth.json").is_file());
 }
+
+#[test]
+fn startup_initializes_private_empty_auth_storage() {
+    let p = Profile::new("initialize");
+    let agent = p.0.join("agent");
+    let path = agent.join("auth.json");
+    let invalid_session = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        .args(["--offline", "--mode", "rpc", "--session", "missing-session"])
+        .env("PI_CODING_AGENT_DIR", &agent)
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(!invalid_session.status.success());
+    assert!(!path.exists());
+
+    for args in [["--version", "--offline"], ["--help", "--offline"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .args(args)
+            .env("PI_CODING_AGENT_DIR", &agent)
+            .current_dir(&p.0)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        if args[0] == "--version" {
+            assert!(!path.exists());
+        }
+    }
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

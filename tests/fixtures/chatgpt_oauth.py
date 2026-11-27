@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as d:
         q=login()
         send("http://127.0.0.1:1455/auth/callback?code=bad&state=wrong&client_id=issued-test")
         expect(b"OAuth state mismatch")
-        assert not (root/"auth.json").exists()
+        assert (root/"auth.json").read_bytes() == b"{}"
         again=login()
         assert q["ext_agent_host_id"] == again["ext_agent_host_id"] == ["urn:uuid:"+json.loads((root/"settings.json").read_text())["deviceId"]]
         assert again["state"]!=q["state"] and again["nonce"]!=again["state"] and again["client_id"]==["dynamic_agent_client"]

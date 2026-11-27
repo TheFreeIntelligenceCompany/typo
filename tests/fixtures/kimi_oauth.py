@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as directory:
         login()
         expect(b"Kimi Code login was denied.")
         expect(b"> ")
-        assert not (root/"auth.json").exists()
+        assert (root/"auth.json").read_bytes() == b"{}"
         (root/"denied").unlink()
         (root/"poll-count").unlink()
         login()

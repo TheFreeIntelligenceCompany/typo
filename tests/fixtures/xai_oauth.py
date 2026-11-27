@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as d:
         login()
         expect(b"xAI device authorization was denied")
         expect(b"> ")
-        assert not (root/"auth.json").exists()
+        assert (root/"auth.json").read_bytes() == b"{}"
         (root/"deny").unlink()
         (root/"polls").unlink()
         before=time.time()

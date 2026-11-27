@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert redirect==("https://platform.claude.com/oauth/code/callback" if mode=="copy" else "http://localhost:53692/callback")
             (root/"challenge").write_text(fields["code_challenge"][0]);(root/"redirect").write_text(redirect)
             if mode=="invalid":
-                send("fixture-grant#wrong-state");expect("OAuth state mismatch");assert not (root/"auth.json").exists()
+                send("fixture-grant#wrong-state");expect("OAuth state mismatch");assert (root/"auth.json").read_bytes() == b"{}"
             else:
                 state=fields["state"][0]
                 send("fixture-grant#"+state if mode=="copy" else redirect+"?code=fixture-grant&state="+state)

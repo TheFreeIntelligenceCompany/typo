@@ -214,7 +214,7 @@ fn explicit_api_key_only_authenticates_the_selected_provider() {
         let request = fs::read_to_string(c.dir.join("request")).unwrap();
         assert!(request.contains(&format!("Authorization: Bearer {key}")));
     }
-    assert!(!c.dir.join("auth.json").exists());
+    assert_eq!(fs::read(c.dir.join("auth.json")).unwrap(), b"{}");
 }
 
 #[test]

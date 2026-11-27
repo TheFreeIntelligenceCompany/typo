@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("bad#wrong-state")
         expect(b"State mismatch")
         expect(b"> ")
-        assert not (root/"auth.json").exists()
+        assert (root/"auth.json").read_bytes() == b"{}"
         send("/login openai-codex\t")
         expect(b"Browser login (default)")
         send("")

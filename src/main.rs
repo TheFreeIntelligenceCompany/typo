@@ -388,6 +388,7 @@ fn run(mut args: Args) -> Result<(), Error> {
     keybinding_config::migrate();
     resources::migrate_legacy_prompt_directories(report_migration);
     if args.help {
+        resources::initialize_auth_storage();
         let flags = std::env::current_dir()
             .map_err(Error::from)
             .and_then(|cwd| resources::Resources::for_session(&cwd, &args))
@@ -400,6 +401,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         return Ok(());
     }
     if let Some(query) = &args.list_models {
+        resources::initialize_auth_storage();
         let mut resources = resources::Resources::for_session(&std::env::current_dir()?, &args)?;
         extensions::Extensions::prepare_providers(&mut resources, &args)?;
         return catalog::list(query.as_deref(), &resources.providers());

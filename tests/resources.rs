@@ -1215,6 +1215,31 @@ fn tool_selection_and_context_opt_out() {
     assert!(!system.contains("Use bash for file operations"));
 }
 #[test]
+fn startup_migrates_managed_binaries_without_replacing_installed_copies() {
+    let p = Project::new("legacy-binaries");
+    let tools = p.agent.join("tools");
+    let bin = p.agent.join("bin");
+    fs::create_dir(&tools).unwrap();
+    fs::create_dir(&bin).unwrap();
+    for name in ["fd", "rg", "fd.exe", "rg.exe", "custom"] {
+        fs::write(tools.join(name), name).unwrap();
+    }
+    fs::write(bin.join("rg"), "installed").unwrap();
+
+    for expect_notice in [true, false] {
+        let output = p.run(&["--help"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.contains("Migrated managed binaries"), expect_notice);
+        for name in ["fd", "rg", "fd.exe", "rg.exe"] {
+            assert!(!tools.join(name).exists());
+            let expected = if name == "rg" { "installed" } else { name };
+            assert_eq!(fs::read_to_string(bin.join(name)).unwrap(), expected);
+        }
+        assert_eq!(fs::read_to_string(tools.join("custom")).unwrap(), "custom");
+    }
+}
+
+#[test]
 fn legacy_commands_move_to_prompts_before_discovery() {
     let p = Project::new("legacy-commands");
     let shared = p.dir.join("shared");

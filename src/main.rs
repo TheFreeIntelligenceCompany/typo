@@ -374,13 +374,15 @@ fn run(mut args: Args) -> Result<(), Error> {
     let metadata_command =
         !args.print && args.mode.is_none() && (args.help || args.list_models.is_some());
     let interactive = args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal());
-    resources::migrate_legacy_prompt_directories(|message| {
+    let report_migration = |message: &str| {
         if metadata_command || interactive {
             println!("{message}");
         } else {
             eprintln!("{message}");
         }
-    });
+    };
+    resources::migrate_managed_binaries(report_migration);
+    resources::migrate_legacy_prompt_directories(report_migration);
     if args.help {
         let flags = std::env::current_dir()
             .map_err(Error::from)

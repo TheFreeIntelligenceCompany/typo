@@ -118,6 +118,50 @@ pub fn agent_dir() -> Result<PathBuf, Error> {
         .ok_or_else(|| "Missing agent directory".into())
 }
 
+pub(crate) fn migrate_managed_binaries(report: impl Fn(&str)) {
+    let Ok(agent) = agent_dir() else { return };
+    let tools = agent.join("tools");
+    if !tools.exists() {
+        return;
+    }
+    let bin = agent.join("bin");
+    let mut moved = false;
+    for name in ["fd", "rg", "fd.exe", "rg.exe"] {
+        let old = tools.join(name);
+        if !old.exists() || fs::create_dir_all(&bin).is_err() {
+            continue;
+        }
+        let new = bin.join(name);
+        if new.exists() {
+            let _ = fs::remove_file(&old);
+        } else if rename_without_replacing(&old, &new).is_ok() {
+            moved = true;
+        }
+    }
+    if moved {
+        report("Migrated managed binaries tools/ → bin/");
+    }
+}
+
+fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        source,
+        rustix::fs::CWD,
+        destination,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(std::io::Error::from);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        if destination.exists() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        fs::rename(source, destination)
+    }
+}
+
 pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
     let locations = [
         ("Global", agent_dir().ok()),
@@ -133,18 +177,7 @@ pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
         if !commands.exists() || prompts.exists() {
             continue;
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let result = rustix::fs::renameat_with(
-            rustix::fs::CWD,
-            &commands,
-            rustix::fs::CWD,
-            &prompts,
-            rustix::fs::RenameFlags::NOREPLACE,
-        )
-        .map_err(std::io::Error::from);
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let result = fs::rename(&commands, &prompts);
-        match result {
+        match rename_without_replacing(&commands, &prompts) {
             Ok(()) => report(&format!("Migrated {label} commands/ → prompts/")),
             Err(error) => report(&format!(
                 "Warning: Could not migrate {label} commands/ to prompts/: {error}"

@@ -44,6 +44,22 @@ pub fn forest(entries: &[Value]) -> Forest {
 pub fn write(entries: &[Value], out: &mut impl Write) -> io::Result<()> {
     let Forest { children, roots } = forest(entries);
     let labels = resolved_labels(entries);
+    let mut numeric_labels = HashMap::new();
+    for entry in entries.iter().filter(|entry| entry["type"] == "label") {
+        let target = &entry["targetId"];
+        if target.as_f64().is_none() {
+            continue;
+        }
+        let key = target.dump();
+        if entry["label"]
+            .as_str()
+            .is_some_and(|label| !label.is_empty())
+        {
+            numeric_labels.insert(key, entry);
+        } else {
+            numeric_labels.remove(&key);
+        }
+    }
     out.write_all(b"[")?;
     let mut stack = vec![roots.iter().enumerate()];
     while let Some(siblings) = stack.last_mut() {
@@ -60,10 +76,18 @@ pub fn write(entries: &[Value], out: &mut impl Write) -> io::Result<()> {
         let entry = &entries[i];
         out.write_all(br#"{"entry":"#)?;
         entry.write(out)?;
-        if let Some(id) = entry["id"].as_str()
-            && let label = &labels[id]
-            && label.is_object()
-        {
+        let label = entry["id"]
+            .as_str()
+            .and_then(|id| {
+                let label = &labels[id];
+                label.is_object().then_some(label)
+            })
+            .or_else(|| {
+                entry["id"]
+                    .as_f64()
+                    .and_then(|_| numeric_labels.get(&entry["id"].dump()).copied())
+            });
+        if let Some(label) = label {
             out.write_all(br#","label":"#)?;
             label["label"].write(out)?;
             if label.has_key("timestamp") {
@@ -116,6 +140,20 @@ mod tests {
         assert_eq!(forest.children[0], vec![2]);
         assert_eq!(forest.children[1], vec![3]);
         assert_eq!(forest.children[4], vec![5]);
+    }
+
+    #[test]
+    fn numeric_labels_are_distinct_from_string_labels() {
+        let entries = [
+            object! {type:"message",id:42,parentId:Value::Null},
+            object! {type:"message",id:"42",parentId:42},
+            object! {type:"label",id:"label",parentId:"42",targetId:42,label:"numeric"},
+        ];
+        let mut output = Vec::new();
+        write(&entries, &mut output).unwrap();
+        let result = json::parse(std::str::from_utf8(&output).unwrap()).unwrap();
+        assert_eq!(result[0]["label"], "numeric");
+        assert!(!result[0]["children"][0].has_key("label"));
     }
 
     #[test]

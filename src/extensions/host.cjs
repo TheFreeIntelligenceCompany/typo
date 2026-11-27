@@ -2136,9 +2136,10 @@ function sessionTree(data) {
         nodes.set(entry.id, {entry:structuredClone(entry),children:[],label:bookmark?.label,labelTimestamp:bookmark?.timestamp});
     }
     const roots = [];
-    for (const node of nodes.values()) {
-        const parent = nodes.get(node.entry.parentId);
-        if (parent && parent !== node) parent.children.push(node);
+    for (const entry of data.entries) {
+        const node = nodes.get(entry.id);
+        const parent = nodes.get(entry.parentId);
+        if (entry.parentId !== null && parent && parent !== node) parent.children.push(node);
         else roots.push(node);
     }
     for (const node of nodes.values()) {

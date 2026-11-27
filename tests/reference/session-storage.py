@@ -108,7 +108,8 @@ def case_extension_branch(binary, root, label):
     entries = [
         {"type": "custom", "id": entry_id, "parentId": parent, "customType": "fixture"}
         for entry_id, parent in [
-            ("a", None), ("c", "b"), ("b", "a"), ("sibling", "b"), ("sibling", "a"), ("d", "c")
+            ("a", None), ("c", "b"), ("b", "a"), ("sibling", "b"),
+            ("sibling", "a"), ("orphan", "absent"), ("d", "c")
         ]
     ]
     entries[0] = dict(BRANCH[0])
@@ -120,12 +121,20 @@ export default pi => pi.on("session_start", (_, ctx) => {
     const sm = ctx.sessionManager;
     const ids = branch => branch.map(entry => entry.id);
     const active = ids(sm.getBranch());
+    const roots = sm.getTree();
+    const root = roots.find(node => node.entry.id === "a");
+    const b = root.children.find(node => node.entry.id === "b");
     writeFileSync("branches.json", JSON.stringify({
         activeStartsWith:active.slice(0, 4), activeEndsAtLeaf:active.at(-1) === sm.getLeafId(),
         leaf:ids(sm.getBranch("d")), explicit:ids(sm.getBranch("c")), root:ids(sm.getBranch("a")),
         sibling:ids(sm.getBranch("sibling")), missing:ids(sm.getBranch("unknown")),
         siblingParent:sm.getEntry("sibling")?.parentId, missingEntry:sm.getEntry("unknown") === undefined,
         userMessage:sm.getEntry("a")?.message, assistantMessage:sm.getEntry("c")?.message,
+        roots:roots.map(node => node.entry.id),
+        rootChildren:root.children.map(node => node.entry.id),
+        bChildren:b.children.map(node => node.entry.id),
+        sharedNode:b.children.find(node => node.entry.id === "sibling") ===
+            root.children.find(node => node.entry.id === "sibling"),
         nullSelectsActive:JSON.stringify(ids(sm.getBranch(null))) === JSON.stringify(active),
     }));
 });
@@ -136,6 +145,8 @@ export default pi => pi.on("session_start", (_, ctx) => {
                 "leaf": ["a", "b", "c", "d"], "explicit": ["a", "b", "c"], "root": ["a"],
                 "sibling": ["a", "sibling"], "missing": [], "siblingParent": "a",
                 "userMessage": BRANCH[0]["message"], "assistantMessage": BRANCH[2]["message"],
+                "roots": ["a", "orphan"], "rootChildren": ["b", "sibling"],
+                "bChildren": ["c", "sibling"], "sharedNode": True,
                 "missingEntry": True, "nullSelectsActive": True}
     check(f"{label} extension branch paths", observed == expected, str(observed))
 

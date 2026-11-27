@@ -33,8 +33,8 @@ def run(binary, scenario):
                             "id": call_id,
                             "type": "function",
                             "function": {
-                                "name": ("ls" if scenario == "mixed" and index == 1 else "bash") if scenario in ("builtin", "mixed") else ("bash" if scenario.startswith("cross") and index == 0 else "probe"),
-                                "arguments": json.dumps(({"path": "."} if scenario == "mixed" and index == 1 else {"command": command}) if scenario in ("builtin", "mixed") or (scenario.startswith("cross") and index == 0) else {"delay": delay}),
+                                "name": ("ls" if scenario == "mixed" and index == 1 else "read" if scenario == "read" and index == 1 else "bash") if scenario in ("builtin", "mixed", "read") else ("bash" if scenario.startswith("cross") and index == 0 else "probe"),
+                                "arguments": json.dumps(({"path": "." if scenario == "mixed" else "sample.txt"} if scenario in ("mixed", "read") and index == 1 else {"command": command}) if scenario in ("builtin", "mixed", "read") or (scenario.startswith("cross") and index == 0) else {"delay": delay}),
                             },
                         }
                         for index, (call_id, command, delay) in enumerate(
@@ -64,9 +64,10 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
+            (root / "sample.txt").write_text("sample contents\n")
             extension_args = []
-            if scenario == "mixed":
-                extension_args = ["--tools", "bash,ls"]
+            if scenario in ("mixed", "read"):
+                extension_args = ["--tools", "bash,ls" if scenario == "mixed" else "bash,read"]
             elif scenario != "builtin":
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
@@ -110,7 +111,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
     differences = []
-    for scenario in ("builtin", "mixed", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle"):
+    for scenario in ("builtin", "mixed", "read", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle"):
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

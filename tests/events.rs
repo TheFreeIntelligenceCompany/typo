@@ -3178,12 +3178,13 @@ pi.registerTool({
 
 #[test]
 fn builtin_tool_batches_complete_concurrently_but_record_results_in_call_order() {
-    for mixed in [false, true] {
+    for kind in ["shell", "ls", "read", "image"] {
         let f = Fixture::new(
-            if mixed {
-                "parallel-mixed"
-            } else {
-                "parallel-shell"
+            match kind {
+                "ls" => "parallel-mixed",
+                "read" => "parallel-read",
+                "image" => "parallel-image",
+                _ => "parallel-shell",
             },
             r#"#!/bin/sh
 set -eu
@@ -3198,14 +3199,25 @@ fi
         );
         let calls = vec![
             json::object! {id:"slow",function:{name:"bash",arguments:json::object!{command:"sleep 0.7; printf slow"}.dump()}},
-            if mixed {
+            if kind == "ls" {
                 json::object! {id:"fast",function:{name:"ls",arguments:json::object!{path:"."}.dump()}}
+            } else if kind == "read" || kind == "image" {
+                json::object! {id:"fast",function:{name:"read",arguments:json::object!{path:if kind == "image" {"image.png"} else {"input.txt"}}.dump()}}
             } else {
                 json::object! {id:"fast",function:{name:"bash",arguments:json::object!{command:"printf fast"}.dump()}}
             },
         ];
+        fs::write(f.0.join("input.txt"), "parallel read").unwrap();
+        if kind == "image" {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            fs::write(f.0.join("image.png"), STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==").unwrap()).unwrap();
+        }
         fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
-        let output = f.command().args(["--tools", "bash,ls"]).output().unwrap();
+        let output = f
+            .command()
+            .args(["--tools", "bash,ls,read"])
+            .output()
+            .unwrap();
         assert!(output.status.success());
         let events: Vec<_> = String::from_utf8(output.stdout)
             .unwrap()
@@ -3244,6 +3256,24 @@ fi
             .map(|event| event["message"]["toolCallId"].as_str().unwrap())
             .collect();
         assert_eq!(results, ["slow", "fast"]);
+        if kind == "read" {
+            assert!(
+                events
+                    .iter()
+                    .any(|event| event["type"] == "tool_execution_end"
+                        && event["toolCallId"] == "fast"
+                        && event["result"]["content"][0]["text"] == "parallel read")
+            );
+        }
+        if kind == "image" {
+            assert!(events.iter().any(|event| {
+                event["type"] == "tool_execution_end"
+                    && event["toolCallId"] == "fast"
+                    && event["result"]["content"]
+                        .members()
+                        .any(|block| block["type"] == "image" && block["mimeType"] == "image/png")
+            }));
+        }
     }
 }
 

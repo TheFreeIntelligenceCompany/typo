@@ -1580,7 +1580,10 @@ impl Agent {
             };
             let extension = self.extensions.contains(name) && !self.extensions.model_only(name);
             let builtin = !self.extensions.registered.contains(name)
-                && matches!(name, "bash" | "powershell" | "ls" | "find" | "grep");
+                && matches!(
+                    name,
+                    "bash" | "powershell" | "ls" | "find" | "grep" | "read"
+                );
             if (!extension && !builtin)
                 || (extension && self.extensions.requires_sequential_tool_execution(name))
                 || !self
@@ -1656,6 +1659,14 @@ impl Agent {
         let connection = self.selected()?;
         let shell = self.contextual_shell(connection);
         let model = connection.descriptor.clone();
+        let read_model = crate::context::routed_model(
+            &connection.descriptor,
+            self.session
+                .iter()
+                .flat_map(session::Session::branch_entries),
+            &self.prompt_resources.providers,
+        )
+        .unwrap_or_else(|| model.clone());
         let resize = self.settings.resize_images;
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -1670,7 +1681,11 @@ impl Agent {
                 let context = context.clone();
                 let cancel = sink.cancel.clone();
                 let shell = shell.clone();
-                let model = model.clone();
+                let model = if name == "read" {
+                    read_model.clone()
+                } else {
+                    model.clone()
+                };
                 scope.spawn(move || {
                     let result = if *extension {
                         extensions

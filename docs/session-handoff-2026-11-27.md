@@ -27,3 +27,11 @@ There was 2.5 GiB free on the workspace volume at this check. A verification bui
 ## Completed worker integrations
 
 The two successful assignments were reviewed and cherry-picked onto `main`: TUI PTY parity (`353f8d9`) and the release benchmark harness (`020ece5`). The TUI worker explicitly could not allocate a PTY in its sandbox, so its new differential and Rust coverage still needs a host run. The release worker added `benchmarks/release.py`, helper unit tests, and an artifact procedure; final measurements still require integrated binaries on a suitable host. The TUI implementation accompanying the PTY comparison was integrated in `40c0066`. The standalone width regression passed on macOS after adapting the ICU map lookup to the pinned library.
+
+## Integrated host comparisons
+
+- The native matrix at `de10c95` passed on all four native platforms and Windows GNU cross-check. The [matrix for b44b522](https://github.com/dennisonbertram/pi-port/actions/runs/46050822119) covers the later session, terminal, extension and compaction changes.
+- The local default Cargo suite after integrating the RPC protocol and upstream inventory reported 777 passed, zero failures and two ignored live OpenRouter cases. The two width tests and the inventory checks passed separately after classifying upstream title matches as review leads.
+- All ten simulated provider protocols matched for streaming, tool use and resume in the host comparison after the Pi Messages cancellation fix. The nine SSE protocols also matched on the five RPC retry/error/cancellation cases. Direct live vendor endpoints still need verification. The later Anthropic and Gemini changes have focused Rust tests and need the combined loopback rerun.
+- The package fixture now checks an actual persisted custom message after RPC input closes. Both executables passed. The RPC protocol driver also passed against both executables, including a queued follow-up inside the same agent run, cancellation acknowledgment, and EOF while streaming.
+- The editor width difference at 80 columns is still open. The macOS terminal flags and queued-input restoration checks passed after replacing the flushing restore.

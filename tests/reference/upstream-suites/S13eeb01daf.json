@@ -11,7 +11,11 @@
     "--rust-tests",
     "{rust_tests}"
   ],
-  "seconds": 12.742,
+  "seconds": 11.68,
+  "oracle_tools": {
+    "fd": "/Users/dennison/.pi/agent/bin/fd",
+    "rg": "/Users/dennison/.pi/agent/bin/rg"
+  },
   "cases": [
     {
       "line": 81,
@@ -233,7 +237,7 @@
       "line": 571,
       "title": "should reject a null exit code from custom operations",
       "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations that return a null exit code; served by Pi's TypeScript implementation."
+      "reason": "Uses SDK-only custom BashOperations that return a null exit code; the injection seam is TS-only. The production guard is covered by src/shell.rs::upstream_bash_missing_exit_code_is_rejected."
     },
     {
       "line": 585,
@@ -246,7 +250,7 @@
       "line": 590,
       "title": "should include full output path for truncated timeout and abort errors",
       "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations that throw timeout/abort errors; the Rust production footer is covered by src/shell.rs::tool_truncated_timeout_and_abort_keep_the_full_output_footer, but this test itself is TS-only."
+      "reason": "Uses SDK-only custom BashOperations that throw timeout/abort errors; the injection seam is TS-only. The production footer is covered by src/shell.rs::tool_truncated_timeout_and_abort_keep_the_full_output_footer."
     },
     {
       "line": 626,
@@ -259,25 +263,25 @@
       "line": 636,
       "title": "should handle process spawn errors",
       "status": "ts-only",
-      "reason": "Mocks getShellConfig to force a spawn ENOENT; Rust validates custom shell paths before spawning, so this seam is TS-only."
+      "reason": "Mocks getShellConfig to force a spawn ENOENT; the injection seam is TS-only. Rust's normal custom-shell path rejects a missing executable in src/shell.rs::upstream_bash_custom_shell_path_resolution, and its process launch failure is covered by src/shell.rs::upstream_bash_process_spawn_failure_is_reported."
     },
     {
       "line": 647,
       "title": "should pass shellPath through to shell resolution",
       "status": "ts-only",
-      "reason": "Mocks getShellConfig and asserts shellPath plumbing; the calls were served by Pi's TypeScript implementation, not the Rust adapter."
+      "reason": "Mocks getShellConfig and asserts shellPath plumbing; the injection seam is TS-only. Rust's normal custom shell path and missing-path diagnostic are covered by src/shell.rs::upstream_bash_custom_shell_path_resolution."
     },
     {
       "line": 669,
       "title": "should send commands over stdin when shell resolution requires it",
       "status": "ts-only",
-      "reason": "Mocks getShellConfig to select stdin command transport; the local-operations call is served by Pi's TypeScript implementation, not the Rust adapter."
+      "reason": "Mocks getShellConfig to select stdin command transport; the injection seam is TS-only. Rust's actual legacy-WSL stdin transport classification is covered by src/shell.rs::only_legacy_wsl_launchers_receive_shell_commands_on_stdin."
     },
     {
       "line": 693,
       "title": "should resolve legacy WSL bash.exe to stdin command transport",
       "status": "ts-only",
-      "reason": "Pure TypeScript shell-resolution assertion: it calls getShellConfig directly and makes no tool call."
+      "reason": "Pure TypeScript shell-resolution assertion: it calls getShellConfig directly and makes no tool call. Rust's actual legacy-WSL stdin transport classification is covered by src/shell.rs::only_legacy_wsl_launchers_receive_shell_commands_on_stdin."
     },
     {
       "line": 719,
@@ -304,19 +308,19 @@
       "line": 744,
       "title": "should coalesce streaming updates for chatty output",
       "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations to emit 5000 synthetic chunks; served by Pi's TypeScript implementation."
+      "reason": "Uses SDK-only custom BashOperations to emit 5000 synthetic chunks; the injection seam is TS-only. Production update coalescing is covered by src/shell.rs::upstream_bash_coalesces_streaming_updates."
     },
     {
       "line": 764,
       "title": "should not count a trailing newline as an extra truncated bash output line",
       "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the Rust line-limit path is covered by src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output, but this test itself is TS-only."
+      "reason": "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the injection seam is TS-only. The production line-limit path is covered by src/shell.rs::upstream_bash_trailing_newline_is_not_an_extra_line and src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output."
     },
     {
       "line": 786,
       "title": "should decode UTF-8 characters split across output chunks",
       "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the Rust decoder is covered by src/shell.rs::decodes_character_and_escape_sequences_across_reads, but this test itself is TS-only."
+      "reason": "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the injection seam is TS-only. The production decoder is covered by src/shell.rs::upstream_bash_tool_decodes_split_utf8_chunks and src/shell.rs::decodes_character_and_escape_sequences_across_reads."
     },
     {
       "line": 802,
@@ -618,7 +622,8 @@
       "blocked": 0,
       "ts-only": 0
     },
-    "adapter_calls": 91,
+    "adapter_calls": 80,
+    "adapter_passthrough_calls": 9,
     "oracle": {
       "total": 85,
       "passed": 85,

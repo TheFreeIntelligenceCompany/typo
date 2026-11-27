@@ -22,6 +22,7 @@ const SUITE = "packages/coding-agent/test/tools.test.ts";
 const PIN = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32";
 const ADAPTER = path.join(HERE, "tools-suite-adapter.mjs");
 const CONFIG = path.join(HERE, "vitest-tools-suite.config.mjs");
+const DEFAULT_REPORT = path.join(REPORT_DIR, "S13eeb01daf.json");
 const ARGV = [
 	"node",
 	"tests/reference/run-tools-suite.mjs",
@@ -35,10 +36,15 @@ const ARGV = [
 
 function parseArgs(argv) {
 	const values = {};
-	for (let i = 0; i < argv.length; i += 2) {
+	for (let i = 0; i < argv.length; i++) {
 		const key = argv[i];
-		const value = argv[i + 1];
-		if (!key?.startsWith("--") || value === undefined) throw new Error(`bad argument ${key ?? ""}`);
+		if (!key?.startsWith("--")) throw new Error(`bad argument ${key ?? ""}`);
+		if (key === "--update-report") {
+			values["update-report"] = true;
+			continue;
+		}
+		const value = argv[++i];
+		if (value === undefined) throw new Error(`missing value for ${key}`);
 		values[key.slice(2)] = value;
 	}
 	for (const key of ["upstream", "suite", "rust-tests"]) {
@@ -109,17 +115,93 @@ function findVitest(upstream) {
 	throw new Error(`could not find vitest under ${upstream}`);
 }
 
-function runPhase({ phase, upstream, suite, packageRoot, work, log, serverPort }) {
+// The oracle and the Rust adapter both shell out to fd/rg.  Do not rely on the
+// caller's HOME or PATH: the coordinator deliberately runs this with a fresh
+// HOME.  Resolve the executables from an explicit option, an environment
+// override, the host's real home, or PATH, and prepend their directories for
+// both phases.  Only the two executables are exposed; no Pi config or
+// credentials are copied into the fresh HOME.
+function resolveTool(name, explicit) {
+	const filename = name + (process.platform === "win32" ? ".exe" : "");
+	const envName = `PI_TOOLS_SUITE_${name.toUpperCase()}`;
+	const candidates = [];
+	if (explicit) candidates.push(explicit);
+	if (process.env[envName]) candidates.push(process.env[envName]);
+	const realHome = os.userInfo().homedir;
+	candidates.push(path.join(realHome, ".pi", "agent", "bin", filename));
+	for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+		if (directory) candidates.push(path.join(directory, filename));
+	}
+	for (const candidate of candidates) {
+		try {
+			if (fs.statSync(candidate).isFile()) {
+				fs.accessSync(candidate, fs.constants.X_OK);
+				return fs.realpathSync(candidate);
+			}
+		} catch {}
+	}
+	throw new Error(`could not find ${filename}; pass --${name} or set ${envName}`);
+}
+
+function toolEnvironment(tools) {
+	const directories = [...new Set([path.dirname(tools.fd), path.dirname(tools.rg)])];
+	return {
+		PATH: [...directories, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
+		PI_TOOLS_SUITE_FD: tools.fd,
+		PI_TOOLS_SUITE_RG: tools.rg,
+	};
+}
+
+function reportRows(report) {
+	return [
+		...(report.cases ?? []).map((entry) => ({ ...entry, kind: "literal" })),
+		...(report.generated_cases ?? []).map((entry) => ({ ...entry, kind: entry.kind ?? "generated" })),
+	];
+}
+
+// Regenerating the report must not silently turn a previously native case into
+// a passthrough case.  A future adapter that stops logging Rust-backed calls
+// recomputes those rows as ts-only and fails this comparison instead of
+// appearing verified on replay.
+function compareCaseStatuses(report, baselinePath) {
+	if (!fs.existsSync(baselinePath)) return;
+	const baseline = readJson(baselinePath);
+	const key = (entry) => `${entry.kind}\0${entry.line}\0${entry.title}`;
+	const expected = new Map(reportRows(baseline).map((entry) => [key(entry), entry]));
+	const actual = new Map(reportRows(report).map((entry) => [key(entry), entry]));
+	const problems = [];
+	for (const [caseKey, now] of actual) {
+		const before = expected.get(caseKey);
+		if (!before) {
+			problems.push(`new case ${now.line} ${JSON.stringify(now.title)} (${now.status})`);
+		} else if (before.status !== now.status) {
+			problems.push(
+				`${now.line} ${JSON.stringify(now.title)}: checked-in ${before.status}, recomputed ${now.status}`,
+			);
+		}
+	}
+	for (const [caseKey, before] of expected) {
+		if (!actual.has(caseKey)) problems.push(`missing case ${before.line} ${JSON.stringify(before.title)}`);
+	}
+	if (problems.length) {
+		throw new Error(`case statuses differ from ${path.relative(ROOT, baselinePath)}:\n${problems.join("\n")}`);
+	}
+}
+
+function runPhase({ phase, upstream, suite, packageRoot, work, log, serverPort, tools, temp }) {
 	const json = path.join(work, `${phase}.json`);
 	const fd = fs.openSync(log, "a");
 	try {
 		const env = {
 			...process.env,
+			...toolEnvironment(tools),
+			TMPDIR: temp,
+			TMP: temp,
+			TEMP: temp,
 			PI_TOOLS_SUITE_PHASE: phase,
 			PI_TOOLS_SUITE_UPSTREAM: upstream,
 			PI_TOOLS_SUITE_FILE: suite,
 			PI_TOOLS_SUITE_ADAPTER: ADAPTER,
-			PI_TOOLS_SUITE_INPUTS: path.join(work, "inputs.json"),
 			PI_TOOLS_SUITE_MODES: path.join(work, `modes-${phase}.jsonl`),
 			PI_TOOLS_SUITE_DEBUG: process.env.PI_TOOLS_SUITE_DEBUG ?? "0",
 		};
@@ -203,36 +285,36 @@ function reasonFor(row, entries) {
 	const title = row.title.toLowerCase();
 	if (entries.length === 0) {
 		if (title.includes("wsl")) {
-			return "Pure TypeScript shell-resolution assertion: it calls getShellConfig directly and makes no tool call.";
+			return "Pure TypeScript shell-resolution assertion: it calls getShellConfig directly and makes no tool call. Rust's actual legacy-WSL stdin transport classification is covered by src/shell.rs::only_legacy_wsl_launchers_receive_shell_commands_on_stdin.";
 		}
 		if (title.includes("stdin")) {
-			return "Mocks getShellConfig to select stdin command transport; the local-operations call is served by Pi's TypeScript implementation, not the Rust adapter.";
+			return "Mocks getShellConfig to select stdin command transport; the injection seam is TS-only. Rust's actual legacy-WSL stdin transport classification is covered by src/shell.rs::only_legacy_wsl_launchers_receive_shell_commands_on_stdin.";
 		}
 		return "Pure TypeScript assertion with no adapter call; no Rust-backed call was made.";
 	}
 	if (title.includes("process spawn errors")) {
-		return "Mocks getShellConfig to force a spawn ENOENT; Rust validates custom shell paths before spawning, so this seam is TS-only.";
+		return "Mocks getShellConfig to force a spawn ENOENT; the injection seam is TS-only. Rust's normal custom-shell path rejects a missing executable in src/shell.rs::upstream_bash_custom_shell_path_resolution, and its process launch failure is covered by src/shell.rs::upstream_bash_process_spawn_failure_is_reported.";
 	}
 	if (title.includes("shellpath")) {
-		return "Mocks getShellConfig and asserts shellPath plumbing; the calls were served by Pi's TypeScript implementation, not the Rust adapter.";
+		return "Mocks getShellConfig and asserts shellPath plumbing; the injection seam is TS-only. Rust's normal custom shell path and missing-path diagnostic are covered by src/shell.rs::upstream_bash_custom_shell_path_resolution.";
 	}
 	if (title.includes("unknown edit access")) {
 		return "Uses SDK-only custom EditOperations to throw an unknown access error; served by Pi's TypeScript implementation.";
 	}
 	if (title.includes("null exit code")) {
-		return "Uses SDK-only custom BashOperations that return a null exit code; served by Pi's TypeScript implementation.";
+		return "Uses SDK-only custom BashOperations that return a null exit code; the injection seam is TS-only. The production guard is covered by src/shell.rs::upstream_bash_missing_exit_code_is_rejected.";
 	}
 	if (title.includes("full output path for truncated timeout")) {
-		return "Uses SDK-only custom BashOperations that throw timeout/abort errors; the Rust production footer is covered by src/shell.rs::tool_truncated_timeout_and_abort_keep_the_full_output_footer, but this test itself is TS-only.";
+		return "Uses SDK-only custom BashOperations that throw timeout/abort errors; the injection seam is TS-only. The production footer is covered by src/shell.rs::tool_truncated_timeout_and_abort_keep_the_full_output_footer.";
 	}
 	if (title.includes("coalesce streaming")) {
-		return "Uses SDK-only custom BashOperations to emit 5000 synthetic chunks; served by Pi's TypeScript implementation.";
+		return "Uses SDK-only custom BashOperations to emit 5000 synthetic chunks; the injection seam is TS-only. Production update coalescing is covered by src/shell.rs::upstream_bash_coalesces_streaming_updates.";
 	}
 	if (title.includes("trailing newline")) {
-		return "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the Rust line-limit path is covered by src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output, but this test itself is TS-only.";
+		return "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the injection seam is TS-only. The production line-limit path is covered by src/shell.rs::upstream_bash_trailing_newline_is_not_an_extra_line and src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output.";
 	}
 	if (title.includes("utf-8")) {
-		return "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the Rust decoder is covered by src/shell.rs::decodes_character_and_escape_sequences_across_reads, but this test itself is TS-only.";
+		return "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the injection seam is TS-only. The production decoder is covered by src/shell.rs::upstream_bash_tool_decodes_split_utf8_chunks and src/shell.rs::decodes_character_and_escape_sequences_across_reads.";
 	}
 	return "Uses an SDK-only seam; the call was served by Pi's TypeScript implementation and is not Rust parity evidence.";
 }
@@ -262,19 +344,35 @@ async function main() {
 	const pin = run("git", ["-C", upstream, "rev-parse", "HEAD"]).stdout.trim();
 	if (pin !== PIN) throw new Error(`expected pin ${PIN}, got ${pin}`);
 	const packageRoot = path.join(upstream, "packages/coding-agent");
+	const tools = {
+		fd: resolveTool("fd", args.fd),
+		rg: resolveTool("rg", args.rg),
+	};
 	const work = fs.mkdtempSync(path.join(os.tmpdir(), "pi-tools-suite-"));
+	const phaseTemps = {
+		pi: path.join(work, "tmp-pi"),
+		rust: path.join(work, "tmp-rust"),
+	};
+	fs.mkdirSync(phaseTemps.pi, { recursive: true });
+	fs.mkdirSync(phaseTemps.rust, { recursive: true });
 	const log = path.join(work, "run.log");
 	fs.writeFileSync(log, "");
 
-	const oracle = runPhase({ phase: "pi", upstream, suite, packageRoot, work, log });
+	const oracle = runPhase({
+		phase: "pi",
+		upstream,
+		suite,
+		packageRoot,
+		work,
+		log,
+		tools,
+		temp: phaseTemps.pi,
+	});
 	const oracleSummary = phaseSummary(oracle.report);
 	if (!oracleSummary || oracleSummary.total !== 85 || oracleSummary.failed !== 0) {
 		throw new Error(`Pi oracle failed: ${JSON.stringify(oracleSummary)}\n${failureMessages(oracle.report).join("\n")}`);
 	}
 
-	const inputs = path.join(work, "inputs.json");
-	if (!fs.existsSync(inputs)) throw new Error(`Pi phase captured no adapter inputs at ${inputs}`);
-	const inputRows = readJson(inputs);
 	const portFile = path.join(work, "server.port");
 	const serverLog = fs.openSync(log, "a");
 	const server = spawn(
@@ -282,14 +380,31 @@ async function main() {
 		["--ignored", "--exact", "tools::tests::upstream_suite_adapter", "--nocapture"],
 		{
 			cwd: ROOT,
-			env: { ...process.env, PI_TOOLS_SUITE_PORT_FILE: portFile },
+			env: {
+				...process.env,
+				...toolEnvironment(tools),
+				TMPDIR: phaseTemps.rust,
+				TMP: phaseTemps.rust,
+				TEMP: phaseTemps.rust,
+				PI_TOOLS_SUITE_PORT_FILE: portFile,
+			},
 			stdio: ["ignore", "ignore", serverLog],
 		},
 	);
 	let rustRun;
 	try {
 		const port = await waitForPort(portFile, server, 30000);
-		rustRun = runPhase({ phase: "rust", upstream, suite, packageRoot, work, log, serverPort: port });
+		rustRun = runPhase({
+			phase: "rust",
+			upstream,
+			suite,
+			packageRoot,
+			work,
+			log,
+			serverPort: port,
+			tools,
+			temp: phaseTemps.rust,
+		});
 	} finally {
 		server.kill("SIGTERM");
 		await new Promise((resolve) => {
@@ -336,6 +451,7 @@ async function main() {
 		else generated.push({ ...budget, fullName: row.fullName, kind: row.kind });
 	}
 
+	const modeEntries = [...modes.values()].flat();
 	const summary = {
 		literal: Object.fromEntries(
 			["verified", "divergent", "blocked", "ts-only"].map((status) => [
@@ -349,7 +465,8 @@ async function main() {
 				generated.filter((entry) => entry.status === status).length,
 			]),
 		),
-		adapter_calls: inputRows.length,
+		adapter_calls: modeEntries.filter((entry) => entry.mode === "rust").length,
+		adapter_passthrough_calls: modeEntries.filter((entry) => entry.mode === "passthrough").length,
 		oracle: oracleSummary,
 		rust: rustSummary,
 	};
@@ -358,15 +475,15 @@ async function main() {
 		pin,
 		argv: ARGV,
 		seconds: Number(((Date.now() - started) / 1000).toFixed(3)),
+		oracle_tools: tools,
 		cases,
 		generated_cases: generated,
 		summary,
 	};
-	if (args.report) {
-		const reportPath = path.resolve(ROOT, args.report);
-		fs.mkdirSync(path.dirname(reportPath), { recursive: true });
-		fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-	}
+	const reportPath = path.resolve(ROOT, args.report ?? DEFAULT_REPORT);
+	if (!args["update-report"]) compareCaseStatuses(report, DEFAULT_REPORT);
+	fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+	fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
 	process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
 	if (rustRun.status !== 0 || failures.length > 0) {
 		process.stderr.write(`${failures.join("\n")}\n`);

@@ -429,45 +429,32 @@ mod tests {
     // whole upstream tools.test.ts suite.  The Node runner starts this test as
     // a loopback JSON-lines server; each request is evaluated through the same
     // production entry points, at the moment the Rust-phase test body has
-    // created its files.  The batch mode remains for direct debugging.
+    // created its files.  There is no captured-input replay mode.
     #[test]
     #[ignore = "driven by tests/reference/run-tools-suite.mjs"]
     fn upstream_suite_adapter() {
-        if let Ok(port_file) = std::env::var("PI_TOOLS_SUITE_PORT_FILE") {
-            use std::io::{BufRead, BufReader, BufWriter, Write};
-            use std::net::TcpListener;
+        use std::io::{BufRead, BufReader, BufWriter, Write};
+        use std::net::TcpListener;
 
-            let listener = TcpListener::bind("127.0.0.1:0").expect("bind adapter server");
-            fs::write(
-                &port_file,
-                listener.local_addr().unwrap().port().to_string(),
-            )
-            .expect("write adapter port");
-            let (stream, _) = listener.accept().expect("accept adapter client");
-            let mut writer = BufWriter::new(stream.try_clone().expect("clone adapter stream"));
-            for line in BufReader::new(stream).lines() {
-                let line = line.expect("read adapter request");
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let result =
-                    upstream_suite_case(&json::parse(&line).expect("parse adapter request"));
-                writeln!(writer, "{}", json::stringify(result)).expect("write adapter response");
-                writer.flush().expect("flush adapter response");
+        let port_file = std::env::var("PI_TOOLS_SUITE_PORT_FILE")
+            .expect("PI_TOOLS_SUITE_PORT_FILE must point at the live adapter port file");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind adapter server");
+        fs::write(
+            &port_file,
+            listener.local_addr().unwrap().port().to_string(),
+        )
+        .expect("write adapter port");
+        let (stream, _) = listener.accept().expect("accept adapter client");
+        let mut writer = BufWriter::new(stream.try_clone().expect("clone adapter stream"));
+        for line in BufReader::new(stream).lines() {
+            let line = line.expect("read adapter request");
+            if line.trim().is_empty() {
+                continue;
             }
-            return;
+            let result = upstream_suite_case(&json::parse(&line).expect("parse adapter request"));
+            writeln!(writer, "{}", json::stringify(result)).expect("write adapter response");
+            writer.flush().expect("flush adapter response");
         }
-
-        let inputs = std::env::var("PI_TOOLS_SUITE_INPUTS")
-            .expect("PI_TOOLS_SUITE_INPUTS must point at captured adapter inputs");
-        let outputs = std::env::var("PI_TOOLS_SUITE_OUTPUTS")
-            .expect("PI_TOOLS_SUITE_OUTPUTS must point at the adapter results");
-        let input =
-            json::parse(&fs::read_to_string(&inputs).expect("read captured adapter inputs"))
-                .expect("parse captured adapter inputs");
-        let results = input.members().map(upstream_suite_case).collect::<Vec<_>>();
-        fs::write(&outputs, json::stringify(JsonValue::Array(results)))
-            .expect("write adapter results");
     }
 
     fn upstream_suite_case(case: &JsonValue) -> JsonValue {

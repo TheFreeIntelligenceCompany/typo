@@ -797,6 +797,12 @@ fn display_tool_output(result: &Value, empty: &str) -> String {
     text
 }
 
+fn require_exit_code(result: &Value, text: &str) -> Result<i64, Error> {
+    result["exitCode"]
+        .as_i64()
+        .ok_or_else(|| format!("{text}\n\nCommand terminated without an exit code").into())
+}
+
 fn decode_bytes(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned()
 }
@@ -926,9 +932,7 @@ pub(crate) fn tool_with_output_updates(
         );
     }
     let mut text = display_tool_output(&result, "(no output)");
-    let code = result["exitCode"]
-        .as_i64()
-        .ok_or_else(|| format!("{text}\n\nCommand terminated without an exit code"))?;
+    let code = require_exit_code(&result, &text)?;
     let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     let mut structured = structured_output(&result)?;
     structured["exit_code"] = code.into();
@@ -1107,6 +1111,181 @@ mod tests {
             assert!(full.contains("2998\n2999\n3000"), "{path}");
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn upstream_bash_missing_exit_code_is_rejected() {
+        // Upstream tools.test.ts: "should handle null exit code".
+        let result = object! {output:"partial\n",truncated:false};
+        let text = display_tool_output(&result, "(no output)");
+        let error = require_exit_code(&result, &text).unwrap_err().to_string();
+        assert!(error.starts_with("partial"), "{error}");
+        assert!(
+            error.ends_with("Command terminated without an exit code"),
+            "{error}"
+        );
+        assert!(error.contains("\n\nCommand terminated"), "{error}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn upstream_bash_custom_shell_path_resolution() {
+        // Upstream tools.test.ts: "should pass shellPath through to bash
+        // operations" and the missing-path diagnostic from local operations.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "pi-custom-shell-{}",
+            crate::session::uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shell = dir.join("custom-shell");
+        std::fs::write(&shell, "#!/bin/sh\nprintf 'custom:%s\\n' \"$*\"\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let settings = test_settings(
+            dir.clone(),
+            Some(shell.to_string_lossy().into_owned()),
+            None,
+            vec![],
+        );
+        let result = run(
+            &settings,
+            "echo test",
+            None,
+            &crate::provider::Cancellation::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result["exitCode"], 0);
+        assert_eq!(result["output"], "custom:-c echo test\n");
+
+        let missing = test_settings(dir.clone(), Some("/custom/bash".into()), None, vec![]);
+        for error in [
+            run(
+                &missing,
+                "echo test",
+                None,
+                &crate::provider::Cancellation::default(),
+                |_| {},
+            )
+            .unwrap_err(),
+            tool(
+                false,
+                &missing,
+                "echo test",
+                None,
+                &crate::provider::Cancellation::default(),
+            )
+            .unwrap_err(),
+        ] {
+            assert_eq!(
+                error.to_string(),
+                "Custom shell path not found: /custom/bash"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn upstream_bash_process_spawn_failure_is_reported() {
+        // Upstream tools.test.ts: "should surface process spawn errors".
+        // The upstream mock forces ENOENT through getShellConfig; Rust's real
+        // spawn reports the same OS failure when the shebang interpreter is
+        // missing.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "pi-spawn-failure-{}",
+            crate::session::uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shell = dir.join("broken-shell");
+        std::fs::write(&shell, "#!/nonexistent/pi-shell-interpreter\nexit 0\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let settings = test_settings(
+            dir.clone(),
+            Some(shell.to_string_lossy().into_owned()),
+            None,
+            vec![],
+        );
+        let error = tool(
+            false,
+            &settings,
+            "echo test",
+            None,
+            &crate::provider::Cancellation::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("No such file or directory") || error.contains("ENOENT"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn upstream_bash_coalesces_streaming_updates() {
+        // Upstream tools.test.ts: "should coalesce streaming updates".
+        use std::sync::{Arc, Mutex};
+        let settings = Settings::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let updates = Arc::clone(&seen);
+        let result = tool_with_output_updates(
+            false,
+            &settings,
+            "seq 0 4999 | sed 's/^/line /'",
+            None,
+            &crate::provider::Cancellation::default(),
+            move |update| updates.lock().unwrap().push(update),
+        )
+        .unwrap();
+        let updates = seen.lock().unwrap();
+        assert!(!updates.is_empty(), "no streaming update was delivered");
+        assert!(
+            updates.len() < 25,
+            "5000 output lines should be coalesced into a few updates, got {}",
+            updates.len()
+        );
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("line 4999"), "{text}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn upstream_bash_trailing_newline_is_not_an_extra_line() {
+        // Upstream tools.test.ts: "should handle line truncation with trailing
+        // newline".
+        let settings = Settings::default();
+        let result = tool(
+            false,
+            &settings,
+            "seq 1 4000",
+            None,
+            &crate::provider::Cancellation::default(),
+        )
+        .unwrap();
+        let truncation = &result["details"]["truncation"];
+        assert_eq!(truncation["totalLines"], 4000);
+        assert_eq!(truncation["outputLines"], 2000);
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("2001"), "{text}");
+        assert!(text.contains("4000"), "{text}");
+        assert!(!text.contains("4001"), "{text}");
+        let path = result["details"]["fullOutputPath"].as_str().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn upstream_bash_tool_decodes_split_utf8_chunks() {
+        // Upstream tools.test.ts: "should handle UTF-8 decoding across chunks".
+        let euro = "€\n".as_bytes();
+        let mut data = Vec::new();
+        data.extend_from_slice(&euro[..1]);
+        data.extend_from_slice(&euro[1..]);
+        let result = capture(&mut Fragmented(&data), Some("bash"), |_| {}).unwrap();
+        assert_eq!(result["output"], "€\n");
+        assert_eq!(result["truncated"], false);
     }
 
     #[test]

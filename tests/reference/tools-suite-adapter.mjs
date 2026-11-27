@@ -1,24 +1,20 @@
 // Test-only bridge for packages/coding-agent/test/tools.test.ts.
 //
 // The upstream suite is run twice.  The "pi" phase calls the original Pi
-// implementation and records the JSON-safe tool inputs.  The "rust" phase
-// sends the same inputs to a single Rust adapter process (a TCP loopback
-// server started by run-tools-suite.mjs) and replays its results.  Cases that
+// implementation.  The "rust" phase sends each eligible call directly to a
+// live Rust adapter process (a TCP loopback server started by
+// run-tools-suite.mjs); there is no captured-input replay path.  Cases that
 // depend on SDK-only seams (custom BashOperations/EditOperations objects or a
 // mocked getShellConfig) stay on the real Pi implementation and are reported
-// as ts-only by run-tools-suite.mjs; they are never counted as Rust evidence.
+// as ts-only by run-tools-suite.mjs.
+//
+// The runner gives each phase its own TMPDIR.  Do not freeze Date.now or share
+// temp names between phases: doing so would make the two runs depend on each
+// other's filesystem state instead of exercising Rust independently.
 import fs from "node:fs";
 import net from "node:net";
 
-// The suite names its temp directories with Date.now().  Both phases must use
-// the same names so that absolute paths recorded from the Pi phase resolve to
-// the files the Rust phase creates.  Vitest uses timers (not Date.now) for
-// test timeouts.
-const FROZEN_NOW = 1760000000000;
-Date.now = () => FROZEN_NOW;
-
 const phase = process.env.PI_TOOLS_SUITE_PHASE;
-const inputsPath = process.env.PI_TOOLS_SUITE_INPUTS;
 const modesPath = process.env.PI_TOOLS_SUITE_MODES;
 const serverPort = process.env.PI_TOOLS_SUITE_SERVER_PORT;
 const debug = process.env.PI_TOOLS_SUITE_DEBUG === "1";
@@ -36,10 +32,10 @@ const state = {
 	shell: undefined,
 };
 
-const inputs = [];
 let socket = null;
 let socketBuffer = "";
 let pending = [];
+let serverClosed = false;
 
 function currentTestName() {
 	try {
@@ -58,14 +54,19 @@ function logMode(mode, kind) {
 	fs.appendFileSync(modesPath, `${JSON.stringify(row)}\n`);
 }
 
-function recordInput(input) {
-	if (phase !== "pi") return;
-	inputs.push(input);
-	if (!inputsPath) return;
-	fs.writeFileSync(inputsPath, `${JSON.stringify(inputs)}\n`);
+function rejectPending(error) {
+	const waiters = pending;
+	pending = [];
+	for (const waiter of waiters) waiter.reject(error);
+}
+
+function closeSocket(error) {
+	serverClosed = true;
+	rejectPending(error);
 }
 
 function ensureSocket() {
+	if (serverClosed) throw new Error("Rust adapter server is not available");
 	if (socket) return;
 	socket = net.createConnection({ host: "127.0.0.1", port: Number(serverPort) });
 	socket.setEncoding("utf8");
@@ -86,18 +87,28 @@ function ensureSocket() {
 			newline = socketBuffer.indexOf("\n");
 		}
 	});
-	socket.on("error", (error) => {
-		const waiters = pending;
-		pending = [];
-		for (const waiter of waiters) waiter.reject(error);
-	});
+	socket.on("error", (error) => closeSocket(error));
+	socket.on("end", () => closeSocket(new Error("Rust adapter server closed the connection")));
+	socket.on("close", () => closeSocket(new Error("Rust adapter server connection closed")));
 }
 
 function rustCall(input) {
 	return new Promise((resolve, reject) => {
-		ensureSocket();
-		pending.push({ resolve, reject });
-		socket.write(`${JSON.stringify(input)}\n`);
+		try {
+			ensureSocket();
+		} catch (error) {
+			reject(error);
+			return;
+		}
+		const waiter = { resolve, reject };
+		pending.push(waiter);
+		socket.write(`${JSON.stringify(input)}\n`, (error) => {
+			if (!error) return;
+			const index = pending.indexOf(waiter);
+			if (index >= 0) pending.splice(index, 1);
+			reject(error);
+			closeSocket(error);
+		});
 	});
 }
 
@@ -140,17 +151,6 @@ function makePassthrough(real, kind, cwd, options) {
 		...real,
 		execute: (...execArgs) => {
 			logMode("passthrough", kind);
-			if (phase === "pi") {
-				recordInput(
-					toolInput(
-						kind,
-						execArgs[1] ?? {},
-						contextCwd(execArgs, cwd),
-						toolConfig(options),
-						Boolean(execArgs[3]),
-					),
-				);
-			}
 			return real.execute(...execArgs);
 		},
 	};
@@ -172,7 +172,6 @@ function makeTool(kind, real, cwd, options) {
 				Boolean(onUpdate),
 			);
 			if (phase === "pi") {
-				recordInput(input);
 				return real.execute(id, args, signal, onUpdate, execArgs[4]);
 			}
 			logMode("rust", kind);
@@ -187,7 +186,6 @@ function makeTool(kind, real, cwd, options) {
 async function runEditDiff(real, path, edits, cwd) {
 	const input = { op: "editDiff", args: { path, edits }, cwd, config: {} };
 	if (phase === "pi") {
-		recordInput(input);
 		return real(path, edits, cwd);
 	}
 	logMode("rust", "edit");
@@ -210,7 +208,6 @@ function makeLocalOperations(realFactory, options) {
 				updates: Boolean(execOptions.onData),
 			};
 			if (phase === "pi") {
-				recordInput(input);
 				return realFactory(options).exec(command, cwd, execOptions);
 			}
 			logMode("rust", "bash");
@@ -225,14 +222,10 @@ function makeLocalOperations(realFactory, options) {
 async function runUserBash(real, command, cwd, operations) {
 	if (!operations?.__piSuiteLocalOps) {
 		logMode("passthrough", "bash");
-		if (phase === "pi") {
-			recordInput({ op: "userBash", args: { command }, cwd, config: {} });
-		}
 		return real(command, cwd, operations);
 	}
 	const input = { op: "userBash", args: { command }, cwd, config: {} };
 	if (phase === "pi") {
-		recordInput(input);
 		const result = await real(command, cwd, operations);
 		// Pi ends the full-output stream without awaiting its finish event.  The
 		// suite checks existence (not content) before reading it, so give the

@@ -2178,67 +2178,6 @@ packages/coding-agent/test/virtual-models.test.ts:329 :: falls back to the last 
 packages/coding-agent/test/virtual-models.test.ts:356 :: resumes the selection made before tree navigation left its model_change on another branch
 packages/coding-agent/test/virtual-models.test.ts:394 :: does not record a physical selection on every prompt while requests are redirected
 packages/coding-agent/test/virtual-models.test.ts:427 :: records an explicit model override on resume with the next prompt
-packages/agent/test/agent-loop.test.ts:94 :: uses the configured default when a legacy caller omits streamFn
-packages/agent/test/agent-loop.test.ts:128 :: should emit events with AgentMessage types
-packages/agent/test/agent-loop.test.ts:174 :: should build provider context exclusively from transcript messages
-packages/agent/test/agent-loop.test.ts:213 :: should handle custom message types via convertToLlm
-packages/agent/test/agent-loop.test.ts:267 :: should apply transformContext before convertToLlm
-packages/agent/test/agent-loop.test.ts:319 :: should handle tool calls and results
-packages/agent/test/agent-loop.test.ts:415 :: should not execute tool calls from a length-truncated assistant message
-packages/agent/test/agent-loop.test.ts:487 :: should execute mutated beforeToolCall args without revalidation
-packages/agent/test/agent-loop.test.ts:548 :: should prepare tool arguments for validation
-packages/agent/test/agent-loop.test.ts:627 :: should emit tool_execution_end in completion order but persist tool results in source order
-packages/agent/test/agent-loop.test.ts:721 :: should inject queued messages after all tool calls complete
-packages/agent/test/agent-loop.test.ts:826 :: should force sequential execution when a tool has executionMode=sequential even with default parallel config
-packages/agent/test/agent-loop.test.ts:908 :: should force sequential execution when one of multiple tools has executionMode=sequential
-packages/agent/test/agent-loop.test.ts:994 :: should allow parallel execution when all tools have executionMode=parallel
-packages/agent/test/agent-loop.test.ts:1067 :: runs finishTurn after tool-result messages and before turn_end
-packages/agent/test/agent-loop.test.ts:1176 :: action:end skips queue polling and next-turn preparation
-packages/agent/test/agent-loop.test.ts:1232 :: makes exactly one context-only request when no natural request satisfies continuation
-packages/agent/test/agent-loop.test.ts:1266 :: lets a natural tool-result request satisfy continuation
-packages/agent/test/agent-loop.test.ts:1363 :: prepares the initial request after pending messages and can replace request state
-packages/agent/test/agent-loop.test.ts:1417 :: does not poll steering after prepareRequest
-packages/agent/test/agent-loop.test.ts:1462 :: should use prepareNextTurn snapshot before continuing
-packages/agent/test/agent-loop.test.ts:1539 :: picks up steering queued during prepareNextTurn before the next request
-packages/agent/test/agent-loop.test.ts:1592 :: action:end receives finalized turn context and stops before queue polling
-packages/agent/test/agent-loop.test.ts:1691 :: should stop after a tool batch when every tool result sets terminate=true
-packages/agent/test/agent-loop.test.ts:1742 :: should stop after a blocked tool call when beforeToolCall sets terminate=true
-packages/agent/test/agent-loop.test.ts:1800 :: should continue after a mixed batch with one terminating blocked call
-packages/agent/test/agent-loop.test.ts:1858 :: should continue after parallel tool calls when not all tool results terminate
-packages/agent/test/agent-loop.test.ts:1923 :: should allow afterToolCall to mark a tool batch as terminating
-packages/agent/test/agent-loop.test.ts:1972 :: should throw when context has no messages
-packages/agent/test/agent-loop.test.ts:1990 :: should continue from existing context without emitting user message events
-packages/agent/test/agent-loop.test.ts:2031 :: should allow custom message types as last message (caller responsibility)
-packages/agent/test/agent.test.ts:107 :: uses the configured default when a legacy caller omits streamFn
-packages/agent/test/agent.test.ts:128 :: should create an agent instance with default state
-packages/agent/test/agent.test.ts:142 :: should create an agent instance with custom initial state
-packages/agent/test/agent.test.ts:158 :: converts initial prompt and tools into transcript state
-packages/agent/test/agent.test.ts:178 :: declares tool loadout changes to the model before the next request
-packages/agent/test/agent.test.ts:226 :: merges tool changes into a pending system message
-packages/agent/test/agent.test.ts:261 :: rewrites pending tool declarations to match the executable set
-packages/agent/test/agent.test.ts:296 :: restores the transcript baseline when reset
-packages/agent/test/agent.test.ts:323 :: should subscribe to events
-packages/agent/test/agent.test.ts:345 :: emits full lifecycle events for thrown run failures
-packages/agent/test/agent.test.ts:376 :: should await async subscribers before prompt resolves
-packages/agent/test/agent.test.ts:414 :: waitForIdle should wait for async subscribers
-packages/agent/test/agent.test.ts:449 :: should pass the active abort signal to subscribers
-packages/agent/test/agent.test.ts:487 :: should ignore tool updates after the tool execution settles
-packages/agent/test/agent.test.ts:552 :: should ignore a settled parallel tool update while another tool is still running
-packages/agent/test/agent.test.ts:628 :: should update state with mutators
-packages/agent/test/agent.test.ts:663 :: should support steering message queue
-packages/agent/test/agent.test.ts:673 :: should support follow-up message queue
-packages/agent/test/agent.test.ts:683 :: should handle abort controller
-packages/agent/test/agent.test.ts:690 :: should reject reset while processing without corrupting the transcript
-packages/agent/test/agent.test.ts:724 :: should throw when prompt() called while streaming
-packages/agent/test/agent.test.ts:764 :: should throw when continue() called while streaming
-packages/agent/test/agent.test.ts:800 :: continue() should process queued follow-up messages after an assistant turn
-packages/agent/test/agent.test.ts:874 :: keeps legacy prepareNextTurn signal callback behavior
-packages/agent/test/agent.test.ts:915 :: forwards finishTurn through AgentOptions with the active abort signal
-packages/agent/test/agent.test.ts:1057 :: keeps steering ahead of follow-up from a non-assistant continuation tail
-packages/agent/test/agent.test.ts:1123 :: keeps queues when finishTurn ends the run
-packages/agent/test/agent.test.ts:1150 :: previews the next selected queued messages without consuming them
-packages/agent/test/agent.test.ts:1169 :: forwards provider stream event observers through AgentOptions
-packages/agent/test/agent.test.ts:1191 :: forwards sessionId to streamFunction options
 packages/agent/test/e2e.test.ts:187 :: handles a basic text prompt
 packages/agent/test/e2e.test.ts:193 :: executes tools and tracks pending tool calls
 packages/agent/test/e2e.test.ts:208 :: handles abort during streaming

@@ -12,226 +12,226 @@
     {
       "line": 94,
       "title": "uses the configured default when a legacy caller omits streamFn",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: setDefaultStreamFn is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 128,
       "title": "should emit events with AgentMessage types",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 174,
       "title": "should build provider context exclusively from transcript messages",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 213,
       "title": "should handle custom message types via convertToLlm",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 267,
       "title": "should apply transformContext before convertToLlm",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 319,
       "title": "should handle tool calls and results",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 415,
       "title": "should not execute tool calls from a length-truncated assistant message",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 487,
       "title": "should execute mutated beforeToolCall args without revalidation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 548,
       "title": "should prepare tool arguments for validation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 627,
       "title": "should emit tool_execution_end in completion order but persist tool results in source order",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 721,
       "title": "should inject queued messages after all tool calls complete",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 826,
       "title": "should force sequential execution when a tool has executionMode=sequential even with default parallel config",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 908,
       "title": "should force sequential execution when one of multiple tools has executionMode=sequential",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 994,
       "title": "should allow parallel execution when all tools have executionMode=parallel",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1067,
       "title": "runs finishTurn after tool-result messages and before turn_end",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: runAgentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1176,
       "title": "action:end skips queue polling and next-turn preparation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1232,
       "title": "makes exactly one context-only request when no natural request satisfies continuation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1266,
       "title": "lets a natural tool-result request satisfy continuation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1363,
       "title": "prepares the initial request after pending messages and can replace request state",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: runAgentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1417,
       "title": "does not poll steering after prepareRequest",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1462,
       "title": "should use prepareNextTurn snapshot before continuing",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1539,
       "title": "picks up steering queued during prepareNextTurn before the next request",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1592,
       "title": "action:end receives finalized turn context and stops before queue polling",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1691,
       "title": "should stop after a tool batch when every tool result sets terminate=true",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1742,
       "title": "should stop after a blocked tool call when beforeToolCall sets terminate=true",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1800,
       "title": "should continue after a mixed batch with one terminating blocked call",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1858,
       "title": "should continue after parallel tool calls when not all tool results terminate",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1923,
       "title": "should allow afterToolCall to mark a tool batch as terminating",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1972,
       "title": "should throw when context has no messages",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: AssertionError: expected [Function] to throw error including 'Cannot continue: no messages in conte\u2026' but got 'agentLoopContinue is not a function'"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1990,
       "title": "should continue from existing context without emitting user message events",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoopContinue is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 2031,
       "title": "should allow custom message types as last message (caller responsibility)",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoopContinue is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 2126,
       "title": "validates, runs the hooks, and reports failures as error outcomes",
       "status": "verified",
-      "evidence": "src/extensions/agent-core.mjs::runToolCall"
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 2173,
       "title": "lets afterToolCall replace structured content and drops it when only content is replaced",
       "status": "verified",
-      "evidence": "src/extensions/agent-core.mjs::runToolCall"
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     }
   ],
   "generated_cases": [
     {
       "line": 1121,
       "title": "runs finishTurn for a error assistant before turn_end without changing the hard exit",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: runAgentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1121,
       "title": "runs finishTurn for a aborted assistant before turn_end without changing the hard exit",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: runAgentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1306,
       "title": "lets a natural steering request satisfy continuation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     },
     {
       "line": 1306,
       "title": "lets a natural follow-up request satisfy continuation",
-      "status": "divergent",
-      "reason": "The extension SDK on Pi 1.0.0 passes this case. Rust extension result: TypeError: agentLoop is not a function"
+      "status": "verified",
+      "evidence": "tests/reference/agent-core-suite.py::execute"
     }
   ]
 }

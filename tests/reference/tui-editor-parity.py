@@ -66,6 +66,10 @@ CASES = [
      "editor.test.ts: grapheme Backspace over multi-code-unit emoji"),
     (b"one two three\x1f!\r", "one two!",
      "editor.test.ts: Undo coalesces word characters"),
+    (b"one\x17two\x17\x19\x1by\r", "one",
+     "input.test.ts: Alt+Y cycles the kill ring after Ctrl+Y"),
+    (b"\x1b[200~a\x1b[106;5ub\x1b[201~\r", "a\nb",
+     "editor paste: CSI-u Ctrl+J inside paste decodes to a newline"),
 ]
 
 
@@ -82,11 +86,13 @@ def run_one(exe, mode):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ,
                     struct.pack("HHHH", 24, 80, 0, 0))
+        # Keep the slave open so terminal state can be compared after exit
+        # (restoration check); the child holds its own inherited copy.
+        original_termios = termios.tcgetattr(slave)
         proc = subprocess.Popen(
             [exe, "--offline", "--no-session", "--tui-mode", mode,
              "-e", str(root / "capture.mjs")],
             cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
-        os.close(slave)
         screen = bytearray()
 
         def captured():
@@ -128,18 +134,39 @@ def run_one(exe, mode):
             os.write(master, b"\x1b[AX\r")
             wait_for(lambda: len(captured()) >= len(CASES) + 1, "history")
             history = captured()[-1]
+            # History Down lands at the end: Up, Up, Down recalls the newest
+            # prompt with the cursor at its end, so "Y" is appended.
+            os.write(master, b"\x1b[A\x1b[A\x1b[BY\r")
+            wait_for(lambda: len(captured()) >= len(CASES) + 2, "history down")
+            history_down = captured()[-1]
+            # Rendered output: 76 cells of "a" plus an isolated flag (2 cells
+            # in Pi) exceed the 77-cell editor row, so the flag must render
+            # on a continuation row ("  " prefix). Clear with Ctrl+U after.
+            flag = "🇨".encode()
+            mark = len(screen)
+            os.write(master, b"a" * 76 + flag)
+            wait_for(lambda: flag in bytes(screen[mark:]), "flag render")
+            rendered_wrap = b"  " + flag in bytes(screen[mark:])
+            os.write(master, b"\x15")
+            pump(0.2)
             # Quit with Ctrl+D at an empty prompt.
             os.write(master, b"\x04")
             deadline = time.monotonic() + 10
             while proc.poll() is None and time.monotonic() < deadline:
                 pump(0.05)
             code = proc.poll()
-            return results, history, code
+            # Terminal state: termios flags restored, alt-screen entered and
+            # left exactly in fullscreen mode.
+            restored = termios.tcgetattr(slave)[:4] == original_termios[:4]
+            alt_ok = (b"\x1b[?1049h" in screen) == (mode == "fullscreen") and (
+                b"\x1b[?1049l" in screen) == (mode == "fullscreen")
+            return results, history, history_down, rendered_wrap, restored, alt_ok, code
         finally:
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
             os.close(master)
+            os.close(slave)
 
 
 def main():
@@ -156,7 +183,8 @@ def main():
                 failures.append(f"[{mode}/{label}] run failed: {error}")
                 outcomes[label] = None
             else:
-                results, history, code = outcomes[label]
+                results, history, history_down, rendered_wrap, restored, alt_ok, code = (
+                    outcomes[label])
                 for (keys, expected, anchor), got in zip(CASES, results):
                     status = "OK " if got == expected else "MISMATCH"
                     print(f"[{mode}/{label}] {status} keys={keys!r} "
@@ -172,6 +200,19 @@ def main():
                 if history != want_history:
                     failures.append(f"[{mode}/{label}] history: "
                                     f"expected={want_history!r} got={history!r}")
+                want_down = history + "Y"
+                status = "OK " if history_down == want_down else "MISMATCH"
+                print(f"[{mode}/{label}] {status} history-down: "
+                      f"expected={want_down!r} got={history_down!r}")
+                if history_down != want_down:
+                    failures.append(f"[{mode}/{label}] history-down: "
+                                    f"expected={want_down!r} got={history_down!r}")
+                for name, ok in (("rendered-wrap", rendered_wrap),
+                                 ("termios-restored", restored),
+                                 ("alt-screen", alt_ok)):
+                    print(f"[{mode}/{label}] {'OK ' if ok else 'MISMATCH'} {name}")
+                    if not ok:
+                        failures.append(f"[{mode}/{label}] {name} check failed")
                 if code != 0:
                     failures.append(f"[{mode}/{label}] exit code {code}")
         if outcomes.get("pi") and outcomes.get("rust"):

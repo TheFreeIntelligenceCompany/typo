@@ -77,11 +77,11 @@ The Rust claim must come from the PTY battery plus unit tests below.
 
 | Upstream file (cases) | Evidence | Rust / PTY pointer | Status |
 | --- | --- | --- | --- |
-| `wrap-ansi.test.ts` (19), `visible-width.test.ts` (4), `truncate-to-width.test.ts` (16), `truncated-text.test.ts` (9), `tab-width.test.ts` (4) | `TS-UNIT` → `UNIT` | [display_rows.rs::plugin_colors_wrap_at_visible_columns_and_resume_on_scrolled_rows](../src/display_rows.rs), `each_wrapped_link_row_has_a_complete_hyperlink`; [editor_layout.rs::wraps_at_word_boundaries_and_counts_display_cells](../src/editor_layout.rs) | PARTIAL — ANSI-order slice regression and regional-indicator width have no dedicated Rust unit name |
+| `wrap-ansi.test.ts` (19), `visible-width.test.ts` (4), `truncate-to-width.test.ts` (16), `truncated-text.test.ts` (9), `tab-width.test.ts` (4) | `TS-UNIT` → `UNIT` | [display_rows.rs::plugin_colors_wrap_at_visible_columns_and_resume_on_scrolled_rows](../src/display_rows.rs), `each_wrapped_link_row_has_a_complete_hyperlink`, `bel_hyperlink_reopens_and_closes_with_bel_on_each_row`, `osc_and_apc_sequences_do_not_count_toward_row_width`, `raw_tab_counts_three_cells_when_wrapping`; [width.rs::pi_visible_width_cases](../src/width.rs) (Pi oracle values incl. tab=3, Indic/Myanmar spacing); [editor_layout.rs::wraps_at_word_boundaries_and_counts_display_cells](../src/editor_layout.rs) | PARTIAL — ANSI-order slice regression still has no Rust slice helper to name |
 | `layout.test.ts` (17) | `TS-UNIT` → `UNIT` | [editor_layout.rs::vertical_column_tracks_clamping_across_resizes](../src/editor_layout.rs), `moves_through_every_wrapped_row_and_clamps_across_empty_rows`, `extension_footer_truncates_one_line_at_grapheme_boundaries` | PARTIAL |
 | `markdown.test.ts` (85), `latex.test.ts` (20) | `TS-UNIT` → `PTY` | [terminal.rs::saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities](../tests/terminal.rs) | PARTIAL — LaTeX rendering has no named Rust case; markdown is screen-level, not block-for-block |
 | `tui-render.test.ts` (28), `tui-alt-screen.test.ts` (64), `tui-shrink.test.ts` (1) | `TS-UNIT` (virtual terminal) → `PTY` | [terminal.rs::fullscreen_scrolls_the_session_transcript_and_preserves_the_draft](../tests/terminal.rs), `terminal_modes_editing_and_exit_output` (alt-screen enter/leave + resize assertions in [editor.py](../tests/fixtures/editor.py)) | PARTIAL — render-churn and shrink-to-fit diffs are TS-harness only today |
-| `regression-overlay-cjk-boundary.test.ts` (4), `regression-regional-indicator-width.test.ts` (5), `regression-slice-by-column-ansi-order.test.ts` (2), `bug-regression-isimageline-startswith-bug.test.ts` (11) | `TS-UNIT` → — | No dedicated Rust test name found for these regressions | GAP (explicit) |
+| `regression-overlay-cjk-boundary.test.ts` (4), `regression-regional-indicator-width.test.ts` (5), `regression-slice-by-column-ansi-order.test.ts` (2), `bug-regression-isimageline-startswith-bug.test.ts` (11) | `TS-UNIT` → `UNIT`/— | [display_rows.rs::isolated_regional_indicator_wraps_as_two_cells](../src/display_rows.rs) + [width.rs::pi_visible_width_cases](../src/width.rs) cover the regional-indicator cases; CJK-boundary overlay compositing and slice-order have no Rust slice/composite helper to name; `isImageLine` asserts a TS image-protocol helper with no Rust equivalent surface | PARTIAL (regional) / GAP (CJK composite, slice order, isImageLine) |
 | `colors.test.ts` (4), `terminal-colors.test.ts` (6) | `TS-UNIT` → `PTY` | Theme/PTY coverage via `saved_assistant_markdown…` and `extension_theme_catalog_named_selection_and_runtime_instance` | PARTIAL |
 | `terminal-image.test.ts` (73) | `TS-UNIT` → `PTY` | Image cases ride the transcript PTY fixtures; no image-protocol-named Rust test | PARTIAL — Kitty/iTerm cell-size cases unnamed |
 | `terminal.test.ts` (22) | `TS-UNIT`+`NATIVE` → `PTY` | [terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) incl. termios restore assertion in [editor.py](../tests/fixtures/editor.py) | PARTIAL; SIGWINCH/EACCES case is platform-specific (below) |
@@ -165,11 +165,15 @@ comparison at all. The script:
   `event.text` as JSON lines and returns `{action:"handled"}` — no provider,
   no network, no credential (synthetic loopback not even needed), so the
   `input` extension hook is itself part of what is compared;
-- sends 10 key batteries (plain, Unicode, Ctrl+W, kill-ring yank,
+- sends 12 key batteries (plain, Unicode, Ctrl+W, kill-ring yank,
   backslash+Enter, Ctrl+A/E, Ctrl+Left word jump, bracketed paste,
-  grapheme backspace, undo) plus a history-recall case, and compares the
-  captured texts across binaries **and** against the expected texts taken
-  from the pinned `editor.test.ts` cases named in the script;
+  grapheme backspace, undo, kill-ring yank-pop cycle, CSI-u paste decode)
+  plus history-recall (Up at start) and history-Down (at end) cases, and
+  compares the captured texts across binaries **and** against the expected
+  texts taken from the pinned `editor.test.ts` cases named in the script;
+- compares rendered output (an isolated-flag prompt that only wraps when
+  the flag counts as 2 cells) and terminal state (termios flags restored,
+  alt-screen entered/left exactly in fullscreen mode);
 - requires a clean Ctrl+D exit (code 0) from both.
 
 Determinism: fixed terminal size, offline mode, handled input (no model
@@ -189,13 +193,19 @@ python3 tests/reference/tui-editor-parity.py /tmp/pi-v100-darwin-reference/pi/pi
 
 1. **No fresh PTY evidence in this lane** (M1). Every `PTY` row needs the
    reconciler's host run; `interactive-mode-status.test.ts` (36 cases),
-   the four named regression files, `native-clipboard-linux.test.ts`,
-   `native-module-path.test.ts`, lazy/SEA extension loading, and
-   `edit-tool-no-full-redraw.test.ts` have no Rust name at all (`GAP`).
+   CJK overlay compositing and slice-order regressions,
+   `native-clipboard-linux.test.ts`, `native-module-path.test.ts`,
+   lazy/SEA extension loading, and `edit-tool-no-full-redraw.test.ts`
+   have no Rust name at all (`GAP`). This branch's sandbox also denied
+   PTY allocation and had ~0.5 GiB free disk, so its new Rust unit tests
+   and PTY script changes are syntax-checked only; the coordinator must
+   run both (exact commands below).
 2. **Editor case-for-case map missing.** 194 `editor.test.ts` cases vs.
-   ~40 Rust PTY cases + 10 new differential cases. Kill-ring rotation,
-   sticky column, character jump, and autocomplete CJK/debounce families
-   need individual names before `editor.test.ts` can leave PARTIAL.
+   ~40 Rust PTY cases + 12 differential cases. Sticky column, character
+   jump, and autocomplete CJK/debounce families need individual names
+   before `editor.test.ts` can leave PARTIAL. Kill-ring rotation,
+   history Up/Down cursor placement, and CSI-u paste decode now have
+   differential batteries (unexecuted here, M1).
 3. **Native Windows** TUI/console/clipboard behavior is unverified
    (HANDOFF platform matrix); Wine results must stay labeled as Wine.
 4. **Known-failing hook ordering** (M5): `preprompt-compaction-followup.py`

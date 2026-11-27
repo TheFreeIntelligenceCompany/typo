@@ -207,7 +207,7 @@ Built-in providers implement the same observable callbacks as Pi 1.0.0:
   catalog isolation remain covered by the Rust event tests rather than this
   package differential.
 
-Catalog OAuth login remains a parity gap. Pi exposes interactive OAuth login through each provider object. The Rust CLI has login flows, but its package SDK still returns an error from this callback. The SDK comparison exercises API-key login, stored OAuth resolution and the refresh flows listed above.
+Catalog OAuth login is implemented for the nine bundled OAuth providers (Anthropic, GitHub Copilot, Kimi Code, Meta, OpenAI, OpenAI Codex, OpenRouter, Radius and xAI). The package SDK now runs Pi's provider interaction contracts itself: login-method selects, text and manual-code prompts, authorisation URLs and browser pages, device-code notifications and polling, dynamic-client and device-id checks, callback state validation, credential persistence and cancellation. The native Rust CLI login flows are unchanged, so interactive terminal login still uses the existing transports. The dedicated SDK fixture compares the login surface on both executables; stored resolution and refresh remain covered by the provider-callback fixture.
 
 To reproduce [the SDK bundle](../vendor/pi-ai/models.mjs), run esbuild from
 the pinned upstream checkout's `packages/ai` directory using its installed dependencies.
@@ -234,6 +234,27 @@ between the two runtimes, so both sides normalize it to one canonical message.
 
 ```sh
 python3 tests/reference/package-sdk-provider-callbacks.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+# RESULT: PASS
+```
+
+Interactive OAuth login has its own executable differential at
+[tests/reference/package-sdk-oauth-login.py](../tests/reference/package-sdk-oauth-login.py).
+It replaces the extension's global `fetch` and timer functions with synthetic
+responses and scaled delays, drives both browser callbacks and manual code
+entry, and uses loopback listener checks for the fixed callback ports. It
+compares Anthropic browser/copy-code flows, state mismatch, token errors,
+callback errors and cancellation; OpenRouter permanent-key exchange and token
+errors; Kimi, Meta and xAI device authorization; Kimi and Codex pending,
+`slow_down` and denial poll results; ChatGPT dynamic-client callback, manual
+paste, missing-scope and missing-device-id errors; GitHub Copilot device flow,
+denial and model-policy fallback; and Radius discovery, browser, device and
+discovery-error paths. Exact wall-clock expiry values are not compared; the
+fixture records whether `expires` is present and a rounded lifetime bucket
+instead.
+
+```sh
+python3 tests/reference/package-sdk-oauth-login.py \
   /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
 # RESULT: PASS
 ```
@@ -285,6 +306,7 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
 | `cargo check --locked --offline` | ok |
 | `python3 tests/reference/package-sdk-surface.py <official-pi> target/debug/pi-port` | **PASS** |
 | `python3 tests/reference/package-sdk-provider-callbacks.py <official-pi> target/debug/pi-port` | **PASS** |
+| `python3 tests/reference/package-sdk-oauth-login.py <official-pi> target/debug/pi-port` | **PASS** |
 | `cargo test --locked --offline --test resources` | 67 passed |
 | `cargo test --locked --offline --test packages` | 9 passed |
 
@@ -302,11 +324,12 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
   are not complete. `pi-ai/models`, `./api/*`, `./utils/*`,
   `./bedrock-provider`, and `./bun-oauth` are not extension virtual modules
   in Pi either, so extensions cannot rely on them here.
-- **OAuth `login` on catalog providers**: API-key login, stored OAuth
-  resolution, and OAuth refresh work, but `auth.oauth.login` throws
-  `"<provider> OAuth login is only available through the pi login flow"`.
-  Interactive browser/device flows stay in the CLI. `logout` is provided by
-  the bundled collection. The C8 lane still owns the separate
+- **OAuth `login` on catalog providers**: API-key login, interactive
+  browser/device OAuth login, stored OAuth resolution, and OAuth refresh work.
+  `auth.oauth.login` accepts Pi's interaction callbacks and returns the same
+  prompts, notifications, callback outcomes, credentials and errors as Pi. The
+  CLI keeps its native terminal login flows. `logout` is provided by the
+  bundled collection. The C8 lane still owns the separate
   `ctx.modelRegistry` provider-authentication facade.
 - SDK media transport hooks are loopback-compared for OpenRouter images,
   TypeSafe System One, and Cloudflare Workers AI, including retries,

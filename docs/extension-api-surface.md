@@ -127,7 +127,7 @@ Built-in catalog callbacks are checked separately by
 (C13). It compares ordinary, stored, explicit and multi-key auth, provider-
 specific Anthropic/Bedrock/Vertex/Cloudflare resolvers, OAuth `toAuth` and
 Copilot filtering, login prompts and cancellation, Radius refresh, and
-image and classifier requests on both executables. Loopback comparisons cover OpenRouter images, TypeSafe classification and Cloudflare Workers AI classification. Catalog OAuth login and JavaScript transport callbacks remain open. Named-provider authentication through the context model registry has its own comparison above.
+image and classifier requests on both executables. Loopback comparisons cover OpenRouter images, TypeSafe classification and Cloudflare Workers AI classification. Catalog OAuth login is covered separately by [package-sdk-oauth-login.py](../tests/reference/package-sdk-oauth-login.py), which drives the bundled browser, manual-code and device flows through synthetic interaction callbacks and stubbed fetch. JavaScript transport callbacks remain open. Named-provider authentication through the context model registry has its own comparison above.
 
 ### 4. Native provider objects
 

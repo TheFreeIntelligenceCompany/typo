@@ -863,7 +863,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | --- | ---: | --- | --- |
 | `alt-screen-large-transcript-bench.ts` (non-test) | — | TS-ONLY / N-A | Performance benchmark script, not a correctness suite; Rust perf in benchmarks/cli.py. |
 | `autocomplete-skill-slash.test.ts` | 7 | PARTIAL | [tests/terminal.rs::completes_discovered_slash_commands_without_losing_the_draft](../tests/terminal.rs) |
-| `autocomplete.test.ts` | 40 | PARTIAL | [tests/terminal.rs](../tests/terminal.rs) / [src/editor.rs](../src/editor.rs) / [src/editor_layout.rs](../src/editor_layout.rs) |
+| `autocomplete.test.ts` | 40 | DIFF | All 40 original assertions run against Pi’s provider and the Rust editor menu, including suggestions, quoting and insertion into the draft. [Comparison](../tests/reference/editor-autocomplete-suite.py) |
 | `bug-regression-isimageline-startswith-bug.test.ts` | 13 | PARTIAL | [tests/terminal.rs::bug_reports_export_consented_session_and_upload_metadata_without_transcript](../tests/terminal.rs) |
 | `chat-simple.ts` (non-test) | — | TS-ONLY / N-A | TUI manual demo script, not a suite. |
 | `colors.test.ts` | 4 | PARTIAL | [tests/sessions.rs::html_exports_resolve_named_custom_theme_files_and_nested_colors](../tests/sessions.rs) + TUI exercised via PTY/editor Rust suites: [tests/terminal.rs](../tests/terminal.rs), [src/editor.rs](../src/editor.rs), [src/editor_layout.rs](../src/editor_layout.rs); upstream TUI suite also run as oracle (see Representative runs) |

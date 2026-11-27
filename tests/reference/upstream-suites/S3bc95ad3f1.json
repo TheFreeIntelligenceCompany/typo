@@ -1,0 +1,253 @@
+{
+  "suite": "packages/tui/test/autocomplete.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/editor-autocomplete-suite.py",
+    "{suite}",
+    "{rust_tests}"
+  ],
+  "cases": [
+    {
+      "title": "extracts / from 'hey /' when forced",
+      "line": 59,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "extracts /A from '/A' when forced",
+      "line": 73,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "does not trigger for slash commands",
+      "line": 89,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "triggers for absolute paths after slash command argument",
+      "line": 101,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "returns all files and folders for empty @ query",
+      "line": 134,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "recognizes @ after CJK punctuation without consuming the preceding text",
+      "line": 150,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "recognizes @ after opening wrappers like ( and backticks",
+      "line": 170,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "preserves CJK characters and embedded @ in attachment paths",
+      "line": 185,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "completes quoted CJK attachments after prose without losing path segments or quotes",
+      "line": 205,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "does not interpret email addresses or @ after ASCII or CJK letters as attachment prefixes",
+      "line": 227,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "matches file with extension in query",
+      "line": 238,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "filters are case insensitive",
+      "line": 253,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "ranks directories before files",
+      "line": 269,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "returns nested file paths",
+      "line": 287,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "matches deeply nested paths",
+      "line": 302,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "matches directory in middle of path with --full-path",
+      "line": 319,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "scopes fuzzy search to relative directories and searches recursively",
+      "line": 336,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "ranks shallower same-score @ matches before deeper matches",
+      "line": 355,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "includes scoped direct children when recursive @ matches are flooded",
+      "line": 369,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "quotes paths containing whitespace or CJK punctuation for @ suggestions",
+      "line": 391,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "includes hidden paths but excludes .git",
+      "line": 408,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "follows symlinked directories for fuzzy @ search",
+      "line": 428,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "returns symlinked directories when matching their name",
+      "line": 450,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "returns symlinked files without requiring type l",
+      "line": 466,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "returns the same @ suggestions when the cwd path contains the query",
+      "line": 483,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "continues autocomplete inside quoted @ paths",
+      "line": 516,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "applies quoted @ completion without duplicating closing quote",
+      "line": 534,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "completes Chinese path prefixes after whitespace or CJK punctuation on Tab",
+      "line": 566,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "treats unquoted separators as boundaries even when a matching literal path exists",
+      "line": 597,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "handles an empty prefix after whitespace or CJK punctuation consistently",
+      "line": 629,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "completes paths after opening wrappers like ( [ { < and backticks",
+      "line": 647,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "completes quoted paths after opening wrappers",
+      "line": 668,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "keeps wrappers that are closed inside the path",
+      "line": 681,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "preserves CJK characters in unprefixed Tab completions",
+      "line": 700,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "preserves ./ prefix when completing paths",
+      "line": 713,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "preserves ./ prefix for directory completions",
+      "line": 730,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "quotes paths containing whitespace or CJK punctuation for direct completion",
+      "line": 759,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "keeps quoted directories before files",
+      "line": 779,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "continues completion inside quoted paths",
+      "line": 790,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    },
+    {
+      "title": "applies quoted completion without duplicating closing quote",
+      "line": 808,
+      "status": "verified",
+      "evidence": "src/editor_completion.rs::upstream_suite_adapter"
+    }
+  ],
+  "generated_cases": []
+}

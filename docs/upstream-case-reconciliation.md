@@ -4277,7 +4277,51 @@ Cases in `packages/tui/test/autocomplete-skill-slash.test.ts`:
 - L86 `lists skills while typing the skill prefix` → **UNVERIFIED** —
 - L94 `keeps fuzzy skill-prefix shorthand working` → **UNVERIFIED** —
 
-| `autocomplete.test.ts` | 40 | PARTIAL | 0/0/0/0/40 |
+| `autocomplete.test.ts` | 40 | DIFF | 40/0/0/0/0 |
+
+Cases in `packages/tui/test/autocomplete.test.ts`:
+
+- L59 `extracts / from 'hey /' when forced` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L73 `extracts /A from '/A' when forced` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L89 `does not trigger for slash commands` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L101 `triggers for absolute paths after slash command argument` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L134 `returns all files and folders for empty @ query` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L150 `recognizes @ after CJK punctuation without consuming the preceding text` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L170 `recognizes @ after opening wrappers like ( and backticks` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L185 `preserves CJK characters and embedded @ in attachment paths` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L205 `completes quoted CJK attachments after prose without losing path segments or quotes` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L227 `does not interpret email addresses or @ after ASCII or CJK letters as attachment prefixes` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L238 `matches file with extension in query` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L253 `filters are case insensitive` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L269 `ranks directories before files` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L287 `returns nested file paths` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L302 `matches deeply nested paths` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L319 `matches directory in middle of path with --full-path` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L336 `scopes fuzzy search to relative directories and searches recursively` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L355 `ranks shallower same-score @ matches before deeper matches` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L369 `includes scoped direct children when recursive @ matches are flooded` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L391 `quotes paths containing whitespace or CJK punctuation for @ suggestions` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L408 `includes hidden paths but excludes .git` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L428 `follows symlinked directories for fuzzy @ search` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L450 `returns symlinked directories when matching their name` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L466 `returns symlinked files without requiring type l` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L483 `returns the same @ suggestions when the cwd path contains the query` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L516 `continues autocomplete inside quoted @ paths` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L534 `applies quoted @ completion without duplicating closing quote` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L566 `completes Chinese path prefixes after whitespace or CJK punctuation on Tab` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L597 `treats unquoted separators as boundaries even when a matching literal path exists` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L629 `handles an empty prefix after whitespace or CJK punctuation consistently` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L647 `completes paths after opening wrappers like ( [ { < and backticks` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L668 `completes quoted paths after opening wrappers` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L681 `keeps wrappers that are closed inside the path` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L700 `preserves CJK characters in unprefixed Tab completions` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L713 `preserves ./ prefix when completing paths` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L730 `preserves ./ prefix for directory completions` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L759 `quotes paths containing whitespace or CJK punctuation for direct completion` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L779 `keeps quoted directories before files` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L790 `continues completion inside quoted paths` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+- L808 `applies quoted completion without duplicating closing quote` → **REVIEWED** src/editor_completion.rs::upstream_suite_adapter
+
 | `bug-regression-isimageline-startswith-bug.test.ts` | 11 | PARTIAL | 0/0/0/0/11 |
 
 Cases in `packages/tui/test/bug-regression-isimageline-startswith-bug.test.ts`:
@@ -4563,10 +4607,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 472
+- REVIEWED: 512
 - RUST: 0
 - DIFF: 272
 - TS-ONLY: 37
-- UNVERIFIED: 4263
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4572 entries)
+- UNVERIFIED: 4223
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4532 entries)
 

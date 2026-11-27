@@ -3682,46 +3682,6 @@ packages/tui/test/autocomplete-skill-slash.test.ts:57 :: completes command argum
 packages/tui/test/autocomplete-skill-slash.test.ts:80 :: keeps explicit skill: queries working
 packages/tui/test/autocomplete-skill-slash.test.ts:86 :: lists skills while typing the skill prefix
 packages/tui/test/autocomplete-skill-slash.test.ts:94 :: keeps fuzzy skill-prefix shorthand working
-packages/tui/test/autocomplete.test.ts:59 :: extracts / from 'hey /' when forced
-packages/tui/test/autocomplete.test.ts:73 :: extracts /A from '/A' when forced
-packages/tui/test/autocomplete.test.ts:89 :: does not trigger for slash commands
-packages/tui/test/autocomplete.test.ts:101 :: triggers for absolute paths after slash command argument
-packages/tui/test/autocomplete.test.ts:134 :: returns all files and folders for empty @ query
-packages/tui/test/autocomplete.test.ts:150 :: recognizes @ after CJK punctuation without consuming the preceding text
-packages/tui/test/autocomplete.test.ts:170 :: recognizes @ after opening wrappers like ( and backticks
-packages/tui/test/autocomplete.test.ts:185 :: preserves CJK characters and embedded @ in attachment paths
-packages/tui/test/autocomplete.test.ts:205 :: completes quoted CJK attachments after prose without losing path segments or quotes
-packages/tui/test/autocomplete.test.ts:227 :: does not interpret email addresses or @ after ASCII or CJK letters as attachment prefixes
-packages/tui/test/autocomplete.test.ts:238 :: matches file with extension in query
-packages/tui/test/autocomplete.test.ts:253 :: filters are case insensitive
-packages/tui/test/autocomplete.test.ts:269 :: ranks directories before files
-packages/tui/test/autocomplete.test.ts:287 :: returns nested file paths
-packages/tui/test/autocomplete.test.ts:302 :: matches deeply nested paths
-packages/tui/test/autocomplete.test.ts:319 :: matches directory in middle of path with --full-path
-packages/tui/test/autocomplete.test.ts:336 :: scopes fuzzy search to relative directories and searches recursively
-packages/tui/test/autocomplete.test.ts:355 :: ranks shallower same-score @ matches before deeper matches
-packages/tui/test/autocomplete.test.ts:369 :: includes scoped direct children when recursive @ matches are flooded
-packages/tui/test/autocomplete.test.ts:391 :: quotes paths containing whitespace or CJK punctuation for @ suggestions
-packages/tui/test/autocomplete.test.ts:408 :: includes hidden paths but excludes .git
-packages/tui/test/autocomplete.test.ts:428 :: follows symlinked directories for fuzzy @ search
-packages/tui/test/autocomplete.test.ts:450 :: returns symlinked directories when matching their name
-packages/tui/test/autocomplete.test.ts:466 :: returns symlinked files without requiring type l
-packages/tui/test/autocomplete.test.ts:483 :: returns the same @ suggestions when the cwd path contains the query
-packages/tui/test/autocomplete.test.ts:516 :: continues autocomplete inside quoted @ paths
-packages/tui/test/autocomplete.test.ts:534 :: applies quoted @ completion without duplicating closing quote
-packages/tui/test/autocomplete.test.ts:566 :: completes Chinese path prefixes after whitespace or CJK punctuation on Tab
-packages/tui/test/autocomplete.test.ts:597 :: treats unquoted separators as boundaries even when a matching literal path exists
-packages/tui/test/autocomplete.test.ts:629 :: handles an empty prefix after whitespace or CJK punctuation consistently
-packages/tui/test/autocomplete.test.ts:647 :: completes paths after opening wrappers like ( [ { < and backticks
-packages/tui/test/autocomplete.test.ts:668 :: completes quoted paths after opening wrappers
-packages/tui/test/autocomplete.test.ts:681 :: keeps wrappers that are closed inside the path
-packages/tui/test/autocomplete.test.ts:700 :: preserves CJK characters in unprefixed Tab completions
-packages/tui/test/autocomplete.test.ts:713 :: preserves ./ prefix when completing paths
-packages/tui/test/autocomplete.test.ts:730 :: preserves ./ prefix for directory completions
-packages/tui/test/autocomplete.test.ts:759 :: quotes paths containing whitespace or CJK punctuation for direct completion
-packages/tui/test/autocomplete.test.ts:779 :: keeps quoted directories before files
-packages/tui/test/autocomplete.test.ts:790 :: continues completion inside quoted paths
-packages/tui/test/autocomplete.test.ts:808 :: applies quoted completion without duplicating closing quote
 packages/tui/test/bug-regression-isimageline-startswith-bug.test.ts:20 :: old implementation would return false, causing crash
 packages/tui/test/bug-regression-isimageline-startswith-bug.test.ts:58 :: new implementation returns true correctly
 packages/tui/test/bug-regression-isimageline-startswith-bug.test.ts:70 :: new implementation detects Kitty sequences in any position

@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-fn separator(c: char) -> bool {
+pub(super) fn separator(c: char) -> bool {
     c.is_whitespace()
         || matches!(c, '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{301f}' | '，'|'．'|'：'|'；'|'！'|'？'|'（'|'）'|'［'|'］'|'｛'|'｝'|'“'|'”'|'‘'|'’'|'…'|'—')
 }

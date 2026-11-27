@@ -55,6 +55,11 @@ def verify(queue, upstream, pi):
                        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
                        "CARGO_TARGET_DIR": str(queue / "verification-target"), "CARGO_BUILD_JOBS": "2",
                        "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_TEST_DEBUG": "0"})
+                # Preserve fixture isolation while making Pi's cached search binaries
+                # available to upstream tests that locate them on PATH.
+                pi_bin = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent")) / "bin"
+                if pi_bin.is_dir():
+                    env["PATH"] = os.pathsep.join((env.get("PATH", os.defpath), str(pi_bin.resolve())))
                 command = [sys.executable, str(REPO / "tests/reference/run-reviewed-suites.py"),
                            "--candidate", "--repo", str(tree), "--upstream", str(upstream),
                            "--pi", str(pi), "--output", str(output), label]

@@ -326,12 +326,10 @@ impl Menu {
         if !at && !force && line.trim_start().starts_with('/') {
             return self.deliver(catalog.slash(line), delegate);
         }
-        if !at
-            && !force
-            && !prefix.starts_with(['.', '"', '~'])
-            && !prefix.contains('/')
-            && !prefix.is_empty()
-        {
+        let path_context = prefix.starts_with(['.', '"'])
+            || prefix.contains('/')
+            || (prefix.is_empty() && line.ends_with(paths::separator));
+        if !at && !force && !path_context {
             return self.deliver(Value::Null, delegate);
         }
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -567,6 +565,116 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use json::object;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    fn utf16_prefix(text: &str, columns: usize) -> String {
+        let mut units = 0;
+        for (offset, character) in text.char_indices() {
+            let next = units + character.len_utf16();
+            if next > columns {
+                return text[..offset].to_owned();
+            }
+            units = next;
+            if units == columns {
+                return text[..offset + character.len_utf8()].to_owned();
+            }
+        }
+        text.to_owned()
+    }
+
+    fn suite_suggestions(
+        cwd: &Path,
+        lines: &[&str],
+        cursor_line: usize,
+        cursor_col: usize,
+        force: bool,
+    ) -> Value {
+        let line = lines.get(cursor_line).copied().unwrap_or("");
+        let before = utf16_prefix(line, cursor_col);
+        let mut catalog = Catalog::default();
+        catalog.cwd = cwd.to_owned();
+        let mut menu = Menu::default();
+        menu.start_base(&catalog, &before, force, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while menu.pending() {
+            menu.poll(&catalog, &Value::Null).unwrap();
+            if Instant::now() > deadline {
+                panic!("completion lookup timed out");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        menu.poll(&catalog, &Value::Null).unwrap();
+        menu.result.clone()
+    }
+
+    fn suite_apply(
+        lines: &[&str],
+        cursor_line: usize,
+        cursor_col: usize,
+        item: &Value,
+        prefix: &str,
+    ) -> Value {
+        let line = lines.get(cursor_line).copied().unwrap_or("");
+        let mut before = utf16_prefix(line, cursor_col);
+        let mut after = line[before.len()..].to_owned();
+        let catalog = Catalog::default();
+        let mut menu = Menu::default();
+        menu.result = object! {prefix:prefix,items:[item.clone()]};
+        menu.selected = 0;
+        menu.apply(&catalog, &mut before, &mut after).unwrap();
+        let mut updated = lines
+            .iter()
+            .map(|line| (*line).to_owned())
+            .collect::<Vec<_>>();
+        if let Some(current) = updated.get_mut(cursor_line) {
+            *current = format!("{before}{after}");
+        }
+        object! {
+            lines: updated,
+            cursorLine: cursor_line,
+            cursorCol: before.encode_utf16().count(),
+        }
+    }
+
+    #[test]
+    #[ignore = "driven by tests/reference/editor-autocomplete-suite.py"]
+    fn upstream_suite_adapter() {
+        let call = json::parse(&std::env::var("PI_COMPLETION_CASE").unwrap()).unwrap();
+        let args = &call["args"];
+        let result = match call["op"].as_str().unwrap() {
+            "getSuggestions" => {
+                let cwd = Path::new(args[0].as_str().unwrap());
+                let lines = args[1]
+                    .members()
+                    .map(|line| line.as_str().unwrap())
+                    .collect::<Vec<_>>();
+                suite_suggestions(
+                    cwd,
+                    &lines,
+                    args[2].as_usize().unwrap(),
+                    args[3].as_usize().unwrap(),
+                    args[4].as_bool().unwrap_or(false),
+                )
+            }
+            "applyCompletion" => {
+                let lines = args[0]
+                    .members()
+                    .map(|line| line.as_str().unwrap())
+                    .collect::<Vec<_>>();
+                suite_apply(
+                    &lines,
+                    args[1].as_usize().unwrap(),
+                    args[2].as_usize().unwrap(),
+                    &args[3],
+                    args[4].as_str().unwrap(),
+                )
+            }
+            operation => panic!("unsupported upstream operation {operation}"),
+        };
+        println!("COMPLETION {}", result.dump());
+    }
 
     #[test]
     fn ranked_splits_slash_queries_into_independent_tokens() {

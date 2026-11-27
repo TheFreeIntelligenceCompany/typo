@@ -128,9 +128,27 @@ pub(crate) fn tool_sections(
     extension_prompts: &std::collections::HashMap<String, json::JsonValue>,
 ) {
     let mut visible = Vec::new();
-    let mut rules = Vec::new();
-    if tools.contains(&"bash") && !tools.iter().any(|n| matches!(*n, "grep" | "find" | "ls")) {
-        rules.push("Use bash for file operations like ls, rg, find")
+    let mut rules: Vec<String> = Vec::new();
+    // Pi's buildRules: trimmed, deduplicated, shell guidance first.
+    let add_rule = |rules: &mut Vec<String>, rule: &str| {
+        let rule = rule.trim();
+        if !rule.is_empty() && !rules.iter().any(|r| r == rule) {
+            rules.push(rule.to_owned());
+        }
+    };
+    let has_bash = tools.contains(&"bash");
+    let has_powershell = tools.contains(&"powershell");
+    if (has_bash || has_powershell) && !tools.iter().any(|n| matches!(*n, "grep" | "find" | "ls")) {
+        add_rule(
+            &mut rules,
+            if has_bash && has_powershell {
+                "Use bash or PowerShell for file operations like listing, searching, and finding files"
+            } else if has_powershell {
+                "Use PowerShell for file operations like listing, searching, and finding files"
+            } else {
+                "Use bash for file operations like ls, rg, find"
+            },
+        );
     }
     for &tool in tools {
         if let Some(custom) = extension_prompts.get(tool) {
@@ -143,11 +161,8 @@ pub(crate) fn tool_sections(
             for guideline in custom["guidelines"]
                 .members()
                 .filter_map(json::JsonValue::as_str)
-                .map(str::trim)
             {
-                if !guideline.is_empty() && !rules.contains(&guideline) {
-                    rules.push(guideline);
-                }
+                add_rule(&mut rules, guideline);
             }
             continue;
         }
@@ -155,7 +170,9 @@ pub(crate) fn tool_sections(
             continue;
         };
         visible.push(format!("- {tool}: {description}"));
-        rules.extend_from_slice(guidelines);
+        for guideline in guidelines {
+            add_rule(&mut rules, guideline);
+        }
     }
     if visible.is_empty() {
         visible.push("(none)".into())
@@ -168,10 +185,11 @@ pub(crate) fn tool_sections(
             visible.join("\n")
         ),
     );
-    rules.extend([
-        "Be concise in your responses",
+    add_rule(&mut rules, "Be concise in your responses");
+    add_rule(
+        &mut rules,
         "Show file paths clearly when working with files",
-    ]);
+    );
     section(
         sections,
         "rules",
@@ -208,7 +226,7 @@ pub fn build(
         section(
             &mut sections,
             "docs",
-            "Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):\nhttps://github.com/earendil-works/pi/tree/v1.0.0/packages/coding-agent/docs",
+            &crate::package_docs::docs_section_body(),
         );
     }
     let addendum = if append.is_empty() {
@@ -234,4 +252,53 @@ pub fn build(
         &r.cwd.to_string_lossy().replace('\\', "/"),
     );
     (sections, loaded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn rules_for(tools: &[&str]) -> String {
+        let mut sections = json::JsonValue::new_object();
+        tool_sections(&mut sections, tools, &HashMap::new());
+        sections["rules"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn shell_guidance_matches_pi_for_each_shell_combination() {
+        assert!(rules_for(&["powershell"]).contains(
+            "Use PowerShell for file operations like listing, searching, and finding files"
+        ));
+        assert!(rules_for(&["bash", "powershell"]).contains(
+            "Use bash or PowerShell for file operations like listing, searching, and finding files"
+        ));
+        assert!(rules_for(&["bash"]).contains("Use bash for file operations like ls, rg, find"));
+        // Dedicated search tools replace the shell guidance.
+        assert!(!rules_for(&["bash", "grep"]).contains("for file operations"));
+    }
+
+    #[test]
+    fn shared_shell_guideline_is_not_duplicated() {
+        let rules = rules_for(&["bash", "powershell"]);
+        assert_eq!(
+            rules
+                .matches("You can inspect PI_* environment variables")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn empty_tool_list_shows_none_like_pi() {
+        let mut sections = json::JsonValue::new_object();
+        tool_sections(&mut sections, &[], &HashMap::new());
+        assert!(sections["tools"].as_str().unwrap().contains("(none)"));
+        assert!(
+            sections["rules"]
+                .as_str()
+                .unwrap()
+                .contains("Show file paths clearly when working with files")
+        );
+    }
 }

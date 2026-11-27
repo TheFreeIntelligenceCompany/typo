@@ -859,7 +859,7 @@ impl Agent {
         self.connection.as_ref().ok_or_else(|| {
             format!(
                 "No model selected.\n\n{}\n\nThen use /model to select a model.",
-                crate::catalog::LOGIN_HELP
+                crate::catalog::login_help()
             )
             .into()
         })

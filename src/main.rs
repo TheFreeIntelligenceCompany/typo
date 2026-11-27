@@ -43,6 +43,7 @@ mod oauth_http;
 #[cfg(any(unix, windows))]
 mod openrouter_oauth;
 mod package_config;
+mod package_docs;
 mod package_glob;
 mod package_resources;
 mod package_startup;

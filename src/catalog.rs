@@ -215,11 +215,9 @@ fn baseline_group(id: &str, cfg: &Value) -> Option<&'static Group> {
 fn baseline(id: &str, cfg: &Value) -> Option<&'static ProviderModels> {
     baseline_group(id, cfg).map(Group::models)
 }
-pub(crate) const LOGIN_HELP: &str = concat!(
-    "Use /login to log into a provider via OAuth or API key. See:\n",
-    "  https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/docs/providers.md\n",
-    "  https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/docs/models.md"
-);
+pub(crate) fn login_help() -> String {
+    crate::package_docs::login_help()
+}
 
 pub(crate) fn missing_api_key(provider: &str) -> String {
     let provider = if provider == "unknown" {
@@ -227,7 +225,7 @@ pub(crate) fn missing_api_key(provider: &str) -> String {
     } else {
         provider
     };
-    format!("No API key found for {provider}.\n\n{LOGIN_HELP}")
+    format!("No API key found for {provider}.\n\n{}", login_help())
 }
 
 pub fn env_name(provider_id: &str) -> Option<String> {
@@ -1437,7 +1435,7 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         eprintln!("Warning: errors loading models.json:\n{error}");
     }
     if all.is_empty() {
-        println!("No models available. {LOGIN_HELP}");
+        println!("No models available. {}", login_help());
         return Ok(());
     }
     let mut rows = vec![

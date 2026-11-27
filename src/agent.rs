@@ -23,6 +23,13 @@ struct ToolInvocation<'a> {
     id: &'a Value,
     nested: Option<(&'a Value, &'a Value)>, // Parent call ID and nested function declaration.
 }
+enum PreparedToolCall {
+    Ready {
+        input: Value,
+        result_event: Option<Value>,
+    },
+    Blocked(Value),
+}
 fn failed_tool(message: impl ToString) -> Value {
     object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
 }
@@ -1630,10 +1637,32 @@ impl Agent {
         sink: &Events,
         execute: impl FnOnce(&mut Self, Value) -> Result<Value, Error>,
     ) -> Result<Value, Error> {
+        match self.prepare_tool_call(call, arguments, cancel, sink)? {
+            PreparedToolCall::Blocked(result) => Ok(result),
+            PreparedToolCall::Ready {
+                input,
+                result_event,
+            } => {
+                let outcome = execute(self, input);
+                self.finalize_tool_call(outcome, result_event, cancel, sink)
+            }
+        }
+    }
+
+    fn prepare_tool_call(
+        &mut self,
+        call: ToolInvocation,
+        arguments: Value,
+        cancel: &provider::Cancellation,
+        sink: &Events,
+    ) -> Result<PreparedToolCall, Error> {
         let before = self.extensions.listens("tool_call");
         let after = self.extensions.listens("tool_result");
         if !before && !after {
-            return execute(self, arguments);
+            return Ok(PreparedToolCall::Ready {
+                input: arguments,
+                result_event: None,
+            });
         }
         let function = match call.nested {
             Some((_, function)) => function,
@@ -1669,7 +1698,7 @@ impl Agent {
                 if reply["decision"]["terminate"] == true {
                     blocked["terminate"] = true.into();
                 }
-                return Ok(blocked);
+                return Ok(PreparedToolCall::Blocked(blocked));
             }
             input = reply.remove("input");
             event["input"] = input.clone();
@@ -1677,10 +1706,22 @@ impl Agent {
         if cancel.aborted() {
             return Err("Operation aborted".into());
         }
-        let outcome = execute(self, input);
-        if !after {
+        Ok(PreparedToolCall::Ready {
+            input,
+            result_event: after.then_some(event),
+        })
+    }
+
+    fn finalize_tool_call(
+        &mut self,
+        outcome: Result<Value, Error>,
+        result_event: Option<Value>,
+        cancel: &provider::Cancellation,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let Some(mut event) = result_event else {
             return outcome;
-        }
+        };
         let mut result = outcome.unwrap_or_else(failed_tool);
         event["type"] = "tool_result".into();
         event["isError"] = (result["isError"] == true).into();

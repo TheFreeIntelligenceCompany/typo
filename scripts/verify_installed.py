@@ -93,6 +93,7 @@ def main():
         if not ok: failures.append(name)
     # Hash / manifest binding
     sidecar = Path(str(archive) + ".sha256")
+    check("archive checksum is present", sidecar.is_file(), str(sidecar))
     if sidecar.is_file():
         want = sidecar.read_text().split()[0]
         check("archive sha256 matches .sha256", sha256_file(archive) == want, want)
@@ -100,6 +101,7 @@ def main():
     stem = archive.name[:-len(".tar.gz")] if archive.name.endswith(".tar.gz") else archive.stem
     manifest_path = archive.parent / (stem + ".manifest.json")
     manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else None
+    check("manifest is present", bool(manifest), str(manifest_path))
     if manifest: check("manifest sha256 matches archive", manifest["sha256"] == sha256_file(archive), manifest["sha256"])
     tmp = Path(tempfile.mkdtemp(prefix="pi-clean-install-"))
     try:
@@ -128,8 +130,8 @@ def main():
         (tmp / "home").mkdir(exist_ok=True)
         v = subprocess.run([str(binary), "--version"], capture_output=True, text=True, env=env, timeout=15)
         version = v.stdout.strip()
-        if args.expected_version: check("--version", version == args.expected_version, version)
-        else: print(f"INFO  --version — {version}")
+        expected = args.expected_version or (manifest or {}).get("version")
+        check("--version", v.returncode == 0 and version == expected, version)
         h = subprocess.run([str(binary), "--help"], capture_output=True, text=True, env=env, timeout=15, cwd=tmp)
         check("--help exit 0 with Usage", h.returncode == 0 and "Usage" in h.stdout,
               f"exit={h.returncode} bytes={len(h.stdout)}")

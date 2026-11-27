@@ -92,9 +92,7 @@ jobs:
       - name: Verify clean install (Unix)
         if: runner.os != 'Windows'
         shell: bash
-        run: |
-          python3 scripts/verify_installed.py dist/*.tar.gz --expected-version \
-            "$(python3 -c "import re;print(re.search(r'^version\s*=\s*\"([^\"]+)\"', open('Cargo.toml').read(), re.M).group(1))")"
+        run: python3 scripts/verify_installed.py dist/*.tar.gz
       - name: Verify clean install (Windows)
         if: runner.os == 'Windows'
         shell: bash

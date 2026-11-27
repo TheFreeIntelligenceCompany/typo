@@ -9047,3 +9047,267 @@ export default function(pi) {
     let boundaries: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|l| json::parse(l).unwrap()["type"].as_str().unwrap_or("?").to_owned()).filter(|t| ["compaction_start", "compaction_end", "agent_start", "agent_end", "agent_settled"].contains(&t.as_str())).collect();
     assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled"]);
 }
+
+#[test]
+fn chat_completions_ignores_null_and_nonobject_stream_chunks() {
+    // Upstream: openai-completions-tool-choice.test.ts "ignores null stream
+    // chunks from openai-compatible providers" — non-object chunks are skipped.
+    let fixture = Fixture::new(
+        "chat-null-chunks",
+        r#"#!/bin/sh
+cat >/dev/null
+cat <<'DATA'
+data: null
+
+data: "junk"
+
+data: 42
+
+data: {"id":"chatcmpl-test","choices":[{"delta":{"content":"OK"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-test","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}
+
+data: [DONE]
+
+DATA
+"#,
+    );
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"m"}]}}}"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .args(["--provider", "local", "--model", "m"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let last = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "assistant")
+        .last()
+        .unwrap();
+    assert_eq!(last["message"]["stopReason"], "stop");
+    assert_eq!(last["message"]["content"][0]["text"], "OK");
+    assert_eq!(last["message"]["responseId"], "chatcmpl-test");
+    assert_eq!(last["message"]["usage"]["totalTokens"], 4);
+}
+
+#[test]
+fn chat_completions_coalesces_tool_deltas_when_provider_mutates_ids() {
+    // Upstream: openai-completions-tool-choice.test.ts "coalesces tool call
+    // deltas by stable index when provider mutates ids mid-stream".
+    let fixture = Fixture::new(
+        "chat-mutated-tool-ids",
+        r#"#!/usr/bin/env python3
+import json, sys
+config = sys.stdin.read()
+body = json.loads(json.loads(next(line[14:] for line in config.splitlines() if line.startswith("data-binary = "))))
+def send(chunk):
+    print("data: " + json.dumps(chunk) + "\n")
+if any(message.get("role") == "tool" for message in body.get("messages", [])):
+    send({"id":"chatcmpl-kimi","choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]})
+else:
+    send({"id":"chatcmpl-kimi","choices":[{"delta":{"tool_calls":[{"index":0,"id":"functions.read:0","type":"function","function":{"name":"read","arguments":""}}]},"finish_reason":None}]})
+    send({"id":"chatcmpl-kimi","choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-a","type":"function","function":{"name":None,"arguments":'{"path":"README'}}]},"finish_reason":None}]})
+    send({"id":"chatcmpl-kimi","choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-b","type":"function","function":{"name":None,"arguments":'.md"}'}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
+print("data: [DONE]\n")
+"#,
+    );
+    fs::write(fixture.0.join("README.md"), "readme").unwrap();
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"m"}]}}}"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .args(["--provider", "local", "--model", "m", "--tools", "read"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let last = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "assistant")
+        .next()
+        .unwrap();
+    assert_eq!(last["message"]["stopReason"], "toolUse");
+    let calls: Vec<_> = last["message"]["content"]
+        .members()
+        .filter(|block| block["type"] == "toolCall")
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["id"], "functions.read:0");
+    assert_eq!(calls[0]["name"], "read");
+    assert_eq!(calls[0]["arguments"], json::object! {path:"README.md"});
+}
+
+#[test]
+fn responses_direct_provider_retries_follow_retry_headers_and_cap() {
+    // Upstream: openai-responses.ts wraps the create call in
+    // retryProviderRequest (same policy as openai-completions-retry.test.ts).
+    let fixture = Fixture::new(
+        "responses-provider-retry",
+        r#"#!/usr/bin/env python3
+import json, pathlib, sys
+config = sys.stdin.read()
+body = json.loads(json.loads(next(line[14:] for line in config.splitlines() if line.startswith("data-binary = "))))
+mode = ""
+for item in body.get("input", []):
+    if item.get("role") == "user":
+        content = item.get("content")
+        if isinstance(content, str):
+            mode = content
+        elif isinstance(content, list) and content:
+            mode = content[0].get("text", "")
+path = pathlib.Path(mode + "-attempts")
+attempt = int(path.read_text()) + 1 if path.exists() else 1
+path.write_text(str(attempt))
+def send(kind, **fields):
+    print("data: " + json.dumps(dict(type=kind, **fields)) + "\n")
+if mode == "hello" or (mode == "recover" and attempt == 2):
+    send("response.created", response={"id":"resp_1"})
+    send("response.output_item.added", output_index=0, item={"type":"message","id":"msg_1","role":"assistant","status":"in_progress","content":[]})
+    send("response.output_text.delta", output_index=0, delta="recovered")
+    send("response.output_item.done", output_index=0, item={"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"recovered","annotations":[]}]})
+    send("response.completed", response={"id":"resp_1","status":"completed","output":[],"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}})
+else:
+    delay = 5_000 if mode == "capped" else 0
+    retry = "false" if mode == "declined" else "true"
+    print(f'HTTP/1.1 429 Too Many Requests\r\nRetry-After-Ms: {delay}\r\nX-Should-Retry: {retry}\r\n\r\n', end="")
+    print('{"error":{"message":"Fixture throttle"}}', end="")
+    sys.exit(22)
+"#,
+    );
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-responses","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"m"}]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("settings.json"),
+        r#"{"retry":{"enabled":false}}"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("retry.ts"),
+        r#"
+import {writeFileSync} from "node:fs";
+export default pi => pi.on("session_start", async (_, ctx) => {
+    const model = ctx.modelRegistry.find("local","m");
+    const results = {};
+    for (const [content,maxRetries] of [["recover",1],["disabled",0],["capped",1],["declined",1]]) {
+        results[content] = await ctx.modelRegistry.stream(model,{
+            messages:[{role:"user",content,timestamp:0}]
+        },{maxRetries,maxRetryDelayMs:1000}).result();
+    }
+    writeFileSync("results",JSON.stringify(results));
+});
+"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .args(["--provider", "local", "--model", "m", "-e", "retry.ts"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (mode, attempts) in [
+        ("recover", "2"),
+        ("disabled", "1"),
+        ("capped", "1"),
+        ("declined", "1"),
+    ] {
+        assert_eq!(
+            fs::read_to_string(fixture.0.join(format!("{mode}-attempts"))).unwrap(),
+            attempts,
+            "{mode}"
+        );
+    }
+    let results = json::parse(&fs::read_to_string(fixture.0.join("results")).unwrap()).unwrap();
+    assert_eq!(results["recover"]["stopReason"], "stop");
+    assert_eq!(results["recover"]["content"][0]["text"], "recovered");
+    for mode in ["disabled", "capped", "declined"] {
+        assert_eq!(results[mode]["stopReason"], "error", "{mode}");
+        assert!(
+            results[mode]["errorMessage"]
+                .as_str()
+                .unwrap()
+                .contains("Fixture throttle"),
+            "{mode}: {}",
+            results[mode]["errorMessage"]
+        );
+    }
+    assert!(
+        results["capped"]["errorMessage"]
+            .as_str()
+            .unwrap()
+            .starts_with("Server requested 5s retry delay (max: 1s). "),
+        "{}",
+        results["capped"]["errorMessage"]
+    );
+}
+
+#[test]
+fn responses_replay_truncates_overlong_message_ids() {
+    // Upstream: convertResponsesMessages caps message ids at 64 chars,
+    // replacing longer provider ids with msg_<shortHash>.
+    let long_id = format!("msg_{}", "a".repeat(96));
+    let fixture = Fixture::new(
+        "responses-long-message-id",
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, pathlib, sys
+config = sys.stdin.read()
+body = json.loads(json.loads(next(line[14:] for line in config.splitlines() if line.startswith("data-binary = "))))
+def send(kind, **fields):
+    print("data: " + json.dumps(dict(type=kind, **fields)) + "\n")
+if any(item.get("type") == "function_call_output" for item in body.get("input", [])):
+    pathlib.Path("second-request").write_text(json.dumps(body))
+    send("response.output_item.added", output_index=0, item={{"type":"message","id":"msg_done","role":"assistant","status":"in_progress","content":[]}})
+    send("response.output_item.done", output_index=0, item={{"type":"message","id":"msg_done","role":"assistant","status":"completed","content":[{{"type":"output_text","text":"done","annotations":[]}}]}})
+    send("response.completed", response={{"id":"resp_2","status":"completed","output":[]}})
+else:
+    send("response.output_item.added", output_index=0, item={{"type":"message","id":"{long_id}","role":"assistant","status":"in_progress","content":[]}})
+    send("response.output_text.delta", output_index=0, delta="hi")
+    send("response.output_item.done", output_index=0, item={{"type":"message","id":"{long_id}","role":"assistant","status":"completed","content":[{{"type":"output_text","text":"hi","annotations":[]}}]}})
+    send("response.output_item.added", output_index=1, item={{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":""}})
+    send("response.function_call_arguments.delta", output_index=1, delta='{{"path":"marker"}}')
+    send("response.output_item.done", output_index=1, item={{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":'{{"path":"marker"}}'}})
+    send("response.completed", response={{"id":"resp_1","status":"completed","output":[]}})
+"#
+        ),
+    );
+    fs::write(fixture.0.join("marker"), "marker text").unwrap();
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-responses","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"m"}]}}}"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .args(["--provider", "local", "--model", "m", "--tools", "read"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let second =
+        json::parse(&fs::read_to_string(fixture.0.join("second-request")).unwrap()).unwrap();
+    let message = second["input"]
+        .members()
+        .find(|item| item["type"] == "message")
+        .expect("replayed assistant message item");
+    let id = message["id"].as_str().unwrap();
+    assert!(id.len() <= 64, "replayed message id exceeds 64 chars: {id}");
+    assert_ne!(id, long_id);
+    assert!(id.starts_with("msg_"), "{id}");
+}

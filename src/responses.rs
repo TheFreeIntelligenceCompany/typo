@@ -305,7 +305,16 @@ fn replay_input(
                                 format!("msg_pi_{index}_{text_index}")
                             };
                             text_index += 1;
-                            let mut item = object! {"type":"message",role:"assistant",status:"completed",id:sig["id"].as_str().unwrap_or(&fallback),content:vec![object!{"type":"output_text",text:block["text"].clone(),annotations:Value::new_array()}]};
+                            // OpenAI caps message ids at 64 characters; longer
+                            // provider ids are replaced with a hashed id.
+                            let id = match sig["id"].as_str() {
+                                Some(id) if id.encode_utf16().count() > 64 => {
+                                    format!("msg_{}", crate::tool_history::short_hash(id))
+                                }
+                                Some(id) => id.to_owned(),
+                                None => fallback,
+                            };
+                            let mut item = object! {"type":"message",role:"assistant",status:"completed",id:id.as_str(),content:vec![object!{"type":"output_text",text:block["text"].clone(),annotations:Value::new_array()}]};
                             if sig["phase"].is_string() {
                                 item["phase"] = sig["phase"].clone();
                             }

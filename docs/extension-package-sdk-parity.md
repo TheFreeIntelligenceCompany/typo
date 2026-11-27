@@ -47,15 +47,17 @@ malformed-manifest case so this upstream crash does not mask other cases.
   port exposes no TS SDK; observable equivalents are the CLI package
   commands and RPC, covered above and in [packages.rs](../tests/packages.rs).
   TS-only by construction; no Rust implementation planned in this lane.
-- **Extension API surface**: name-level audit of upstream
-  `ExtensionAPI`/`ExtensionContext` (`types.ts`) against
-  [host.cjs](../src/extensions/host.cjs) + [extensions.rs](../src/extensions.rs)
-  found every documented method present (`on`, `registerTool/Command/
-  Provider/McpServer/Flag/Shortcut/MarkdownTransformer`, `sendUserMessage`,
-  `exec`, settings/session/model accessors, `ctx.ui.*`). No missing entry
-  point recorded; behavior depth is covered case-by-case in
-  [events.rs](../tests/events.rs), [resources.rs](../tests/resources.rs),
-  [rpc.rs](../tests/rpc.rs), and [terminal.rs](../tests/terminal.rs).
+- **Extension API surface**: the executable B7 inventory is
+  [extension-api-surface.md](extension-api-surface.md). Its fixture
+  ([extension-api-surface.py](../tests/reference/extension-api-surface.py))
+  compares Pi 1.0.0 and the port method by method and event by event. The
+  name-level audit this bullet replaces was incomplete: it did not test
+  `ctx.compact`, the command-context session actions, six
+  `ctx.modelRegistry` methods, native provider objects, `resources_discover`,
+  or `ui_prompt_start`/`ui_prompt_end`. String-name provider registration,
+  tool/command/flag registration, hook payloads, mutations, and registration
+  diagnostics (apart from the native-provider-object case) do match and are
+  covered there.
 - **Custom rendering** (`renderCall`/`renderResult`, custom editors,
   headers/widgets/dialogs): exercised only by the PTY fixtures in
   [terminal.rs](../tests/terminal.rs). This sandbox has no PTY devices

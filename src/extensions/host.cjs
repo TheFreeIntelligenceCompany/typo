@@ -1187,6 +1187,7 @@ function providerApi(path, changes) {
     }
     return {
         registerProvider(name, config) {
+            if (typeof name === "string" && config === undefined) throw Error("Provider config is required when registering by name");
             if (typeof name !== "string" || !config || typeof config !== "object") throw Error("Expected registerProvider(name, config) with a native provider API");
             if (config.refreshModels !== undefined && typeof config.refreshModels !== "function") throw Error("Provider refreshModels must be a function");
             if (config.streamSimple !== undefined && (typeof config.streamSimple !== "function" || !config.api)) {
@@ -1382,8 +1383,9 @@ async function initialize(request) {
             try {
                 const { default:factory } = await import(pathToFileURL(path));
                 await factory({ ...providerApi(path,providerChanges), ...virtualModelApi(path,virtualChanges), ...mcpServerApi(path,localServers), events, exec:execCommand.bind(null, workspace), registerTool(tool) {
-                    if (!tool || typeof tool.name !== "string" || typeof tool.execute !== "function" || !tool.parameters)
-                        throw Error("Invalid extension tool definition");
+                    if (!tool || typeof tool.parameters !== "object" || tool.parameters === null || Array.isArray(tool.parameters)) {
+                        throw Error(`Tool "${tool?.name}" registered by extension "${path}" must define an object parameter schema.`);
+                    }
                     registered.set(tool.name, tool);
                 }, registerMessageRenderer(type, renderer) {
                     localMessages.set(type, renderer);
@@ -1423,11 +1425,13 @@ async function initialize(request) {
                 }, getSessionName() {
                     return requireRuntime().sessionName ?? undefined;
                 }, setSessionName(name) {
+                    requireRuntime();
                     const normalized = name.replace(/[\r\n]+/g," ").trim();
                     appendExtensionEntry(path, {type:"session_info",name:normalized});
                     extensionContext.getStore().sessionData.sessionName = normalized || undefined;
                     requireRuntime().sessionName = normalized || undefined;
                 }, setLabel(targetId, label) {
+                    requireRuntime();
                     const session = extensionContext.getStore()?.sessionData;
                     if (!session?.entries.some(entry => entry.id === targetId)) {
                         throw Error(`Entry ${targetId} not found`);
@@ -1438,6 +1442,7 @@ async function initialize(request) {
                     if (label) Object.defineProperty(session.labels,targetId,{value:entry,writable:true,configurable:true,enumerable:true});
                     else delete session.labels[targetId];
                 }, appendEntry(customType, data) {
+                    requireRuntime();
                     if (typeof customType !== "string") throw TypeError("Missing custom entry type");
                     appendExtensionEntry(path, {
                         type:"custom",customType,
@@ -1488,10 +1493,14 @@ async function initialize(request) {
                     requireRuntime();
                     return structuredClone(sessionCommands);
                 }, registerCommand(name, definition) {
-                    if (typeof name !== "string" || typeof definition?.handler !== "function") throw Error("Invalid extension command");
+                    if (typeof name !== "string" || name.length === 0) {
+                        throw Error(`Command registered by extension "${path}" must have a non-empty string name. Use pi.registerCommand("name", { description, handler }).`);
+                    }
+                    if (typeof definition?.handler !== "function") {
+                        throw Error(`Command "/${name}" registered by extension "${path}" must define handler().`);
+                    }
                     localCommands.set(name, {...definition, name, sourceInfo});
                 }, registerShortcut(key, definition) {
-                    if (typeof key !== "string" || typeof definition?.handler !== "function") throw Error("Invalid extension shortcut");
                     localShortcuts.set(key.toLowerCase(), {...definition, path});
                 }, registerFlag(name, options) {
                     if (options.default !== undefined && typeof options.default !== options.type)
@@ -1502,8 +1511,19 @@ async function initialize(request) {
                 }, getFlag(name) {
                     if (localFlags.has(name)) return flagValues.has(name) ? flagValues.get(name) : pendingDefaults.get(name);
                 }, on(name, handler) {
-                    if (typeof handler !== "function") throw Error("Expected an event handler");
-                    listeners.push([name, handler]);
+                    const registration = [name, handler];
+                    listeners.push(registration);
+                    return () => {
+                        const index = listeners.findIndex(([event, candidate]) =>
+                            event === name && candidate === handler);
+                        if (index >= 0) listeners.splice(index, 1);
+                        const bucket = hooks.get(name);
+                        if (bucket) {
+                            const hookIndex = bucket.findIndex(entry =>
+                                entry.path === path && entry.handler === handler);
+                            if (hookIndex >= 0) bucket.splice(hookIndex, 1);
+                        }
+                    };
                 }});
                 registration = {markdownTransformer, localMessages, localEntries, providerChanges, virtualChanges, localServers, localCommands, localShortcuts, registered, localFlags, pendingDefaults, listeners};
             } catch (err) {
@@ -1603,6 +1623,20 @@ async function initialize(request) {
 }
 
 async function emit(event, ctx) {
+    // Pi's event objects have these optional fields present with an undefined
+    // value even when the runtime has nothing to report. Keep the key shape so
+    // Object.keys()/spread diagnostics see the same payload surface.
+    if (event.type === "input" && !Object.hasOwn(event, "streamingBehavior")) event.streamingBehavior = undefined;
+    if (event.type === "tool_result" && !Object.hasOwn(event, "usage")) event.usage = undefined;
+    if (event.type === "before_agent_start" && event.systemPromptOptions) {
+        const options = event.systemPromptOptions;
+        for (const key of ["customPrompt", "forceSystemPrompt"]) {
+            if (!Object.hasOwn(options, key)) options[key] = undefined;
+        }
+        if (!Object.hasOwn(options, "appendSystemPrompt")) options.appendSystemPrompt = "";
+        if (!Object.hasOwn(options, "contextFiles")) options.contextFiles = [];
+        if (!Object.hasOwn(options, "skills")) options.skills = [];
+    }
     const listeners = hooks.get(event.type) ?? [];
     if (event.type === "tool_call") {
         for (const {handler} of listeners) {
@@ -2317,6 +2351,7 @@ async function handle(request) {
                 const ctx = commandContext(data,active.signal,update,terminalDialog);
                 delete ctx.waitForIdle;
                 const event = request.event;
+                if (event.type === "input" && !Object.hasOwn(event, "streamingBehavior")) event.streamingBehavior = undefined;
                 if (event.type === "message_update") {
                     const {live:partial, frames} = data.assistantPartial;
                     const {captureId} = event;
@@ -2356,6 +2391,12 @@ async function handle(request) {
                 }
                 if (event.type === "before_agent_start") {
                     const systemPromptOptions = event.systemPromptOptions;
+                    for (const key of ["customPrompt", "forceSystemPrompt"]) {
+                        if (!Object.hasOwn(systemPromptOptions, key)) systemPromptOptions[key] = undefined;
+                    }
+                    if (!Object.hasOwn(systemPromptOptions, "appendSystemPrompt")) systemPromptOptions.appendSystemPrompt = "";
+                    if (!Object.hasOwn(systemPromptOptions, "contextFiles")) systemPromptOptions.contextFiles = [];
+                    if (!Object.hasOwn(systemPromptOptions, "skills")) systemPromptOptions.skills = [];
                     const initial = [...systemPromptOptions.selectedTools];
                     const allowed = new Set(event.availableTools);
                     extensionContext.getStore().promptLoadout = allowed;
@@ -2464,6 +2505,7 @@ async function handle(request) {
                 return;
             }
             if (request.op === "input") {
+                if (!Object.hasOwn(request.event, "streamingBehavior")) request.event.streamingBehavior = undefined;
                 const ctx = commandContext(request.context, active.signal, update, terminalDialog);
                 send({result:await interceptInput(request.event,ctx,update)});
                 return;

@@ -34,7 +34,17 @@ def run_scenario(root: Path, mode: str, expected: bytes) -> None:
               "function": {"name": "read", "arguments": "{}"}}]}, "finish_reason": "tool_calls"}
              if mode == "toolcall" else {"delta": {"content": "partial"}, "finish_reason": "length"})
     (root / "reply").write_text("data: " + json.dumps({"choices": [chunk]}) + "\n\n")
-    curl.write_text("#!/bin/sh\ncat > summary-request\ncat reply\n")
+    curl.write_text("""#!/bin/sh
+set -eu
+request=$(mktemp ./curl-request.XXXXXX)
+cat > "$request"
+if grep -q 'data-binary.*<conversation>' "$request"; then
+    mv "$request" summary-request
+else
+    rm "$request"
+fi
+cat reply
+""")
     curl.chmod(0o700)
     master, slave = pty.openpty()
     env = dict(os.environ, PI_CODING_AGENT_DIR=str(root),

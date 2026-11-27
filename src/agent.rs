@@ -122,6 +122,7 @@ pub struct AgentSettings {
     #[cfg(any(unix, windows))]
     pub external_editor: String,
     pub fullscreen: bool,
+    pub fullscreen_scrollbar: crate::editor_viewport::Scrollbar,
     pub show_startup_header: bool,
     pub show_startup_details: bool,
     pub verbose: bool,
@@ -199,6 +200,12 @@ impl AgentSettings {
                 .unwrap_or(5)
                 .clamp(3, 20),
             fullscreen: *resources.setting("tuiMode") != "regular",
+            fullscreen_scrollbar: crate::editor_viewport::Scrollbar::from_setting(
+                resources
+                    .setting("fullscreenScrollbar")
+                    .as_str()
+                    .unwrap_or("auto"),
+            ),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,

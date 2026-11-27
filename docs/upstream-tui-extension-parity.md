@@ -276,12 +276,15 @@ not fail on their offsets:
    writes the transcript inline whenever it fits above `term.height - 1`;
    Pi's fullscreen viewport always reserves the editor/footer region. With a
    short transcript, Rust therefore looks like regular mode inside the
-   alternate screen.
-3. **Scroll chrome.** With an overflowing replay transcript, Pi allocates
-   rows 1–18 to the viewport and shows `↑23 ↓23` plus
-   `↓ Jump to latest message · End` indicators below it. Rust renders the
-   transcript through row 23 and the `>` prompt on row 24, without the
-   scroll indicators.
+   alternate screen. Once widgets are present, the persistent viewport keeps
+   its header and transcript above the widget/editor rows.
+3. **Viewport height and scroll chrome.** C14 now renders the right-edge
+   track/thumb and the `↓ Jump to latest message · End` indicator with Pi's
+   theme colors and one-second auto-hide/always/hidden policies. Pi still
+   allocates rows 1–18 to the viewport at 24 rows; Rust uses rows 1–23 because
+   its editor/footer box is not pinned yet (C11). The differing transcript
+   height also changes the proportional thumb height, even though both use the
+   same geometry formulas.
 4. **Core user-message styling.** Pi renders user messages with a dark
    cyan background (`rgb(33,59,73)`) and light text (`rgb(222,224,225)`);
    the Rust prompt/transcript path does not. Extension markers are unaffected,
@@ -301,6 +304,12 @@ not fail on their offsets:
   and points at `visibleWidth()`/`truncateToWidth()`. The Rust host tolerates
   and wraps such lines; the fixture uses width-safe strings so both binaries
   reach the comparison.
+- `tests/fixtures/viewport.py` now carries assistant usage/timestamps so Pi
+  can load the same session, and asserts the transient scrollbar before and
+  after its hide deadline. It remains a Rust PTY case: at 9 rows Pi reserves
+  rows 5–9 for its boxed editor/footer, so its four transcript rows cannot
+  satisfy the fixture's contiguous 8-row windows. That is the C11 layout gap,
+  not a scrollbar difference.
 - `tests/fixtures/widgets.py`, `viewport.py`, `extension_themes.py`, and
   `extension_custom_ui.py` reach their rendering/theme/input assertions but
   their `/quit` subprocess wait times out in this tmux/PTY environment.
@@ -334,9 +343,10 @@ not fail on their offsets:
 6. **Version string** (M4) remains an intentional-looking observable diff
    to resolve at packaging time, not in this lane.
 7. **Core fullscreen layout** is still not at parity: the boxed bottom
-   editor, reserved viewport rows, scroll indicators, and core user-message
-   background are named above. Extension-owned cells match despite those
-   offsets; closing them is a separate TUI-layout task.
+   editor, reserved viewport rows, and core user-message background are named
+   above. The scrollbar and jump indicator are now implemented by C14.
+   Extension-owned cells match despite the remaining offsets; closing the
+   editor/footer box belongs to C11.
 
 ## Commands for the root agent / reconciler
 
@@ -370,4 +380,22 @@ In an 80-column PTY, official Pi lays out 79 editor cells. A row of 78 ASCII let
 
 ### Replay comparison during scrolling
 
-The coordinator reran this fixture after integration. Its earlier settle calls sampled the screen after Pi's transient scrollbar had disappeared. The updated comparison samples during scrolling, checks that every declared marker appears, includes the tab widget, and compares styles by terminal column so wide graphemes count correctly. All 25 chrome markers matched in each mode. During fullscreen replay Pi drew a scrollbar at the right edge of the rows containing all seven extension markers. Rust omitted it. The marker text and styles before the scrollbar padding matched in the observed rows. The combined replay check currently fails on this visible difference. Upstream's ScrollView defaults to a one-second hide delay. C14 owns the core viewport comparison and repair.
+C14 closed the scroll-chrome difference. The replay and chrome marker
+comparison now normalizes the right-edge scrollbar cell and skips a marker row
+that the jump indicator has overlaid, then compares the marker's own text and
+SGR runs. This keeps all 25 chrome markers and all seven replay markers
+asserted without treating Pi's transient bar as a separate marker variant.
+A dedicated `scrollbar_run` drives both executables and checks:
+
+- `auto`: no bar at follow-end; PageUp paints a contiguous track and thumb
+  with the track/thumb colors and the indicator; after 1.15 s the bar is gone
+  while the scrolled transcript and indicator remain; End restores follow-end
+  and clears the indicator.
+- `always`: the bar is present for both a 30-message transcript and a
+  5-message short transcript; PageUp moves the thumb toward the top; resize to
+  60x20 keeps the track confined above the prompt.
+- `hidden`: no track or thumb after PageUp, while the indicator still appears.
+
+Parsing transient output uses direct PTY writes plus short reads instead of
+`Pty.send()`, whose settle wait can outlive the one-second hide timer. The full
+`tests/reference/extension-render-parity.py` run passes after this change.

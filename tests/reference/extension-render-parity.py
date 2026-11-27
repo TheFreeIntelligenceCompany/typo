@@ -23,6 +23,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Set PARITY_COLOR=256 to exercise the indexed-color fallback instead of
@@ -185,22 +186,67 @@ def run_key(run):
             tuple(sorted(run["attrs"])))
 
 
+TRACK_FG = ("rgb", 72, 78, 82)
+THUMB_FG = ("rgb", 151, 160, 165)
+INDICATOR_FG = ("rgb", 222, 224, 225)
+INDICATOR_BG = ("rgb", 33, 59, 73)
+INDICATOR_LABEL = "Jump to latest message"
+
+
+def normalized_marker(text, runs):
+    """Drop fullscreen overlays from a marker row before comparing its cells.
+
+    Pi reserves the right edge for its scrollbar and overlays the jump
+    indicator on the bottom transcript row. The Rust port's viewport height
+    differs until the core editor/footer layout is closed, so the indicator can
+    cover a marker that Pi leaves untouched. Compare the marker's own cells,
+    and assert the overlays separately in scrollbar_run().
+    """
+    if INDICATOR_LABEL in text:
+        return None
+    if any(tuple(run["fg"]) == INDICATOR_FG and tuple(run["bg"]) == INDICATOR_BG
+           for run in runs):
+        return None
+    runs = [dict(run) for run in runs]
+    if (text.endswith(("│", "┃")) and runs
+            and runs[-1]["start"] == runs[-1]["end"] - 1
+            and tuple(runs[-1]["fg"]) in (TRACK_FG, THUMB_FG)):
+        text = text[:-1]
+        runs.pop()
+    spaces = len(text) - len(text.rstrip(" "))
+    if spaces and runs:
+        limit = runs[-1]["end"] - spaces
+        clipped = []
+        for run in runs:
+            if run["start"] >= limit:
+                continue
+            run = dict(run)
+            run["end"] = min(run["end"], limit)
+            clipped.append(run)
+        runs = clipped
+        text = text[:-spaces]
+    return text, tuple(run_key(run) for run in runs)
+
+
 def collect_set(pty, markers, into):
     # Only the visible snapshot of each checkpoint. Scrollback retains superseded
     # frames (old widths and pre-theme colors), which are not current behavior.
     for row in pty.screen.snapshot():
         key = marker_key(row["text"], markers)
         if key is not None:
-            text = row["text"]
-            runs = tuple(run_key(run) for run in row["runs"])
-            into.setdefault(key, set()).add((text, runs))
+            normalized = normalized_marker(row["text"], row["runs"])
+            if normalized is not None:
+                into.setdefault(key, set()).add(normalized)
 
 
-def prepare(root):
-    (root / "settings.json").write_text(json.dumps({
+def prepare(root, settings=None):
+    values = {
         "quietStartup": True,
         "enabledModels": ["fake/a"],
-    }))
+    }
+    if settings:
+        values.update(settings)
+    (root / "settings.json").write_text(json.dumps(values))
     (root / "models.json").write_text(json.dumps({
         "providers": {"fake": {
             "api": "openai-completions",
@@ -211,10 +257,13 @@ def prepare(root):
     }))
 
 
-def start(exe, root, extension, args=(), mode="regular", width=80, height=24, session=None):
-    prepare(root)
+def start(exe, root, extension, args=(), mode="regular", width=80, height=24,
+          session=None, settings=None):
+    prepare(root, settings)
     command = [exe, "--offline", "--tui-mode", mode, "--use-theme", "dark",
-               "--model", "fake/a", "-e", str(extension)]
+               "--model", "fake/a"]
+    if extension is not None:
+        command.extend(["-e", str(extension)])
     if session is None:
         command.append("--no-session")
     else:
@@ -228,6 +277,207 @@ def start(exe, root, extension, args=(), mode="regular", width=80, height=24, se
 
 def snapshot(proc, markers, into):
     collect_set(proc, markers, into)
+
+
+def viewport_rows(root, count):
+    stamp = "2026-01-01T00:00:00.000Z"
+    rows = [{
+        "type": "session", "version": 3, "id": f"viewport-{count}",
+        "cwd": str(root.resolve()), "timestamp": stamp,
+    }]
+    parent = None
+    for index in range(count):
+        role = "assistant" if index % 2 else "user"
+        content = [{"type": "text", "text": f"viewport-{index:02}"}]
+        message = {"role": role, "content": content, "timestamp": index + 1}
+        if role == "assistant":
+            message.update({
+                "api": "openai-completions", "provider": "fake", "model": "a",
+                "usage": {"input": 1, "output": 1, "cacheRead": 0,
+                          "cacheWrite": 0, "totalTokens": 2,
+                          "cost": {"input": 0, "output": 0, "cacheRead": 0,
+                                   "cacheWrite": 0, "total": 0}},
+                "stopReason": "stop",
+            })
+        entry_id = f"v{index}"
+        rows.append({
+            "type": "message", "id": entry_id, "parentId": parent,
+            "timestamp": stamp, "message": message,
+        })
+        parent = entry_id
+    return rows
+
+
+def viewport_session(root, count):
+    sessions = root / "sessions" / "parity"
+    sessions.mkdir(parents=True, exist_ok=True)
+    path = sessions / f"viewport-{count}.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in viewport_rows(root, count)))
+    return path
+
+
+def pump(proc, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        proc.read_some(min(0.03, max(0.0, deadline - time.monotonic())))
+
+
+def scrollbar_cells(proc):
+    width = proc.screen.width
+    cells = []
+    for row, line in enumerate(proc.screen.grid):
+        cell = line[width - 1]
+        if cell.text in ("│", "┃"):
+            cells.append((row, cell.text, cell.fg))
+    return cells
+
+
+def indicator_rows(proc):
+    return [row for row in proc.screen.snapshot() if INDICATOR_LABEL in row["text"]]
+
+
+def prompt_row(proc):
+    for row, line in enumerate(proc.screen.snapshot()):
+        if line["text"].lstrip().startswith(">"):
+            return row
+    return proc.screen.height
+
+
+def wait_for_thumb(proc, timeout=0.6):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        proc.read_some(0.03)
+        if any(glyph == "┃" for _, glyph, _ in scrollbar_cells(proc)):
+            return
+    raise AssertionError(f"scrollbar thumb not observed; cells={scrollbar_cells(proc)!r}")
+
+
+def assert_scrollbar(proc, present, label):
+    cells = scrollbar_cells(proc)
+    if not present:
+        assert not cells, f"{label}: unexpected scrollbar {cells!r}"
+        return []
+    assert cells, f"{label}: missing scrollbar"
+    rows = [row for row, _, _ in cells]
+    assert rows == list(range(rows[0], rows[-1] + 1)), f"{label}: broken track {cells!r}"
+    assert rows[0] == 0, f"{label}: scrollbar does not start at viewport top {cells!r}"
+    assert rows[-1] < prompt_row(proc), f"{label}: scrollbar overlaps prompt {cells!r}"
+    for _, glyph, fg in cells:
+        expected = THUMB_FG if glyph == "┃" else TRACK_FG
+        assert fg == expected, f"{label}: {glyph} fg={fg!r}, expected {expected!r}"
+    thumb = [row for row, glyph, _ in cells if glyph == "┃"]
+    if thumb:
+        assert thumb == list(range(thumb[0], thumb[-1] + 1)), \
+            f"{label}: broken thumb {cells!r}"
+        assert set(thumb) <= set(rows), f"{label}: thumb outside track {cells!r}"
+    return cells
+
+
+def assert_indicator(proc, present, label):
+    rows = indicator_rows(proc)
+    if not present:
+        assert not rows, f"{label}: unexpected indicator {rows!r}"
+        return
+    assert rows, f"{label}: missing jump indicator"
+    for row in rows:
+        start = row["text"].find(INDICATOR_LABEL)
+        styled = any(run["start"] <= start < run["end"]
+                     and tuple(run["fg"]) == INDICATOR_FG
+                     and tuple(run["bg"]) == INDICATOR_BG
+                     for run in row["runs"])
+        assert styled, f"{label}: indicator colors differ: {row!r}"
+
+
+def thumb_top(cells):
+    thumb = [row for row, glyph, _ in cells if glyph == "┃"]
+    return thumb[0] if thumb else None
+
+
+def scrollbar_run(exe, root):
+    """Exercise fullscreenScrollbar policies, timing, keys, and resize."""
+    root.mkdir(parents=True, exist_ok=True)
+    overflow = viewport_session(root, 30)
+    short = viewport_session(root, 5)
+    metrics = {}
+
+    def launch(policy, session, width=50, height=24):
+        proc = start(exe, root, None, mode="fullscreen", width=width,
+                     height=height, session=session,
+                     settings={"fullscreenScrollbar": policy})
+        proc.settle(0.2, 5)
+        return proc
+
+    # Auto: follow-end has no bar; scrolling shows it for one second while the
+    # jump indicator remains until follow-end is restored.
+    proc = None
+    try:
+        proc = launch("auto", overflow)
+        assert_scrollbar(proc, False, "auto/initial")
+        assert_indicator(proc, False, "auto/initial")
+        os.write(proc.master, b"\x1b[5~")
+        wait_for_thumb(proc)
+        pump(proc, 0.08)
+        during = assert_scrollbar(proc, True, "auto/page-up")
+        assert thumb_top(during) is not None, "auto/page-up: no thumb"
+        assert_indicator(proc, True, "auto/page-up")
+        pump(proc, 1.15)
+        assert_scrollbar(proc, False, "auto/after-hide")
+        assert_indicator(proc, True, "auto/after-hide")
+        os.write(proc.master, b"\x1b[F")
+        wait_for_thumb(proc)
+        pump(proc, 0.08)
+        end = assert_scrollbar(proc, True, "auto/end")
+        assert thumb_top(end) is not None, "auto/end: no thumb"
+        assert_indicator(proc, False, "auto/end")
+        metrics["auto"] = (bool(during), bool(end))
+    finally:
+        if proc is not None:
+            proc.close()
+
+    # Always: the track is present for short and overflowing transcripts.
+    for count, session, label in ((30, overflow, "overflow"), (5, short, "short")):
+        proc = None
+        try:
+            proc = launch("always", session)
+            initial = assert_scrollbar(proc, True, f"always/{label}/initial")
+            assert_indicator(proc, False, f"always/{label}/initial")
+            if count == 30:
+                before = thumb_top(initial)
+                os.write(proc.master, b"\x1b[5~")
+                wait_for_thumb(proc)
+                pump(proc, 0.08)
+                after = assert_scrollbar(proc, True, f"always/{label}/page-up")
+                assert thumb_top(after) is not None
+                assert thumb_top(after) < before, \
+                    f"always/{label}: thumb did not move up ({before} -> {thumb_top(after)})"
+                assert_indicator(proc, True, f"always/{label}/page-up")
+                # Resize while scrolled. The scrollbar is confined to the
+                # transcript viewport and never paints the prompt/footer.
+                proc.resize(60, 20)
+                assert_scrollbar(proc, True, f"always/{label}/resize")
+                assert_indicator(proc, True, f"always/{label}/resize")
+            metrics[f"always-{label}"] = True
+        finally:
+            if proc is not None:
+                proc.close()
+
+    # Hidden: never paints track or thumb, but the jump indicator still
+    # appears while the transcript is away from follow-end.
+    proc = None
+    try:
+        proc = launch("hidden", overflow)
+        assert_scrollbar(proc, False, "hidden/initial")
+        os.write(proc.master, b"\x1b[5~")
+        pump(proc, 0.25)
+        assert_scrollbar(proc, False, "hidden/page-up")
+        assert_indicator(proc, True, "hidden/page-up")
+        metrics["hidden"] = True
+    finally:
+        if proc is not None:
+            proc.close()
+
+    print(f"[scrollbar/{Path(exe).name}] OK {metrics!r}")
+    return metrics
 
 
 def chrome_run(exe, root, mode):
@@ -417,6 +667,22 @@ def main():
             print(f"[replay/{name}] {'OK' if not hidden else 'MISMATCH'} hidden custom message omitted")
             if hidden:
                 failures.append(f"replay/{name}: display=false custom message was rendered")
+
+    scrollbar_results = {}
+    for name, exe in (("pi", pi), ("rust", rust)):
+        with tempfile.TemporaryDirectory(prefix="extension-render-parity-") as tmp:
+            try:
+                scrollbar_results[name] = scrollbar_run(exe, Path(tmp))
+            except Exception as error:
+                failures.append(f"scrollbar/{name}: {error}")
+                print(f"[scrollbar/{name}] RUN FAILED {error}")
+    if "pi" in scrollbar_results and "rust" in scrollbar_results:
+        left, right = scrollbar_results["pi"], scrollbar_results["rust"]
+        if left != right:
+            failures.append(f"scrollbar: policy behavior differs Pi={left!r} Rust={right!r}")
+            print(f"[scrollbar] MISMATCH Pi={left!r} Rust={right!r}")
+        else:
+            print("[scrollbar] OK auto/always/hidden policies and resize")
 
     if failures:
         print("\nFAILURES:")

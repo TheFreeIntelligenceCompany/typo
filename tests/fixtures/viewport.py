@@ -17,10 +17,20 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "settings.json").write_text(json.dumps({"quietStartup": "header"}))
     path = root / "transcripts/history.jsonl"
     path.parent.mkdir()
-    entries = [dict(type="session", version=3, id="viewport", cwd=tmp)]
+    stamp = "2026-01-01T00:00:00.000Z"
+    entries = [dict(type="session", version=3, id="viewport", cwd=str(root), timestamp=stamp)]
     for i in range(18):
+        role = "assistant" if i % 2 else "user"
+        message = dict(role=role, content=[dict(type="text", text=f"row-{i:02}")],
+                       timestamp=i + 1)
+        if role == "assistant":
+            message.update(dict(api="openai-completions", provider="fake", model="a",
+                usage=dict(input=1, output=1, cacheRead=0, cacheWrite=0,
+                           totalTokens=2, cost=dict(input=0, output=0, cacheRead=0,
+                                                     cacheWrite=0, total=0)),
+                stopReason="stop"))
         entries.append(dict(type="message", id=str(i), parentId=str(i-1) if i else None,
-                            message=dict(role="assistant" if i % 2 else "user", content=f"row-{i:02}")))
+                            timestamp=stamp, message=message))
     path.write_text("".join(json.dumps(e) + "\n" for e in entries))
     (root / "keybindings.json").write_text(json.dumps({"tui.altScreen.halfPageDown":"f6",
         "tui.altScreen.lineDown":["f7", "ctrl+pageDown", "ctrl+right", "ctrl+backspace"],
@@ -49,12 +59,25 @@ with tempfile.TemporaryDirectory() as tmp:
         if first: assert f"row-{first-1:02}".encode() not in rows,rows
         if last<17: assert f"row-{last+1:02}".encode() not in rows,rows
         assert b"> abc" in rows
+        assert "│".encode() in rows and "┃".encode() in rows,rows
+        if last < 17:
+            assert b"Jump to latest message" in rows,rows
+        else:
+            assert b"Jump to latest message" not in rows,rows
     try:
         opening=until(b"row-17")
         assert b"row-00" not in opening and b"row-10" in opening,opening
         os.write(master,b"abc\x02")
         until(b"> abc\r\x1b[4C")
         frame(b"\x1b[5~",6,13)
+        # The auto scrollbar is transient: it disappears after one second while
+        # the jump indicator and the scrolled transcript remain.
+        time.sleep(1.15)
+        hidden=until(b"\r\x1b[4C")
+        hidden_rows=hidden.split(b"\x1b[H\x1b[2J")[-1]
+        assert "│".encode() not in hidden_rows and "┃".encode() not in hidden_rows,hidden_rows
+        assert b"Jump to latest message" in hidden_rows,hidden_rows
+        assert b"row-06" in hidden_rows and b"row-13" in hidden_rows,hidden_rows
         frame(b"\x1b[H",0,7)
         frame(b"\x1b[17~",4,11)
         frame(b"\x1b[18~",5,12)

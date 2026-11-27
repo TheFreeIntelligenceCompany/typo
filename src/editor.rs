@@ -328,6 +328,8 @@ pub struct Editor {
     widget_data: json::JsonValue,
     widgets: crate::editor_layout::Widgets,
     viewport: Option<crate::editor_viewport::Viewport>,
+    scrollbar: crate::editor_viewport::Scrollbar,
+    scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     history: std::collections::VecDeque<String>,
     kills: Vec<String>,
     last_interrupt: Option<std::time::Instant>,
@@ -364,6 +366,8 @@ impl Editor {
             widget_data: json::JsonValue::Null,
             widgets: Default::default(),
             viewport: None,
+            scrollbar: crate::editor_viewport::Scrollbar::default(),
+            scrollbar_styles: Default::default(),
             history: Default::default(),
             kills: Vec::new(),
             last_interrupt: None,
@@ -413,19 +417,56 @@ impl Editor {
         std::mem::take(&mut self.header_changed)
     }
     pub fn update_header(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
-        if let Some(viewport) = &mut self.viewport {
-            viewport.replace_messages(messages);
+        if self.viewport.is_some() {
+            let height = self.viewport_height(1);
+            if let Some(viewport) = &mut self.viewport {
+                viewport.replace_messages(messages);
+                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+            }
             Ok(())
         } else {
             self.redraw_transcript(messages)
         }
     }
+    pub fn set_scrollbar(
+        &mut self,
+        scrollbar: crate::editor_viewport::Scrollbar,
+        styles: crate::editor_viewport::ScrollbarStyles,
+    ) {
+        self.scrollbar = scrollbar;
+        self.scrollbar_styles = styles;
+        if let Some(viewport) = &mut self.viewport {
+            viewport.set_scrollbar(scrollbar);
+            viewport.set_styles(self.scrollbar_styles.clone());
+        }
+    }
+    pub fn viewport_hide_pending(&self) -> Option<std::time::Duration> {
+        self.viewport.as_ref().and_then(|v| v.pending_hide())
+    }
+    pub fn hide_viewport_scrollbar_if_due(&mut self) -> bool {
+        self.viewport
+            .as_mut()
+            .is_some_and(|v| v.hide_scrollbar_if_due(std::time::Instant::now()))
+    }
+    fn viewport_height(&self, editor_rows: usize) -> usize {
+        self.term
+            .height
+            .saturating_sub(editor_rows + self.widgets.height(self.term.height))
+            .max(1)
+    }
     pub fn show_initial_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
-        crate::editor_viewport::Viewport::new(messages).show_initial(
-            self.term.width,
-            self.term.height.saturating_sub(1),
-            &mut self.term.output,
-        )?;
+        self.viewport = Some(
+            crate::editor_viewport::Viewport::new(
+                messages,
+                self.scrollbar,
+                self.scrollbar_styles.clone(),
+            )
+            .show_initial(
+                self.term.width,
+                self.term.height.saturating_sub(1),
+                &mut self.term.output,
+            )?,
+        );
         Ok(())
     }
 
@@ -440,7 +481,11 @@ impl Editor {
         if let Some(viewport) = &mut self.viewport {
             viewport.replace_messages(messages);
         } else {
-            self.viewport = Some(crate::editor_viewport::Viewport::new(messages));
+            self.viewport = Some(crate::editor_viewport::Viewport::new(
+                messages,
+                self.scrollbar,
+                self.scrollbar_styles.clone(),
+            ));
         }
     }
 
@@ -473,7 +518,6 @@ impl Editor {
         warm_status: impl Fn() -> (bool, bool),
         mut on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
     ) -> Result<Option<String>, Error> {
-        self.viewport = None;
         self.read_with(
             changes,
             external_editor,
@@ -482,6 +526,9 @@ impl Editor {
             |editor| loop {
                 if shutdown_requested() {
                     return Ok(Key::Eof);
+                }
+                if editor.hide_viewport_scrollbar_if_due() {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();
@@ -501,7 +548,11 @@ impl Editor {
                 if pending {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::CacheWarmed)));
                 }
-                if editor.widget_host.is_none() && !warming && !editor.completion_pending {
+                if editor.widget_host.is_none()
+                    && !warming
+                    && !editor.completion_pending
+                    && editor.viewport_hide_pending().is_none()
+                {
                     return editor.term.key();
                 }
                 let interval = if editor.completion_pending { 20 } else { 80 };
@@ -1203,23 +1254,22 @@ impl Editor {
             }
             let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
             self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
-            if let Some(viewport) = &mut self.viewport {
-                let editor_rows = layout.row_count().min(
-                    self.term
-                        .height
-                        .saturating_sub(1 + self.widgets.height(self.term.height))
-                        .max(1),
-                );
-                if viewport.draw(
+            let editor_rows = layout.row_count().min(
+                self.term
+                    .height
+                    .saturating_sub(1 + self.widgets.height(self.term.height))
+                    .max(1),
+            );
+            let viewport_height = self.viewport_height(editor_rows);
+            if let Some(viewport) = &mut self.viewport
+                && viewport.draw(
                     self.term.width,
-                    self.term
-                        .height
-                        .saturating_sub(editor_rows + self.widgets.height(self.term.height)),
+                    viewport_height,
                     movement,
                     &mut self.term.output,
-                )? {
-                    frame = crate::editor_layout::Frame::default();
-                }
+                )?
+            {
+                frame = crate::editor_layout::Frame::default();
             }
             layout.draw(
                 &text,

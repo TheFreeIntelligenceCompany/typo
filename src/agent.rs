@@ -1268,6 +1268,27 @@ impl Agent {
         Ok(())
     }
 
+    fn compact_before_next_turn(&mut self, sink: &Events) -> Result<(), Error> {
+        if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
+            return Ok(());
+        }
+        let model = self.selected()?;
+        let window = model.descriptor["contextWindow"].as_u64().unwrap_or(0);
+        if model.descriptor["api"] == "pi-virtual" || window == 0 {
+            return Ok(());
+        }
+        let reserve = self.settings.compaction.tokens("reserveTokens", model)?;
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let mut branch: Vec<_> = session.branch_entries().collect();
+        branch.reverse();
+        let projection = session_message::project_with_sources(branch.clone());
+        let tokens = crate::context::projected_usage(&branch, &projection).tokens;
+        if u128::from(tokens) + u128::from(reserve) > u128::from(window) {
+            self.auto_compact(sink, "threshold", false)?;
+        }
+        Ok(())
+    }
+
     fn auto_compact(
         &mut self,
         sink: &Events,
@@ -4512,11 +4533,15 @@ impl Agent {
                     .as_str()
                     .ok_or("Missing assistant text")?
                     .to_owned();
-                let pending = sink.dequeue(true)?;
+                let mut pending = sink.dequeue(true)?;
                 if pending.is_empty() && !requested {
                     self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
                     self.check_threshold(sink)?;
                     return Ok(final_text);
+                }
+                self.compact_before_next_turn(sink)?;
+                if pending.is_empty() {
+                    pending = sink.dequeue(false)?;
                 }
                 self.start_turn(&mut turn_index, sink)?;
                 for input in pending {
@@ -4584,22 +4609,17 @@ impl Agent {
                 self.messages.push(tool)?;
             }
             let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
-            let pending = if terminate_batch {
-                sink.dequeue(true)?
-            } else {
-                Vec::new()
-            };
+            let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
                 self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
                 self.check_threshold(sink)?;
                 return Ok(reply["content"].as_str().unwrap_or("").to_owned());
             }
+            self.compact_before_next_turn(sink)?;
+            if pending.is_empty() {
+                pending = sink.dequeue(false)?;
+            }
             self.start_turn(&mut turn_index, sink)?;
-            let pending = if terminate_batch {
-                pending
-            } else {
-                sink.dequeue(false)?
-            };
             for input in pending {
                 self.append_turn_input(input, sink, &mut new_messages)?;
             }

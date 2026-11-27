@@ -3,9 +3,7 @@ use super::{Agent, Value, printable};
 use std::{collections::BTreeMap, path::Path};
 
 fn display_path(path: &Path) -> String {
-    let home = std::env::var_os("HOME");
-    let shown = home
-        .as_deref()
+    let shown = crate::path_input::home_dir()
         .and_then(|home| path.strip_prefix(home).ok())
         .map(|relative| Path::new("~").join(relative));
     printable(&shown.as_deref().unwrap_or(path).to_string_lossy())

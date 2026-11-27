@@ -2,10 +2,24 @@
 use crate::Error;
 use std::path::{Component, Path, PathBuf};
 
+fn resolve_home(
+    explicit: Option<std::ffi::OsString>,
+    fallback: Option<PathBuf>,
+) -> Option<PathBuf> {
+    explicit
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or(fallback)
+}
+
+pub fn home_dir() -> Option<PathBuf> {
+    resolve_home(std::env::var_os("HOME"), std::env::home_dir())
+}
+
 pub fn expand_home(input: &str) -> Option<PathBuf> {
     if (input == "~" || input.starts_with("~/") || (cfg!(windows) && input.starts_with("~\\")))
         && let Ok(rest) = Path::new(input).strip_prefix("~")
-        && let Some(home) = std::env::home_dir()
+        && let Some(home) = home_dir()
     {
         return Some(home.join(rest));
     }
@@ -220,6 +234,21 @@ pub fn resolve(cwd: &Path, path: &Path) -> Result<PathBuf, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_lookup_prefers_explicit_home_and_falls_back_to_the_platform_home() {
+        let fallback = PathBuf::from("/platform/home");
+        assert_eq!(
+            resolve_home(Some("/explicit/home".into()), Some(fallback.clone())),
+            Some(PathBuf::from("/explicit/home"))
+        );
+        assert_eq!(
+            resolve_home(Some("".into()), Some(fallback.clone())),
+            Some(fallback.clone())
+        );
+        assert_eq!(resolve_home(None, Some(fallback)), Some(fallback));
+        assert_eq!(resolve_home(None, None), None);
+    }
 
     #[test]
     fn shell_drive_prefixes_are_case_insensitive() {

@@ -1152,7 +1152,16 @@ impl Session {
                     imported.path = destination.to_owned();
                     Ok(Some(imported))
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+                // Windows reports an existing destination as PermissionDenied
+                // (os error 5) instead of AlreadyExists. A destination that
+                // appeared during the import is a collision, not a failure.
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        || (cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied
+                            && destination.try_exists().unwrap_or(false)) =>
+                {
+                    Ok(None)
+                }
                 Err(e) => Err(e.into()),
             }
         })();
@@ -1472,23 +1481,56 @@ mod discovery_tests {
         let directory = root.join("stored");
         fs::write(&source, memory_header(None).unwrap().dump()).unwrap();
         let mut targets = Vec::new();
-        let imported = Session::import(&source, &directory, |path| {
+        let imported_result = Session::import(&source, &directory, |path| {
             targets.push(path.file_name().unwrap().to_owned());
             if targets.len() == 1 {
                 fs::write(path, "another import")?;
                 return Ok(true);
             }
             Ok(false)
-        })
-        .unwrap();
-        assert!(imported.is_none());
-        assert_eq!(targets, ["session.jsonl", "session-1.jsonl"]);
-        assert_eq!(
-            fs::read(directory.join("session.jsonl")).unwrap(),
-            b"another import"
+        });
+        let imported = imported_result.unwrap_or_else(|error| {
+            panic!(
+                "import failed: source={} directory={} targets={targets:?} error={error:?}",
+                source.display(),
+                directory.display()
+            )
+        });
+        let listing: Vec<_> = directory
+            .read_dir()
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            imported.is_none(),
+            "expected competing import to be declined: targets={targets:?} listing={listing:?} directory={}",
+            directory.display()
         );
-        assert_eq!(directory.read_dir().unwrap().count(), 1);
-        fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            targets,
+            ["session.jsonl", "session-1.jsonl"],
+            "import should try the next destination after a collision: listing={listing:?}"
+        );
+        assert_eq!(
+            fs::read(directory.join("session.jsonl")).unwrap_or_else(|error| panic!(
+                "failed to read competing file in {} listing={listing:?}: {error}",
+                directory.display()
+            )),
+            b"another import",
+            "competing file must be preserved: listing={listing:?}"
+        );
+        assert_eq!(
+            listing.len(),
+            1,
+            "only the competing file should remain: listing={listing:?} directory={}",
+            directory.display()
+        );
+        fs::remove_dir_all(&root)
+            .unwrap_or_else(|error| panic!("failed to clean {}: {error}", root.display()));
     }
 
     #[test]

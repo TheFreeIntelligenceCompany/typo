@@ -230,7 +230,7 @@ fn builtin_find(
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
+            .or_else(|| crate::path_input::home_dir().map(|home| home.join(".config")))
     };
     if let Some(file) = config
         .map(|dir| dir.join("fd/ignore"))

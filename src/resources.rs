@@ -112,9 +112,12 @@ pub(crate) fn offline(cli: bool) -> bool {
 }
 
 pub fn agent_dir() -> Result<PathBuf, Error> {
-    env::var_os("PI_CODING_AGENT_DIR")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|s| Path::new(&s).join(".pi-port/agent")))
+    if let Some(dir) = env::var_os("PI_CODING_AGENT_DIR").filter(|dir| !dir.is_empty()) {
+        let dir = PathBuf::from(dir);
+        return Ok(crate::path_input::expand_home(&dir.to_string_lossy()).unwrap_or(dir));
+    }
+    crate::path_input::home_dir()
+        .map(|home| home.join(".pi-port/agent"))
         .ok_or_else(|| "Missing agent directory".into())
 }
 
@@ -593,7 +596,7 @@ impl Resources {
         // ancestor resource discovery must follow the same physical directory.
         let cwd = cwd.canonicalize()?;
         let project = cwd.join(".pi");
-        let home_skills = env::var_os("HOME").map(|h| PathBuf::from(h).join(".agents/skills"));
+        let home_skills = crate::path_input::home_dir().map(|h| h.join(".agents/skills"));
         let home_real = home_skills.as_ref().and_then(|p| p.canonicalize().ok());
         let has_resources = [
             "settings.json",

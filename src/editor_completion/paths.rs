@@ -46,10 +46,11 @@ pub(super) fn prefix(line: &str) -> &str {
 fn expanded(cwd: &Path, raw: &str) -> PathBuf {
     if let Some(rest) = raw
         .strip_prefix("~/")
+        .or_else(|| (cfg!(windows) && raw.starts_with("~\\")).then(|| &raw[2..]))
         .or_else(|| (raw == "~").then_some(""))
-        && let Some(home) = std::env::var_os("HOME")
+        && let Some(home) = crate::path_input::home_dir()
     {
-        return PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     cwd.join(raw)
 }

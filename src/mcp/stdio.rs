@@ -2,9 +2,7 @@ use crate::Error;
 use json::JsonValue as Value;
 use std::{
     collections::VecDeque,
-    env,
     io::{self, BufRead, BufReader, Read, Write},
-    path::Path,
     process::{Child, Stdio},
     sync::mpsc::{Receiver, sync_channel},
     thread,
@@ -20,13 +18,14 @@ pub(super) struct StdioTransport {
 }
 
 fn expand_home(value: &str) -> String {
-    value
+    let rest = value
         .strip_prefix("~/")
-        .and_then(|path| {
-            env::var_os("HOME")
-                .map(|home| Path::new(&home).join(path).to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| value.into())
+        .or_else(|| (cfg!(windows) && value.starts_with("~\\")).then(|| &value[2..]))
+        .or_else(|| (value == "~").then_some(""));
+    rest.and_then(|path| {
+        crate::path_input::home_dir().map(|home| home.join(path).to_string_lossy().into_owned())
+    })
+    .unwrap_or_else(|| value.into())
 }
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;

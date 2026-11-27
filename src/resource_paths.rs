@@ -1,10 +1,7 @@
 //! Local resource precedence, filters, and RPC provenance.
 use crate::resources::Resources;
 use json::{JsonValue as Value, object};
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub struct Root<'a> {
     pub path: PathBuf,
@@ -109,9 +106,9 @@ pub(crate) fn builtin_enabled(r: &Resources, name: &str) -> bool {
 }
 fn resolve(base: &Path, entry: &str) -> PathBuf {
     if let Ok(tail) = Path::new(entry.trim()).strip_prefix("~")
-        && let Some(home) = env::var_os("HOME")
+        && let Some(home) = crate::path_input::home_dir()
     {
-        PathBuf::from(home).join(tail)
+        home.join(tail)
     } else {
         base.join(entry.trim())
     }
@@ -172,7 +169,7 @@ pub(crate) fn top_level_roots<'a>(
     extra: &[String],
 ) -> Vec<Root<'a>> {
     let mut roots = Vec::new();
-    let home_agents = env::var_os("HOME").map(|s| PathBuf::from(s).join(".agents"));
+    let home_agents = crate::path_input::home_dir().map(|home| home.join(".agents"));
     let home_real = home_agents.as_ref().and_then(|p| p.canonicalize().ok());
     if !disabled {
         for (scope, base, patterns) in [

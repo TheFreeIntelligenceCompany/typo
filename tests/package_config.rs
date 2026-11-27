@@ -17,11 +17,27 @@ fn config_help_and_errors_follow_the_subcommand_parser() {
             "Project is not trusted.",
         ),
     ] {
-        let output = Command::new(bin).args(args).output().unwrap();
-        assert_eq!(output.status.success(), ok);
+        let output = Command::new(bin)
+            .args(&args)
+            .output()
+            .unwrap_or_else(|error| panic!("args={args:?}: failed to run {bin}: {error}"));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            ok,
+            "args={args:?} status={} stdout={stdout:?} stderr={stderr:?}",
+            output.status
+        );
+        let actual = if ok { &stdout } else { &stderr };
         assert!(
-            String::from_utf8_lossy(if ok { &output.stdout } else { &output.stderr })
-                .contains(message)
+            actual.contains(message),
+            "args={args:?} expected {message:?} in {} status={} stdout={stdout:?} stderr={stderr:?} HOME={:?} USERPROFILE={:?} PI_CODING_AGENT_DIR={:?}",
+            if ok { "stdout" } else { "stderr" },
+            output.status,
+            std::env::var_os("HOME"),
+            std::env::var_os("USERPROFILE"),
+            std::env::var_os("PI_CODING_AGENT_DIR")
         );
     }
 }

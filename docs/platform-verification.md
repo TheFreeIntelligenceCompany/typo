@@ -112,6 +112,63 @@ The `windows-gnu-cross-check` CI job installs `gcc-mingw-w64-x86-64` and
 runs exactly this check on a Linux runner; treat it as compile-only
 coverage, never as a native Windows pass.
 
+#### First native Windows job and follow-up fixes
+
+The first native run (GitHub run `46040323780`, job `140646135569`,
+`windows-2025`, starting from `d7255f7`) ran `cargo test --locked
+--no-fail-fast` and failed two targets; all other targets passed:
+
+- `session::discovery_tests::competing_import_preserves_existing_file_and_checks_the_next_destination`
+  panicked with `Os { code: 5, kind: PermissionDenied }` from
+  `Session::import`. The import publishes with a hard link as a
+  no-clobber claim; Windows reports an existing destination with
+  `ERROR_ACCESS_DENIED` (5) where Unix reports `AlreadyExists`.
+  `Session::copy_import` now treats a destination that appeared during
+  the import as a collision (`Ok(None)`, try the next suffix) regardless
+  of the raw kind, and only propagates the error when no destination
+  exists. The test now reports the source, directory, attempted targets,
+  directory listing, and raw error on failure.
+- `package_config::config_help_and_errors_follow_the_subcommand_parser`
+  failed an assertion with no case context. Only the
+  `config -l --approve -na` case reaches resource loading; it expected
+  `Project is not trusted.` but the agent directory could not be
+  resolved. `resources::agent_dir()` required `$HOME`, which the native
+  PowerShell runner does not set. Home lookup now preserves explicit
+  precedence — `PI_CODING_AGENT_DIR` (with `~` expansion), then a
+  non-empty `$HOME`, then the platform home (`std::env::home_dir()`,
+  which resolves `USERPROFILE`/`HOMEDRIVE`+`HOMEPATH` on Windows and the
+  passwd entry on Unix) — via `path_input::home_dir()`. The same helper
+  now backs `~` expansion and the default `~/.agents` roots in
+  `path_input`, `resources`, `resource_paths`, `editor_completion`,
+  `mcp::stdio`, `package_config`, `interactive::startup`, and `search`.
+  The CLI test now reports args, status, stdout, stderr, and the
+  `HOME`/`USERPROFILE`/`PI_CODING_AGENT_DIR` values for whichever case
+  fails.
+
+Migration overlap: `agent_dir()` is the shared entry point for the
+startup migrations, so the home fix also unblocks them when `HOME` is
+absent on Windows: legacy sessions directly under the agent directory
+(`session::migrate_agent_root_sessions`), legacy `commands/` →
+`prompts/` and managed `tools/` → `bin/` (`resources`), legacy
+credential consolidation (`legacy_auth`), empty `auth.json`
+initialisation, and the default per-project session directory
+(`Session::default_directory`). Behaviour is otherwise unchanged: the
+session migration retains its deliberate Windows quirk (it creates the
+per-project sessions directory but leaves the original transcript in
+place, matching Pi 1.0.0 under Windows path handling), and Unix and
+explicit-environment results are preserved. Resolving the directory
+does not verify the migrations themselves on native Windows; they still
+need the native runs in the checklist below.
+
+Still interactive-only on Windows (not covered by the non-interactive
+CI runner, which has no terminal): the legacy extension-directory
+single-key acknowledgment and terminal-flag restoration after it, the
+`config` resource TUI success path (CI covers only its help/parser/
+trust-error paths), Ctrl+C/resize/paste and terminal restoration in
+the interactive editor, and shell cancellation from an interactive
+session. These remain open until a person runs the checklist below in
+a real Windows terminal and records the terminal and shell used.
+
 #### Prioritized native-Windows checklist
 
 Run on a real Windows terminal (record terminal and shell), in this order:
@@ -155,7 +212,7 @@ Windows GNU compilation check passed. [Native workflow run](https://github.com/d
 
 ## Remaining gaps
 
-- Fix both Windows failures and rerun the native matrix on the integrated revision.
+- Verify both Windows fixes by rerunning the native matrix on the integrated revision.
 - Run the Windows interactive checklist above, including Ctrl+C, paste, resize,
   and terminal restoration. The Unix PTY tests exercise different operating systems.
 - Verify the final release artifacts and run the provider and performance checks

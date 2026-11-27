@@ -85,9 +85,13 @@ impl Item {
         if self.source != "auto" {
             return format!("{scope} settings");
         }
-        let base = std::env::var_os("HOME")
-            .and_then(|home| self.base.strip_prefix(home).ok())
-            .map(|x| Path::new("~").join(x))
+        let base = crate::path_input::home_dir()
+            .and_then(|home| {
+                self.base
+                    .strip_prefix(home)
+                    .ok()
+                    .map(|rest| Path::new("~").join(rest))
+            })
             .unwrap_or_else(|| self.base.clone());
         format!("{scope} ({}/)", base.display())
     }

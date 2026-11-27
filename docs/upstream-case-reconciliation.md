@@ -1636,12 +1636,12 @@ Cases in `packages/coding-agent/test/session-manager/labels.test.ts`:
 - L206 `throws when labeling non-existent entry` → **UNVERIFIED** —
 
 | `session-manager/load-entries.test.ts` | 13 | RUST | 0/0/0/0/13 |
-| `session-manager/migration.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
+| `session-manager/migration.test.ts` | 2 | PARTIAL | 2/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-manager/migration.test.ts`:
 
-- L5 `should add id/parentId to v1 entries` → **UNVERIFIED** —
-- L43 `should be idempotent (skip already migrated)` → **UNVERIFIED** —
+- L5 `should add id/parentId to v1 entries` → **REVIEWED** tests/reference/session-storage.py (v1 and v2 session replay)
+- L43 `should be idempotent (skip already migrated)` → **REVIEWED** tests/reference/session-storage.py (v1 and v2 session replay)
 
 | `session-manager/save-entry.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -4366,10 +4366,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 273
+- REVIEWED: 275
 - RUST: 0
 - DIFF: 311
 - TS-ONLY: 37
-- UNVERIFIED: 4423
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4771 entries)
+- UNVERIFIED: 4421
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4769 entries)
 

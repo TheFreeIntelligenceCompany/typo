@@ -1443,8 +1443,6 @@ packages/coding-agent/test/session-manager/load-entries.test.ts:125 :: starts an
 packages/coding-agent/test/session-manager/load-entries.test.ts:133 :: takes the session identity from a header among the entries
 packages/coding-agent/test/session-manager/load-entries.test.ts:146 :: migrates entries restored with an older header
 packages/coding-agent/test/session-manager/load-entries.test.ts:166 :: adopts headerless entries as current-version without migrating them
-packages/coding-agent/test/session-manager/migration.test.ts:5 :: should add id/parentId to v1 entries
-packages/coding-agent/test/session-manager/migration.test.ts:43 :: should be idempotent (skip already migrated)
 packages/coding-agent/test/session-manager/save-entry.test.ts:5 :: saves custom entries and includes them in tree traversal
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:10 :: appendMessage creates entry with correct parentId chain
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:31 :: appendThinkingLevelChange integrates into tree

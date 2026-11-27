@@ -199,6 +199,10 @@ for title in ("backward skips word then stops before atomic marker",
               "forward skips atomic marker as one unit"):
     REVIEWED[WORD_FILE, title] = "src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments"
 
+MIGRATION_FILE = "packages/coding-agent/test/session-manager/migration.test.ts"
+for title in ("should add id/parentId to v1 entries", "should be idempotent (skip already migrated)"):
+    REVIEWED[MIGRATION_FILE, title] = "tests/reference/session-storage.py (v1 and v2 session replay)"
+
 TREE_FILE = "packages/coding-agent/test/session-manager/tree-traversal.test.ts"
 TEMPLATE_FILE = "packages/coding-agent/test/prompt-templates.test.ts"
 # The Rust test replays all 110 assertion operands from the pinned parsing,

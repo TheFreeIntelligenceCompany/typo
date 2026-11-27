@@ -4,16 +4,14 @@
 Usage: python3 tests/reference/session-storage.py /path/to/pi-v1.0.0 /path/to/pi-port
 
 Compares observable session-file behavior without contacting a provider:
-empty-prompt replay triggers load/migration, --export triggers startup
-migrations and HTML export. Random session/entry IDs and timestamps are
-normalized; every other parsed field is compared exactly.
+Empty-prompt replay triggers startup and session migrations. Export skips startup
+migrations. Each binary is checked against the same expected files and fields.
 
 Concrete upstream case mapping (pinned tree /tmp/pi-v100-tag-current):
 - session-manager/migration.test.ts: v1 gains 8-hex linked ids; v2 is
   idempotent -> cases v1-migration, v2-idempotent below.
 - session-manager/file-operations.test.ts loadEntriesFromFile: malformed
-  lines skipped, unterminated record gains a newline, oversized/header
-  discovery -> cases damaged-jsonl, unterminated.
+  an unterminated record gains a newline -> case unterminated.
 - session-manager/file-operations.test.ts corrupted files: empty file is
   initialized, non-empty invalid file throws
   "Session file is not a valid pi session: <path>" and is preserved
@@ -25,14 +23,12 @@ Concrete upstream case mapping (pinned tree /tmp/pi-v100-tag-current):
   (triggered via an empty replay; --export bypasses migrations in both).
 - session-export.ts serializeSessionBranch / export HTML: active branch,
   leaf and entry payloads survive -> case html-export.
-Platform notes: the encoded-cwd and file-name expectations use POSIX
-paths on macOS/Linux. On Windows, upstream constructs an invalid
-agent-root destination and leaves the source in place; the Rust port
-mirrors that (see src/session.rs migrate_agent_root_sessions), so the
-agent-root case is skipped on Windows.
+Platform notes: on Windows the legacy agent-root migration creates the encoded
+project directory and leaves the source transcript in place.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,18 +39,22 @@ FAILURES = []
 
 
 def run(binary, cwd, args, env_extra):
-    env = dict(os.environ)
+    inherited = ("PATH", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "TMPDIR",
+                 "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "WINDIR", "LANG")
+    env = {key: os.environ[key] for key in inherited if key in os.environ}
     env.update(env_extra)
-    env.pop("PI_CODING_AGENT_SESSION_DIR", None)
     proc = subprocess.run(
-        [binary, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30
+        [binary, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=30
     )
     return proc
 
 
 def parse_jsonl(path):
     entries = []
-    for line in Path(path).read_text(errors="replace").splitlines():
+    data = Path(path).read_text(encoding="utf-8")
+    if not data:
+        return entries
+    for line in data.removesuffix("\n").split("\n"):
         try:
             entries.append(json.loads(line))
         except json.JSONDecodeError:
@@ -71,6 +71,10 @@ def check(name, condition, detail=""):
 def base_env(root):
     return {
         "HOME": str(root),
+        "USERPROFILE": str(root),
+        "APPDATA": str(root / "roaming"),
+        "LOCALAPPDATA": str(root / "local"),
+        "PI_OFFLINE": "1",
         "PI_CODING_AGENT_DIR": str(root / "agent"),
         "OPENROUTER_API_KEY": "fake",
     }
@@ -92,10 +96,10 @@ BRANCH = [
 ]
 
 
-def case_replay(binary, root, label, raw, expect_stdout):
+def case_replay(binary, root, label, rows):
     proj = root / label
     proj.mkdir(parents=True)
-    write(proj / "s.jsonl", raw)
+    write(proj / "s.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
     proc = run(binary, proj, ["--session", "s.jsonl"], base_env(proj))
     return proc, parse_jsonl(proj / "s.jsonl")
 
@@ -151,37 +155,59 @@ export default pi => pi.on("session_start", (_, ctx) => {
     check(f"{label} extension branch paths", observed == expected, str(observed))
 
 
+def case_notice_streams(binary, root, label):
+    expected = [f"Migrated {scope} commands/ → prompts/" for scope in ["Global", "Project"]]
+    for mode, args in [("text", ["-p"]), ("json", ["--mode", "json"]), ("rpc", ["--mode", "rpc"])]:
+        proj = root / mode
+        for base in [proj / "agent", proj / ".pi"]:
+            write(base / "commands" / "legacy.md", "template\n")
+        proc = run(binary, proj, [*args, "--no-session"], base_env(proj))
+        check(f"{label} {mode} migration notices", proc.returncode == 0
+              and proc.stdout.splitlines()[:2] == expected and "Migrated" not in proc.stderr,
+              repr((proc.stdout[:150], proc.stderr[:150])))
+
+
 def main():
-    pi, rust = sys.argv[1], sys.argv[2]
+    pi, rust = (str(Path(arg).resolve(strict=True)) for arg in sys.argv[1:])
     for label, binary in [("pi", pi), ("rust", rust)]:
         root = Path(tempfile.mkdtemp(prefix=f"session-storage-{label}-"))
         try:
             # v1 migration: ids minted, linked, hookMessage -> custom, version 3.
-            v1 = (
-                '{"type":"session","id":"legacy"}\n'
-                '{"type":"message","message":{"role":"user","content":"old prompt"}}\n'
-                '{"type":"message","message":{"role":"hookMessage","content":"hook context"}}\n'
-                '{"type":"compaction","summary":"history","firstKeptEntryIndex":2}\n'
-            )
-            proc, entries = case_replay(binary, root, "v1", v1, None)
-            ids = [e.get("id") for e in entries[1:4]]
+            header = dict(HEADER, id="sess-1", timestamp="2025-01-01T00:00:00Z")
+            user = {"type": "message", "timestamp": "2025-01-01T00:00:01Z",
+                    "message": {"role": "user", "content": "hi", "timestamp": 1}}
+            assistant = {"type": "message", "timestamp": "2025-01-01T00:00:02Z", "message": {
+                "role": "assistant", "content": [{"type": "text", "text": "hello"}],
+                "api": "test", "provider": "test", "model": "test", "stopReason": "stop",
+                "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}, "timestamp": 2}}
+            hook = {"type": "message", "message": {"role": "hookMessage", "content": "hook context"}}
+            compact = {"type": "compaction", "summary": "history", "firstKeptEntryIndex": 2}
+            del header["version"]
+            v1 = [header, user, assistant, hook, compact]
+            proc, entries = case_replay(binary, root, "v1", v1)
+            ids = [e.get("id") for e in entries[1:5]]
             check(f"{label} v1 exit", proc.returncode == 0, proc.stderr[:200])
             check(f"{label} v1 version", entries[0].get("version") == 3)
-            check(f"{label} v1 ids", all(isinstance(i, str) and len(i) == 8 for i in ids), str(ids))
-            check(f"{label} v1 linkage", entries[1].get("parentId") is None
-                  and entries[2].get("parentId") == ids[0]
-                  and entries[3].get("firstKeptEntryId") == ids[1])
-            check(f"{label} v1 hook role", entries[2]["message"]["role"] == "custom")
+            check(f"{label} v1 ids", len(ids) == 4 and len(set(ids)) == 4
+                  and all(isinstance(i, str) and re.fullmatch("[0-9a-f]{8}", i) for i in ids), str(ids))
+            check(f"{label} v1 linkage", [e["parentId"] for e in entries[1:5]] == [None, *ids[:3]])
+            check(f"{label} v1 compaction", "firstKeptEntryIndex" not in entries[4]
+                  and entries[4].get("firstKeptEntryId") == ids[1])
+            check(f"{label} v1 hook role", entries[3]["message"]["role"] == "custom")
 
-            # v2 idempotent: ids preserved, hookMessage renamed once.
-            v2 = (
-                '{"type":"session","version":2,"id":"sess-1","cwd":"/tmp"}\n'
-                '{"type":"message","id":"abc12345","parentId":null,"message":{"role":"user","content":"hi"}}\n'
-                '{"type":"message","id":"def67890","parentId":"abc12345","message":{"role":"hookMessage","content":"hook"}}\n'
-            )
-            proc, entries = case_replay(binary, root, "v2", v2, None)
-            check(f"{label} v2 ids", entries[1].get("id") == "abc12345" and entries[2].get("id") == "def67890")
-            check(f"{label} v2 role", entries[2]["message"]["role"] == "custom")
+            # v2 migration preserves upstream's pre-existing id and parentId fields.
+            v2 = [dict(header, version=2), dict(user, id="abc12345", parentId=None),
+                  dict(assistant, id="def67890", parentId="abc12345"),
+                  dict(hook, id="00000001", parentId="def67890")]
+            proc, entries = case_replay(binary, root, "v2", v2)
+            check(f"{label} v2 exit", proc.returncode == 0, proc.stderr[:200])
+            check(f"{label} v2 version", entries[0].get("version") == 3)
+            check(f"{label} v2 preserved messages and links", entries[1:3] == v2[1:3])
+            check(f"{label} v2 role", entries[3]["message"]["role"] == "custom")
+            proj = root / "v2"
+            proc = run(binary, proj, ["--session", "s.jsonl"], base_env(proj))
+            check(f"{label} v2 stable on reopen", proc.returncode == 0 and
+                  parse_jsonl(proj / "s.jsonl")[:4] == entries[:4])
 
             # Invalid non-empty file: upstream error text, bytes preserved.
             proj = root / "invalid"; proj.mkdir()
@@ -193,7 +219,7 @@ def main():
             # Rust asserts the exact upstream message; Pi's CLI may wrap it.
             if label == "rust":
                 check(f"{label} invalid message",
-                      f"Session file is not a valid pi session: {proj.resolve()}/bad.jsonl" in proc.stderr,
+                      f"Session file is not a valid pi session: {(proj / 'bad.jsonl').resolve()}" in proc.stderr,
                       proc.stderr[:300])
 
             # Empty file: initialized with a v3 header, same id on reopen.
@@ -215,6 +241,7 @@ def main():
                   (proj / "u.jsonl").read_text().startswith(raw_unterminated + "\n"))
 
             case_extension_branch(binary, root, label)
+            case_notice_streams(binary, root, label)
 
             # HTML export preserves branch entries and leaf.
             proj = root / "export"; proj.mkdir()
@@ -224,25 +251,46 @@ def main():
             check(f"{label} export exit", proc.returncode == 0, proc.stderr[:200])
             check(f"{label} export source preserved", (proj / "tree.jsonl").read_text() == raw_export)
 
-            # Agent-root legacy migration (POSIX only; see docstring).
-            if os.name != "nt":
-                proj = root / "agentroot"; proj.mkdir()
-                agent = proj / "agent"
-                cwd = str(proj.resolve())
-                legacy = json.dumps({"type": "session", "version": 3, "id": "legacy-session", "cwd": cwd}) + "\n" \
-                    + json.dumps(BRANCH[0]) + "\n"
-                write(agent / "legacy.jsonl", legacy)
-                write(agent / "unrelated.jsonl", '{"type":"record"}\n')
-                trigger = proj / "trigger.jsonl"
-                write(trigger, raw_export)
-                # --export bypasses startup migrations in both CLIs; an empty
-                # replay opens a session after migrations have run.
-                proc = run(binary, proj, ["--session", "trigger.jsonl"], base_env(proj))
-                encoded = "--" + cwd.lstrip("/").replace("/", "-") + "--"
-                moved = agent / "sessions" / encoded / "legacy.jsonl"
-                check(f"{label} agent-root moved", moved.exists() and not (agent / "legacy.jsonl").exists(),
-                      f"moved={moved.exists()}")
-                check(f"{label} agent-root unrelated kept", (agent / "unrelated.jsonl").exists())
+            proj = root / "agentroot"
+            proj.mkdir()
+            agent = proj / "agent"
+            cwd = str(proj.resolve())
+            encoded = "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", cwd)) + "--"
+            directory = agent / "sessions" / encoded
+            legacy = json.dumps(dict(HEADER, id="legacy-session", cwd=cwd)) + "\n"
+            write(agent / "legacy.jsonl", legacy)
+            collision = json.dumps(dict(HEADER, cwd=cwd + "-collision")) + "\n"
+            destination = directory.with_name(encoded[:-2] + "-collision--") / "collision.jsonl"
+            write(agent / "collision.jsonl", collision)
+            write(destination, "existing destination\n")
+            unrelated = '{"type":"record"}\n'
+            write(agent / "unrelated.jsonl", unrelated)
+            write(proj / "trigger.jsonl", raw_export)
+            for base in [agent, proj / ".pi"]:
+                write(base / "commands" / "legacy.md", "legacy template\n")
+            proc = run(binary, proj, ["--export", "trigger.jsonl"], base_env(proj))
+            check(f"{label} export skips startup migrations", proc.returncode == 0
+                  and (agent / "legacy.jsonl").is_file()
+                  and all((base / "commands" / "legacy.md").is_file() for base in [agent, proj / ".pi"]))
+            proc = run(binary, proj, ["--session", "trigger.jsonl"], base_env(proj))
+            check(f"{label} startup exit", proc.returncode == 0, proc.stderr[:300])
+            original, moved = agent / "legacy.jsonl", directory / "legacy.jsonl"
+            expected, absent = (original, moved) if os.name == "nt" else (moved, original)
+            check(f"{label} agent-root legacy destination", directory.is_dir() and expected.is_file()
+                  and expected.read_text() == legacy and not absent.exists())
+            check(f"{label} agent-root preserves collision", destination.read_text()
+                  == "existing destination\n" and (agent / "collision.jsonl").read_text() == collision)
+            check(f"{label} agent-root unrelated kept", (agent / "unrelated.jsonl").read_text() == unrelated)
+            for base in [agent, proj / ".pi"]:
+                check(f"{label} migrated prompts at {base.name}", (base / "prompts" / "legacy.md").is_file()
+                      and (base / "prompts" / "legacy.md").read_text() == "legacy template\n"
+                      and not (base / "commands").exists())
+                write(base / "commands" / "legacy.md", "new source\n")
+            proc = run(binary, proj, ["--session", "trigger.jsonl"], base_env(proj))
+            for base in [agent, proj / ".pi"]:
+                check(f"{label} preserves prompt collision at {base.name}", proc.returncode == 0
+                      and (base / "commands" / "legacy.md").read_text() == "new source\n"
+                      and (base / "prompts" / "legacy.md").read_text() == "legacy template\n")
         finally:
             shutil.rmtree(root, ignore_errors=True)
 

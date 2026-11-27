@@ -50,19 +50,12 @@ jobs:
       - name: ConPTY driver self-test
         run: python tests/windows/conpty_driver.py --selftest
 
-      - name: Run ConPTY driver
+      - name: Locate official Pi executable
+        id: reference
         shell: pwsh
         env:
           REFERENCE_PATH: ${{ inputs.reference_path }}
         run: |
-          $arguments = @(
-            "tests/windows/conpty_driver.py",
-            "--exe", "target/release/pi-port.exe",
-            "--report", "artifacts/conpty-report.json",
-            "--log-dir", "artifacts/conpty-logs",
-            "--timeout", "45",
-            "--require-windows"
-          )
           $reference = $env:REFERENCE_PATH
           if (-not $reference) {
             $archive = Join-Path $env:RUNNER_TEMP "pi-windows-x64.zip"
@@ -75,7 +68,27 @@ jobs:
             if ($binaries.Count -ne 1) { throw "Expected one Pi reference executable" }
             $reference = $binaries[0].FullName
           }
-          python @arguments --reference $reference
+          "PI_REFERENCE_EXE=$((Resolve-Path $reference).Path)" >> $env:GITHUB_ENV
+
+      - name: Run ConPTY driver
+        shell: pwsh
+        run: |
+          $arguments = @(
+            "tests/windows/conpty_driver.py",
+            "--exe", "target/release/pi-port.exe",
+            "--report", "artifacts/conpty-report.json",
+            "--log-dir", "artifacts/conpty-logs",
+            "--timeout", "45",
+            "--require-windows"
+          )
+          python @arguments --reference $env:PI_REFERENCE_EXE
+
+      - name: Compare session and prompt migrations against Pi
+        if: ${{ !cancelled() && steps.reference.outcome == 'success' }}
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/reference/session-storage.py "$env:PI_REFERENCE_EXE" target/release/pi-port.exe
+        shell: pwsh
 
       - name: Upload ConPTY report and raw logs
         if: always()

@@ -1228,8 +1228,8 @@ fn startup_migrates_managed_binaries_without_replacing_installed_copies() {
 
     for expect_notice in [true, false] {
         let output = p.run(&["--help"]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(stderr.contains("Migrated managed binaries"), expect_notice);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.contains("Migrated managed binaries"), expect_notice);
         for name in ["fd", "rg", "fd.exe", "rg.exe"] {
             assert!(!tools.join(name).exists());
             let expected = if name == "rg" { "installed" } else { name };
@@ -1252,9 +1252,9 @@ fn legacy_commands_move_to_prompts_before_discovery() {
     fs::write(project.join("commands/local.md"), "Project prompt").unwrap();
 
     let output = p.run(&["--approve", "/local"]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Migrated Global commands/ → prompts/"));
-    assert!(stderr.contains("Migrated Project commands/ → prompts/"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Migrated Global commands/ → prompts/"));
+    assert!(stdout.contains("Migrated Project commands/ → prompts/"));
     assert_eq!(
         p.request_payload()["messages"][1]["content"][0]["text"],
         "Project prompt"
@@ -1266,7 +1266,7 @@ fn legacy_commands_move_to_prompts_before_discovery() {
     fs::create_dir(p.agent.join("commands")).unwrap();
     fs::write(p.agent.join("commands/global.md"), "Keep this copy").unwrap();
     let output = p.run(&["/global"]);
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("Migrated"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Migrated"));
     assert_eq!(
         p.request_payload()["messages"][1]["content"][0]["text"],
         "Global prompt"

@@ -156,9 +156,11 @@ initialisation, and the default per-project session directory
 session migration retains its deliberate Windows quirk (it creates the
 per-project sessions directory but leaves the original transcript in
 place, matching Pi 1.0.0 under Windows path handling), and Unix and
-explicit-environment results are preserved. Resolving the directory
-does not verify the migrations themselves on native Windows; they still
-need the native runs in the checklist below.
+explicit-environment results are preserved. The Windows workflow runs
+`tests/reference/session-storage.py` against both release executables
+with an isolated profile. It checks session ID and parent linkage, reopening,
+legacy root files and collisions, global and project prompt migration, and
+notice ordering and streams in text, JSON and RPC modes.
 
 Still interactive-only on Windows (not covered by the non-interactive
 CI runner, which has no terminal): the legacy extension-directory
@@ -181,9 +183,8 @@ Run on a real Windows terminal (record terminal and shell), in this order:
    legacy auth sources) and compare against Pi 1.0.0 behaviour, including
    the known upstream Windows quirk where the session migration constructs
    an invalid destination and leaves the original transcript in place.
-   The existing session and resource integration suites are Unix-only.
-   Reproduce those migration checks on Windows and use `cargo test --locked
-   --test auth_command` for the portable auth command cases.
+   Use the session and prompt differential in the Windows workflow and
+   `cargo test --locked --test auth_command` for the portable auth command cases.
 2. Legacy extension-directory acknowledgment: interactive single-key
    prompt; verify terminal input flags after exit.
 3. Shell: Git Bash discovery, `shellPath` override, PowerShell tool,
@@ -207,7 +208,7 @@ GNU target separately. The workflow runs on demand with
 `gh workflow run platform-matrix.yml --ref main`.
 
 `.github/workflows/windows-conpty.yml` is a separate manual gate that runs
-only the native Windows ConPTY driver. It is not part of the matrix. See
+the native Windows ConPTY driver and session storage differential. It runs separately from the matrix. See
 "Native Windows ConPTY driver" below for its coverage and dispatch command.
 
 At revision `59682c2`, all three Unix jobs passed 713 tests each, including

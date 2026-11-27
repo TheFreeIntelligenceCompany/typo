@@ -593,11 +593,18 @@ function appendExtensionEntry(path, fields) {
     return entry;
 }
 
+function registeredToolMap(runtime) {
+    const registry = new Map(catalog.builtins.map(tool => [tool.name, tool]));
+    for (const [name, tool] of tools) registry.set(name, tool);
+    for (const tool of Object.values(runtime.mcpToolInfo ?? {})) {
+        if (!tools.has(tool.name)) registry.set(tool.name, tool);
+    }
+    return registry;
+}
+
 function prepareToolLoadout(declared, ctx, update) {
     const active = new Set(declared.map(tool => tool.name));
-    const registry = new Map(catalog.builtins.map(tool => [tool.name, tool]));
-    for (const tool of Object.values(requireRuntime().mcpToolInfo ?? {})) registry.set(tool.name, tool);
-    for (const [name, tool] of tools) registry.set(name, tool);
+    const registry = registeredToolMap(requireRuntime());
     for (const tool of declared) if (!registry.has(tool.name)) registry.set(tool.name, tool);
     for (const name of registry.keys()) {
         if (catalog.excluded.has(name) || (catalog.allowed && !catalog.allowed.has(name))) registry.delete(name);
@@ -2170,18 +2177,15 @@ async function initialize(request) {
                         (loadout ? loadout.has(name) : !catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name))));
                     if (!loadout) write(JSON.stringify({activeToolsSelection:state.activeTools}) + "\n");
                 }, getAllTools() {
-                    const runtime = requireRuntime();
-                    const registry = new Map();
-                    for (const entry of catalog.builtins) registry.set(entry.name, entry);
-                    for (const entry of Object.values(runtime.mcpToolInfo ?? {})) registry.set(entry.name,entry);
-                    for (const [name, tool] of tools) {
-                        const {description,parameters,promptGuidelines,exposure="direct",namespace,annotations} = tool;
-                        registry.set(name,{name,description,parameters,promptGuidelines,exposure,
-                            ...(namespace && {namespace}), ...(annotations && {annotations}),sourceInfo:toolSources.get(name)});
-                    }
-                    return [...registry.values()].filter(({name})=>!catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name)))
-                        .map(entry=>({...entry,promptGuidelines:entry.promptGuidelines,
-                            ...(entry.annotations && {annotations:{...entry.annotations}})}));
+                    const entries = [...registeredToolMap(requireRuntime()).values()];
+                    return entries.filter(({name}) => !catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name)))
+                        .map(entry => {
+                            const {name, description, parameters, promptGuidelines, exposure = "direct", namespace, annotations} = entry;
+                            const info = tools.has(name)
+                                ? {name, description, parameters, exposure, ...(namespace && {namespace}), sourceInfo:toolSources.get(name)}
+                                : entry;
+                            return {...info, promptGuidelines, ...(annotations && {annotations:{...annotations}})};
+                        });
                 }, getSettings() {
                     return structuredClone(requireRuntime().settings);
                 }, async setModel(model) {

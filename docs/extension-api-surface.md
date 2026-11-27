@@ -46,7 +46,7 @@ The fixture:
 | `ctx.sessionManager` | 15/15 methods | 15/15 | MATCH |
 | `ctx.modelRegistry` | 29 methods | 29/29 exposed | Named provider authentication compared against Pi |
 | `ctx.ui` | 28 keys; same types; sampled values equal | 28/28 | MATCH |
-| Tools/commands/settings | active set, command list, settings keys equal | equal | MATCH; `getAllTools()` order differs |
+| Tools/commands/settings | active set, command list, settings keys equal | equal | MATCH, including `getAllTools()` order |
 | Hook payloads | keys/types/values and mutations compared | equal for fired hooks | MATCH except `systemPrompt` text |
 | Registration diagnostics | 40 operations | 40 | Native provider object registration now matches |
 | Provider request | loopback Chat Completions body | same messages/tools/cache hints/marker | MATCH |
@@ -153,21 +153,9 @@ fixture filters that one id from the ordinary provider-list comparison and
 asserts the exact difference separately (`gap.builtin_provider.*`). Built-in
 model use itself is outside this fixture's loopback scenario.
 
-### `getAllTools()` ordering
+### Tool registry order
 
-Both return the same 11 tools with the same names, parameter-object type,
-exposure, and source. The extension tool is inserted at a different position:
-
-```text
-Pi:   read, bash, powershell, edit, write, grep, find, ls, surface_tool, codemode, tool_search
-Rust: read, bash, powershell, edit, write, grep, find, ls, codemode, tool_search, surface_tool
-```
-
-`getActiveTools()` is returned sorted in both, so active-set comparisons and
-tool declarations match. Only the unsorted `getAllTools()` order differs.
-Pi places extension tools before the model-only `codemode` and `tool_search`
-entries; Rust appends them after. An extension that relies on array index
-rather than name would see the difference.
+The fixture compares the complete ordered list returned by `pi.getAllTools()`. Extension tools follow the base registry and precede Code Mode and Tool Search. An extension replacing a base tool keeps that tool’s original position.
 
 ### System-prompt `docs` section / packaging
 
@@ -233,7 +221,6 @@ corners remain:
 ## Remaining work
 
 2. Check built-in llama.cpp registration. The package-SDK comparison exercises built-in provider callbacks.
-4. Match `getAllTools()` ordering.
 5. Verify the packaged documentation layout against the pinned release.
 5. Close the provider-backed branch-summary and `setup`/SessionManager gaps in
    the session-operations section above.

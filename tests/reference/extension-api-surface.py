@@ -1199,24 +1199,12 @@ def main():
     compare("surface.log.length", len(pi_log), len(rust_log))
     for index, (pi_item, rust_item) in enumerate(zip(pi_log, rust_log)):
         op = pi_item.get("op", f"#{index}")
-        if op == "api_results":
-            pi_item = {k: v for k, v in pi_item.items() if k != "allOrder"}
-            rust_item = {k: v for k, v in rust_item.items() if k != "allOrder"}
         if op == "model_registry":
             pi_item = {k: v for k, v in pi_item.items() if k != "missing"}
             rust_item = {k: v for k, v in rust_item.items() if k != "missing"}
             pi_builtin = pi_item.get("values", {}).pop("builtin", [])
             rust_builtin = rust_item.get("values", {}).pop("builtin", [])
         compare(f"surface.{op}", pi_item, rust_item)
-
-    pi_api = next((x for x in pi_log if x.get("op") == "api_results"), {})
-    rust_api = next((x for x in rust_log if x.get("op") == "api_results"), {})
-    pi_order = pi_api.get("allOrder", [])
-    rust_order = rust_api.get("allOrder", [])
-    known_gap("tool_order.surface_index", pi_order.index("surface_tool"),
-              rust_order.index("surface_tool"), 10)
-    if pi_order != rust_order and pi_order.index("surface_tool") == rust_order.index("surface_tool"):
-        compare("tool_order", pi_order, rust_order)
 
     pi_mr = next((x for x in pi_log if x.get("op") == "model_registry"), {})
     rust_mr = next((x for x in rust_log if x.get("op") == "model_registry"), {})

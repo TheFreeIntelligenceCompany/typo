@@ -1469,20 +1469,13 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         ]
         .map(str::to_owned),
     ];
-    let pattern = query.unwrap_or_default().to_lowercase();
-    let words: Vec<_> = pattern
-        .split(|c: char| c.is_whitespace() || c == '/')
-        .filter(|word| !word.is_empty())
-        .collect();
+    let words = crate::fuzzy::tokens(query.unwrap_or_default());
     for m in all {
         let p = m["provider"].to_string();
         let id = m["id"].to_string();
         if !words.is_empty() {
             let name = format!("{p} {id}").to_lowercase();
-            if !words
-                .iter()
-                .all(|word| crate::fuzzy::score_word(&name, word).is_some())
-            {
+            if crate::fuzzy::score_tokens(&name, &words).is_none() {
                 continue;
             }
         }

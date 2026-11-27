@@ -111,13 +111,10 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
                 }
             }
         }
+        let words = crate::fuzzy::tokens(&q);
         let visible: Vec<_> = results
             .iter()
-            .filter(|m| {
-                q.split_whitespace().all(|part| {
-                    crate::fuzzy::score_word(&m.id.to_lowercase(), &part.to_lowercase()).is_some()
-                })
-            })
+            .filter(|m| crate::fuzzy::score_tokens(&m.id.to_lowercase(), &words).is_some())
             .collect();
         choice = choice.min(visible.len().saturating_sub(1));
         if repaint {

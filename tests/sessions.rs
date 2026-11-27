@@ -1204,6 +1204,7 @@ fn list_models_matches_reordered_tokens_and_swapped_numeric_suffixes() {
         "beta123 / FIXTURE",
         "123beta fixture",
         "/ FiXtUrE / beta123 /",
+        "beta123/FIXTURE",
     ] {
         let result = p.run(&["--list-models", query]);
         assert!(result.status.success());

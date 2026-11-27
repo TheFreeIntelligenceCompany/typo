@@ -61,9 +61,60 @@ pub fn score_word(text: &str, word: &str) -> Option<i64> {
     })
 }
 
+/// Split Pi's fuzzy-filter query into lowercased tokens.
+///
+/// Pi trims with `String.prototype.trim` and splits on `[\s/]+`, so both halves
+/// of a provider/model query are matched independently. Use [`score_tokens`]
+/// with already-lowercased text to reproduce `fuzzyFilter`'s filtering.
+pub fn tokens(query: &str) -> Vec<String> {
+    query
+        .trim_matches(pi_port::ecmascript_whitespace)
+        .split(|c: char| pi_port::ecmascript_whitespace(c) || c == '/')
+        .filter(|token| !token.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Sum one Pi fuzzy score per lowercased token; `None` if any token misses.
+/// `text` must already be lowercased, matching [`score_word`]'s contract.
+pub fn score_tokens(text: &str, tokens: &[String]) -> Option<i64> {
+    tokens.iter().try_fold(0i64, |score, token| {
+        score_word(text, token).map(|word_score| score + word_score)
+    })
+}
+
+/// Retain matching items in score order. Equal scores preserve source order.
+pub(crate) fn fuzzy_filter<T>(
+    items: impl IntoIterator<Item = T>,
+    query: &str,
+    get_text: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let tokens = tokens(query);
+    if tokens.is_empty() {
+        return items.into_iter().collect();
+    }
+    let mut scored = Vec::new();
+    for item in items {
+        if let Some(score) = score_tokens(&get_text(&item).to_lowercase(), &tokens) {
+            scored.push((score, item));
+        }
+    }
+    scored.sort_by_key(|(score, _)| *score);
+    scored.into_iter().map(|(_, item)| item).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fuzzy_match(query: &str, text: &str) -> (bool, Option<i64>) {
+        let query = query.to_lowercase();
+        let text = text.to_lowercase();
+        match score_word(&text, &query) {
+            Some(score) => (true, Some(score)),
+            None => (false, None),
+        }
+    }
 
     // Match and ordering cases from Pi v1.0.0, packages/tui/test/fuzzy.test.ts.
     #[test]
@@ -76,6 +127,217 @@ mod tests {
         assert!(score_word("foobar", "foo").unwrap() < score_word("f_o_o_bar", "foo").unwrap());
         assert!(score_word("foo-bar", "fb").unwrap() < score_word("afbx", "fb").unwrap());
         assert!(score_word("gpt-5.2-codex", "codex52").is_some());
+    }
+
+    // One test per pinned title below. The adapter folds inputs like
+    // fuzzyFilter and drives the production tokens() + score_tokens() path.
+    #[test]
+    fn upstream_match_empty_query_matches_everything_with_score_0() {
+        let title = "empty query matches everything with score 0";
+        let (matches, score) = fuzzy_match("", "anything");
+        assert!(matches, "{title}");
+        assert_eq!(score, Some(0), "{title}");
+    }
+
+    #[test]
+    fn upstream_match_query_longer_than_text_does_not_match() {
+        let title = "query longer than text does not match";
+        let (matches, score) = fuzzy_match("longquery", "short");
+        assert!(!matches, "{title}");
+        assert_eq!(score, None, "{title}");
+    }
+
+    #[test]
+    fn upstream_match_exact_match_has_good_score() {
+        let title = "exact match has good score";
+        let (matches, score) = fuzzy_match("test", "test");
+        assert!(matches, "{title}");
+        assert!(score.unwrap() < 0, "{title}");
+    }
+
+    #[test]
+    fn upstream_match_characters_must_appear_in_order() {
+        let title = "characters must appear in order";
+        assert!(fuzzy_match("abc", "aXbXc").0, "{title}: in order");
+        assert!(!fuzzy_match("abc", "cba").0, "{title}: out of order");
+    }
+
+    #[test]
+    fn upstream_match_case_insensitive_matching() {
+        let title = "case insensitive matching";
+        let upper_query = fuzzy_match("ABC", "abc");
+        let upper_text = fuzzy_match("abc", "ABC");
+        assert!(upper_query.0, "{title}: ABC against abc");
+        assert!(upper_text.0, "{title}: abc against ABC");
+        assert_eq!(upper_query.1, upper_text.1, "{title}: symmetric folding");
+    }
+
+    #[test]
+    fn upstream_match_consecutive_matches_score_better_than_scattered_matches() {
+        let title = "consecutive matches score better than scattered matches";
+        let consecutive = fuzzy_match("foo", "foobar");
+        let scattered = fuzzy_match("foo", "f_o_o_bar");
+        assert!(consecutive.0, "{title}: consecutive matches");
+        assert!(scattered.0, "{title}: scattered matches");
+        assert!(consecutive.1 < scattered.1, "{title}");
+    }
+
+    #[test]
+    fn upstream_match_word_boundary_matches_score_better() {
+        let title = "word boundary matches score better";
+        let at_boundary = fuzzy_match("fb", "foo-bar");
+        let not_at_boundary = fuzzy_match("fb", "afbx");
+        assert!(at_boundary.0, "{title}: boundary matches");
+        assert!(not_at_boundary.0, "{title}: interior matches");
+        assert!(at_boundary.1 < not_at_boundary.1, "{title}");
+    }
+
+    #[test]
+    fn upstream_match_matches_swapped_alpha_numeric_tokens() {
+        let title = "matches swapped alpha numeric tokens";
+        assert!(fuzzy_match("codex52", "gpt-5.2-codex").0, "{title}");
+    }
+
+    #[test]
+    fn upstream_filter_empty_query_returns_all_items_unchanged() {
+        let title = "empty query returns all items unchanged";
+        let items = ["apple", "banana", "cherry"];
+        assert_eq!(
+            fuzzy_filter(items.iter().cloned(), "", |item| (*item).into()),
+            items,
+            "{title}"
+        );
+    }
+
+    #[test]
+    fn upstream_filter_filters_out_non_matching_items() {
+        let title = "filters out non-matching items";
+        let items = ["apple", "banana", "cherry"];
+        let result = fuzzy_filter(items.iter().cloned(), "an", |item| (*item).into());
+        assert_eq!(result, ["banana"], "{title}");
+    }
+
+    #[test]
+    fn upstream_filter_sorts_results_by_match_quality() {
+        let title = "sorts results by match quality";
+        let items = ["a_p_p", "app", "application"];
+        let result = fuzzy_filter(items.iter().cloned(), "app", |item| (*item).into());
+        assert_eq!(result, ["app", "application", "a_p_p"], "{title}");
+    }
+
+    #[test]
+    fn upstream_filter_prioritizes_exact_matches_over_longer_prefix_matches() {
+        let title = "prioritizes exact matches over longer prefix matches";
+        let items = ["clone", "cl"];
+        let result = fuzzy_filter(items.iter().cloned(), "cl", |item| (*item).into());
+        assert_eq!(result, ["cl", "clone"], "{title}");
+    }
+
+    #[test]
+    fn upstream_filter_works_with_custom_get_text_function() {
+        let title = "works with custom getText function";
+        #[derive(Clone)]
+        struct Item {
+            name: &'static str,
+            _id: u8,
+        }
+        let items = [
+            Item {
+                name: "foo",
+                _id: 1,
+            },
+            Item {
+                name: "bar",
+                _id: 2,
+            },
+            Item {
+                name: "foobar",
+                _id: 3,
+            },
+        ];
+        let result = fuzzy_filter(items.iter().cloned(), "foo", |item| item.name.into());
+        assert_eq!(
+            result.iter().map(|item| item.name).collect::<Vec<_>>(),
+            ["foo", "foobar"],
+            "{title}"
+        );
+    }
+
+    #[test]
+    fn upstream_filter_matches_slash_separated_provider_model_queries_against_reordered_text() {
+        let title = "matches slash-separated provider/model queries against reordered text";
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        struct Model {
+            id: &'static str,
+            provider: &'static str,
+        }
+        let item = Model {
+            id: "gpt-5.5",
+            provider: "openai-codex",
+        };
+        let result = fuzzy_filter([item.clone()], "openai-codex/gpt-5.5", |model| {
+            format!("{} {}", model.id, model.provider)
+        });
+        assert_eq!(result, [item], "{title}");
+    }
+
+    #[test]
+    fn upstream_match_scores_match_pinned_tenths() {
+        let cases = [
+            ("", "anything", Some(0)),
+            ("longquery", "short", None),
+            ("test", "test", Some(-1594)),
+            ("abc", "aXbXc", Some(-104)),
+            ("abc", "cba", None),
+            ("ABC", "abc", Some(-1397)),
+            ("abc", "ABC", Some(-1397)),
+            ("foo", "foobar", Some(-397)),
+            ("foo", "f_o_o_bar", Some(-304)),
+            ("fb", "foo-bar", Some(-186)),
+            ("fb", "afbx", Some(-47)),
+            ("codex52", "gpt-5.2-codex", Some(-650)),
+        ];
+        for (query, text, expected) in cases {
+            assert_eq!(
+                fuzzy_match(query, text).1,
+                expected,
+                "score for {query:?} against {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn upstream_filter_scores_match_pinned_tenths() {
+        let cases = [
+            ("an", "banana", Some(-47)),
+            ("app", "app", Some(-1397)),
+            ("app", "application", Some(-397)),
+            ("app", "a_p_p", Some(-304)),
+            ("cl", "cl", Some(-1249)),
+            ("cl", "clone", Some(-249)),
+            ("foo", "foo", Some(-1397)),
+            ("foo", "foobar", Some(-397)),
+            ("openai-codex/gpt-5.5", "gpt-5.5 openai-codex", Some(-5017)),
+        ];
+        for (query, text, expected) in cases {
+            let tokens = tokens(query);
+            assert_eq!(
+                score_tokens(&text.to_lowercase(), &tokens),
+                expected,
+                "filter score for {query:?} against {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tokens_fold_and_split_whitespace_and_slashes_like_pi() {
+        assert_eq!(tokens(""), Vec::<String>::new());
+        assert_eq!(tokens(" / \t "), Vec::<String>::new());
+        assert_eq!(tokens(" / FiXtUrE / beta123 /"), ["fixture", "beta123"]);
+        assert_eq!(tokens("beta123 / FIXTURE"), ["beta123", "fixture"]);
+        // ECMAScript trim includes FEFF but not NEL; score_word uses the same rule.
+        assert_eq!(tokens("\u{feff}ABC\u{feff}"), ["abc"]);
+        assert_eq!(tokens("a\u{85}b"), ["a\u{85}b"]);
     }
 
     #[test]

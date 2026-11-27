@@ -229,14 +229,13 @@ mod session_picker {
         current: Option<usize>,
     ) -> Result<Option<(usize, bool)>, crate::Error> {
         let query = query.to_lowercase();
+        let words = crate::fuzzy::tokens(&query);
         let mut indices: Vec<_> = labels
             .iter()
             .enumerate()
             .filter_map(|(index, label)| {
                 let label = label.to_lowercase();
-                let score = query.split_whitespace().try_fold(0, |score, word| {
-                    crate::fuzzy::score_word(&label, word).map(|word_score| score + word_score)
-                })?;
+                let score = crate::fuzzy::score_tokens(&label, &words)?;
                 Some((index, score))
             })
             .collect();

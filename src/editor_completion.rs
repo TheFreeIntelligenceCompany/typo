@@ -122,18 +122,7 @@ fn ranked<T>(
     search: impl Fn(&T) -> String,
     item: impl Fn(T) -> Value,
 ) -> Vec<Value> {
-    let query = prefix.to_lowercase();
-    let mut rows = Vec::new();
-    for (index, entry) in entries.into_iter().enumerate() {
-        let text = search(&entry).to_lowercase();
-        if let Some(score) = query.split_whitespace().try_fold(0i64, |sum, word| {
-            score_word(&text, word).map(|score| sum + score)
-        }) {
-            rows.push((score, index, item(entry)));
-        }
-    }
-    rows.sort_by_key(|(score, index, _)| (*score, *index));
-    rows.into_iter().map(|(_, _, row)| row).collect()
+    crate::fuzzy::fuzzy_filter(entries, prefix, search).into_iter().map(item).collect()
 }
 impl Catalog {
     fn slash(&self, line: &str) -> Value {
@@ -572,5 +561,22 @@ impl Menu {
                     .collect()
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranked_splits_slash_queries_into_independent_tokens() {
+        let rows = ranked(
+            ["gpt-5.5 openai-codex", "unrelated"],
+            "gpt-5.5/openai-codex",
+            |text| (*text).to_owned(),
+            |text| Value::String(text.into()),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].as_str(), Some("gpt-5.5 openai-codex"));
     }
 }

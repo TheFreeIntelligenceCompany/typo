@@ -24,6 +24,15 @@ node tests/reference/run-node-suite.mjs "$PI_UPSTREAM/packages/tui/test/visible-
 
 Ten local worker slots are shared with the outstanding compatibility fixes. The dispatcher starts the next suite when a slot becomes available. Its workspace manifest and log are `upstream-suites.jsonl` and `whole-suite-dispatch.log` next to the worker worktrees.
 
+Each suite owns a JSON report under `tests/reference/upstream-suites/`. Use
+`D1.json` as the format example. Give each literal its pinned line, exact
+title, and verdict. Verified cases cite a repository path and optional
+`::symbol`. Divergent, blocked, and TS-only cases include a reason. Record
+generated cases separately from the literal inventory. After rerunning the
+checks and inspecting their assertions, the coordinator adds the report ID to
+`reviewed.txt` and regenerates the ledger. The generator rejects incomplete
+literal coverage, unknown lines and missing evidence paths.
+
 ## Batch A — focused compatibility gaps
 
 | ID | Complete assignment | Acceptance evidence |

@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 926 normalized keys
+- Rust tests indexed: 946 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4131,7 +4131,25 @@ Cases in `packages/tui/test/editor-history-keybindings.test.ts`:
 - L14 `browses history directly without first moving the cursor` → **UNVERIFIED** —
 
 | `editor.test.ts` | 192 | PARTIAL | 0/0/0/0/192 |
-| `fuzzy.test.ts` | 14 | PARTIAL | 0/0/0/0/14 |
+| `fuzzy.test.ts` | 14 | PARTIAL | 14/0/0/0/0 |
+
+Cases in `packages/tui/test/fuzzy.test.ts`:
+
+- L6 `empty query matches everything with score 0` → **REVIEWED** src/fuzzy.rs::upstream_match_empty_query_matches_everything_with_score_0
+- L12 `query longer than text does not match` → **REVIEWED** src/fuzzy.rs::upstream_match_query_longer_than_text_does_not_match
+- L17 `exact match has good score` → **REVIEWED** src/fuzzy.rs::upstream_match_exact_match_has_good_score
+- L23 `characters must appear in order` → **REVIEWED** src/fuzzy.rs::upstream_match_characters_must_appear_in_order
+- L31 `case insensitive matching` → **REVIEWED** src/fuzzy.rs::upstream_match_case_insensitive_matching
+- L39 `consecutive matches score better than scattered matches` → **REVIEWED** src/fuzzy.rs::upstream_match_consecutive_matches_score_better_than_scattered_matches
+- L48 `word boundary matches score better` → **REVIEWED** src/fuzzy.rs::upstream_match_word_boundary_matches_score_better
+- L57 `matches swapped alpha numeric tokens` → **REVIEWED** src/fuzzy.rs::upstream_match_matches_swapped_alpha_numeric_tokens
+- L64 `empty query returns all items unchanged` → **REVIEWED** src/fuzzy.rs::upstream_filter_empty_query_returns_all_items_unchanged
+- L70 `filters out non-matching items` → **REVIEWED** src/fuzzy.rs::upstream_filter_filters_out_non_matching_items
+- L78 `sorts results by match quality` → **REVIEWED** src/fuzzy.rs::upstream_filter_sorts_results_by_match_quality
+- L86 `prioritizes exact matches over longer prefix matches` → **REVIEWED** src/fuzzy.rs::upstream_filter_prioritizes_exact_matches_over_longer_prefix_matches
+- L93 `works with custom getText function` → **REVIEWED** src/fuzzy.rs::upstream_filter_works_with_custom_get_text_function
+- L106 `matches slash-separated provider/model queries against reordered text` → **REVIEWED** src/fuzzy.rs::upstream_filter_matches_slash_separated_provider_model_queries_against_reordered_text
+
 | `input.test.ts` | 36 | PARTIAL | 0/0/0/0/36 |
 | `keybindings.test.ts` | 7 | PARTIAL | 0/0/0/0/7 |
 
@@ -4366,10 +4384,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 279
+- REVIEWED: 293
 - RUST: 0
 - DIFF: 354
 - TS-ONLY: 37
-- UNVERIFIED: 4374
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4765 entries)
+- UNVERIFIED: 4360
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4751 entries)
 

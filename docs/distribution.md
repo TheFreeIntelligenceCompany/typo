@@ -1,0 +1,122 @@
+# Distribution and attribution
+
+Independent Rust port of Pi 1.0.0 (upstream credit: Mario Zechner and the
+Pi contributors; reference tag `v1.0.0`, pinned commit
+`a13d35a742c6ef8462812a28fbe1d8c8b7431c32`). This file owns assignment 9:
+installable artifacts, staged docs/examples and notices, and clean-install
+verification. Start revision: `74acea4a22954981a0ab93d840508980b963b27d`.
+
+## Supported matrix and artifacts
+
+| Target | Runner (native) | Archive |
+| --- | --- | --- |
+| `aarch64-apple-darwin` | `macos-15` (ARM64) | `pi-port-<version>-aarch64-apple-darwin.tar.gz` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` (ARM64) | `pi-port-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` (X64) | `pi-port-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| `x86_64-pc-windows-msvc` | `windows-2025` (X64) | `pi-port-<version>-x86_64-pc-windows-msvc.zip` |
+
+Every archive is built on its native runner — no cross-build or emulation
+is claimed as native evidence. `.github/workflows/distribution.yml`
+(dispatch-only, coordinator-run) builds, packages, clean-install-verifies,
+and uploads each archive with its `.sha256` and `.manifest.json`.
+
+Staged layout (the layout `src/package_docs.rs` discovers, `bin/` form):
+
+```
+pi-port-<version>-<target>/
+  bin/pi-port[.exe]      README.md (Pi 1.0.0)   docs/ (Pi 1.0.0, whole)
+  examples/ (Pi 1.0.0, whole)                   LICENSE (this project)
+  LICENSE.pi (Pi 1.0.0 MIT)                     NOTICE
+  README.pi-port.md (this project)              CHANGELOG.pi-port.md
+```
+
+Payload is copied only from the pinned tag (version-checked `1.0.0` in
+`scripts/package_distribution.py`), never a floating checkout. Archives are
+reproducible: sorted entries, pinned timestamps/owners, so re-packaging the
+same binary and payload yields the same SHA-256.
+
+## Commands
+
+```sh
+cargo build --locked --release
+python3 scripts/package_distribution.py --binary target/release/pi-port \
+  --target aarch64-apple-darwin \
+  --pinned-coding-agent /tmp/pi-v100-tag-current/packages/coding-agent \
+  --pinned-root /tmp/pi-v100-tag-current --out-dir dist \
+  --source-revision "$(git rev-parse HEAD)"
+python3 scripts/verify_installed.py dist/pi-port-*-aarch64-apple-darwin.tar.gz \
+  --reference /tmp/pi-v100-darwin-reference/pi/pi --expected-version 0.1.0
+python3 tests/reference/package-docs.py /tmp/pi-v100-darwin-reference/pi/pi \
+  dist/pi-port-*-aarch64-apple-darwin/bin/pi-port
+python3 benchmarks/verify_release.py /tmp/pi-v100-darwin-reference/pi/pi \
+  target/release/pi-port --candidate-revision "$(git rev-parse HEAD)" --strict
+python3 -m unittest scripts.test_package_distribution benchmarks.test_verify_release
+```
+
+`scripts/verify_installed.py` extracts to a fresh directory and, from the
+installed artifact alone, checks: archive hash against `.sha256` and every
+file hash against the manifest; `LICENSE`/`LICENSE.pi`/`NOTICE` ownership;
+every prompt-advertised path exists on disk; `--version` and `--help`;
+`bin/` path discovery; the system-prompt docs section and token estimate
+(Pi heuristic, ceil UTF-16 units / 4); login help; the standalone online
+fallback; and, with `--reference`, byte equality of the docs section and
+normalized full prompt plus token equality against Pi 1.0.0 pointed at the
+same staged package.
+
+## Intentional observable differences (owner review)
+
+1. **Version string.** Installed `pi-port --version` prints the crate
+   version `0.1.0`; Pi 1.0.0 prints `1.0.0`. Project versioning, not a
+   parity claim — confirm intended before any "exact parity" release claim.
+2. **Help text.** `pi-port --help` is this project's own text
+   (`src/help.txt`, headed "pi-port — Rust coding assistant by
+   dennisonbertram, based on Pi 1.0"); Pi's help is headed "pi - AI coding
+   assistant…". Command/flag surface is compatibility-tested elsewhere.
+3. **Product name in prompt.** The system prompt says "operating inside
+   pi-port," where Pi says "pi," (5 chars). Prompt comparisons normalize
+   only this and the install path; raw token counts differ by that alone.
+4. **Standalone fallback.** A binary with no staged docs points at the
+   pinned online docs; standalone Pi emits local paths that may not exist.
+   Deliberate: no dangling paths (see `docs/package-docs.md`).
+5. **Upstream README placement.** The archive's `README.md` is Pi 1.0.0's
+   (the prompt-advertised path); this project's README ships as
+   `README.pi-port.md`. Ownership is stated in `NOTICE`.
+6. **Windows run 46045179417 was cancelled** before completion; native
+   Windows artifact evidence therefore comes from the next coordinator-run
+   `distribution.yml` / `platform-matrix.yml` dispatch, not this branch.
+
+## Blocking finding at the start revision
+
+`74acea4` does not compile with Rust 1.92.0: `cargo check --locked` fails
+with E0282 at `src/agent.rs:1953` (the `deferred_sequential` element type
+is never annotated), and `cargo test` additionally fails with E0382 at
+`src/path_input.rs:249` (a moved `PathBuf` in a test). This branch fixes
+both with one-line annotations/clones; after them, `cargo check --locked`
+passes and the bin unit tests pass (215 passed). Any other lane building
+from `74acea4` will hit the same failures — the cancelled Windows run
+46045179417 is consistent with a tree that cannot build, though its logs
+were not inspected for this cause.
+
+## Evidence on this branch
+
+- Native macOS arm64 (this host, M1 Pro): release binary built from this
+  branch, packaged as `pi-port-0.1.0-aarch64-apple-darwin.tar.gz`
+  (194 files, 14,134,943 bytes). Re-packaging the same binary and pinned
+  payload reproduces the identical archive SHA-256 (recorded in
+  `dist/*.manifest.json` at build time; `dist/` is not committed).
+- `scripts/verify_installed.py … --reference …/pi --expected-version 0.1.0`:
+  PASS — hashes, ownership, `--version`, `--help`, `bin/` discovery, every
+  advertised path, login help, standalone fallback, docs section equal to
+  Pi, normalized prompt tokens 656 = 656 (raw installed: 736 at the temp
+  install path; path length accounts for the difference).
+- `tests/reference/package-docs.py …/pi dist/…/bin/pi-port`: all layouts
+  match (override 654 = 654 normalized; standalone 419 online fallback).
+- `benchmarks/verify_release.py … --candidate-revision <HEAD>`: PASS with
+  the single `--version` warning listed above. Candidate Mach-O arm64,
+  26,655,120 bytes.
+- `python3 -m unittest scripts.test_package_distribution
+  benchmarks.test_verify_release`: 6 tests OK.
+- Other targets: workflow-defined; native evidence pending coordinator
+  dispatch (no push or remote dispatch from this branch, per assignment).
+- Final benchmarks require final artifacts and are owned by assignment 10;
+  no speed/memory claim is made here.

@@ -1,0 +1,110 @@
+name: distribution
+
+# Installable artifacts for the supported matrix. Each native runner builds
+# its own release binary (no cross/emulation claims), stages the pinned
+# Pi 1.0.0 docs/examples payload, archives reproducibly, and verifies a
+# clean install from the archive alone. Dispatch-only; the coordinator
+# runs it. See docs/distribution.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  PINNED_PI_SHA: a13d35a742c6ef8462812a28fbe1d8c8b7431c32
+
+jobs:
+  package:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            os: macos-15
+            arch: ARM64
+            target: aarch64-apple-darwin
+            binary: pi-port
+          - label: linux-arm64
+            os: ubuntu-24.04-arm
+            arch: ARM64
+            target: aarch64-unknown-linux-gnu
+            binary: pi-port
+          - label: linux-x86-64
+            os: ubuntu-24.04
+            arch: X64
+            target: x86_64-unknown-linux-gnu
+            binary: pi-port
+          - label: windows-x86-64
+            os: windows-2025
+            arch: X64
+            target: x86_64-pc-windows-msvc
+            binary: pi-port.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check runner architecture
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+      - name: Checkout pinned Pi 1.0.0 payload
+        shell: bash
+        run: |
+          git init pinned-pi
+          git -C pinned-pi remote add origin https://github.com/earendil-works/pi.git
+          git -C pinned-pi fetch --depth 1 origin "$PINNED_PI_SHA"
+          git -C pinned-pi checkout --detach FETCH_HEAD
+          test "$(git -C pinned-pi rev-parse HEAD)" = "$PINNED_PI_SHA"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install fixture prerequisites (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+      - name: Install fixture prerequisites (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ripgrep
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Cargo test (full suite)
+        run: cargo test --locked --no-fail-fast
+      - name: Release build
+        run: cargo build --locked --release
+      - name: Package distribution artifact
+        shell: bash
+        run: |
+          python3 scripts/package_distribution.py \
+            --binary "target/release/${{ matrix.binary }}" \
+            --target "${{ matrix.target }}" \
+            --pinned-coding-agent pinned-pi/packages/coding-agent \
+            --pinned-root pinned-pi \
+            --out-dir dist \
+            --source-revision "$(git rev-parse HEAD)"
+      - name: Verify clean install (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          python3 scripts/verify_installed.py dist/*.tar.gz --expected-version \
+            "$(python3 -c "import re;print(re.search(r'^version\s*=\s*\"([^\"]+)\"', open('Cargo.toml').read(), re.M).group(1))")"
+      - name: Verify clean install (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python3 scripts/verify_installed.py dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-port-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+            dist/*.manifest.json
+          if-no-files-found: error

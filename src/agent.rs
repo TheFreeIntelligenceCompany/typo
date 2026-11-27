@@ -1573,14 +1573,9 @@ impl Agent {
         if stop == "length"
             || calls.len() < 2
             || sink.fullscreen()
-            || [
-                "tool_call",
-                "tool_result",
-                "tool_execution_start",
-                "tool_execution_end",
-            ]
-            .iter()
-            .any(|name| self.extensions.listens(name))
+            || ["tool_execution_start", "tool_execution_end"]
+                .iter()
+                .any(|name| self.extensions.listens(name))
         {
             return Ok(None);
         }
@@ -1609,16 +1604,49 @@ impl Agent {
         self.refresh_mcp_tools(sink)?;
         let mut ordered = vec![None; jobs.len()];
         let mut prepared = Vec::with_capacity(jobs.len());
+        let mut result_events = Vec::with_capacity(jobs.len());
+        let has_hooks =
+            self.extensions.listens("tool_call") || self.extensions.listens("tool_result");
         for (index, (call, name, args, extension)) in jobs.iter().enumerate() {
             self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
-            let validation = if *extension {
+            let validation = if has_hooks {
+                self.prepare_tool_call(
+                    ToolInvocation {
+                        name,
+                        id: &call["id"],
+                        nested: None,
+                    },
+                    args.clone(),
+                    &sink.cancel,
+                    sink,
+                )
+            } else if *extension {
                 self.extensions
                     .validate_tool(name, args.clone(), &sink.cancel)
+                    .map(|input| PreparedToolCall::Ready {
+                        input,
+                        result_event: None,
+                    })
             } else {
-                tools::validate(name, args.clone())
+                tools::validate(name, args.clone()).map(|input| PreparedToolCall::Ready {
+                    input,
+                    result_event: None,
+                })
             };
             match validation {
-                Ok(args) => prepared.push(Some(args)),
+                Ok(PreparedToolCall::Ready {
+                    input,
+                    result_event,
+                }) => {
+                    prepared.push(Some(input));
+                    result_events.push(result_event);
+                }
+                Ok(PreparedToolCall::Blocked(payload)) => {
+                    self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true}, sink)?;
+                    ordered[index] = Some((payload, true));
+                    prepared.push(None);
+                    result_events.push(None);
+                }
                 Err(error) => {
                     let message = error.to_string();
                     let payload =
@@ -1626,6 +1654,7 @@ impl Agent {
                     self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true}, sink)?;
                     ordered[index] = Some((payload, true));
                     prepared.push(None);
+                    result_events.push(None);
                 }
             }
         }
@@ -1676,7 +1705,7 @@ impl Agent {
                             )
                             .map_err(|error| error.to_string())
                     } else {
-                        tools::execute(name, args.clone(), &cancel, &model, resize, &shell)
+                        tools::execute_prepared(name, args, &cancel, &model, resize, &shell)
                             .map_err(|error| error.to_string())
                     };
                     let _ = completion.send(ParallelExtensionMessage::Done(index, result));
@@ -1704,11 +1733,19 @@ impl Agent {
                         }
                     }
                     ParallelExtensionMessage::Done(index, result) => {
-                        let result = result.and_then(|mut value| {
-                            self.normalize_tool_payload(&mut value)
-                                .map(|()| value)
-                                .map_err(|error| error.to_string())
-                        });
+                        let result = self
+                            .finalize_tool_call(
+                                result.map_err(|error| -> Error { error.into() }),
+                                result_events[index].take(),
+                                &sink.cancel,
+                                sink,
+                            )
+                            .map_err(|error| error.to_string())
+                            .and_then(|mut value| {
+                                self.normalize_tool_payload(&mut value)
+                                    .map(|()| value)
+                                    .map_err(|error| error.to_string())
+                            });
                         let is_error = result
                             .as_ref()
                             .map_or(true, |value| value["isError"] == true);

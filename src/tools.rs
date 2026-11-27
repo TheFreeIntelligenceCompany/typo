@@ -182,7 +182,18 @@ pub fn execute(
     resize: bool,
     shell: &crate::shell::Settings,
 ) -> Result<JsonValue, Error> {
-    let args = &validate(name, arguments)?;
+    let args = validate(name, arguments)?;
+    execute_prepared(name, &args, cancel, model, resize, shell)
+}
+
+pub(crate) fn execute_prepared(
+    name: &str,
+    args: &JsonValue,
+    cancel: &crate::provider::Cancellation,
+    model: &JsonValue,
+    resize: bool,
+    shell: &crate::shell::Settings,
+) -> Result<JsonValue, Error> {
     if name == "edit" {
         return crate::edit::execute(&shell.cwd, args, cancel);
     }

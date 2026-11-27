@@ -70,7 +70,9 @@ def run(binary, scenario):
             elif scenario != "builtin":
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
-                extension.write_text('''export default pi => pi.registerTool({
+                hooks = '''pi.on("tool_call", event => { if (event.toolCallId === "fast") event.input.delay = 20; });
+pi.on("tool_result", event => { if (event.toolName === "probe") return {content:[{type:"text",text:"hooked:"+event.content[0].text}]}; });''' if scenario in ("hook", "cross-hook") else ""
+                extension.write_text('''export default pi => { %s pi.registerTool({
   name: "probe", label: "Probe", description: "Wait before returning",
   parameters: {type: "object", properties: {delay: {type: "number"}}, required: ["delay"]},
   %s
@@ -78,7 +80,7 @@ def run(binary, scenario):
     await new Promise(resolve => setTimeout(resolve, args.delay));
     return {content: [{type: "text", text: id}], details: {}};
   }
-});''' % mode)
+}); };''' % (hooks, mode))
                 extension_args = ["--extension", str(extension)]
             env = dict(os.environ, HOME=temporary, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
             process = subprocess.run(
@@ -103,7 +105,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
     differences = []
-    for scenario in ("builtin", "mixed", "extension", "sequential", "cross", "cross-sequential"):
+    for scenario in ("builtin", "mixed", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook"):
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

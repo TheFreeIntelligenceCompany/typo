@@ -1479,7 +1479,7 @@ impl Agent {
         stop: &str,
         sink: &Events,
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
-        if stop == "length" || calls.len() < 2 || self.extensions.listens("tool_result") {
+        if stop == "length" || calls.len() < 2 {
             return Ok(None);
         }
         self.sync_rpc_selection();
@@ -1510,30 +1510,16 @@ impl Agent {
         ) {
             return Ok(None);
         }
-        let selected = self
-            .connection
-            .as_ref()
-            .map(|connection| &connection.descriptor);
-        let routed = selected.and_then(|descriptor| {
-            crate::context::routed_model(
-                descriptor,
-                self.session
-                    .iter()
-                    .flat_map(session::Session::branch_entries),
-                &self.prompt_resources.providers,
-            )
-        });
-        let limits = routed.as_ref().or(selected).unwrap_or(&Value::Null)["inputLimits"]["images"]
-            ["resize"]
-            .clone();
-        let resize = self.settings.resize_images;
         let mut results = vec![None; jobs.len()];
         let mut input = Vec::new();
+        let mut result_events = vec![None; jobs.len()];
+        let has_hooks =
+            self.extensions.listens("tool_call") || self.extensions.listens("tool_result");
         let mut source_indices = Vec::new();
         let mut prepared = 0;
         for (index, (call, name, args)) in jobs.iter().enumerate() {
             self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
-            let preparation = if self.extensions.listens("tool_call") {
+            let preparation = if has_hooks {
                 self.prepare_tool_call(
                     ToolInvocation {
                         name,
@@ -1553,7 +1539,11 @@ impl Agent {
                     })
             };
             match preparation {
-                Ok(PreparedToolCall::Ready { input: args, .. }) => {
+                Ok(PreparedToolCall::Ready {
+                    input: args,
+                    result_event,
+                }) => {
+                    result_events[index] = result_event;
                     source_indices.push(index);
                     input.push((name.clone(), args));
                 }
@@ -1576,49 +1566,72 @@ impl Agent {
         }
         jobs.truncate(prepared);
         results.truncate(prepared);
-        // The batch borrows the MCP registry through completion. The lifecycle
-        // observer uses a snapshot since tool results have yet to be recorded.
-        let end_context = if self.extensions.listens("tool_execution_end") {
-            Some(self.lifecycle_context(&object! {"type":"tool_execution_end"}, sink)?)
-        } else {
-            None
-        };
-        let extensions = &self.extensions;
-        let emit_end = |event: Value| {
-            if let Some(context) = &end_context {
-                extensions.lifecycle(&event, context.clone(), &sink.cancel, |update| {
-                    sink.emit(update)
-                })?;
-            }
-            sink.emit(event)
-        };
-        let outcome = self.mcp.call_server_batch(input, &sink.cancel,
-            |index, partial| {
-                let index = source_indices[index];
-                let (call, name, args) = &jobs[index];
-                sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})
-            },
-            |index, result| {
-                let index = source_indices[index];
-                let is_error = result.as_ref().map_or(true, |payload| payload["isError"] == true);
-                let mut payload = result.unwrap_or_else(|error| object! {content:[{"type":"text",text:error.as_str()}],details:{}});
-                crate::image::normalize_tool_result_images(&mut payload["content"], &limits, resize);
-                let (call, name, _) = &jobs[index];
-                emit_end(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error})?;
-                results[index] = Some((payload, is_error));
-                Ok(())
+        let finish = |agent: &mut Self,
+                      index: usize,
+                      outcome: Result<Value, Error>,
+                      result_event| {
+            let result = agent
+                .finalize_tool_call(outcome, result_event, &sink.cancel, sink)
+                .and_then(|mut payload| {
+                    agent.normalize_tool_payload(&mut payload)?;
+                    Ok(payload)
+                });
+            let is_error = result
+                .as_ref()
+                .map_or(true, |payload| payload["isError"] == true);
+            let payload = result.unwrap_or_else(|error| {
+                let message = error.to_string();
+                object! {content:[{"type":"text",text:message.as_str()}],details:{}}
             });
+            let (call, name, _) = &jobs[index];
+            agent.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error}, sink)?;
+            Ok::<_, Error>((payload, is_error))
+        };
+
+        let outcome = if input.is_empty() {
+            Ok(())
+        } else if sink.cancel.aborted() {
+            Err("MCP request aborted".into())
+        } else {
+            (|| -> Result<(), Error> {
+                let mut batch = self.mcp.start_server_batch(input)?;
+                while let Some(event) =
+                    self.mcp.next_server_batch_event(&mut batch, &sink.cancel)?
+                {
+                    match event {
+                        crate::mcp::BatchEvent::Progress(index, partial) => {
+                            let (call, name, args) = &jobs[source_indices[index]];
+                            sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})?;
+                        }
+                        crate::mcp::BatchEvent::Completed(index, result) => {
+                            let index = source_indices[index];
+                            results[index] = Some(finish(
+                                self,
+                                index,
+                                result.map_err(Into::into),
+                                result_events[index].take(),
+                            )?);
+                        }
+                    }
+                }
+                Ok(())
+            })()
+        };
         if let Err(error) = outcome {
             let error = error.to_string();
             for (index, result) in results.iter_mut().enumerate() {
                 if result.is_none() {
-                    let payload =
-                        object! {content:[{"type":"text",text:error.as_str()}],details:{}};
-                    let (call, name, _) = &jobs[index];
-                    emit_end(
-                        object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true},
-                    )?;
-                    *result = Some((payload, true));
+                    let result_event = if sink.cancel.aborted() {
+                        None
+                    } else {
+                        result_events[index].take()
+                    };
+                    *result = Some(finish(
+                        self,
+                        index,
+                        Err(error.clone().into()),
+                        result_event,
+                    )?);
                 }
             }
         }

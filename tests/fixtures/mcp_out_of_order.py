@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 
 
 def send(value):
@@ -35,6 +36,8 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": pending[1]["id"], "error": {"code": -32603}})
             for call in reversed(pending):
                 label = call["params"].get("arguments", {}).get("label", call["params"]["name"])
+                if label == "slow" and os.environ.get("MCP_BATCH_STAGGER"):
+                    time.sleep(0.3)
                 if label == "slow" and os.environ.get("MCP_BATCH_TIMEOUT"):
                     timed_out = call["id"]
                     continue

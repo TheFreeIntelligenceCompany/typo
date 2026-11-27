@@ -1,5 +1,6 @@
 mod arguments;
 mod client;
+pub(crate) use client::BatchEvent;
 mod http;
 mod list;
 mod log;

@@ -1,4 +1,9 @@
-use super::{client::Client, list, resources::ResourceTool, search};
+use super::{
+    client::{Batch, BatchEvent, Client},
+    list,
+    resources::ResourceTool,
+    search,
+};
 use crate::{Error, provider::Cancellation, resources::Resources};
 use json::{JsonValue as Value, object};
 use pi_port::Args;
@@ -32,6 +37,13 @@ struct Connection {
     server: list::Server,
     client: Client,
     resources: bool,
+}
+
+pub(crate) struct ServerBatch {
+    server: String,
+    originals: Vec<String>,
+    resources: bool,
+    requests: Batch,
 }
 
 struct PendingSignIn {
@@ -1403,16 +1415,10 @@ impl Registry {
         })
     }
 
-    pub(crate) fn call_server_batch(
+    pub(crate) fn start_server_batch(
         &mut self,
         calls: Vec<(String, Value)>,
-        cancel: &Cancellation,
-        mut progress: impl FnMut(usize, Value) -> Result<(), Error>,
-        mut completed: impl FnMut(usize, Result<Value, String>) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        if calls.is_empty() {
-            return Ok(());
-        }
+    ) -> Result<ServerBatch, Error> {
         let mut requests = Vec::with_capacity(calls.len());
         let mut originals = Vec::with_capacity(calls.len());
         let mut server_name = None;
@@ -1436,23 +1442,63 @@ impl Registry {
             .iter_mut()
             .find(|connection| connection.server.name == server)
             .ok_or("Missing MCP connection")?;
-        let resources = connection.resources;
-        connection.client.request_batch_with_progress("tools/call", requests, cancel,
-            |index, params| {
-                let text = params["message"].as_str().map(str::to_owned).unwrap_or_else(|| {
-                    let mut text = format!("Progress {}", params["progress"]);
-                    if params.has_key("total") { text.push_str(&format!("/{}", params["total"])); }
-                    text
-                });
-                progress(index, object! {content:[{"type":"text",text:text.as_str()}],details:{server:server.as_str(),tool:originals[index].as_str()}})
-            },
-            |index, result| {
-                let converted = result.as_ref().map_err(Clone::clone).and_then(|value|
-                    super::result::convert(&server, &originals[index], value.clone(), resources).map_err(|error| error.to_string()));
-                completed(index, converted)
-            })?;
-        Ok(())
+        let requests = connection.client.start_batch("tools/call", requests)?;
+        Ok(ServerBatch {
+            server,
+            originals,
+            resources: connection.resources,
+            requests,
+        })
     }
+
+    pub(crate) fn next_server_batch_event(
+        &mut self,
+        batch: &mut ServerBatch,
+        cancel: &Cancellation,
+    ) -> Result<Option<BatchEvent>, Error> {
+        let connection = self
+            .connections
+            .iter_mut()
+            .find(|connection| connection.server.name == batch.server)
+            .ok_or("Missing MCP connection")?;
+        let event = connection
+            .client
+            .next_batch_event(&mut batch.requests, cancel)?;
+        Ok(event.map(|event| match event {
+            BatchEvent::Progress(index, params) => {
+                let text = params["message"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let mut text = format!("Progress {}", params["progress"]);
+                        if params.has_key("total") {
+                            text.push_str(&format!("/{}", params["total"]));
+                        }
+                        text
+                    });
+                BatchEvent::Progress(
+                    index,
+                    object! {
+                        content:[{"type":"text",text:text.as_str()}],
+                        details:{server:batch.server.as_str(),tool:batch.originals[index].as_str()}
+                    },
+                )
+            }
+            BatchEvent::Completed(index, result) => {
+                let result = result.and_then(|value| {
+                    super::result::convert(
+                        &batch.server,
+                        &batch.originals[index],
+                        value,
+                        batch.resources,
+                    )
+                    .map_err(|error| error.to_string())
+                });
+                BatchEvent::Completed(index, result)
+            }
+        }))
+    }
+
     pub fn validate_arguments(&self, name: &str, arguments: Value) -> Result<Value, Error> {
         let tool = self.tools.get(name).ok_or("Unknown MCP tool")?;
         let schema = &tool.definition["function"]["parameters"];

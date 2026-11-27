@@ -76,6 +76,16 @@ mod batch_tests {
     }
 }
 
+pub(super) struct Batch {
+    method: &'static str,
+    pending: std::collections::BTreeMap<u64, (usize, Instant)>,
+}
+
+pub(crate) enum BatchEvent {
+    Progress(usize, Value),
+    Completed(usize, Result<Value, String>),
+}
+
 enum Transport {
     Stdio(StdioTransport),
     Http(Box<Http>),
@@ -138,31 +148,16 @@ impl Client {
         Ok(Some(json::parse(line)?))
     }
 
-    /// Send a group of requests on one connection and route responses by ID.
-    /// Results retain request order even when the server answers out of order.
-    pub(super) fn request_batch_with_progress(
+    pub(super) fn start_batch(
         &mut self,
-        method: &str,
+        method: &'static str,
         requests: Vec<Value>,
-        cancel: &crate::provider::Cancellation,
-        mut progress: impl FnMut(usize, &Value) -> Result<(), Error>,
-        mut completed: impl FnMut(usize, &Result<Value, String>) -> Result<(), Error>,
-    ) -> Result<Vec<Result<Value, String>>, Error> {
-        if matches!(self.transport, Transport::Http(_)) {
+    ) -> Result<Batch, Error> {
+        if !self.supports_batch() {
             return Err("Concurrent MCP HTTP requests are not supported yet".into());
-        }
-        if cancel.aborted() {
-            let mut results = Vec::with_capacity(requests.len());
-            for index in 0..requests.len() {
-                let result = Err("MCP request aborted".into());
-                completed(index, &result)?;
-                results.push(result);
-            }
-            return Ok(results);
         }
         // Report requests that expire together in the order they were sent.
         let mut pending = std::collections::BTreeMap::new();
-        let mut results = vec![None; requests.len()];
         for (index, mut params) in requests.into_iter().enumerate() {
             self.next_id += 1;
             let id = self.next_id;
@@ -170,16 +165,21 @@ impl Client {
             self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
             pending.insert(id, (index, Instant::now()));
         }
-        while !pending.is_empty() {
+        Ok(Batch { method, pending })
+    }
+
+    pub(super) fn next_batch_event(
+        &mut self,
+        batch: &mut Batch,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<Option<BatchEvent>, Error> {
+        while !batch.pending.is_empty() {
             let now = Instant::now();
-            let expired: Vec<_> = pending
-                .iter()
-                .filter_map(|(&id, &(_, start))| {
-                    (cancel.aborted() || now.duration_since(start) >= self.timeout).then_some(id)
-                })
-                .collect();
-            for id in expired {
-                let (index, _) = pending.remove(&id).expect("pending request");
+            let expired = batch.pending.iter().find_map(|(&id, &(_, start))| {
+                (cancel.aborted() || now.duration_since(start) >= self.timeout).then_some(id)
+            });
+            if let Some(id) = expired {
+                let (index, _) = batch.pending.remove(&id).expect("pending request");
                 let aborted = cancel.aborted();
                 let reason = if aborted {
                     "Aborted"
@@ -195,13 +195,10 @@ impl Client {
                         self.timeout.as_secs_f64() * 1000.0
                     )
                 });
-                completed(index, &result)?;
-                results[index] = Some(result);
+                return Ok(Some(BatchEvent::Completed(index, result)));
             }
-            if pending.is_empty() {
-                break;
-            }
-            let wait = pending
+            let wait = batch
+                .pending
                 .values()
                 .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
                 .min()
@@ -223,10 +220,10 @@ impl Client {
                 if notification == "notifications/progress"
                     && msg["params"]["progress"].is_number()
                     && let Some(id) = msg["params"]["progressToken"].as_u64()
-                    && let Some((index, start)) = pending.get_mut(&id)
+                    && let Some((index, start)) = batch.pending.get_mut(&id)
                 {
                     *start = Instant::now();
-                    progress(*index, &msg["params"])?;
+                    return Ok(Some(BatchEvent::Progress(*index, msg["params"].clone())));
                 }
                 self.handle_method(notification, &msg)?;
                 continue;
@@ -234,7 +231,7 @@ impl Client {
             let Some(id) = msg["id"].as_u64() else {
                 continue;
             };
-            let Some((index, _)) = pending.remove(&id) else {
+            let Some((index, _)) = batch.pending.remove(&id) else {
                 continue;
             };
             let result = if msg.has_key("error") {
@@ -245,10 +242,33 @@ impl Client {
             } else if !msg.has_key("result") {
                 Err("Missing MCP result".into())
             } else {
-                validated_result(method, msg["result"].clone()).map_err(|error| error.to_string())
+                validated_result(batch.method, msg["result"].clone())
+                    .map_err(|error| error.to_string())
             };
-            completed(index, &result)?;
-            results[index] = Some(result);
+            return Ok(Some(BatchEvent::Completed(index, result)));
+        }
+        Ok(None)
+    }
+
+    #[cfg(test)]
+    fn request_batch_with_progress(
+        &mut self,
+        method: &'static str,
+        requests: Vec<Value>,
+        cancel: &crate::provider::Cancellation,
+        mut progress: impl FnMut(usize, &Value) -> Result<(), Error>,
+        mut completed: impl FnMut(usize, &Result<Value, String>) -> Result<(), Error>,
+    ) -> Result<Vec<Result<Value, String>>, Error> {
+        let mut results = vec![None; requests.len()];
+        let mut batch = self.start_batch(method, requests)?;
+        while let Some(event) = self.next_batch_event(&mut batch, cancel)? {
+            match event {
+                BatchEvent::Progress(index, params) => progress(index, &params)?,
+                BatchEvent::Completed(index, result) => {
+                    completed(index, &result)?;
+                    results[index] = Some(result);
+                }
+            }
         }
         Ok(results
             .into_iter()

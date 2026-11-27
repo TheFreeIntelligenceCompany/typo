@@ -1,6 +1,17 @@
+packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:59 :: should resume after threshold compaction when only agent-level queued messages exist
+packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:135 :: should not compact repeatedly after overflow recovery already attempted
+packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:190 :: should ignore stale pre-compaction assistant usage on pre-prompt compaction checks
+packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:247 :: should trigger threshold compaction for error messages using last successful usage
+packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:320 :: should not trigger threshold compaction for error messages when no prior usage exists
+packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:368 :: should not trigger threshold compaction for error messages when only kept pre-compaction usage exists
 packages/coding-agent/test/agent-session-branching.test.ts:90 :: should allow forking from single message
 packages/coding-agent/test/agent-session-branching.test.ts:110 :: should support in-memory forking in --no-session mode
 packages/coding-agent/test/agent-session-branching.test.ts:131 :: should fork from middle of conversation
+packages/coding-agent/test/agent-session-compaction.test.ts:84 :: should trigger manual compaction via compact()
+packages/coding-agent/test/agent-session-compaction.test.ts:110 :: should maintain valid session state after compaction
+packages/coding-agent/test/agent-session-compaction.test.ts:135 :: should persist compaction to session file
+packages/coding-agent/test/agent-session-compaction.test.ts:163 :: should work with --no-session mode (in-memory only)
+packages/coding-agent/test/agent-session-compaction.test.ts:185 :: should emit compaction events during manual compaction
 packages/coding-agent/test/agent-session-concurrent.test.ts:134 :: should throw when prompt() called while streaming
 packages/coding-agent/test/agent-session-concurrent.test.ts:156 :: should allow steer() while streaming
 packages/coding-agent/test/agent-session-concurrent.test.ts:172 :: should allow followUp() while streaming
@@ -51,6 +62,86 @@ packages/coding-agent/test/ansi-utils.test.ts:83 :: throws the same TypeError as
 packages/coding-agent/test/ansi-utils.test.ts:93 :: strips RIS without leaking the final byte
 packages/coding-agent/test/ansi-utils.test.ts:97 :: strips single-byte ESC sequences without leaking final bytes
 packages/coding-agent/test/ansi-utils.test.ts:106 :: strips common ANSI sequences used in tool output
+packages/coding-agent/test/args.test.ts:6 :: parses --version flag
+packages/coding-agent/test/args.test.ts:11 :: parses -v shorthand
+packages/coding-agent/test/args.test.ts:16 :: --version takes precedence over other args
+packages/coding-agent/test/args.test.ts:25 :: parses --help flag
+packages/coding-agent/test/args.test.ts:30 :: parses -h shorthand
+packages/coding-agent/test/args.test.ts:37 :: parses --print flag
+packages/coding-agent/test/args.test.ts:42 :: parses -p shorthand
+packages/coding-agent/test/args.test.ts:47 :: parses prompt after -p even when it starts with YAML frontmatter
+packages/coding-agent/test/args.test.ts:55 :: does not consume options after -p as prompts
+packages/coding-agent/test/args.test.ts:64 :: parses --continue flag
+packages/coding-agent/test/args.test.ts:69 :: parses -c shorthand
+packages/coding-agent/test/args.test.ts:76 :: parses --resume flag
+packages/coding-agent/test/args.test.ts:81 :: parses -r shorthand
+packages/coding-agent/test/args.test.ts:88 :: parses --provider
+packages/coding-agent/test/args.test.ts:93 :: parses --model
+packages/coding-agent/test/args.test.ts:98 :: parses --api-key
+packages/coding-agent/test/args.test.ts:103 :: parses --system-prompt
+packages/coding-agent/test/args.test.ts:108 :: parses --append-system-prompt
+packages/coding-agent/test/args.test.ts:113 :: parses multiple --append-system-prompt flags
+packages/coding-agent/test/args.test.ts:118 :: parses --session
+packages/coding-agent/test/args.test.ts:123 :: parses --session-id
+packages/coding-agent/test/args.test.ts:128 :: parses --fork
+packages/coding-agent/test/args.test.ts:134 :: parses --export
+packages/coding-agent/test/args.test.ts:139 :: parses --thinking
+packages/coding-agent/test/args.test.ts:144 :: parses --models as comma-separated list
+packages/coding-agent/test/args.test.ts:169 :: reports a missing --mode value
+packages/coding-agent/test/args.test.ts:176 :: does not consume another option as a --mode value
+packages/coding-agent/test/args.test.ts:184 :: reports an invalid --mode value after a valid one
+packages/coding-agent/test/args.test.ts:193 :: parses --name flag with value
+packages/coding-agent/test/args.test.ts:198 :: parses -n shorthand
+packages/coding-agent/test/args.test.ts:203 :: preserves empty values for main validation
+packages/coding-agent/test/args.test.ts:208 :: normalizes display names and rejects whitespace-only values
+packages/coding-agent/test/args.test.ts:213 :: reports missing value
+packages/coding-agent/test/args.test.ts:218 :: works alongside other flags
+packages/coding-agent/test/args.test.ts:228 :: parses --no-session flag
+packages/coding-agent/test/args.test.ts:233 :: preserves custom session IDs for non-persisting commands
+packages/coding-agent/test/args.test.ts:250 :: parses single --extension
+packages/coding-agent/test/args.test.ts:255 :: parses -e shorthand
+packages/coding-agent/test/args.test.ts:260 :: parses multiple --extension flags
+packages/coding-agent/test/args.test.ts:267 :: parses --no-extensions flag
+packages/coding-agent/test/args.test.ts:272 :: parses --no-extensions with explicit -e flags
+packages/coding-agent/test/args.test.ts:280 :: parses single --skill
+packages/coding-agent/test/args.test.ts:285 :: parses multiple --skill flags
+packages/coding-agent/test/args.test.ts:292 :: parses single --prompt-template
+packages/coding-agent/test/args.test.ts:297 :: parses multiple --prompt-template flags
+packages/coding-agent/test/args.test.ts:304 :: parses single --theme
+packages/coding-agent/test/args.test.ts:309 :: parses multiple --theme flags
+packages/coding-agent/test/args.test.ts:316 :: parses --use-theme
+packages/coding-agent/test/args.test.ts:321 :: reports when the theme name value is missing
+packages/coding-agent/test/args.test.ts:330 :: parses --no-skills flag
+packages/coding-agent/test/args.test.ts:337 :: parses --no-prompt-templates flag
+packages/coding-agent/test/args.test.ts:344 :: parses --no-themes flag
+packages/coding-agent/test/args.test.ts:351 :: parses --no-context-files flag
+packages/coding-agent/test/args.test.ts:356 :: parses -nc shorthand
+packages/coding-agent/test/args.test.ts:363 :: parses --approve
+packages/coding-agent/test/args.test.ts:368 :: parses -a shorthand
+packages/coding-agent/test/args.test.ts:373 :: parses --no-approve
+packages/coding-agent/test/args.test.ts:378 :: parses -na shorthand
+packages/coding-agent/test/args.test.ts:385 :: parses --verbose flag
+packages/coding-agent/test/args.test.ts:392 :: parses --offline flag
+packages/coding-agent/test/args.test.ts:404 :: rejects invalid modes
+packages/coding-agent/test/args.test.ts:411 :: requires a mode
+packages/coding-agent/test/args.test.ts:416 :: does not recognize the old --ui-mode flag
+packages/coding-agent/test/args.test.ts:424 :: parses --no-tools flag
+packages/coding-agent/test/args.test.ts:429 :: parses -nt shorthand
+packages/coding-agent/test/args.test.ts:434 :: parses --no-builtin-tools flag
+packages/coding-agent/test/args.test.ts:439 :: parses -nbt shorthand
+packages/coding-agent/test/args.test.ts:444 :: parses --tools flag
+packages/coding-agent/test/args.test.ts:449 :: parses -t shorthand
+packages/coding-agent/test/args.test.ts:454 :: parses --exclude-tools flag
+packages/coding-agent/test/args.test.ts:459 :: parses -xt shorthand
+packages/coding-agent/test/args.test.ts:464 :: parses --no-tools with explicit --tools flags
+packages/coding-agent/test/args.test.ts:470 :: parses --no-builtin-tools with explicit --tools flags
+packages/coding-agent/test/args.test.ts:478 :: parses plain text messages
+packages/coding-agent/test/args.test.ts:483 :: parses @file arguments
+packages/coding-agent/test/args.test.ts:488 :: parses mixed messages and file args
+packages/coding-agent/test/args.test.ts:494 :: captures unknown long flags with string values
+packages/coding-agent/test/args.test.ts:500 :: captures unknown boolean long flags
+packages/coding-agent/test/args.test.ts:505 :: captures unknown long flags with equals syntax
+packages/coding-agent/test/args.test.ts:512 :: parses multiple flags together
 packages/coding-agent/test/assistant-message.test.ts:37 :: adds OSC 133 zone markers to assistant messages without tool calls
 packages/coding-agent/test/assistant-message.test.ts:48 :: does not add OSC 133 zone markers when assistant message contains tool calls
 packages/coding-agent/test/assistant-message.test.ts:64 :: renders length stops with neutral truncation wording
@@ -185,6 +276,63 @@ packages/coding-agent/test/codemode-worker-config.test.ts:18 :: uses the pi-code
 packages/coding-agent/test/collapsible-message-components.test.ts:39 :: toggles a compaction summary when clicked
 packages/coding-agent/test/collapsible-message-components.test.ts:54 :: toggles a branch summary when clicked
 packages/coding-agent/test/collapsible-message-components.test.ts:69 :: toggles a skill invocation when clicked
+packages/coding-agent/test/compaction-extensions-example.test.ts:16 :: custom compaction example should type-check correctly
+packages/coding-agent/test/compaction-extensions-example.test.ts:57 :: custom compaction example dispatches through modelRegistry.complete
+packages/coding-agent/test/compaction-extensions-example.test.ts:136 :: compact event should have correct fields
+packages/coding-agent/test/compaction-extensions.test.ts:124 :: should emit before_compact and compact events
+packages/coding-agent/test/compaction-extensions.test.ts:160 :: should allow extensions to cancel compaction
+packages/coding-agent/test/compaction-extensions.test.ts:173 :: should allow extensions to provide custom compaction
+packages/coding-agent/test/compaction-extensions.test.ts:210 :: should include entries in compact event after compaction is saved
+packages/coding-agent/test/compaction-extensions.test.ts:231 :: should continue with default compaction if extension throws error
+packages/coding-agent/test/compaction-extensions.test.ts:278 :: should call multiple extensions in order
+packages/coding-agent/test/compaction-extensions.test.ts:353 :: should pass correct data in before_compact event
+packages/coding-agent/test/compaction-extensions.test.ts:391 :: should use extension compaction even with different values
+packages/coding-agent/test/compaction-nested-calls.test.ts:6 :: include files touched by nested calls recorded on tool results
+packages/coding-agent/test/compaction-serialization.test.ts:6 :: should truncate long tool results
+packages/coding-agent/test/compaction-serialization.test.ts:28 :: should not truncate short tool results
+packages/coding-agent/test/compaction-serialization.test.ts:47 :: should not truncate assistant or user messages
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:76 :: uses the provided thinking level for reasoning-capable models
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:99 :: preserves the string result from generateSummary
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:105 :: uses fresh routing sessions without prompt caching
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:117 :: honors caller-supplied routing session and tool choice without prompt caching
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:131 :: preserves the previous summary without an empty history request for a split turn
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:154 :: rejects tool calls from conversation summaries
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:162 :: rejects tool calls from split-turn summaries
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:179 :: rejects a length-limited history summary
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:191 :: rejects a length-limited split-turn summary
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:212 :: does not set reasoning when thinking is off
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:232 :: does not set reasoning for non-reasoning models
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:252 :: leaves Anthropic refusal fallback handling to pi-ai model metadata
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:272 :: does not set Anthropic refusal fallback for models without allowed fallback targets
+packages/coding-agent/test/compaction-summary-reasoning.test.ts:279 :: clamps compaction summary maxTokens to the model output cap
+packages/coding-agent/test/compaction.test.ts:194 :: should calculate total context tokens from usage
+packages/coding-agent/test/compaction.test.ts:199 :: should handle zero values
+packages/coding-agent/test/compaction.test.ts:206 :: should find the last non-aborted assistant message usage
+packages/coding-agent/test/compaction.test.ts:219 :: should skip aborted messages
+packages/coding-agent/test/compaction.test.ts:237 :: should skip all-zero assistant usage
+packages/coding-agent/test/compaction.test.ts:250 :: should return undefined if no assistant messages
+packages/coding-agent/test/compaction.test.ts:257 :: uses the last non-zero assistant usage as the context anchor
+packages/coding-agent/test/compaction.test.ts:275 :: should return true when context exceeds threshold
+packages/coding-agent/test/compaction.test.ts:286 :: should return false when disabled
+packages/coding-agent/test/compaction.test.ts:298 :: should find cut point based on actual token differences
+packages/coding-agent/test/compaction.test.ts:318 :: should return startIndex if no valid cut points in range
+packages/coding-agent/test/compaction.test.ts:324 :: should keep everything if all messages fit within budget
+packages/coding-agent/test/compaction.test.ts:336 :: should indicate split turn when cutting at assistant message
+packages/coding-agent/test/compaction.test.ts:358 :: should budget context-visible custom message entries
+packages/coding-agent/test/compaction.test.ts:378 :: should fall back to the latest valid cut point before oversized trailing tool results
+packages/coding-agent/test/compaction.test.ts:415 :: should load all messages when no compaction
+packages/coding-agent/test/compaction.test.ts:429 :: should handle single compaction
+packages/coding-agent/test/compaction.test.ts:448 :: should handle multiple compactions (only latest matters)
+packages/coding-agent/test/compaction.test.ts:471 :: should keep all messages when firstKeptEntryId is first entry
+packages/coding-agent/test/compaction.test.ts:485 :: should track model and thinking level changes
+packages/coding-agent/test/compaction.test.ts:501 :: does not treat system messages as conversation history
+packages/coding-agent/test/compaction.test.ts:524 :: should skip repeated compactions when kept messages still fit
+packages/coding-agent/test/compaction.test.ts:541 :: should re-summarize previously kept messages when the recent window moves past them
+packages/coding-agent/test/compaction.test.ts:572 :: should parse the large session
+packages/coding-agent/test/compaction.test.ts:580 :: should find cut point in large session
+packages/coding-agent/test/compaction.test.ts:590 :: should load session correctly
+packages/coding-agent/test/compaction.test.ts:604 :: should generate a compaction result for the large session
+packages/coding-agent/test/compaction.test.ts:624 :: should produce valid session after compaction
 packages/coding-agent/test/config-value-migration.test.ts:41 :: leaves uppercase auth.json API key values unchanged
 packages/coding-agent/test/config-value-migration.test.ts:89 :: leaves uppercase models.json API key and header values unchanged
 packages/coding-agent/test/config.test.ts:150 :: skips binary metadata copied into dist
@@ -558,6 +706,12 @@ packages/coding-agent/test/interactive-mode-bug-report-hint.test.ts:44 :: does n
 packages/coding-agent/test/interactive-mode-bug-report-hint.test.ts:54 :: suggests reports for unexpected errors
 packages/coding-agent/test/interactive-mode-clone-command.test.ts:23 :: clones the current leaf into a new session
 packages/coding-agent/test/interactive-mode-clone-command.test.ts:51 :: shows a status message when there is nothing to clone
+packages/coding-agent/test/interactive-mode-compaction.test.ts:10 :: uses the cache miss notice setting for compaction and branch summary costs
+packages/coding-agent/test/interactive-mode-compaction.test.ts:51 :: renders each compaction cost after its summary
+packages/coding-agent/test/interactive-mode-compaction.test.ts:109 :: renders retained entries and appends the latest summary cost at the bottom
+packages/coding-agent/test/interactive-mode-compaction.test.ts:200 :: updates the working state when the same agent run resumes after compaction
+packages/coding-agent/test/interactive-mode-compaction.test.ts:232 :: routes interactive response aborts through AgentSession
+packages/coding-agent/test/interactive-mode-compaction.test.ts:249 :: preserves steering behavior when flushing into an active agent run
 packages/coding-agent/test/interactive-mode-import-command.test.ts:28 :: strips quotes from /import path arguments
 packages/coding-agent/test/interactive-mode-import-command.test.ts:37 :: preserves apostrophes in unquoted /import path arguments
 packages/coding-agent/test/interactive-mode-import-command.test.ts:43 :: enforces command token boundaries
@@ -647,6 +801,45 @@ packages/coding-agent/test/management-http.test.ts:54 :: retries transient HTTP 
 packages/coding-agent/test/management-http.test.ts:65 :: does not retry caller cancellation
 packages/coding-agent/test/max-thinking.test.ts:19 :: is accepted by CLI and settings
 packages/coding-agent/test/max-thinking.test.ts:28 :: falls back to thinkingXhigh for legacy themes
+packages/coding-agent/test/mcp-command.test.ts:39 :: lists servers with their state, tools, and errors, and fails while anything is wrong
+packages/coding-agent/test/mcp-command.test.ts:55 :: prints JSON for scripts
+packages/coding-agent/test/mcp-command.test.ts:65 :: rejects unknown servers and servers without OAuth for login and logout
+packages/coding-agent/test/mcp-command.test.ts:77 :: adds stdio servers and passes options after the command through
+packages/coding-agent/test/mcp-command.test.ts:98 :: adds HTTP servers and keeps other content of the file
+packages/coding-agent/test/mcp-command.test.ts:151 :: rejects invalid add invocations without writing
+packages/coding-agent/test/mcp-command.test.ts:169 :: adds and removes project servers
+packages/coding-agent/test/mcp-command.test.ts:185 :: removes global servers
+packages/coding-agent/test/mcp-extension.test.ts:49 :: merges global and trusted project servers and validates entries
+packages/coding-agent/test/mcp-extension.test.ts:84 :: rejects server names that differ only in - and _
+packages/coding-agent/test/mcp-extension.test.ts:91 :: validates exposure and reads autoEnableCodemode with project precedence
+packages/coding-agent/test/mcp-extension.test.ts:128 :: validates the OAuth callback URL, scope, and client name
+packages/coding-agent/test/mcp-extension.test.ts:163 :: resolves per-tool exposure from exact names, then patterns in order
+packages/coding-agent/test/mcp-extension.test.ts:191 :: validates provider auth and accepts it only in the global mcp.json
+packages/coding-agent/test/mcp-extension.test.ts:220 :: creates provider-safe tool names
+packages/coding-agent/test/mcp-extension.test.ts:233 :: converts results, passing the CallToolResult to scripts and flagging errors
+packages/coding-agent/test/mcp-extension.test.ts:271 :: points resource links to read_mcp_resource and saves binary resources
+packages/coding-agent/test/mcp-extension.test.ts:311 :: cuts the middle of model-facing text over 20KB and keeps the full result for scripts
+packages/coding-agent/test/mcp-extension.test.ts:343 :: cuts multi-byte text only at character boundaries
+packages/coding-agent/test/mcp-extension.test.ts:415 :: starts a new session and retries once when the session expired
+packages/coding-agent/test/mcp-extension.test.ts:473 :: connects to servers without the tools capability without listing tools
+packages/coding-agent/test/mcp-extension.test.ts:485 :: marks a dropped connection and reconnects on the next call
+packages/coding-agent/test/mcp-extension.test.ts:501 :: retries HTTP connections that fail with a transient error
+packages/coding-agent/test/mcp-extension.test.ts:537 :: retries resource reads, but not tool calls, after a transient HTTP error
+packages/coding-agent/test/mcp-extension.test.ts:558 :: asks OAuth servers that keep rejecting requests for a new sign-in
+packages/coding-agent/test/mcp-extension.test.ts:573 :: sends the provider token and asks for the provider login when the server rejects it
+packages/coding-agent/test/mcp-extension.test.ts:607 :: appends server log messages to the log file
+packages/coding-agent/test/mcp-extension.test.ts:637 :: resolves the OAuth client secret lazily
+packages/coding-agent/test/mcp-extension.test.ts:661 :: lists servers with how their tools are reached and the first line of their description
+packages/coding-agent/test/mcp-extension.test.ts:676 :: shortens descriptions to fit the size limit
+packages/coding-agent/test/mcp-extension.test.ts:684 :: leaves out the last servers when their names alone do not fit
+packages/coding-agent/test/mcp-oauth-refresh.test.ts:52 :: refreshes once when several processes find the same token rejected
+packages/coding-agent/test/mcp-oauth-refresh.test.ts:75 :: waits for a running refresh to save the new tokens
+packages/coding-agent/test/mcp-oauth-refresh.test.ts:111 :: rejects an authorization response from another issuer
+packages/coding-agent/test/mcp-oauth-refresh.test.ts:115 :: keeps the granted scope when the server asks for more
+packages/coding-agent/test/mcp-oauth-refresh.test.ts:155 :: uses the configured authorization server metadata URL
+packages/coding-agent/test/mcp-oauth-store.test.ts:17 :: keeps separate credentials for servers sharing a SERVER_URL
+packages/coding-agent/test/mcp-oauth-store.test.ts:30 :: moves credentials stored by SERVER_URL to the first server that loads them
+packages/coding-agent/test/mcp-oauth-store.test.ts:46 :: signs out of credentials stored by SERVER_URL
 packages/coding-agent/test/mermaid.test.ts:28 :: replaces Mermaid code blocks with Unicode diagrams
 packages/coding-agent/test/mermaid.test.ts:40 :: leaves unsupported and oversized diagrams unchanged
 packages/coding-agent/test/mermaid.test.ts:48 :: maps semantic spans through the Pi theme
@@ -1099,6 +1292,99 @@ packages/coding-agent/test/powershell-tool.test.ts:13 :: uses process-local exec
 packages/coding-agent/test/print-mode.test.ts:94 :: emits session_shutdown in text mode
 packages/coding-agent/test/print-mode.test.ts:111 :: emits session_shutdown in json mode
 packages/coding-agent/test/print-mode.test.ts:126 :: emits session_shutdown and returns non-zero on assistant error
+packages/coding-agent/test/prompt-templates.test.ts:28 :: should replace $ARGUMENTS with all args joined
+packages/coding-agent/test/prompt-templates.test.ts:32 :: should replace $@ with all args joined
+packages/coding-agent/test/prompt-templates.test.ts:36 :: should replace $@ and $ARGUMENTS identically
+packages/coding-agent/test/prompt-templates.test.ts:42 :: should NOT recursively substitute patterns in argument values
+packages/coding-agent/test/prompt-templates.test.ts:48 :: should support mixed $1, $2, and $ARGUMENTS
+packages/coding-agent/test/prompt-templates.test.ts:52 :: should support mixed $1, $2, and $@
+packages/coding-agent/test/prompt-templates.test.ts:56 :: should handle empty arguments array with $ARGUMENTS
+packages/coding-agent/test/prompt-templates.test.ts:60 :: should handle empty arguments array with $@
+packages/coding-agent/test/prompt-templates.test.ts:64 :: should handle empty arguments array with $1
+packages/coding-agent/test/prompt-templates.test.ts:68 :: should handle multiple occurrences of $ARGUMENTS
+packages/coding-agent/test/prompt-templates.test.ts:72 :: should handle multiple occurrences of $@
+packages/coding-agent/test/prompt-templates.test.ts:76 :: should handle mixed occurrences of $@ and $ARGUMENTS
+packages/coding-agent/test/prompt-templates.test.ts:80 :: should handle special characters in arguments
+packages/coding-agent/test/prompt-templates.test.ts:85 :: should handle out-of-range numbered placeholders
+packages/coding-agent/test/prompt-templates.test.ts:90 :: should handle unicode characters
+packages/coding-agent/test/prompt-templates.test.ts:94 :: should preserve newlines and tabs in argument values
+packages/coding-agent/test/prompt-templates.test.ts:98 :: should handle consecutive dollar patterns
+packages/coding-agent/test/prompt-templates.test.ts:102 :: should handle quoted arguments with spaces
+packages/coding-agent/test/prompt-templates.test.ts:106 :: should handle single argument with $ARGUMENTS
+packages/coding-agent/test/prompt-templates.test.ts:110 :: should handle single argument with $@
+packages/coding-agent/test/prompt-templates.test.ts:114 :: should handle $0 (zero index)
+packages/coding-agent/test/prompt-templates.test.ts:118 :: should handle decimal number in pattern (only integer part matches)
+packages/coding-agent/test/prompt-templates.test.ts:122 :: should handle $ARGUMENTS as part of word
+packages/coding-agent/test/prompt-templates.test.ts:126 :: should handle $@ as part of word
+packages/coding-agent/test/prompt-templates.test.ts:130 :: should handle empty arguments in middle of list
+packages/coding-agent/test/prompt-templates.test.ts:134 :: should handle trailing and leading spaces in arguments
+packages/coding-agent/test/prompt-templates.test.ts:138 :: should handle argument containing pattern partially
+packages/coding-agent/test/prompt-templates.test.ts:142 :: should handle non-matching patterns
+packages/coding-agent/test/prompt-templates.test.ts:146 :: should handle case variations (case-sensitive)
+packages/coding-agent/test/prompt-templates.test.ts:150 :: should handle both syntaxes in same command with same result
+packages/coding-agent/test/prompt-templates.test.ts:158 :: should handle very long argument lists
+packages/coding-agent/test/prompt-templates.test.ts:164 :: should handle numbered placeholders with single digit
+packages/coding-agent/test/prompt-templates.test.ts:168 :: should handle numbered placeholders with multiple digits
+packages/coding-agent/test/prompt-templates.test.ts:173 :: should handle escaped dollar signs (literal backslash preserved)
+packages/coding-agent/test/prompt-templates.test.ts:178 :: should handle mixed numbered and wildcard placeholders
+packages/coding-agent/test/prompt-templates.test.ts:184 :: should handle command with no placeholders
+packages/coding-agent/test/prompt-templates.test.ts:188 :: should handle command with only placeholders
+packages/coding-agent/test/prompt-templates.test.ts:198 :: should use default when positional arg is missing
+packages/coding-agent/test/prompt-templates.test.ts:202 :: should support defaults for all arguments
+packages/coding-agent/test/prompt-templates.test.ts:211 :: should use positional arg when present
+packages/coding-agent/test/prompt-templates.test.ts:215 :: should use default when positional arg is empty
+packages/coding-agent/test/prompt-templates.test.ts:219 :: should support multiple positional defaults
+packages/coding-agent/test/prompt-templates.test.ts:225 :: should not recursively substitute patterns in arg values
+packages/coding-agent/test/prompt-templates.test.ts:230 :: should not recursively substitute patterns in default values
+packages/coding-agent/test/prompt-templates.test.ts:235 :: should support defaults with spaces
+packages/coding-agent/test/prompt-templates.test.ts:239 :: should support out-of-range positional defaults
+packages/coding-agent/test/prompt-templates.test.ts:243 :: should mix positional defaults with existing placeholders
+packages/coding-agent/test/prompt-templates.test.ts:253 :: should slice from index (\${@:N})
+packages/coding-agent/test/prompt-templates.test.ts:259 :: should slice with length (\${@:N:L})
+packages/coding-agent/test/prompt-templates.test.ts:266 :: should handle out of range slices
+packages/coding-agent/test/prompt-templates.test.ts:272 :: should handle zero-length slices
+packages/coding-agent/test/prompt-templates.test.ts:277 :: should handle length exceeding array
+packages/coding-agent/test/prompt-templates.test.ts:282 :: should process slice before simple $@
+packages/coding-agent/test/prompt-templates.test.ts:287 :: should not recursively substitute slice patterns in args
+packages/coding-agent/test/prompt-templates.test.ts:292 :: should handle mixed usage with positional args
+packages/coding-agent/test/prompt-templates.test.ts:297 :: should treat \${@:0} as all args
+packages/coding-agent/test/prompt-templates.test.ts:301 :: should handle empty args array
+packages/coding-agent/test/prompt-templates.test.ts:306 :: should handle single arg array
+packages/coding-agent/test/prompt-templates.test.ts:311 :: should handle slice in middle of text
+packages/coding-agent/test/prompt-templates.test.ts:317 :: should handle multiple slices in one template
+packages/coding-agent/test/prompt-templates.test.ts:322 :: should handle quoted arguments in slices
+packages/coding-agent/test/prompt-templates.test.ts:326 :: should handle special characters in sliced args
+packages/coding-agent/test/prompt-templates.test.ts:330 :: should handle unicode in sliced args
+packages/coding-agent/test/prompt-templates.test.ts:334 :: should combine positional, slice, and wildcard placeholders
+packages/coding-agent/test/prompt-templates.test.ts:342 :: should handle slice with no spacing
+packages/coding-agent/test/prompt-templates.test.ts:346 :: should handle large slice lengths gracefully
+packages/coding-agent/test/prompt-templates.test.ts:357 :: should parse simple space-separated arguments
+packages/coding-agent/test/prompt-templates.test.ts:361 :: should parse quoted arguments with spaces
+packages/coding-agent/test/prompt-templates.test.ts:365 :: should parse single-quoted arguments
+packages/coding-agent/test/prompt-templates.test.ts:369 :: should parse mixed quote styles
+packages/coding-agent/test/prompt-templates.test.ts:373 :: should handle empty string
+packages/coding-agent/test/prompt-templates.test.ts:377 :: should handle extra spaces
+packages/coding-agent/test/prompt-templates.test.ts:381 :: should handle tabs as separators
+packages/coding-agent/test/prompt-templates.test.ts:385 :: should handle quoted empty string
+packages/coding-agent/test/prompt-templates.test.ts:390 :: should handle arguments with special characters
+packages/coding-agent/test/prompt-templates.test.ts:394 :: should handle unicode characters
+packages/coding-agent/test/prompt-templates.test.ts:398 :: should handle newlines in quoted arguments
+packages/coding-agent/test/prompt-templates.test.ts:402 :: should treat unquoted newlines as separators
+packages/coding-agent/test/prompt-templates.test.ts:413 :: should collapse mixed unquoted whitespace
+packages/coding-agent/test/prompt-templates.test.ts:417 :: should handle escaped quotes inside quoted strings
+packages/coding-agent/test/prompt-templates.test.ts:422 :: should handle trailing spaces
+packages/coding-agent/test/prompt-templates.test.ts:426 :: should handle leading spaces
+packages/coding-agent/test/prompt-templates.test.ts:436 :: should split template arguments on unquoted newlines
+packages/coding-agent/test/prompt-templates.test.ts:450 :: should support template command separated from args by newline
+packages/coding-agent/test/prompt-templates.test.ts:470 :: should parse and substitute together correctly
+packages/coding-agent/test/prompt-templates.test.ts:478 :: should handle the example from README
+packages/coding-agent/test/prompt-templates.test.ts:488 :: should produce same result with $@ and $ARGUMENTS
+packages/coding-agent/test/prompt-templates.test.ts:508 :: should parse required argument-hint from frontmatter
+packages/coding-agent/test/prompt-templates.test.ts:531 :: should parse optional argument-hint from frontmatter
+packages/coding-agent/test/prompt-templates.test.ts:554 :: should leave argumentHint undefined when not specified
+packages/coding-agent/test/prompt-templates.test.ts:575 :: should ignore empty argument-hint
+packages/coding-agent/test/prompt-templates.test.ts:597 :: should preserve argument-hint with special characters
+packages/coding-agent/test/prompt-templates.test.ts:628 :: reports invalid YAML frontmatter and keeps valid siblings
 packages/coding-agent/test/radius.test.ts:52 :: restores the legacy credential catalog without network access
 packages/coding-agent/test/radius.test.ts:68 :: fetches and stores the catalog for configured Radius auth
 packages/coding-agent/test/radius.test.ts:100 :: does not refresh catalogs over the network by default
@@ -1417,6 +1703,13 @@ packages/coding-agent/test/settings-manager-bug.test.ts:37 :: should preserve fi
 packages/coding-agent/test/settings-manager-bug.test.ts:74 :: should preserve file changes to extensions array when changing unrelated setting
 packages/coding-agent/test/settings-manager-bug.test.ts:102 :: should preserve external project settings changes when updating unrelated project field
 packages/coding-agent/test/settings-manager-bug.test.ts:126 :: should let in-memory project changes override external changes for the same project field
+packages/coding-agent/test/settings-manager-compaction.test.ts:10 :: uses defaults without compaction settings
+packages/coding-agent/test/settings-manager-compaction.test.ts:16 :: resolves each field independently and keeps individual getters consistent
+packages/coding-agent/test/settings-manager-compaction.test.ts:38 :: falls back to built-in defaults for missing fields
+packages/coding-agent/test/settings-manager-compaction.test.ts:45 :: matches exact provider/model IDs, including IDs containing slashes
+packages/coding-agent/test/settings-manager-compaction.test.ts:65 :: merges project model overrides per field before resolving fallbacks
+packages/coding-agent/test/settings-manager-compaction.test.ts:100 :: keeps enabled global and preserves overrides when saving the toggle
+packages/coding-agent/test/settings-manager-compaction.test.ts:178 :: accepts zero in ordinary settings and model overrides
 packages/coding-agent/test/settings-manager.test.ts:29 :: should preserve enabledModels when changing thinking level
 packages/coding-agent/test/settings-manager.test.ts:60 :: should preserve custom settings when changing theme
 packages/coding-agent/test/settings-manager.test.ts:88 :: should let in-memory changes override file changes for same key
@@ -1566,6 +1859,77 @@ packages/coding-agent/test/suite/agent-session-codemode.test.ts:675 :: lists mod
 packages/coding-agent/test/suite/agent-session-codemode.test.ts:724 :: generates images with catalog auth and attaches them through image()
 packages/coding-agent/test/suite/agent-session-codemode.test.ts:778 :: notes generated images that the script did not show
 packages/coding-agent/test/suite/agent-session-codemode.test.ts:794 :: reports provider errors as results and invalid arguments as exceptions
+packages/coding-agent/test/suite/agent-session-compaction-model-overrides.test.ts:136 :: uses the newly selected model without changing ordinary settings
+packages/coding-agent/test/suite/agent-session-compaction-model-overrides.test.ts:177 :: captures model identity before awaiting summarization auth
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:136 :: manually compacts using an extension-provided summary
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:189 :: checkpoints the replayed system state and folds summarized and retained system patches into it
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:238 :: allows a queued prompt to start when manual compaction ends
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:274 :: throws when compacting without a model
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:282 :: throws when compacting without configured auth
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:291 :: manually compacts with a custom streamFn when registry auth is absent
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:303 :: manually compacts with provider-resolved bearer auth
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:337 :: uses the standalone compaction request context
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:366 :: persists usage from pi-generated manual compaction
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:382 :: auto-compacts with a custom streamFn when registry auth is absent
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:398 :: notifies extensions when auto-compaction fails
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:442 :: compacts and resumes after a length stop below the desired output limit
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:552 :: includes steering queued during compaction in the resumed assistant request
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:617 :: does not compact after a terminating tool result
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:662 :: does not compact when a length stop reaches the desired output limit
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:675 :: stops after one compact-and-retry when a second response is also truncated
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:707 :: keeps overflow wording when a repeated length stop fills the context window
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:735 :: cancels in-progress manual compaction when abortCompaction is called
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:748 :: aborts an in-progress manual compaction and waits until the session is idle
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:770 :: resumes after threshold compaction when only agent-level queued messages exist
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:805 :: does not retry overflow recovery more than once
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:831 :: compacts successful overflow responses without retrying
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:862 :: ignores stale pre-compaction assistant usage on pre-prompt checks
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:900 :: triggers threshold compaction for error messages using the last successful usage
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:928 :: does not trigger threshold compaction for error messages when no prior usage exists
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:949 :: does not trigger threshold compaction when only kept pre-compaction usage exists
+packages/coding-agent/test/suite/agent-session-compaction.test.ts:994 :: does not trigger threshold compaction below the threshold or when disabled
+packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:86 :: signs in through the browser, refreshes expired tokens, and signs out
+packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:122 :: accepts a pasted redirect URL when the browser cannot reach the callback
+packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:140 :: uses the configured callback URL and scope
+packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:152 :: registers with the configured client name
+packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:163 :: adds the listening port to a callback URL without one
+packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:175 :: uses credentials from pi mcp login on the next turn
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:214 :: exposes codemode-only MCP tools through codemode and hides them from the model
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:269 :: keeps codemode-only MCP tools callable across tree navigation
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:307 :: rejects direct model calls to codemode-only MCP tools
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:324 :: declares directly exposed MCP tools to the model
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:372 :: lists and reads resources with Codex's resource tools
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:414 :: makes the resource tools callable from codemode for codemode servers
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:440 :: applies per-tool exposure overrides
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:453 :: describes the server with its configured description and returns its instructions to scripts
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:494 :: lists servers by the first line of their instructions without a configured description
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:505 :: does not activate codemode when autoEnableCodemode is false
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:517 :: treats codemode MCP tools as reachable through an active tool_search
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:536 :: reaches deferred MCP tools through codemode when tool_search is not available
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:549 :: warns when deferred MCP tools have neither tool_search nor codemode
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:560 :: does not activate another extension's tool named codemode
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:617 :: does not hold the first prompt for codemode servers that are still connecting
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:629 :: keeps the codemode description unchanged when the server connects
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:638 :: lists a server before it connects and appends its summary with the next prompt
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:660 :: waits for servers with direct tools before listing the servers
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:672 :: leaves servers with only direct tools out of the servers section
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:681 :: waits for the servers a codemode script names
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:703 :: waits for servers whose script identifiers differ from their names
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:724 :: does not wait for servers a codemode script does not name
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:736 :: waits for servers before tool_search searches
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:751 :: holds the first prompt for servers with direct tools
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:760 :: holds the first prompt for servers with direct tools only up to startupWaitMs
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:771 :: does not let codemode call itself or inactive direct tools
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:780 :: finds tools from scripts with searchTools() and describeTool()
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:822 :: activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:866 :: finds nothing to load when every matching tool is already declared
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:909 :: connects servers registered while extensions load
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:920 :: connects and disconnects servers registered during the session
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:956 :: rejects names another extension registered
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:982 :: reports registered servers when no extension connects them
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:1053 :: declares tools tool_search loaded again on resume once their server connects
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:1095 :: does not activate restored tools that register after the next prompt starts
+packages/coding-agent/test/suite/agent-session-mcp.test.ts:1110 :: declares tools tool_search loaded again after /reload
 packages/coding-agent/test/suite/agent-session-model-extension.test.ts:24 :: setModel saves the model to the session and emits model_select
 packages/coding-agent/test/suite/agent-session-model-extension.test.ts:56 :: only persists model and thinking defaults when requested
 packages/coding-agent/test/suite/agent-session-model-extension.test.ts:81 :: persists the requested default thinking level even when the current model clamps it
@@ -1697,6 +2061,9 @@ packages/coding-agent/test/suite/regressions/5080-signal-shutdown-extension-clea
 packages/coding-agent/test/suite/regressions/5109-exclude-tools.test.ts:40 :: filters built-in and extension tools from available and active tools
 packages/coding-agent/test/suite/regressions/5109-exclude-tools.test.ts:62 :: lets excluded tools override the allowlist
 packages/coding-agent/test/suite/regressions/5208-late-bash-output.test.ts:14 :: ignores output callbacks after bash operations resolve
+packages/coding-agent/test/suite/regressions/5217-compaction-reason.test.ts:55 :: reports manual reason for compact()
+packages/coding-agent/test/suite/regressions/5217-compaction-reason.test.ts:68 :: reports threshold reason for auto-compaction
+packages/coding-agent/test/suite/regressions/5217-compaction-reason.test.ts:82 :: reports overflow reason and willRetry for overflow recovery
 packages/coding-agent/test/suite/regressions/5303-bash-output-truncation.test.ts:39 :: captures output emitted after exit while a descendant holds stdout open
 packages/coding-agent/test/suite/regressions/5303-bash-output-truncation.test.ts:66 :: resolves after the grace when a descendant holds stdout open but stays quiet
 packages/coding-agent/test/suite/regressions/5433-extension-oauth-prompt-input.test.ts:40 :: keeps previous prompt input stable when a later prompt is active
@@ -1741,6 +2108,12 @@ packages/coding-agent/test/suite/regressions/6363-agent-settled-event.test.ts:29
 packages/coding-agent/test/suite/regressions/6363-agent-settled-event.test.ts:64 :: settles only after follow-ups queued by agent_end handlers run
 packages/coding-agent/test/suite/regressions/6363-agent-settled-event.test.ts:92 :: extension command waitForIdle waits for session-level settlement
 packages/coding-agent/test/suite/regressions/6596-taskkill-enoent.test.ts:30 :: uses System32 taskkill and consumes its asynchronous spawn error
+packages/coding-agent/test/suite/regressions/6647-compaction-retries-transient-stream-drop.test.ts:82 :: retries a transient `terminated` summarization error and compacts successfully
+packages/coding-agent/test/suite/regressions/6647-compaction-retries-transient-stream-drop.test.ts:114 :: does not retry a non-retryable error (insufficient_quota)
+packages/coding-agent/test/suite/regressions/6647-compaction-retries-transient-stream-drop.test.ts:131 :: does not retry when retry is disabled
+packages/coding-agent/test/suite/regressions/6647-compaction-retries-transient-stream-drop.test.ts:148 :: stops retrying after maxRetries and reports failure
+packages/coding-agent/test/suite/regressions/6647-compaction-retries-transient-stream-drop.test.ts:169 :: aborts an in-flight retry backoff via abortCompaction
+packages/coding-agent/test/suite/regressions/6768-copilot-compaction-base-url.test.ts:49 :: uses the auth-resolved base URL through the SDK-style stream wrapper
 packages/coding-agent/test/suite/regressions/6904-dns-transport-retry.test.ts:9 :: retries a transient DNS lookup failure
 packages/coding-agent/test/suite/regressions/6949-unavailable-scoped-model.test.ts:62 :: shows and removes an enabled model without a catalog entry
 packages/coding-agent/test/suite/regressions/6949-unavailable-scoped-model.test.ts:94 :: passes unmatched settings patterns to the selector with one combined resolution
@@ -1752,6 +2125,8 @@ packages/coding-agent/test/suite/regressions/7027-credential-refresh-hang.test.t
 packages/coding-agent/test/suite/regressions/7027-credential-refresh-hang.test.ts:197 :: reports an empty catalog only after refresh
 packages/coding-agent/test/suite/regressions/7027-credential-refresh-hang.test.ts:204 :: preserves a model selected during refresh
 packages/coding-agent/test/suite/regressions/7027-credential-refresh-hang.test.ts:212 :: bounds refresh to 15 seconds
+packages/coding-agent/test/suite/regressions/7048-compaction-truncated-summary.test.ts:40 :: does not persist a length-limited summary
+packages/coding-agent/test/suite/regressions/7150-rpc-prompt-during-compaction.test.ts:15 :: rejects an RPC prompt while manual compaction is in progress
 packages/coding-agent/test/suite/regressions/7153-scoped-models-refresh.test.ts:76 :: renders cached models immediately and updates after background refresh
 packages/coding-agent/test/suite/regressions/7153-scoped-models-refresh.test.ts:98 :: cancels the background refresh when the selector closes
 packages/coding-agent/test/suite/regressions/7187-malformed-package-manifest.test.ts:10 :: ignores invalid resource fields without dropping valid fields
@@ -1777,6 +2152,8 @@ packages/coding-agent/test/suite/regressions/7925-toolcall-start-metadata.test.t
 packages/coding-agent/test/suite/regressions/8237-node-sea-extension-loading.test.ts:51 :: loads jiti and bundled virtual modules only when importing an extension
 packages/coding-agent/test/suite/regressions/8261-subagent-project-trust.test.ts:69 :: skips per-call confirmation for trusted projects
 packages/coding-agent/test/suite/regressions/8261-subagent-project-trust.test.ts:76 :: keeps confirmation for untrusted interactive projects
+packages/coding-agent/test/suite/regressions/8328-zero-usage-auto-compaction.test.ts:50 :: uses the message estimate when no assistant has reported usage
+packages/coding-agent/test/suite/regressions/8328-zero-usage-auto-compaction.test.ts:66 :: does not compact when the zero-usage message estimate is below the threshold
 packages/coding-agent/test/suite/regressions/8337-utf8-bom-parsing.test.ts:22 :: loads frontmatter and settings with a leading BOM
 packages/coding-agent/test/suite/regressions/8423-extension-factory-failure.test.ts:12 :: discards runtime changes and disables the failed API
 packages/coding-agent/test/suite/regressions/8423-extension-factory-failure.test.ts:57 :: does not discard a concurrently loaded factory's provider
@@ -1785,6 +2162,14 @@ packages/coding-agent/test/suite/regressions/8537-custom-message-tool-result-ord
 packages/coding-agent/test/suite/regressions/8537-custom-message-tool-result-ordering.test.ts:103 :: produces an llm history where every tool result follows its tool call
 packages/coding-agent/test/suite/regressions/8611-thinking-toggle-pending-bash-output.test.ts:26 :: preserves partial bash output
 packages/coding-agent/test/suite/regressions/8724-in-memory-fork-active-tool.test.ts:22 :: does not append the aborted turn to the replacement session
+packages/coding-agent/test/suite/regressions/8935-parallel-preflight-abort.test.ts:16 :: does not start prepared tools after a later preflight aborts
+packages/coding-agent/test/suite/regressions/8989-fork-compaction-label-boundary.test.ts:6 :: preserves compaction context when a fork removes the boundary label
+packages/coding-agent/test/suite/regressions/9178-tree-during-compaction.test.ts:18 :: rejects navigation before the active leaf can change
+packages/coding-agent/test/suite/regressions/9178-tree-during-compaction.test.ts:69 :: rejects a second navigation while the first is waiting
+packages/coding-agent/test/suite/regressions/9340-9777-auto-compaction-cancellation.test.ts:47 :: does not start post-run auto-compaction after abort
+packages/coding-agent/test/suite/regressions/9340-9777-auto-compaction-cancellation.test.ts:78 :: cancels summarization authentication
+packages/coding-agent/test/suite/regressions/9340-9777-auto-compaction-cancellation.test.ts:111 :: cancels synchronously from compaction_start
+packages/coding-agent/test/suite/regressions/9340-9777-auto-compaction-cancellation.test.ts:142 :: reports extension cancellation as aborted
 packages/coding-agent/test/suite/regressions/9540-extension-loader-lazy.test.ts:38 :: defers ordinary jiti and its virtual modules until importing an extension
 packages/coding-agent/test/suite/regressions/9789-context-handler-system-messages.test.ts:59 :: keeps the prompt and tools when a handler slices from the compaction summary
 packages/coding-agent/test/suite/regressions/9789-context-handler-system-messages.test.ts:87 :: keeps mid-conversation system messages in place when a handler leaves the conversation unchanged
@@ -1796,6 +2181,7 @@ packages/coding-agent/test/suite/regressions/extension-factory-cache.test.ts:69 
 packages/coding-agent/test/suite/regressions/extension-factory-cache.test.ts:83 :: does not cache direct loadExtensions calls
 packages/coding-agent/test/suite/regressions/extension-factory-cache.test.ts:95 :: clears the cache on resource loader reload
 packages/coding-agent/test/suite/regressions/extension-factory-cache.test.ts:115 :: keeps the cache scoped to one cwd
+packages/coding-agent/test/suite/regressions/pre-prompt-compaction-no-continue.test.ts:26 :: compacts length-stop overflow before a new prompt without continuing from an assistant message
 packages/coding-agent/test/suite/regressions/startup-session-rebind-duplicate-subscription.test.ts:23 :: does not subscribe from the stale startup rebind
 packages/coding-agent/test/suite/regressions/tree-during-streaming.test.ts:7 :: rejects navigation without changing the active leaf
 packages/coding-agent/test/suite/virtual-models.test.ts:80 :: routes each request, including retries, while the selection stays virtual
@@ -1847,6 +2233,22 @@ packages/coding-agent/test/system-theme.test.ts:106 :: renders grayscale at zero
 packages/coding-agent/test/system-theme.test.ts:111 :: falls back to palette indices and faint text without a background
 packages/coding-agent/test/system-theme.test.ts:121 :: is listed first, has no export colors, and is generated from the terminal colors
 packages/coding-agent/test/system-theme.test.ts:132 :: renders faint tokens with SGR 2 and closes it
+packages/coding-agent/test/test-harness.test.ts:19 :: simple text response
+packages/coding-agent/test/test-harness.test.ts:34 :: response sequence
+packages/coding-agent/test/test-harness.test.ts:50 :: tool call response triggers tool execution
+packages/coding-agent/test/test-harness.test.ts:78 :: error response
+packages/coding-agent/test/test-harness.test.ts:91 :: turns a pending terminal response into an error
+packages/coding-agent/test/test-harness.test.ts:105 :: retry on transient error
+packages/coding-agent/test/test-harness.test.ts:123 :: custom usage numbers
+packages/coding-agent/test/test-harness.test.ts:135 :: event capture
+packages/coding-agent/test/test-harness.test.ts:150 :: context capture
+packages/coding-agent/test/test-harness.test.ts:161 :: wraps around when more calls than responses
+packages/coding-agent/test/test-harness.test.ts:177 :: streams text deltas
+packages/coding-agent/test/test-harness.test.ts:191 :: streams thinking deltas
+packages/coding-agent/test/test-harness.test.ts:211 :: streams tool call deltas
+packages/coding-agent/test/test-harness.test.ts:238 :: streams thinking then text then tool call in order
+packages/coding-agent/test/test-harness.test.ts:274 :: loads inline extension factories and disambiguates duplicate commands
+packages/coding-agent/test/test-harness.test.ts:326 :: session persistence works
 packages/coding-agent/test/theme-controller.test.ts:61 :: uses the initial theme without persisting it
 packages/coding-agent/test/theme-controller.test.ts:78 :: applies the theme immediately and lets startup wait for the colors
 packages/coding-agent/test/theme-controller.test.ts:98 :: falls back to palette indices, then applies colors that arrive after the timeout
@@ -2067,6 +2469,39 @@ packages/coding-agent/test/virtual-models.test.ts:329 :: falls back to the last 
 packages/coding-agent/test/virtual-models.test.ts:356 :: resumes the selection made before tree navigation left its model_change on another branch
 packages/coding-agent/test/virtual-models.test.ts:394 :: does not record a physical selection on every prompt while requests are redirected
 packages/coding-agent/test/virtual-models.test.ts:427 :: records an explicit model override on resume with the next prompt
+packages/agent/test/agent-loop.test.ts:94 :: uses the configured default when a legacy caller omits streamFn
+packages/agent/test/agent-loop.test.ts:128 :: should emit events with AgentMessage types
+packages/agent/test/agent-loop.test.ts:174 :: should build provider context exclusively from transcript messages
+packages/agent/test/agent-loop.test.ts:213 :: should handle custom message types via convertToLlm
+packages/agent/test/agent-loop.test.ts:267 :: should apply transformContext before convertToLlm
+packages/agent/test/agent-loop.test.ts:319 :: should handle tool calls and results
+packages/agent/test/agent-loop.test.ts:415 :: should not execute tool calls from a length-truncated assistant message
+packages/agent/test/agent-loop.test.ts:487 :: should execute mutated beforeToolCall args without revalidation
+packages/agent/test/agent-loop.test.ts:548 :: should prepare tool arguments for validation
+packages/agent/test/agent-loop.test.ts:627 :: should emit tool_execution_end in completion order but persist tool results in source order
+packages/agent/test/agent-loop.test.ts:721 :: should inject queued messages after all tool calls complete
+packages/agent/test/agent-loop.test.ts:826 :: should force sequential execution when a tool has executionMode=sequential even with default parallel config
+packages/agent/test/agent-loop.test.ts:908 :: should force sequential execution when one of multiple tools has executionMode=sequential
+packages/agent/test/agent-loop.test.ts:994 :: should allow parallel execution when all tools have executionMode=parallel
+packages/agent/test/agent-loop.test.ts:1067 :: runs finishTurn after tool-result messages and before turn_end
+packages/agent/test/agent-loop.test.ts:1176 :: action:end skips queue polling and next-turn preparation
+packages/agent/test/agent-loop.test.ts:1232 :: makes exactly one context-only request when no natural request satisfies continuation
+packages/agent/test/agent-loop.test.ts:1266 :: lets a natural tool-result request satisfy continuation
+packages/agent/test/agent-loop.test.ts:1363 :: prepares the initial request after pending messages and can replace request state
+packages/agent/test/agent-loop.test.ts:1417 :: does not poll steering after prepareRequest
+packages/agent/test/agent-loop.test.ts:1462 :: should use prepareNextTurn snapshot before continuing
+packages/agent/test/agent-loop.test.ts:1539 :: picks up steering queued during prepareNextTurn before the next request
+packages/agent/test/agent-loop.test.ts:1592 :: action:end receives finalized turn context and stops before queue polling
+packages/agent/test/agent-loop.test.ts:1691 :: should stop after a tool batch when every tool result sets terminate=true
+packages/agent/test/agent-loop.test.ts:1742 :: should stop after a blocked tool call when beforeToolCall sets terminate=true
+packages/agent/test/agent-loop.test.ts:1800 :: should continue after a mixed batch with one terminating blocked call
+packages/agent/test/agent-loop.test.ts:1858 :: should continue after parallel tool calls when not all tool results terminate
+packages/agent/test/agent-loop.test.ts:1923 :: should allow afterToolCall to mark a tool batch as terminating
+packages/agent/test/agent-loop.test.ts:1972 :: should throw when context has no messages
+packages/agent/test/agent-loop.test.ts:1990 :: should continue from existing context without emitting user message events
+packages/agent/test/agent-loop.test.ts:2031 :: should allow custom message types as last message (caller responsibility)
+packages/agent/test/agent-loop.test.ts:2126 :: validates, runs the hooks, and reports failures as error outcomes
+packages/agent/test/agent-loop.test.ts:2173 :: lets afterToolCall replace structured content and drops it when only content is replaced
 packages/agent/test/agent.test.ts:107 :: uses the configured default when a legacy caller omits streamFn
 packages/agent/test/agent.test.ts:128 :: should create an agent instance with default state
 packages/agent/test/agent.test.ts:142 :: should create an agent instance with custom initial state
@@ -2216,6 +2651,8 @@ packages/ai/test/anthropic-sse-parsing.test.ts:543 :: preserves refusal stop det
 packages/ai/test/anthropic-sse-parsing.test.ts:602 :: preserves sensitive stop reasons with a descriptive error message
 packages/ai/test/anthropic-sse-parsing.test.ts:652 :: treats message_delta without usage as a no-op for usage accumulation
 packages/ai/test/anthropic-sse-parsing.test.ts:680 :: ignores unknown SSE events after message_stop
+packages/ai/test/anthropic-strict-tool-schema.test.ts:71 :: only sends the full input schema for strict JSON-schema tools
+packages/ai/test/anthropic-strict-tool-schema.test.ts:102 :: sends prefer tools non-strict when they use keywords Anthropic strict mode rejects
 packages/ai/test/anthropic-temperature-compat.test.ts:68 :: omits temperature for Claude Opus 4.7
 packages/ai/test/anthropic-temperature-compat.test.ts:74 :: omits temperature for Claude Opus 4.8
 packages/ai/test/anthropic-temperature-compat.test.ts:80 :: omits default temperature for Claude Opus 4.7
@@ -2274,6 +2711,8 @@ packages/ai/test/azure-openai-base-url.test.ts:266 :: uses pi's User-Agent by de
 packages/ai/test/azure-openai-base-url.test.ts:270 :: lets explicit headers override the default User-Agent
 packages/ai/test/azure-openai-responses-reasoning-replay.test.ts:83 :: preserves existing encrypted_content from output_item.done
 packages/ai/test/azure-openai-responses-reasoning-replay.test.ts:111 :: fills encrypted_content when output_item.done omitted it
+packages/ai/test/azure-openai-tool-choice.test.ts:21 :: forwards provider-specific tool choice while preserving tool definitions
+packages/ai/test/azure-openai-tool-choice.test.ts:51 :: forwards provider-neutral tool choice from simple options
 packages/ai/test/baseten-models.test.ts:17 :: keeps both GLM 5.2 endpoints text-only
 packages/ai/test/baseten-models.test.ts:22 :: models Kimi K2.6 reasoning as an explicit off/on toggle
 packages/ai/test/baseten-models.test.ts:59 :: sends Baseten chat_template_args with reasoning effort
@@ -2371,6 +2810,13 @@ packages/ai/test/cloudflare-workers-ai-system-one.test.ts:66 :: runs Jev through
 packages/ai/test/cloudflare-workers-ai-system-one.test.ts:90 :: reports runs that did not complete
 packages/ai/test/cloudflare-workers-ai-system-one.test.ts:101 :: reports Cloudflare envelope errors
 packages/ai/test/compat-env.test.ts:46 :: dispatches unknown providers through the legacy API registry
+packages/ai/test/constrained-sampling.test.ts:90 :: converts supported constraints and falls back when unsupported
+packages/ai/test/constrained-sampling.test.ts:129 :: derives strict provider schemas without changing tool definitions
+packages/ai/test/constrained-sampling.test.ts:156 :: falls back or rejects schemas that cannot be safely converted
+packages/ai/test/constrained-sampling.test.ts:201 :: replays grammar calls as custom Responses items
+packages/ai/test/constrained-sampling.test.ts:260 :: drops foreign item ids when replaying grammar calls as custom Responses items
+packages/ai/test/constrained-sampling.test.ts:293 :: keeps grammar input JSON deltas append-only
+packages/ai/test/constrained-sampling.test.ts:305 :: starts custom Responses tool calls with their initial input
 packages/ai/test/context-estimate.test.ts:45 :: ignores stale assistant usage after a newer message is inserted before it
 packages/ai/test/context-estimate.test.ts:64 :: uses assistant usage again after a response to the inserted context
 packages/ai/test/context-overflow.test.ts:97 :: claude-haiku-4-5 - should detect overflow via isContextOverflow
@@ -2722,6 +3168,11 @@ packages/ai/test/kimi-coding-oauth.test.ts:165 :: honors the KIMI_CODE_OAUTH_HOS
 packages/ai/test/kimi-coding-oauth.test.ts:194 :: refreshes tokens and returns a Bearer header for requests
 packages/ai/test/kimi-coding-oauth.test.ts:231 :: retries refresh on 429 and fails unauthorized on invalid_grant
 packages/ai/test/lax-message-content.test.ts:31 :: normalizes null/missing content to an empty array instead of crashing
+packages/ai/test/lazy-module-load.test.ts:60 :: does not load provider SDKs when importing the root barrel
+packages/ai/test/lazy-module-load.test.ts:65 :: does not load provider SDKs when building all builtin providers
+packages/ai/test/lazy-module-load.test.ts:74 :: does not load provider SDKs when importing the compat entrypoint
+packages/ai/test/lazy-module-load.test.ts:81 :: loads only the Anthropic SDK when streaming through the lazy API wrapper
+packages/ai/test/lazy-module-load.test.ts:103 :: loads only the Anthropic SDK when dispatching through streamSimple
 packages/ai/test/llama-cpp-classify.test.ts:117 :: answers choice, bool and score questions from label log-probabilities
 packages/ai/test/llama-cpp-classify.test.ts:157 :: repeats the state around all questions and ends with this question's labels
 packages/ai/test/llama-cpp-classify.test.ts:201 :: shares everything before the final question across the questions of a request
@@ -2769,6 +3220,9 @@ packages/ai/test/mistral-reasoning-mode.test.ts:136 :: omits reasoning controls 
 packages/ai/test/mistral-reasoning-mode.test.ts:143 :: uses the session id as prompt cache key
 packages/ai/test/mistral-reasoning-mode.test.ts:151 :: omits prompt cache key when cache retention is disabled
 packages/ai/test/mistral-tool-schema.test.ts:18 :: strips TypeBox symbol keys before the SDK validates tool schemas
+packages/ai/test/model-catalog-types.test.ts:5 :: derives model API, ID, and provider literals from grouped model data
+packages/ai/test/model-catalog-types.test.ts:16 :: routes GitHub Copilot Grok 4.5 through the Responses API
+packages/ai/test/model-catalog-types.test.ts:22 :: routes all GitHub Copilot GPT models through the Responses API
 packages/ai/test/model-data-validation.test.ts:82 :: rejects a missing upstream model from an exact generated allowlist
 packages/ai/test/model-data-validation.test.ts:88 :: rejects an unexpected model from an exact generated allowlist
 packages/ai/test/model-data-validation.test.ts:94 :: reads and validates API-grouped model data
@@ -2783,6 +3237,10 @@ packages/ai/test/model-data-validation.test.ts:221 :: rejects missing model IDs 
 packages/ai/test/model-data-validation.test.ts:227 :: rejects incompatible schema and generation stamps
 packages/ai/test/model-data-validation.test.ts:239 :: rejects an invalid generation timestamp
 packages/ai/test/model-data-validation.test.ts:248 :: rejects missing provider shards imported by the aggregator
+packages/ai/test/model-types.test.ts:54 :: work through a handwritten provider without getAllModels
+packages/ai/test/model-types.test.ts:83 :: narrow mixed lists with isModelType
+packages/ai/test/model-types.test.ts:92 :: return model shapes that can be reassigned within one api
+packages/ai/test/model-types.test.ts:105 :: are dropped instead of failing the refresh
 packages/ai/test/models-runtime.test.ts:110 :: enumerates credential metadata without exposing secrets
 packages/ai/test/models-runtime.test.ts:126 :: applies request-wide pricing tiers above the configured input threshold
 packages/ai/test/models-runtime.test.ts:162 :: registers, replaces, and deletes providers
@@ -2952,6 +3410,55 @@ packages/ai/test/openai-completions-thinking-token-budget.test.ts:137 :: uses th
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:158 :: lets thinkingTokenBudgetField win over the boolean alias
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:171 :: puts the clamped budget in chat_template_kwargs when $var is thinking.budget
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:189 :: omits thinking.budget from chat_template_kwargs when thinking is off
+packages/ai/test/openai-completions-tool-choice.test.ts:112 :: forwards toolChoice from simple options to payload
+packages/ai/test/openai-completions-tool-choice.test.ts:153 :: includes toolChoice when no tools are provided
+packages/ai/test/openai-completions-tool-choice.test.ts:177 :: omits strict when compat disables strict mode
+packages/ai/test/openai-completions-tool-choice.test.ts:222 :: defaults unknown OpenAI-compatible endpoints to non-strict tools
+packages/ai/test/openai-completions-tool-choice.test.ts:262 :: preserves strict tools for capable built-in Chat Completions models
+packages/ai/test/openai-completions-tool-choice.test.ts:298 :: maps Groq Qwen reasoning levels to default reasoning_effort
+packages/ai/test/openai-completions-tool-choice.test.ts:326 :: keeps normal reasoning_effort for groq models without compat mapping
+packages/ai/test/openai-completions-tool-choice.test.ts:354 :: enables tool_stream for supported z.ai models with tools
+packages/ai/test/openai-completions-tool-choice.test.ts:391 :: stores z.ai tool_stream support in model compat metadata
+packages/ai/test/openai-completions-tool-choice.test.ts:398 :: stores z.ai effort metadata
+packages/ai/test/openai-completions-tool-choice.test.ts:428 :: maps z.ai GLM-5.2 thinking levels to reasoning_effort
+packages/ai/test/openai-completions-tool-choice.test.ts:466 :: preserves z.ai thinking when replaying reasoning_content
+packages/ai/test/openai-completions-tool-choice.test.ts:526 :: omits z.ai GLM-5.2 reasoning_effort when thinking is off
+packages/ai/test/openai-completions-tool-choice.test.ts:554 :: respects explicit z.ai tool_stream compat override
+packages/ai/test/openai-completions-tool-choice.test.ts:598 :: omits tool_stream when no tools are provided
+packages/ai/test/openai-completions-tool-choice.test.ts:625 :: maps non-standard provider finish_reason values to stopReason error
+packages/ai/test/openai-completions-tool-choice.test.ts:660 :: ignores null stream chunks from openai-compatible providers
+packages/ai/test/openai-completions-tool-choice.test.ts:702 :: errors when a stream ends after only null finish_reason chunks
+packages/ai/test/openai-completions-tool-choice.test.ts:734 :: accepts streams without finish_reason when compat disables it
+packages/ai/test/openai-completions-tool-choice.test.ts:761 :: ignores empty custom objects on function tool call deltas
+packages/ai/test/openai-completions-tool-choice.test.ts:810 :: coalesces tool call deltas by stable index when provider mutates ids mid-stream
+packages/ai/test/openai-completions-tool-choice.test.ts:921 :: accumulates mixed content, reasoning, and parallel tool call deltas independently
+packages/ai/test/openai-completions-tool-choice.test.ts:1153 :: uses system messages for non-OpenAI/Anthropic OpenRouter reasoning model instructions
+packages/ai/test/openai-completions-tool-choice.test.ts:1175 :: keeps developer messages for OpenAI and Anthropic OpenRouter batch instructions
+packages/ai/test/openai-completions-tool-choice.test.ts:1202 :: keeps developer messages for OpenAI reasoning model instructions
+packages/ai/test/openai-completions-tool-choice.test.ts:1225 :: stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata
+packages/ai/test/openai-completions-tool-choice.test.ts:1233 :: stores Xiaomi MiMo reasoning replay compat in built-in metadata
+packages/ai/test/openai-completions-tool-choice.test.ts:1245 :: stores Qwen Token Plan reasoning replay compat in built-in metadata
+packages/ai/test/openai-completions-tool-choice.test.ts:1257 :: replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing
+packages/ai/test/openai-completions-tool-choice.test.ts:1315 :: normalizes OpenCode Go reasoning deltas to reasoning_content for replay
+packages/ai/test/openai-completions-tool-choice.test.ts:1342 :: keeps non-OpenCode Go reasoning deltas on the original reasoning field
+packages/ai/test/openai-completions-tool-choice.test.ts:1369 :: replays OpenCode Go reasoning thinking blocks as reasoning_content
+packages/ai/test/openai-completions-tool-choice.test.ts:1428 :: sends thinking disabled for OpenCode Kimi K2.6 when thinking is off
+packages/ai/test/openai-completions-tool-choice.test.ts:1450 :: sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled
+packages/ai/test/openai-completions-tool-choice.test.ts:1473 :: omits disabled thinking for Moonshot Kimi K2.7 Code models
+packages/ai/test/openai-completions-tool-choice.test.ts:1499 :: keeps disabled thinking for Moonshot Kimi K2.6 when thinking is off
+packages/ai/test/openai-completions-tool-choice.test.ts:1521 :: sends max_tokens for OpenCode completions models
+packages/ai/test/openai-completions-tool-choice.test.ts:1548 :: sends max_tokens for built-in and custom DeepSeek API models
+packages/ai/test/openai-completions-tool-choice.test.ts:1592 :: sends max_tokens for Z.AI completions models
+packages/ai/test/openai-completions-tool-choice.test.ts:1619 :: omits reasoning effort for OpenCode Grok Build
+packages/ai/test/openai-completions-tool-choice.test.ts:1641 :: does not double-count reasoning tokens in completion usage
+packages/ai/test/openai-completions-tool-choice.test.ts:1676 :: preserves prompt_tokens_details cache read/write fields from chunk usage
+packages/ai/test/openai-completions-tool-choice.test.ts:1717 :: preserves prompt_tokens_details cache read/write fields from choice usage fallback
+packages/ai/test/openai-completions-tool-choice.test.ts:1763 :: uses OpenRouter reasoning object instead of reasoning_effort
+packages/ai/test/openai-completions-tool-choice.test.ts:1795 :: uses configurable chat template boolean thinking kwargs
+packages/ai/test/openai-completions-tool-choice.test.ts:1819 :: uses qwen chat template thinking kwargs
+packages/ai/test/openai-completions-tool-choice.test.ts:1844 :: uses configurable chat template effort kwargs with static kwargs
+packages/ai/test/openai-completions-tool-choice.test.ts:1866 :: uses Ant Ling compatibility metadata
+packages/ai/test/openai-completions-tool-choice.test.ts:1919 :: omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models
 packages/ai/test/openai-completions-tool-result-images.test.ts:73 :: omits empty text parts from user messages with images
 packages/ai/test/openai-completions-tool-result-images.test.ts:101 :: batches tool-result images after consecutive tool results
 packages/ai/test/openai-completions-tool-result-images.test.ts:147 :: uses '(no tool output)' placeholder for empty tool results without images
@@ -3472,6 +3979,15 @@ packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:50 :: co
 packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:90 :: removes thoughtSignature from tool calls when migrating between models
 packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:136 :: adds synthetic tool results for trailing orphaned tool calls
 packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:162 :: adds synthetic results only for trailing tool calls that are still missing results
+packages/ai/test/typesafe-system-one.test.ts:50 :: maps public bool questions and answers to TypeSafe noul values
+packages/ai/test/typesafe-system-one.test.ts:83 :: posts OpenRouter System One requests to its TypeSafe-compatible endpoint
+packages/ai/test/typesafe-system-one.test.ts:111 :: rejects models for other classifier APIs
+packages/ai/test/typesafe-system-one.test.ts:123 :: merges headers case-insensitively and supports null suppression
+packages/ai/test/typesafe-system-one.test.ts:150 :: preserves prototype-sensitive question IDs in answers
+packages/ai/test/typesafe-system-one.test.ts:170 :: reports request timeouts separately from caller cancellation
+packages/ai/test/typesafe-system-one.test.ts:188 :: creates a fresh timeout for every retry attempt
+packages/ai/test/typesafe-system-one.test.ts:210 :: returns malformed responses as classifier errors
+packages/ai/test/typesafe-system-one.test.ts:223 :: ignores malformed usage
 packages/ai/test/unicode-surrogate.test.ts:289 :: should handle emoji in tool results
 packages/ai/test/unicode-surrogate.test.ts:293 :: should handle real-world LinkedIn comment data with emoji
 packages/ai/test/unicode-surrogate.test.ts:297 :: should handle unpaired high surrogate (0xD83D) in tool results
@@ -4177,11 +4693,7 @@ packages/tui/test/regression-overlay-cjk-boundary.test.ts:7 :: excludes a wide g
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:17 :: keeps ASCII before-segment behavior at the same boundary
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:25 :: composites an overlay at the requested column when it starts inside a wide grapheme
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:37 :: composites an overlay when it starts at a wide grapheme boundary
-packages/tui/test/regression-regional-indicator-width.test.ts:6 :: treats partial flag grapheme as full-width to avoid streaming render drift
 packages/tui/test/regression-regional-indicator-width.test.ts:18 :: wraps intermediate partial-flag list line before overflow
-packages/tui/test/regression-regional-indicator-width.test.ts:28 :: treats all regional-indicator singleton graphemes as width 2
-packages/tui/test/regression-regional-indicator-width.test.ts:39 :: keeps full flag pairs at width 2
-packages/tui/test/regression-regional-indicator-width.test.ts:46 :: keeps common streaming emoji intermediates at stable width
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:9 :: does not throw when kill(2) returns EACCES for self-signal
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:27 :: does not call kill on win32
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:42 :: preserves other error codes

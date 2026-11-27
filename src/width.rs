@@ -78,6 +78,32 @@ pub(crate) fn visible_width(text: &str) -> usize {
 mod tests {
     use super::*;
 
+    #[test]
+    fn regional_indicators_and_streaming_emoji_match_pi() {
+        for cp in 0x1f1e6..=0x1f1ff {
+            let c = char::from_u32(cp).unwrap();
+            assert_eq!(visible_width(&c.to_string()), 2, "{c}");
+        }
+        for s in [
+            "🇯🇵",
+            "🇺🇸",
+            "🇬🇧",
+            "🇨🇳",
+            "🇩🇪",
+            "🇫🇷",
+            "👍",
+            "👍🏻",
+            "✅",
+            "⚡",
+            "⚡️",
+            "👨",
+            "👨‍💻",
+            "🏳️‍🌈",
+        ] {
+            assert_eq!(visible_width(s), 2, "{s}");
+        }
+    }
+
     // Expected values are Pi 1.0.0 `visibleWidth` results, re-verified with
     // the pinned tree's `packages/tui/src/utils.ts` (see width oracle in
     // docs/upstream-tui-extension-parity.md).

@@ -1312,7 +1312,6 @@ packages/coding-agent/test/session-context-edit.test.ts:348 :: prepares compacti
 packages/coding-agent/test/session-cwd.test.ts:37 :: detects missing session cwd from persisted sessions
 packages/coding-agent/test/session-cwd.test.ts:54 :: supports overriding the effective cwd when opening a session
 packages/coding-agent/test/session-cwd.test.ts:67 :: throws a controlled error before runtime creation when the stored cwd is missing
-packages/coding-agent/test/session-file-invalid.test.ts:49 :: prints a friendly error and preserves non-session file content
 packages/coding-agent/test/session-id-readonly.test.ts:117 :: does not persist a custom ID for metadata commands
 packages/coding-agent/test/session-id-readonly.test.ts:124 :: creates missing IDs and reopens existing IDs in process
 packages/coding-agent/test/session-id-readonly.test.ts:162 :: looks up exact IDs without building full session listings
@@ -1515,7 +1514,6 @@ packages/coding-agent/test/skills.test.ts:352 :: should load from explicit skill
 packages/coding-agent/test/skills.test.ts:364 :: should warn when skill path does not exist
 packages/coding-agent/test/skills.test.ts:375 :: should expand ~ in skillPaths
 packages/coding-agent/test/skills.test.ts:394 :: should detect name collisions and keep first skill
-packages/coding-agent/test/startup-session-name.test.ts:113 :: sets --name on the selected session before runtime model validation
 packages/coding-agent/test/status-indicator.test.ts:20 :: keeps idle status at the same height as standalone status indicators
 packages/coding-agent/test/status-indicator.test.ts:28 :: keeps the top border unchanged unless the editor opts in
 packages/coding-agent/test/status-indicator.test.ts:45 :: embeds the working indicator when the editor opts in

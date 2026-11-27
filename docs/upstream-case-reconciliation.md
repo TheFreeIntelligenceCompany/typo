@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1010 normalized keys
+- Rust tests indexed: 1015 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1600,11 +1600,11 @@ Cases in `packages/coding-agent/test/session-cwd.test.ts`:
 - L54 `supports overriding the effective cwd when opening a session` → **UNVERIFIED** —
 - L67 `throws a controlled error before runtime creation when the stored cwd is missing` → **UNVERIFIED** —
 
-| `session-file-invalid.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `session-file-invalid.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-file-invalid.test.ts`:
 
-- L49 `prints a friendly error and preserves non-session file content` → **UNVERIFIED** —
+- L49 `prints a friendly error and preserves non-session file content` → **REVIEWED** tests/reference/run-cli-vitest.py::replay
 
 | `session-id-readonly.test.ts` | 6 | RUST | 0/0/0/0/6 |
 
@@ -1821,11 +1821,11 @@ Cases in `packages/coding-agent/test/settings-selector.test.ts`:
 - L118 `keeps the configured per-model thinking level marked while browsing` → **UNVERIFIED** —
 
 | `skills.test.ts` | 28 | PARTIAL | 0/0/0/0/28 |
-| `startup-session-name.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `startup-session-name.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/startup-session-name.test.ts`:
 
-- L113 `sets --name on the selected session before runtime model validation` → **UNVERIFIED** —
+- L113 `sets --name on the selected session before runtime model validation` → **REVIEWED** tests/reference/run-cli-vitest.py::replay
 
 | `status-indicator.test.ts` | 5 | PARTIAL | 0/0/0/0/5 |
 
@@ -4492,10 +4492,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 407
+- REVIEWED: 409
 - RUST: 0
 - DIFF: 305
 - TS-ONLY: 37
-- UNVERIFIED: 4295
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4637 entries)
+- UNVERIFIED: 4293
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4635 entries)
 

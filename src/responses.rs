@@ -181,6 +181,35 @@ fn wire_tools(
         .collect()
 }
 
+fn replay_text(text: &Value, signature: Option<&str>, index: usize, block_index: usize) -> Value {
+    let parsed = signature
+        .filter(|value| value.starts_with('{'))
+        .and_then(|value| json::parse(value).ok())
+        .filter(|value| value["v"] == 1 && value["id"].is_string());
+    let id = parsed
+        .as_ref()
+        .and_then(|value| value["id"].as_str())
+        .or(signature);
+    let id = match id.filter(|id| !id.is_empty()) {
+        Some(id) if id.encode_utf16().count() > 64 => {
+            format!("msg_{}", crate::tool_history::short_hash(id))
+        }
+        Some(id) => id.to_owned(),
+        None if block_index == 0 => format!("msg_pi_{index}"),
+        None => format!("msg_pi_{index}_{block_index}"),
+    };
+    let mut item = object! {
+        "type":"message", role:"assistant", status:"completed", id:id,
+        content:vec![object! {"type":"output_text", text:text.clone(), annotations:Value::new_array()}]
+    };
+    if let Some(phase @ ("commentary" | "final_answer")) =
+        parsed.as_ref().and_then(|value| value["phase"].as_str())
+    {
+        item["phase"] = phase.into();
+    }
+    item
+}
+
 fn replay_input(
     model: &Value,
     messages: &Value,
@@ -190,11 +219,13 @@ fn replay_input(
     let compat = &model["compat"];
     let vision = model["input"].members().any(|v| v == "image");
     let mut input = Vec::new();
-    for (index, msg) in messages.members().enumerate() {
+    let leading_system = usize::from(messages[0]["role"] == "system");
+    for (source_index, msg) in messages.members().enumerate() {
+        let index = source_index.saturating_sub(leading_system);
         let content = &msg["content"];
         match msg["role"].as_str() {
             Some("system")
-                if index == 0
+                if source_index == 0
                     && model["api"] == "openai-codex-responses"
                     && msg["_systemUpdate"] != true =>
             {
@@ -294,31 +325,22 @@ fn replay_input(
                             }
                         }
                         Some("text") => {
-                            let sig = block["textSignature"]
-                                .as_str()
-                                .filter(|_| same)
-                                .and_then(|s| json::parse(s).ok())
-                                .unwrap_or(Value::Null);
-                            let fallback = if text_index == 0 {
-                                format!("msg_pi_{index}")
-                            } else {
-                                format!("msg_pi_{index}_{text_index}")
-                            };
+                            let signature = block["textSignature"].as_str().filter(|_| same);
+                            input.push(replay_text(&block["text"], signature, index, text_index));
                             text_index += 1;
-                            // OpenAI caps message ids at 64 characters; longer
-                            // provider ids are replaced with a hashed id.
-                            let id = match sig["id"].as_str() {
-                                Some(id) if id.encode_utf16().count() > 64 => {
-                                    format!("msg_{}", crate::tool_history::short_hash(id))
-                                }
-                                Some(id) => id.to_owned(),
-                                None => fallback,
-                            };
-                            let mut item = object! {"type":"message",role:"assistant",status:"completed",id:id.as_str(),content:vec![object!{"type":"output_text",text:block["text"].clone(),annotations:Value::new_array()}]};
-                            if sig["phase"].is_string() {
-                                item["phase"] = sig["phase"].clone();
+                        }
+                        Some("thinking") if !same && block["redacted"] != true => {
+                            if let Some(text) = block["thinking"].as_str()
+                                && !text.trim_matches(pi_port::ecmascript_whitespace).is_empty()
+                            {
+                                input.push(replay_text(
+                                    &block["thinking"],
+                                    None,
+                                    index,
+                                    text_index,
+                                ));
+                                text_index += 1;
                             }
-                            input.push(item);
                         }
                         Some("toolCall") => {
                             let id = block["id"].as_str().unwrap_or("");

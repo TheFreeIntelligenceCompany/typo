@@ -85,8 +85,14 @@ cat reply
         limit = body.get("max_tokens", body.get("max_completion_tokens"))
         assert isinstance(limit, int) and 0 < limit <= 4096, body
     finally:
-        proc.kill()
-        proc.wait()
+        # Let the CLI finish its shutdown work before removing the session
+        # directory shared with its children.
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
         os.close(master)
         os.close(slave)
 

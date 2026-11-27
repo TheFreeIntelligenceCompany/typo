@@ -8,6 +8,21 @@ use regex_lite::Regex;
 use std::{io::Write, sync::LazyLock};
 use unicode_segmentation::UnicodeSegmentation;
 
+fn dictionary_word(c: char) -> bool {
+    use icu_properties::{
+        CodePointMapData, CodePointSetData,
+        props::{Ideographic, LineBreak, Script, WordBreak},
+    };
+    if c.is_ascii() {
+        return false;
+    }
+    CodePointSetData::new::<Ideographic>().contains(c)
+        || CodePointMapData::<Script>::new().get(c) == Script::Hiragana
+        || CodePointMapData::<WordBreak>::new().get(c) == WordBreak::Katakana
+        || (c.is_alphabetic()
+            && CodePointMapData::<LineBreak>::new().get(c) == LineBreak::ComplexContext)
+}
+
 // Count the UTF-8 bytes traversed on one line by a word motion.
 fn word_bytes(text: &str, backward: bool) -> usize {
     let line = if backward {
@@ -25,7 +40,10 @@ fn word_bytes(text: &str, backward: bool) -> usize {
         |start, (end, kind)| {
             let segment = &line[*start..end];
             *start = end;
-            Some((segment, kind.is_word_like()))
+            // ICU4X can tag the final word of a dictionary run as None when
+            // its cache empties at a punctuation boundary.
+            let word_like = kind.is_word_like() || segment.chars().any(dictionary_word);
+            Some((segment, word_like))
         },
     );
     let mut parts: Box<dyn Iterator<Item = (&str, bool)>> = if backward {
@@ -1352,6 +1370,8 @@ mod tests {
         let cases: &[(&str, &[usize], &[usize])] = &[
             ("hello world", &[5, 11], &[6, 0]),
             ("你好世界 test", &[6, 12, 17], &[13, 6, 0]),
+            ("你好，世界", &[6, 9, 15], &[9, 6, 0]),
+            ("ภาษาไทย!", &[12, 21, 22], &[21, 12, 0]),
             ("foo.bar", &[3, 4, 7], &[4, 3, 0]),
             ("foo:bar", &[3, 4, 7], &[4, 3, 0]),
             ("path/to/file", &[4, 5, 7, 8, 12], &[8, 7, 5, 4, 0]),

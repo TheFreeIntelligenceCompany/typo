@@ -48,6 +48,10 @@ export default pi => {
 
 # (key bytes sent to the PTY, expected captured text, upstream anchor)
 CASES = [
+    ("你好，世界\x1b[1;5DX\r".encode(), "你好，X世界",
+     "backward motion stops after fullwidth punctuation"),
+    ("ภาษาไทย!\x1b[1;5DX\r".encode(), "ภาษาไทยX!",
+     "Thai dictionary words stay separate from trailing punctuation"),
     ("\x1b[200~abc.\ufeff. def\x1b[201~\x1b[1;5D\x1b[1;5DX\r".encode(), "abc.\ufeffX. def",
      "word navigation treats BOM as ECMAScript whitespace"),
     ("\x1b[200~abc...\u0085def\x1b[201~\x1b[1;5D\x1b[1;5DX\r".encode(), "abcX...\u0085def",

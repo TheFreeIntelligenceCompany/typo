@@ -1586,6 +1586,52 @@ mod discovery_tests {
     }
 
     #[test]
+    fn custom_entry_between_messages_retains_identity_and_stays_out_of_model_context() {
+        use super::*;
+        let mut session = Session::memory(None).unwrap();
+        session
+            .append_entry(
+                object! { "type":"message", "message":{role:"user",content:"hello",timestamp:1} },
+            )
+            .unwrap();
+        let user = session.leaf_id().clone();
+        session
+            .append_extension_entry(object! {
+                "type":"custom", id:"aabbccdd", timestamp:"2026-01-01T00:00:00Z",
+                parentId:user.clone(), customType:"my_data", data:{foo:"bar"}
+            })
+            .unwrap();
+        let custom = session.leaf_id().clone();
+        session
+            .append_entry(object! { "type":"message", "message":{
+                role:"assistant", content:[{ "type":"text", text:"hi" }],
+                api:"anthropic-messages", provider:"anthropic", model:"test", timestamp:2
+            }})
+            .unwrap();
+        let mut path: Vec<_> = session.branch_entries().collect();
+        path.reverse();
+        assert_eq!(session.transcript.len(), 3);
+        assert_eq!(
+            path.iter().map(|e| &e["id"]).collect::<Vec<_>>(),
+            [&user, &custom, session.leaf_id()]
+        );
+        assert_eq!(custom, "aabbccdd");
+        assert_eq!(path[1]["type"], "custom");
+        assert_eq!(path[1]["customType"], "my_data");
+        assert_eq!(path[1]["data"], object! { foo:"bar" });
+        assert_eq!(path[1]["parentId"], user);
+        assert_eq!(path[2]["parentId"], custom);
+        let messages = crate::session_message::project(path).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m["role"].as_str())
+                .collect::<Vec<_>>(),
+            [Some("user"), Some("assistant")]
+        );
+    }
+
+    #[test]
     fn tree_appends_navigation_and_effective_branch_match_pi() {
         use super::*;
         let mut session = Session::memory(Some("tree")).unwrap();

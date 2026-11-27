@@ -1374,15 +1374,6 @@ packages/coding-agent/test/session-manager/file-operations.test.ts:413 :: preser
 packages/coding-agent/test/session-manager/file-operations.test.ts:423 :: subsequent loads of initialized empty file work correctly
 packages/coding-agent/test/session-manager/file-operations.test.ts:456 :: creates the file when the first user message is appended
 packages/coding-agent/test/session-manager/file-operations.test.ts:466 :: appends later entries to the file without rewriting earlier ones
-packages/coding-agent/test/session-manager/labels.test.ts:5 :: sets and gets labels
-packages/coding-agent/test/session-manager/labels.test.ts:26 :: clears labels with undefined
-packages/coding-agent/test/session-manager/labels.test.ts:39 :: last label wins
-packages/coding-agent/test/session-manager/labels.test.ts:57 :: labels are included in tree nodes
-packages/coding-agent/test/session-manager/labels.test.ts:98 :: labels are preserved in createBranchedSession
-packages/coding-agent/test/session-manager/labels.test.ts:145 :: rewires children of removed labels when forking
-packages/coding-agent/test/session-manager/labels.test.ts:158 :: labels not on path are not preserved in createBranchedSession
-packages/coding-agent/test/session-manager/labels.test.ts:195 :: labels are not included in buildSessionContext
-packages/coding-agent/test/session-manager/labels.test.ts:206 :: throws when labeling non-existent entry
 packages/coding-agent/test/session-manager/load-entries.test.ts:18 :: adopts entries verbatim
 packages/coding-agent/test/session-manager/load-entries.test.ts:30 :: keeps the loaded leaf so appends continue the conversation
 packages/coding-agent/test/session-manager/load-entries.test.ts:44 :: never mints an id that collides with a loaded entry
@@ -1396,7 +1387,6 @@ packages/coding-agent/test/session-manager/load-entries.test.ts:125 :: starts an
 packages/coding-agent/test/session-manager/load-entries.test.ts:133 :: takes the session identity from a header among the entries
 packages/coding-agent/test/session-manager/load-entries.test.ts:146 :: migrates entries restored with an older header
 packages/coding-agent/test/session-manager/load-entries.test.ts:166 :: adopts headerless entries as current-version without migrating them
-packages/coding-agent/test/session-manager/save-entry.test.ts:5 :: saves custom entries and includes them in tree traversal
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:10 :: appendMessage creates entry with correct parentId chain
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:31 :: appendThinkingLevelChange integrates into tree
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:49 :: appendModelChange integrates into tree

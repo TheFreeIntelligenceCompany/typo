@@ -80,6 +80,13 @@ def main():
             except OSError as error:
                 print(error, file=output)
                 code = 1
+        if report["argv"][0] == "{rust_tests}" and code == 0:
+            passed = re.findall(r"^test result: ok\. (\d+) passed;", log.read_text(), flags=re.MULTILINE)
+            expected = report.get("rust_test_count")
+            if len(passed) != 1 or int(passed[0]) == 0 or (expected is not None and int(passed[0]) != expected):
+                with log.open("a") as output:
+                    print(f"Rust test filter yielded {passed} passing tests, expected {expected or 'at least one'}", file=output)
+                code = 1
         count = sum(c["status"] == "verified" for c in report["cases"]) if code == 0 else 0
         return {"id": label, "suite": report["suite"], "exit": code, count_key: count,
                 "seconds": round(time.monotonic() - began, 3), "log": log.name}

@@ -1,0 +1,67 @@
+{
+  "suite": "packages/coding-agent/test/session-manager/labels.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/session-labels.py",
+    "{pi}",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "line": 5,
+      "title": "sets and gets labels",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 26,
+      "title": "clears labels with undefined",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 39,
+      "title": "last label wins",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 57,
+      "title": "labels are included in tree nodes",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 98,
+      "title": "labels are preserved in createBranchedSession",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 145,
+      "title": "rewires children of removed labels when forking",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 158,
+      "title": "labels not on path are not preserved in createBranchedSession",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 195,
+      "title": "labels are not included in buildSessionContext",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    },
+    {
+      "line": 206,
+      "title": "throws when labeling non-existent entry",
+      "status": "verified",
+      "evidence": "tests/reference/session-labels.py::main"
+    }
+  ],
+  "generated_cases": []
+}

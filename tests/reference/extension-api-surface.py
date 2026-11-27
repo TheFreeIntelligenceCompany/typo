@@ -49,7 +49,7 @@ COMMAND_CTX_ONLY = [
     "fork", "getSystemPromptOptions", "navigateTree", "newSession", "reload", "switchSession",
 ]
 SM_METHODS = [
-    "buildContextEntries", "buildSessionProjection", "getBranch", "getCwd", "getEntries", "getEntry",
+    "buildContextEntries", "buildSessionContext", "buildSessionProjection", "getBranch", "getCwd", "getEntries", "getEntry",
     "getHeader", "getLabel", "getLeafEntry", "getLeafId", "getSessionDir", "getSessionFile",
     "getSessionId", "getSessionName", "getTree",
 ]

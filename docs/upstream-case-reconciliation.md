@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 948 normalized keys
+- Rust tests indexed: 950 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1676,19 +1676,19 @@ Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 - L456 `creates the file when the first user message is appended` → **UNVERIFIED** —
 - L466 `appends later entries to the file without rewriting earlier ones` → **UNVERIFIED** —
 
-| `session-manager/labels.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
+| `session-manager/labels.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-manager/labels.test.ts`:
 
-- L5 `sets and gets labels` → **UNVERIFIED** —
-- L26 `clears labels with undefined` → **UNVERIFIED** —
-- L39 `last label wins` → **UNVERIFIED** —
-- L57 `labels are included in tree nodes` → **UNVERIFIED** —
-- L98 `labels are preserved in createBranchedSession` → **UNVERIFIED** —
-- L145 `rewires children of removed labels when forking` → **UNVERIFIED** —
-- L158 `labels not on path are not preserved in createBranchedSession` → **UNVERIFIED** —
-- L195 `labels are not included in buildSessionContext` → **UNVERIFIED** —
-- L206 `throws when labeling non-existent entry` → **UNVERIFIED** —
+- L5 `sets and gets labels` → **REVIEWED** tests/reference/session-labels.py::main
+- L26 `clears labels with undefined` → **REVIEWED** tests/reference/session-labels.py::main
+- L39 `last label wins` → **REVIEWED** tests/reference/session-labels.py::main
+- L57 `labels are included in tree nodes` → **REVIEWED** tests/reference/session-labels.py::main
+- L98 `labels are preserved in createBranchedSession` → **REVIEWED** tests/reference/session-labels.py::main
+- L145 `rewires children of removed labels when forking` → **REVIEWED** tests/reference/session-labels.py::main
+- L158 `labels not on path are not preserved in createBranchedSession` → **REVIEWED** tests/reference/session-labels.py::main
+- L195 `labels are not included in buildSessionContext` → **REVIEWED** tests/reference/session-labels.py::main
+- L206 `throws when labeling non-existent entry` → **REVIEWED** tests/reference/session-labels.py::main
 
 | `session-manager/load-entries.test.ts` | 13 | RUST | 0/0/0/0/13 |
 | `session-manager/migration.test.ts` | 2 | PARTIAL | 2/0/0/0/0 |
@@ -1698,11 +1698,11 @@ Cases in `packages/coding-agent/test/session-manager/migration.test.ts`:
 - L5 `should add id/parentId to v1 entries` → **REVIEWED** tests/reference/session-storage.py (v1 and v2 session replay)
 - L43 `should be idempotent (skip already migrated)` → **REVIEWED** tests/reference/session-storage.py (v1 and v2 session replay)
 
-| `session-manager/save-entry.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `session-manager/save-entry.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-manager/save-entry.test.ts`:
 
-- L5 `saves custom entries and includes them in tree traversal` → **UNVERIFIED** —
+- L5 `saves custom entries and includes them in tree traversal` → **REVIEWED** src/session.rs::custom_entry_between_messages_retains_identity_and_stays_out_of_model_context
 
 | `session-manager/tree-traversal.test.ts` | 31 | RUST | 14/0/0/0/17 |
 
@@ -4439,10 +4439,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 341
+- REVIEWED: 351
 - RUST: 0
 - DIFF: 354
 - TS-ONLY: 37
-- UNVERIFIED: 4312
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4703 entries)
+- UNVERIFIED: 4302
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4693 entries)
 

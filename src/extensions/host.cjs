@@ -571,12 +571,19 @@ function appendExtensionEntry(path, fields) {
     // The SDK returns synchronously. Rust serializes the durable update.
     session.entries.push(entry);
     session.leafId = id;
+    // Labels, session names and custom entries extend the leaf without adding messages.
+    const projectedIds = session.projection?.ids;
+    if (Array.isArray(projectedIds) && !projectedIds.includes(id)) projectedIds.push(id);
     void registryOperation("session.appendEntry", entry).then(saved => {
         Object.assign(entry, saved);
     }).catch(error => {
         if (!controllers.has(context.requestId)) return;
         session.entries = session.entries.filter(item => item.id !== id);
         if (session.leafId === id) session.leafId = entry.parentId;
+        if (Array.isArray(projectedIds)) {
+            const index = projectedIds.lastIndexOf(id);
+            if (index >= 0) projectedIds.splice(index, 1);
+        }
         reportError(path,"append_entry",error,context.ctx,context.update);
     });
     return entry;
@@ -2135,9 +2142,7 @@ async function initialize(request) {
                     if (!session?.entries.some(entry => entry.id === targetId)) {
                         throw Error(`Entry ${targetId} not found`);
                     }
-                    const entry = appendExtensionEntry(path, {
-                        type:"label",targetId,...(label !== undefined && {label})
-                    });
+                    const entry = appendExtensionEntry(path, {type:"label",targetId,label});
                     if (label) Object.defineProperty(session.labels,targetId,{value:entry,writable:true,configurable:true,enumerable:true});
                     else delete session.labels[targetId];
                 }, appendEntry(customType, data) {
@@ -2409,6 +2414,11 @@ function projectionEntries(data) {
         messages:Object.hasOwn(data.projection.messages,id) ? data.projection.messages[id] : []
     }));
 }
+function projectSession(data) {
+    const entries=structuredClone(projectionEntries(data));
+    return {entries,messages:entries.flatMap(entry=>entry.messages),
+        thinkingLevel:data.projection.thinkingLevel,model:structuredClone(data.projection.model)};
+}
 
 // Component factories and terminal input callbacks stay unevaluated outside the TUI.
 const noninteractiveControls = {
@@ -2523,9 +2533,10 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             getTree:()=>sessionTree(data),
             getLabel:id=>Object.hasOwn(data.labels,id) ? data.labels[id].label : undefined,
             buildContextEntries:()=>structuredClone(projectionEntries(data).map(entry=>entry.sourceEntry)),
-            buildSessionProjection:()=>{
-                const entries=structuredClone(projectionEntries(data));
-                return {entries,messages:entries.flatMap(entry=>entry.messages),thinkingLevel:data.projection.thinkingLevel,model:structuredClone(data.projection.model)};
+            buildSessionProjection:()=>projectSession(data),
+            buildSessionContext:()=>{
+                const {messages,thinkingLevel,model}=projectSession(data);
+                return {messages,thinkingLevel,model};
             },
             getHeader:()=>structuredClone(data.header),getEntries:()=>structuredClone(data.entries),
             getLeafId:leafId,getLeafEntry:()=>structuredClone(data.entries.findLast(e=>e.id===leafId())),

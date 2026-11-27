@@ -1791,7 +1791,7 @@ impl Agent {
             let mut nested = std::collections::HashMap::<usize, ParallelNestedTool>::new();
             let mut next_nested_index = jobs.len();
             let mut sequential_nested = None;
-            let mut deferred_sequential = std::collections::VecDeque::new();
+            let mut deferred_sequential: std::collections::VecDeque<NestedToolRequest> = std::collections::VecDeque::new();
             let mut deferred_done =
                 std::collections::HashMap::<usize, (Result<Value, String>, bool)>::new();
             for (index, ((call, name, original_args, kind), wait)) in

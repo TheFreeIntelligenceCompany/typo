@@ -246,7 +246,7 @@ mod tests {
             resolve_home(Some("".into()), Some(fallback.clone())),
             Some(fallback.clone())
         );
-        assert_eq!(resolve_home(None, Some(fallback)), Some(fallback));
+        assert_eq!(resolve_home(None, Some(fallback.clone())), Some(fallback));
         assert_eq!(resolve_home(None, None), None);
     }
 

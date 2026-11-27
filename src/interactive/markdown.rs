@@ -544,6 +544,9 @@ fn trim_partial_closing_fence(src: &str) -> String {
 }
 
 fn autolink_bare_urls(src: &str) -> String {
+    if !src.contains('@') && !src.contains("http://") && !src.contains("https://") {
+        return src.to_owned();
+    }
     let mut out = String::with_capacity(src.len());
     let mut fence: Option<(char, usize)> = None;
     for (index, line) in src.split('\n').enumerate() {
@@ -619,32 +622,25 @@ fn autolink_text(text: &str) -> String {
                 continue;
             }
         }
-        let word_end = tail
-            .char_indices()
-            .find(|(_, c)| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
-            .map_or(tail.len(), |(j, _)| j);
-        let word = &tail[..word_end];
-        if word.len() > 3
-            && !text[..i].ends_with("mailto:")
-            && (i == 0
-                || !matches!(
-                    text[..i].chars().next_back(),
-                    Some(c) if c.is_ascii_alphanumeric() || ".%+_-@".contains(c)
-                ))
-            && !word.starts_with('@')
-            && word.contains('@')
-            && word.rsplit_once('.').is_some_and(|(_, tld)| {
-                (2..=12).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic())
-            })
-            && word
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || ".%+_-@".contains(c))
+        let email_char = |c: char| c.is_ascii_alphanumeric() || ".%+_-@".contains(c);
+        let first = tail.chars().next().unwrap();
+        if email_char(first) && first != '@' && !text[..i].ends_with("mailto:")
+            && !text[..i].chars().next_back().is_some_and(email_char)
         {
-            out.push('<');
-            out.push_str(word);
-            out.push('>');
-            i += word.len();
-            continue;
+            let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
+                .unwrap_or(tail.len());
+            let word = &tail[..end];
+            if word.contains('@') && word.chars().all(email_char)
+                && word.rsplit_once('.').is_some_and(|(_, tld)| {
+                    (2..=12).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic())
+                })
+            {
+                out.push('<');
+                out.push_str(word);
+                out.push('>');
+                i += word.len();
+                continue;
+            }
         }
         let ch = tail.chars().next().unwrap();
         out.push(ch);

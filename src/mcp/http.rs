@@ -43,6 +43,21 @@ impl std::fmt::Display for HttpError {
 }
 impl std::error::Error for HttpError {}
 
+/// A POST was rejected with 404 while a session was established. The server
+/// did not run the request, so callers may retry it once on a fresh session.
+#[derive(Debug)]
+pub(super) struct SessionExpired;
+impl std::fmt::Display for SessionExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MCP session expired")
+    }
+}
+impl std::error::Error for SessionExpired {}
+
+pub(super) fn is_session_expired(error: &Error) -> bool {
+    error.downcast_ref::<SessionExpired>().is_some() || error.to_string() == "MCP session expired"
+}
+
 #[derive(Debug)]
 pub(super) struct AuthRequired {
     pub(super) resource: Option<url::Url>,
@@ -114,6 +129,7 @@ struct Endpoint {
     url: String,
     headers: BTreeMap<String, String>,
     session: Arc<Mutex<Option<String>>>,
+    session_generation: Arc<Mutex<u64>>,
     provider: Option<(String, crate::catalog::ProviderRegistrations)>,
     oauth_settings: Arc<Value>,
     oauth_store: Option<Arc<super::oauth_store::Store>>,
@@ -237,6 +253,7 @@ impl Http {
                     .map(|(name, registry)| (name.to_owned(), registry.clone())),
                 headers,
                 session: Default::default(),
+                session_generation: Default::default(),
                 version: None,
                 timeout: Duration::try_from_secs_f64(cfg["timeout"].as_f64().unwrap_or(60.))?,
             },
@@ -249,6 +266,22 @@ impl Http {
 
     pub fn set_version(&mut self, version: Option<&str>) {
         self.endpoint.version = version.map(str::to_owned);
+    }
+
+    pub(super) fn session_generation(&self) -> u64 {
+        *self.endpoint.session_generation.lock().unwrap()
+    }
+
+    /// Detach the expired session without a DELETE. In-flight siblings keep
+    /// their already-sent requests and recover through the shared generation.
+    pub(super) fn begin_session_recovery(&mut self) {
+        self.listener.take();
+        self.active.take();
+        *self.endpoint.session.lock().unwrap() = None;
+    }
+
+    pub(super) fn complete_session_recovery(&self) {
+        *self.endpoint.session_generation.lock().unwrap() += 1;
     }
 }
 
@@ -403,6 +436,9 @@ impl Endpoint {
                 step_up: asks_for_more_scope(challenge),
             }
             .into());
+        }
+        if response.status == 404 && self.session.lock().unwrap().is_some() {
+            return Err(SessionExpired.into());
         }
         if !(200..300).contains(&response.status) {
             let mut buf = Vec::new();

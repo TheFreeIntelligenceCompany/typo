@@ -127,8 +127,11 @@ pub(super) struct Batch {
 struct PendingCall {
     index: usize,
     method: &'static str,
+    params: Value,
     started: Instant,
     cancel: Option<crate::provider::Cancellation>,
+    session_generation: u64,
+    session_recovered: bool,
 }
 
 impl Batch {
@@ -208,6 +211,9 @@ pub(super) struct Client {
     http_tool_refresh: Option<HttpToolRefresh>,
     refreshed_tools: Option<Vec<Value>>,
     timeout: Duration,
+    has_tools: bool,
+    established: bool,
+    recovering_session: bool,
 }
 fn workspace_root(cwd: &Path) -> Value {
     let name = cwd.file_name().unwrap_or_default().to_string_lossy();
@@ -262,14 +268,32 @@ impl Client {
         batch: &mut Batch,
         index: usize,
         method: &'static str,
-        mut params: Value,
+        params: Value,
         cancel: Option<crate::provider::Cancellation>,
     ) -> Result<(), Error> {
+        self.start_batch_request_recovering(batch, index, method, params, cancel, false)
+    }
+
+    fn start_batch_request_recovering(
+        &mut self,
+        batch: &mut Batch,
+        index: usize,
+        method: &'static str,
+        params: Value,
+        cancel: Option<crate::provider::Cancellation>,
+        session_recovered: bool,
+    ) -> Result<(), Error> {
+        let base_params = params.clone();
+        let mut params = params;
         let id = self.next_request_id();
         if method == "tools/call" {
             params["_meta"]["progressToken"] = id.into();
         }
         let message = object! {jsonrpc:"2.0",id:id,method:method,params:params};
+        let session_generation = match &self.transport {
+            Transport::Http(transport) => transport.session_generation(),
+            Transport::Stdio(_) => 0,
+        };
         let started = match &mut self.transport {
             Transport::Stdio(transport) => {
                 transport.send(message)?;
@@ -287,8 +311,11 @@ impl Client {
             PendingCall {
                 index,
                 method,
+                params: base_params,
                 started,
                 cancel,
+                session_generation,
+                session_recovered,
             },
         );
         Ok(())
@@ -392,6 +419,35 @@ impl Client {
                 Ok(Some(message)) => message,
                 Ok(None) => continue,
                 Err(error) => {
+                    if super::http::is_session_expired(&error)
+                        && self.established
+                        && !self.recovering_session
+                        && let Some(id) = frame.request
+                        && batch
+                            .pending
+                            .get(&id)
+                            .is_some_and(|call| !call.session_recovered)
+                    {
+                        let call = batch.complete(id).expect("pending MCP batch request");
+                        let outcome = match self.recover_fresh_session(call.session_generation) {
+                            Ok(()) => self.start_batch_request_recovering(
+                                batch,
+                                call.index,
+                                call.method,
+                                call.params.clone(),
+                                call.cancel.clone(),
+                                true,
+                            ),
+                            Err(error) => Err(error),
+                        };
+                        return match outcome {
+                            Ok(()) => Ok(Some(BatchEvent::Waiting)),
+                            Err(recovery_error) => Ok(Some(BatchEvent::Completed(
+                                call.index,
+                                Err(recovery_error.to_string()),
+                            ))),
+                        };
+                    }
                     if let Some(call) = frame.request.and_then(|id| batch.complete(id)) {
                         return Ok(Some(BatchEvent::Completed(
                             call.index,
@@ -536,6 +592,9 @@ impl Client {
             http_tool_refresh: None,
             refreshed_tools: None,
             timeout: Duration::try_from_secs_f64(config["timeout"].as_f64().unwrap_or(60.0))?,
+            has_tools: false,
+            established: false,
+            recovering_session: false,
         };
         let setup = (|| -> Result<_, Error> {
             let caps = client.initialize()?["capabilities"].clone();
@@ -549,6 +608,7 @@ impl Client {
         match setup {
             Ok((caps, tools)) => {
                 client.remember_offered_tools(&tools);
+                client.established = true;
                 Ok((client, caps, tools))
             }
             Err(error) => Err(match &mut client.transport {
@@ -581,6 +641,7 @@ impl Client {
                 format!("MCP server selected unsupported protocol version {version}").into(),
             );
         }
+        self.has_tools = result["capabilities"].has_key("tools");
         self.instructions = result["instructions"]
             .as_str()
             .unwrap_or("")
@@ -607,6 +668,78 @@ impl Client {
     }
 
     pub(super) fn request_with_progress(
+        &mut self,
+        method: &str,
+        params: Value,
+        cancel: Option<&crate::provider::Cancellation>,
+        mut progress: Option<&mut ProgressCallback<'_>>,
+    ) -> Result<Value, Error> {
+        let generation = self.session_generation();
+        let first = match progress.as_mut() {
+            Some(callback) => Some(&mut **callback),
+            None => None,
+        };
+        let outcome = self.request_once_with_progress(method, params.clone(), cancel, first);
+        let error = match outcome {
+            Ok(result) => return Ok(result),
+            Err(error) => error,
+        };
+        if !self.can_recover_session(&error, method) {
+            return Err(error);
+        }
+        // The server did not run this request. Retry it once on a fresh
+        // session; a sibling that already recovered shares that session.
+        self.recover_fresh_session(generation)?;
+        let second = match progress.as_mut() {
+            Some(callback) => Some(&mut **callback),
+            None => None,
+        };
+        self.request_once_with_progress(method, params, cancel, second)
+    }
+
+    fn session_generation(&self) -> u64 {
+        match &self.transport {
+            Transport::Http(transport) => transport.session_generation(),
+            Transport::Stdio(_) => 0,
+        }
+    }
+
+    fn can_recover_session(&self, error: &Error, method: &str) -> bool {
+        self.established
+            && !self.recovering_session
+            && method != "initialize"
+            && matches!(self.transport, Transport::Http(_))
+            && super::http::is_session_expired(error)
+    }
+
+    fn recover_fresh_session(&mut self, expected_generation: u64) -> Result<(), Error> {
+        if self.session_generation() != expected_generation {
+            return Ok(());
+        }
+        self.recovering_session = true;
+        if let Transport::Http(transport) = &mut self.transport {
+            transport.begin_session_recovery();
+        }
+        let mut outcome = self.initialize().map(|_| ());
+        if outcome.is_ok() && self.has_tools {
+            match self.pages("tools/list", "tools") {
+                Ok(tools) => {
+                    self.remember_offered_tools(&tools);
+                    self.refreshed_tools = Some(tools);
+                }
+                Err(error) => outcome = Err(error),
+            }
+        }
+        if outcome.is_ok()
+            && let Transport::Http(transport) = &self.transport
+        {
+            transport.complete_session_recovery();
+        }
+        self.recovering_session = false;
+        outcome
+    }
+
+    fn request_once_with_progress(
         &mut self,
         method: &str,
         mut params: Value,
@@ -803,6 +936,9 @@ impl Client {
                 http_tool_refresh: None,
                 refreshed_tools: None,
                 timeout: self.timeout,
+                has_tools: self.has_tools,
+                established: true,
+                recovering_session: false,
             };
             let (send, result) = mpsc::sync_channel(1);
             let cancel = crate::provider::Cancellation::default();

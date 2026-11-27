@@ -23,7 +23,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 # Set PARITY_COLOR=256 to exercise the indexed-color fallback instead of
@@ -162,7 +161,7 @@ export default pi => {
 
 CHROME_MARKERS = (
     "HDR|", "HDR2|", "Static above widget", "CJK 汉字 width", "Emoji 🇨🇳",
-    "Tab\there", "Long ", "List row ", "... (widget truncated)",
+    "Tab", "Long ", "List row ", "... (widget truncated)",
     "WGT-BELOW|", "FTR|", "FTR2|", "W=", "W2=", "T=", "T2=", "TX=", "TX2=",
     "BOX=", "ENTRY|index=7", "MESSAGE|index=3", "[bad-entry]", "[bad-msg]",
     " bad message body", "LongWidget",
@@ -181,14 +180,6 @@ def marker_key(text, markers):
     return None
 
 
-def collect(pty, markers, into):
-    for row in pty.screen.all_rows():
-        key = marker_key(row["text"], markers)
-        if key is not None:
-            into[key] = row
-    return into
-
-
 def run_key(run):
     return (run["start"], run["end"], tuple(run["fg"]), tuple(run["bg"]),
             tuple(sorted(run["attrs"])))
@@ -201,12 +192,8 @@ def collect_set(pty, markers, into):
         key = marker_key(row["text"], markers)
         if key is not None:
             text = row["text"]
-            runs = []
-            for run in row["runs"]:
-                if run["start"] >= len(text):
-                    continue
-                runs.append(run_key({**run, "end": min(run["end"], len(text))}))
-            into.setdefault(key, set()).add((text, tuple(runs)))
+            runs = tuple(run_key(run) for run in row["runs"])
+            into.setdefault(key, set()).add((text, runs))
 
 
 def prepare(root):
@@ -243,12 +230,6 @@ def snapshot(proc, markers, into):
     collect_set(proc, markers, into)
 
 
-def send(proc, keys, settle=0.35):
-    proc.send(keys)
-    time.sleep(settle)
-    proc.settle(0.35, 6)
-
-
 def chrome_run(exe, root, mode):
     ext = root / "chrome.mjs"
     ext.write_text(CHROME)
@@ -259,16 +240,14 @@ def chrome_run(exe, root, mode):
         snapshot(proc, CHROME_MARKERS, evidence)
         for command, label in ((b"/diag\r", "diag"), (b"/add\r", "add"),
                                (b"/bad\r", "bad-entry"), (b"/badmsg\r", "bad-msg")):
-            send(proc, command)
+            proc.send(command)
             snapshot(proc, CHROME_MARKERS, evidence)
-        send(proc, b"/light\r")
+        proc.send(b"/light\r")
         snapshot(proc, CHROME_MARKERS, evidence)
-        send(proc, b"/long\r")
-        send(proc, b"/diag\r")
+        proc.send(b"/long\r")
+        proc.send(b"/diag\r")
         snapshot(proc, CHROME_MARKERS, evidence)
         proc.resize(50, 18)
-        time.sleep(0.4)
-        proc.settle(0.4, 8)
         snapshot(proc, CHROME_MARKERS, evidence)
         return evidence
     finally:
@@ -369,21 +348,19 @@ def replay_run(exe, root):
     try:
         proc = start(exe, root, ext, mode="fullscreen", session=path)
         collect_set(proc, REPLAY_MARKERS, evidence)
-        send(proc, b"\x1b[5~")  # page up: reveal tool renderers and custom message
+        proc.send(b"\x1b[5~")  # page up: reveal tool renderers and custom message
         collect_set(proc, REPLAY_MARKERS, evidence)
-        send(proc, b"\x0f")  # Ctrl+O: expand tool output
+        proc.send(b"\x0f")  # Ctrl+O: expand tool output
         collect_set(proc, REPLAY_MARKERS, evidence)
-        send(proc, b"\x1b[5~")
+        proc.send(b"\x1b[5~")
         collect_set(proc, REPLAY_MARKERS, evidence)
-        send(proc, b"\x1b[6~")
+        proc.send(b"\x1b[6~")
         collect_set(proc, REPLAY_MARKERS, evidence)
         proc.resize(60, 20)
-        time.sleep(0.4)
-        proc.settle(0.4, 8)
         collect_set(proc, REPLAY_MARKERS, evidence)
-        send(proc, b"\x1b[H")
+        proc.send(b"\x1b[H")
         collect_set(proc, REPLAY_MARKERS, evidence)
-        send(proc, b"\x1b[F")
+        proc.send(b"\x1b[F")
         collect_set(proc, REPLAY_MARKERS, evidence)
         hidden = any("HIDDEN MESSAGE" in row["text"] for row in proc.screen.all_rows())
         return evidence, hidden
@@ -392,27 +369,11 @@ def replay_run(exe, root):
             proc.close()
 
 
-def compare(label, pi, rust, failures):
-    keys = sorted(set(pi) | set(rust))
-    for key in keys:
+def compare_sets(label, pi, rust, markers, failures):
+    for key in markers:
         if key not in pi or key not in rust:
-            failures.append(f"{label}: marker {key!r} missing on one side")
-            print(f"[{label}] MISSING {key!r} pi={key in pi} rust={key in rust}")
+            failures.append(f"{label}: missing marker {key!r} (Pi={key in pi}, Rust={key in rust})")
             continue
-        if pi[key] != rust[key]:
-            failures.append(f"{label}: marker {key!r} differs")
-            print(f"[{label}] MISMATCH {key!r}")
-            print(f"  pi   text={pi[key]['text']!r}")
-            print(f"       runs={pi[key]['runs']!r}")
-            print(f"  rust text={rust[key]['text']!r}")
-            print(f"       runs={rust[key]['runs']!r}")
-        else:
-            print(f"[{label}] OK {key!r}")
-
-
-def compare_sets(label, pi, rust, failures):
-    keys = sorted(set(pi) | set(rust))
-    for key in keys:
         left, right = pi.get(key, set()), rust.get(key, set())
         if left == right:
             print(f"[{label}] OK {key!r} ({len(left)} variant(s))")
@@ -440,7 +401,7 @@ def main():
                     failures.append(f"chrome/{mode}/{name}: {error}")
                     print(f"[chrome/{mode}/{name}] RUN FAILED {error}")
         if "pi" in results and "rust" in results:
-            compare_sets(f"chrome/{mode}", results["pi"], results["rust"], failures)
+            compare_sets(f"chrome/{mode}", results["pi"], results["rust"], CHROME_MARKERS, failures)
 
     replay_results = {}
     for name, exe in (("pi", pi), ("rust", rust)):
@@ -451,7 +412,7 @@ def main():
                 failures.append(f"replay/{name}: {error}")
                 print(f"[replay/{name}] RUN FAILED {error}")
     if "pi" in replay_results and "rust" in replay_results:
-        compare_sets("replay", replay_results["pi"][0], replay_results["rust"][0], failures)
+        compare_sets("replay", replay_results["pi"][0], replay_results["rust"][0], REPLAY_MARKERS, failures)
         for name, (_evidence, hidden) in replay_results.items():
             print(f"[replay/{name}] {'OK' if not hidden else 'MISMATCH'} hidden custom message omitted")
             if hidden:

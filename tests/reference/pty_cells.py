@@ -271,42 +271,30 @@ class Screen:
                 if ch=='\x1b': self.state='str_esc'
             elif self.state=='str_esc':
                 self.state='text' if ch=='\\' else 'str'
-    def row_text(self,y):
-        out=''
-        for c in self.grid[y]:
-            out+=c.text
-        return out.rstrip()
-    def row_runs(self,y):
-        runs=[]; start=None; last=None
-        for x,c in enumerate(self.grid[y]):
-            key=(c.fg,c.bg,c.attrs)
-            if key!=last:
-                if start is not None: runs.append(Run(start,x,last[0],last[1],last[2]))
-                start=x; last=key
-        if start is not None: runs.append(Run(start,self.width,last[0],last[1],last[2]))
-        # trim trailing default blanks
-        while runs and runs[-1].start>=len(self.row_text(y)) and runs[-1].fg==('default',) and runs[-1].bg==('default',) and not runs[-1].attrs:
-            runs.pop()
-        return runs
     def snapshot(self):
-        return [{'row':i+1,'text':self.row_text(i),'runs':[r.__dict__ for r in self.row_runs(i)]} for i in range(self.height)]
+        return [dict(self.row_from_cells(cells), row=index + 1)
+                for index, cells in enumerate(self.grid)]
+
     def all_rows(self):
         hist=[self.row_from_cells(cells) for cells in self.history]
         return hist+self.snapshot()
-    def row_text_from(self,cells):
-        return ''.join(c.text for c in cells).rstrip()
-    def row_from_cells(self,cells):
-        runs=[]; start=None; last=None
-        for x,c in enumerate(cells):
-            key=(c.fg,c.bg,c.attrs)
-            if key!=last:
-                if start is not None: runs.append(Run(start,x,last[0],last[1],last[2]))
-                start=x; last=key
-        if start is not None: runs.append(Run(start,len(cells),last[0],last[1],last[2]))
-        text=self.row_text_from(cells)
-        while runs and runs[-1].start>=len(text) and runs[-1].fg==('default',) and runs[-1].bg==('default',) and not runs[-1].attrs:
-            runs.pop()
-        return {'text':text,'runs':[r.__dict__ for r in runs]}
+    def row_from_cells(self, cells):
+        # Wide glyphs occupy a leading cell and empty continuation cells.
+        # Trim padding by terminal column, independent of Python string length.
+        end = len(cells)
+        while end and cells[end - 1].text.isspace():
+            end -= 1
+        visible = cells[:end]
+        text = "".join(cell.text for cell in visible)
+        runs = []
+        for column, cell in enumerate(visible):
+            style = (cell.fg, cell.bg, cell.attrs)
+            if column and style == previous:
+                runs[-1].end = column + 1
+            else:
+                runs.append(Run(column, column + 1, *style))
+            previous = style
+        return {"text": text, "runs": [run.__dict__ for run in runs]}
 
 class Pty:
     def __init__(self,exe,args,env,cwd,width=80,height=24):

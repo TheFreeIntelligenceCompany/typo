@@ -39,8 +39,9 @@ def run(binary, scenario):
         direct_resource = scenario == "mcp-resource-parallel" or http_resource
         resource_pages = scenario == "codemode-resource-pages"
         http_timeout = scenario == "mcp-http-timeout"
-        http_resume = scenario in ("mcp-http-resume", "mcp-http-resume-empty")
-        resume_id = "" if scenario.endswith("-empty") else "incomplete"
+        http_resume = scenario.startswith("mcp-http-resume")
+        http_resume_single = scenario == "mcp-http-resume-no-id-single"
+        resume_id = None if "-no-id" in scenario else "" if scenario.endswith("-empty") else "incomplete"
         expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
         cancellation_seen = threading.Event()
@@ -147,7 +148,7 @@ def run(binary, scenario):
                             tool_inputs.insert(1, ("invalid", {}))
                         elif scenario == "mcp-hooks" or scenario.startswith("mcp-result-hooks"):
                             tool_inputs.insert(1, ("blocked", {"label": "blocked"}))
-                        elif scenario == "mcp-disconnect-single":
+                        elif scenario == "mcp-disconnect-single" or http_resume_single:
                             tool_inputs = tool_inputs[:1]
                         calls = [
                             {"index": index, "id": call_id, "type": "function", "function": {
@@ -266,8 +267,14 @@ def run(binary, scenario):
                                 "progressToken": request["params"]["_meta"]["progressToken"],
                                 "progress": 1, "message": "before disconnect",
                             }}
-                            body = f"id: slow-progress\nretry: 5\ndata: {json.dumps(progress)}\n\n"
-                            body += f'id: {resume_id}\ndata: {{"jsonrpc":'
+                            if resume_id is None:
+                                if not http_resume_single:
+                                    assert fast_finished.wait(timeout=3)
+                                    time.sleep(0.1)
+                                body = f"data: {json.dumps(progress)}\n\n"
+                            else:
+                                body = f"id: slow-progress\nretry: 5\ndata: {json.dumps(progress)}\n\n"
+                                body += f'id: {resume_id}\ndata: {{"jsonrpc":'
                             self.reply_mcp_http("text/event-stream", body.encode())
                             return
                         if http_timeout:
@@ -584,9 +591,14 @@ export default pi => { %s pi.registerTool({
                 assert results == [("slow", False, "slow"), ("fast", False, "fast")], results
                 assert updates == [("fast", "fast")], updates
             if http_resume:
-                assert results == [("slow", False, "slow resumed"), ("fast", False, "fast")], results
+                expected = [("slow", False, "slow resumed")] if resume_id is not None else [
+                    ("slow", True, "MCP response stream failed: stream ended without a response"),
+                ]
+                if not http_resume_single:
+                    expected.append(("fast", False, "fast"))
+                assert results == expected, results
                 assert updates == [("slow", "before disconnect")], updates
-                assert resumed_from == [(resume_id, "resume-fixture")], resumed_from
+                assert resumed_from == ([] if resume_id is None else [(resume_id, "resume-fixture")]), resumed_from
                 assert slow_posts == 1, slow_posts
                 return execution, results, updates, resumed_from
             if scenario == "mcp-result-hooks-slow":
@@ -616,7 +628,8 @@ if __name__ == "__main__":
         "mcp-peers-disconnect", "mcp-cross-builtin", "mcp-cross-extension",
         "mcp-cross-sequential",
         "mcp-http", "mcp-http-sse", "mcp-http-timeout", "mcp-http-error",
-        "mcp-http-resume", "mcp-http-resume-empty",
+        "mcp-http-resume", "mcp-http-resume-empty", "mcp-http-resume-no-id",
+        "mcp-http-resume-no-id-single",
         "codemode-nested",
         "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
         "codemode-parallel-mcp-cancel",

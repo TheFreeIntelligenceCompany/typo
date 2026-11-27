@@ -307,6 +307,9 @@ impl Listener {
                     }
                 }
                 if request_id.is_some() && cursor.id.is_none() {
+                    let _ = send.send(Err(io::Error::other(
+                        "MCP response stream failed: stream ended without a response",
+                    )));
                     return;
                 }
                 if cursor.received || opened.elapsed() > Duration::from_secs(30) {

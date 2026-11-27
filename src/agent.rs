@@ -1886,43 +1886,83 @@ impl Agent {
                 .collect(),
         ))
     }
-    fn dispatch_nested(
+    fn execute_codemode_call(
         &mut self,
-        nested: &str,
-        nested_id: &Value,
+        parent: &Value,
+        function: &Value,
+        id: &Value,
         args: Value,
         cancel: &provider::Cancellation,
         sink: &Events,
+        report_running: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Value, Error> {
-        if self
-            .extensions
-            .script_functions()
-            .iter()
-            .any(|f| f["name"] == nested)
-        {
-            let context = self.tool_context(sink)?;
-            let extensions = self.extensions.clone();
-            extensions.call(
-                nested,
-                nested_id,
-                args,
-                context,
-                cancel,
-                |event| {
-                    if event.has_key("partialResult") {
-                        Ok(())
-                    } else {
-                        sink.emit(event)
-                    }
-                },
-                &mut |selection| self.handle_extension_action(selection, sink),
-            )
-        } else if self.prompt_resources.enabled.contains(&nested) {
-            self.execute_builtin(nested, args, cancel)
-        } else {
-            self.mcp.call(nested, args, cancel, |_| Ok(()))
-        }
+        let name = function["name"]
+            .as_str()
+            .ok_or("Missing nested tool name")?;
+        self.emit_lifecycle(
+            object! {"type":"tool_execution_start",toolCallId:id.clone(),toolName:name,
+            args:args.clone(),parentToolCallId:parent.clone()},
+            sink,
+        )?;
+        report_running()?;
+        let update = |partial: Value| {
+            sink.emit(object! {"type":"tool_execution_update",toolCallId:id.clone(),
+                toolName:name,args:args.clone(),partialResult:partial,parentToolCallId:parent.clone()})
+        };
+        let invocation = ToolInvocation {
+            name,
+            id,
+            nested: Some((parent, function)),
+        };
+        let result = self.with_tool_hooks(invocation, args.clone(), cancel, sink, |agent, args| {
+            if agent
+                .extensions
+                .script_functions()
+                .iter()
+                .any(|entry| entry["name"] == name)
+            {
+                let context = agent.tool_context(sink)?;
+                let extensions = agent.extensions.clone();
+                extensions.call(
+                    name,
+                    id,
+                    args,
+                    context,
+                    cancel,
+                    |mut event| {
+                        if event.has_key("partialResult") {
+                            update(event.remove("partialResult"))
+                        } else {
+                            sink.emit(event)
+                        }
+                    },
+                    &mut |selection| agent.handle_extension_action(selection, sink),
+                )
+            } else if agent.prompt_resources.enabled.contains(&name) {
+                if matches!(name, "bash" | "powershell") {
+                    agent.stream_shell_tool(name, args, cancel, update)
+                } else {
+                    agent.execute_builtin(name, args, cancel)
+                }
+            } else {
+                agent.mcp.call(name, args, cancel, update)
+            }
+        });
+        let (payload, is_error) = match &result {
+            Ok(payload) => (payload.clone(), payload["isError"] == true),
+            Err(error) => (
+                object! {content:[{"type":"text",text:error.to_string()}],details:{}},
+                true,
+            ),
+        };
+        self.emit_lifecycle(
+            object! {"type":"tool_execution_end",toolCallId:id.clone(),toolName:name,
+            result:payload,isError:is_error,parentToolCallId:parent.clone()},
+            sink,
+        )?;
+        result
     }
+
     fn dispatch_tool(
         &mut self,
         call: &Value,
@@ -1960,20 +2000,15 @@ impl Agent {
                 call["id"].as_str().unwrap_or(""),
                 &sink.cancel,
                 |calls| sink.tool_update(call, &arguments, calls),
-                |function, nested_id, args, cancel| {
-                    let nested = function["name"]
-                        .as_str()
-                        .ok_or("Missing nested tool name")?;
-                    self.with_tool_hooks(
-                        ToolInvocation {
-                            name: nested,
-                            id: nested_id,
-                            nested: Some((&call["id"], function)),
-                        },
+                |function, nested_id, args, cancel, calls| {
+                    self.execute_codemode_call(
+                        &call["id"],
+                        function,
+                        nested_id,
                         args,
                         cancel,
                         sink,
-                        |agent, args| agent.dispatch_nested(nested, nested_id, args, cancel, sink),
+                        || sink.tool_update(call, &arguments, calls),
                     )
                 },
             )?;
@@ -2028,18 +2063,32 @@ impl Agent {
         arguments: Value,
         sink: &Events,
     ) -> Result<Value, Error> {
+        let original_args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+            .unwrap_or_else(|_| Value::new_object());
+        self.stream_shell_tool(name, arguments, &sink.cancel, |partial| {
+            sink.emit(
+                object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),
+                toolName:name,args:original_args.clone(),partialResult:partial},
+            )
+        })
+    }
+
+    fn stream_shell_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+        cancel: &provider::Cancellation,
+        update: impl Fn(Value) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
         let args = tools::validate(name, arguments)?;
         let command = args["command"]
             .as_str()
             .ok_or("Expected string field command")?
             .to_owned();
-        let original_args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
-            .unwrap_or_else(|_| Value::new_object());
         let shell = self.contextual_shell(self.selected()?);
         let timeout = args["timeout"].as_f64();
         let powershell = name == "powershell";
-        let cancel = sink.cancel.clone();
-        Self::emit_shell_start(call, name, &original_args, sink)?;
+        update(object! {content:[]})?;
         std::thread::scope(|scope| -> Result<Value, Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
             let updates = sender.clone();
@@ -2049,7 +2098,7 @@ impl Agent {
                     &shell,
                     &command,
                     timeout,
-                    &cancel,
+                    cancel,
                     move |partial| {
                         let _ = updates.send(ParallelExtensionMessage::Update(
                             0,
@@ -2062,9 +2111,15 @@ impl Agent {
             });
             while let Ok(message) = receiver.recv() {
                 match message {
-                    ParallelExtensionMessage::Update(_, mut event) => sink.emit(object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:original_args.clone(),partialResult:event.remove("partialResult")})?,
-                    ParallelExtensionMessage::Done(_, result, _) => return result.map_err(Into::into),
-                    ParallelExtensionMessage::Action(_, _) | ParallelExtensionMessage::Event(_) => unreachable!(),
+                    ParallelExtensionMessage::Update(_, mut event) => {
+                        update(event.remove("partialResult"))?
+                    }
+                    ParallelExtensionMessage::Done(_, result, _) => {
+                        return result.map_err(Into::into);
+                    }
+                    ParallelExtensionMessage::Action(_, _) | ParallelExtensionMessage::Event(_) => {
+                        unreachable!()
+                    }
                 }
             }
             Err("Shell worker exited without a result".into())
@@ -3057,6 +3112,7 @@ impl Agent {
     fn emit_lifecycle(&self, mut event: Value, sink: &Events) -> Result<(), Error> {
         self.notify_lifecycle(&event, sink)?;
         if sink.fullscreen()
+            && !event.has_key("parentToolCallId")
             && matches!(
                 event["type"].as_str(),
                 Some("tool_execution_start" | "tool_execution_end")

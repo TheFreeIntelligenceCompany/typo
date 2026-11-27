@@ -65,6 +65,23 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
+                    if scenario in ("codemode-nested", "codemode-parallel"):
+                        if scenario == "codemode-nested":
+                            source = ('text(await tools.read({path:"sample.txt"})); '
+                                      'text(await tools.bash({command:"printf one; sleep 0.3; printf two"})); '
+                                      'await tools.read({path:"missing.txt"});')
+                        else:
+                            command = ('i=0; while [ "$i" -lt 40 ]; do '
+                                       'if [ -f sibling-called ]; then sleep 0.15; printf overlapped; exit; fi; '
+                                       'sleep 0.05; i=$((i+1)); done; printf sibling-missing')
+                            source = f'text((await tools.bash({json.dumps({"command": command})})).output);'
+                        calls = [{"index": 0, "id": "script", "type": "function", "function": {
+                            "name": "codemode", "arguments": json.dumps({"code": source}),
+                        }}]
+                        if scenario == "codemode-parallel":
+                            calls.append({"index": 1, "id": "sibling", "type": "function", "function": {
+                                "name": "bash", "arguments": json.dumps({"command": "touch sibling-called; printf sibling"}),
+                            }})
                     if scenario.startswith("mcp"):
                         tool_inputs = [("slow", {"label": "slow"}), ("fast", {"label": "fast"})]
                         if scenario == "mcp-invalid":
@@ -222,6 +239,8 @@ def run(binary, scenario):
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
+            elif scenario in ("codemode-nested", "codemode-parallel"):
+                extension_args = ["--tools", "codemode,read,bash"]
             elif scenario in ("mcp-cross-extension", "mcp-cross-sequential"):
                 sequential = str(scenario == "mcp-cross-sequential").lower()
                 extension = root / "mixed.mjs"
@@ -311,6 +330,33 @@ export default pi => { %s pi.registerTool({
                 cwd=root, env=env, capture_output=True, text=True, timeout=20, check=True,
             )
             events = [json.loads(line) for line in process.stdout.splitlines()]
+            if scenario == "codemode-nested":
+                timeline = []
+                for event in events:
+                    kind = event["type"]
+                    partial = event.get("partialResult", {})
+                    if event.get("parentToolCallId"):
+                        timeline.append(
+                            (kind, event["toolName"], event["toolCallId"], event["parentToolCallId"],
+                             event.get("args"), event.get("isError"),
+                             [item.get("text") for item in partial.get("content", [])]))
+                    elif kind == "tool_execution_update" and event["toolCallId"] == "script":
+                        calls = partial["details"]["calls"]
+                        timeline.append(("script-progress", [(c["id"], c["name"], c["status"]) for c in calls]))
+                transcript = [event["message"]["toolCallId"] for event in events
+                              if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
+                return timeline, transcript
+            if scenario == "codemode-parallel":
+                execution = [(e["type"], e["toolCallId"]) for e in events
+                             if e["type"] in ("tool_execution_start", "tool_execution_end")
+                             and not e.get("parentToolCallId")]
+                results = [
+                    (m["toolCallId"], m["isError"],
+                     any("overlapped" in block.get("text", "") for block in m["content"]))
+                    for e in events if e["type"] == "message_end"
+                    and (m := e["message"]).get("role") == "toolResult"
+                ]
+                return execution, results
             execution = [(event["type"], event["toolCallId"]) for event in events
                          if event["type"] in ("tool_execution_start", "tool_execution_end")]
             results = [event["message"]["toolCallId"] for event in events
@@ -361,6 +407,7 @@ if __name__ == "__main__":
         "mcp-peers-disconnect", "mcp-cross-builtin", "mcp-cross-extension",
         "mcp-cross-sequential",
         "mcp-http", "mcp-http-sse", "mcp-http-timeout", "mcp-http-error",
+        "codemode-nested",
     )
     for scenario in scenarios:
         reference = run(reference_path, scenario)

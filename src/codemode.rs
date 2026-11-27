@@ -292,7 +292,7 @@ pub fn execute(
     id: &str,
     cancel: &Cancellation,
     mut update: impl FnMut(&[Value]) -> Result<(), Error>,
-    mut call: impl FnMut(&Value, &Value, Value, &Cancellation) -> Result<Value, Error>,
+    mut call: impl FnMut(&Value, &Value, Value, &Cancellation, &[Value]) -> Result<Value, Error>,
 ) -> Result<(Value, Value), Error> {
     let Bindings {
         tools: available,
@@ -401,13 +401,15 @@ pub fn execute(
                         let args = &event["args"];
                         let index = calls.len();
                         calls.push(object! {id:format!("{id}/?"),name:name,args:preview(&args.dump(),200),status:"running"});
-                        update(&calls)?;
                         let start = Instant::now();
                         tool_calls += 1;
                         let nested_id = Value::from(format!("{id}/{tool_calls}"));
                         let result = if let Some(function)=available.iter().find(|f| f["name"] == name) {
-                            call(function,&nested_id, args.clone(), nested)
-                        } else { Err(format!("Tool {name} not found").into()) };
+                            call(function,&nested_id, args.clone(), nested, &calls)
+                        } else {
+                            update(&calls)?;
+                            Err(format!("Tool {name} not found").into())
+                        };
                         let (response, error) = call_outcome(name, result);
                         let record = &mut calls[index];
                         record["id"] = nested_id;
@@ -533,7 +535,7 @@ mod tests {
             "script",
             &Cancellation::default(),
             |_| Ok(()),
-            |_, _, _, _| panic!("unexpected tool call"),
+            |_, _, _, _, _| panic!("unexpected tool call"),
         )
         .unwrap()
         .0

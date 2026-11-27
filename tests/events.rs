@@ -4816,9 +4816,20 @@ print("data: " + json.dumps({"choices":[{"delta": message, "finish_reason": "too
     assert_eq!(preview.len(), 200);
     assert!(preview.ends_with("..."));
     assert!(calls[1]["error"].is_string());
+    let nested: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "tool_execution_end" && e["parentToolCallId"] == "c1")
+        .map(|e| {
+            (
+                e["toolCallId"].as_str().unwrap(),
+                e["isError"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(nested, [("c1/1", false), ("c1/2", true)]);
     let end = events
         .iter()
-        .find(|e| e["type"] == "tool_execution_end")
+        .find(|e| e["type"] == "tool_execution_end" && e["toolCallId"] == "c1")
         .unwrap();
     assert_eq!(end["result"]["details"]["calls"], *calls);
     assert_eq!(end["isError"], true);
@@ -5063,7 +5074,7 @@ export default pi => {
         .collect();
     let end = events
         .iter()
-        .find(|e| e["type"] == "tool_execution_end")
+        .find(|e| e["type"] == "tool_execution_end" && e["toolName"] == "codemode")
         .unwrap();
     assert_eq!(end["result"]["details"]["calls"][0]["name"], "guest");
     assert_eq!(end["result"]["details"]["calls"][0]["status"], "ok");
@@ -5128,7 +5139,7 @@ export default pi => {
         .collect();
     let ends: Vec<_> = events
         .iter()
-        .filter(|e| e["type"] == "tool_execution_end")
+        .filter(|e| e["type"] == "tool_execution_end" && !e.has_key("parentToolCallId"))
         .collect();
     assert_eq!(ends.len(), 7);
     assert_eq!(ends[0]["isError"], true);
@@ -5136,6 +5147,12 @@ export default pi => {
     assert_eq!(ends[3]["isError"], false);
     assert_eq!(ends[5]["isError"], true);
     assert_eq!(ends[6]["result"]["terminate"], true);
+    let nested = events
+        .iter()
+        .find(|e| e["type"] == "tool_execution_end" && e["toolCallId"] == "nested/1")
+        .unwrap();
+    assert_eq!(nested["parentToolCallId"], "nested");
+    assert_eq!(nested["result"]["content"][0]["text"], "replacement");
     assert_eq!(events.last().unwrap()["type"], "agent_end");
 }
 

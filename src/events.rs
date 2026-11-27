@@ -236,7 +236,7 @@ impl Events {
                 .map_err(|_| "RPC output closed")?;
             return Ok(());
         }
-        if self.terminal {
+        if self.terminal && !v.has_key("parentToolCallId") {
             // Preserve the renderer's event order when tools publish concurrently.
             let _output = self.terminal_output.lock().unwrap();
             #[cfg(any(unix, windows))]

@@ -123,6 +123,7 @@ struct Endpoint {
 
 pub(super) struct Http {
     endpoint: Endpoint,
+    owns_session: bool,
     uses_auth_provider: bool,
     listener: Option<Listener>,
     active: Option<Reply>,
@@ -241,6 +242,7 @@ impl Http {
             },
             listener: None,
             active: None,
+            owns_session: true,
             notifications: Vec::new(),
         })
     }
@@ -501,6 +503,17 @@ impl Response {
 }
 
 impl Http {
+    pub(super) fn fork_for_request(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+            owns_session: false,
+            uses_auth_provider: self.uses_auth_provider,
+            listener: None,
+            active: None,
+            notifications: Vec::new(),
+        }
+    }
+
     pub(super) fn start_batch_post(&self, replies: &mut BatchReplies, id: u64, message: Value) {
         replies.posts.insert(
             id,
@@ -583,6 +596,16 @@ impl Http {
 
     pub fn send(&mut self, message: Value) -> Result<(), Error> {
         let request = message.has_key("method") && message.has_key("id");
+        if request && !self.owns_session {
+            let id = message["id"].as_u64().ok_or("Missing MCP request ID")?;
+            self.active = Some(Reply::Events(Listener::post(
+                self.endpoint.clone(),
+                Some(id),
+                message,
+                self.uses_auth_provider,
+            )));
+            return Ok(());
+        }
         if request {
             self.active.take();
         }
@@ -681,7 +704,7 @@ impl Drop for Http {
         self.active.take();
         self.listener.take();
         self.notifications.clear();
-        if self.endpoint.session.lock().unwrap().is_some() {
+        if self.owns_session && self.endpoint.session.lock().unwrap().is_some() {
             let _ = self.endpoint.transfer("DELETE", None);
         }
     }

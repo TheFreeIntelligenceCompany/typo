@@ -7,6 +7,11 @@ use json::{JsonValue as Value, object};
 use std::{
     collections::HashSet,
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -170,6 +175,17 @@ struct ToolRefresh {
     pages: Pages,
 }
 
+struct HttpToolRefresh {
+    result: mpsc::Receiver<Result<(Vec<Value>, bool), String>>,
+    cancel: crate::provider::Cancellation,
+}
+
+impl Drop for HttpToolRefresh {
+    fn drop(&mut self) {
+        self.cancel.abort();
+    }
+}
+
 pub(crate) enum BatchEvent {
     Waiting,
     Progress(usize, Value),
@@ -186,9 +202,10 @@ pub(super) struct Client {
     pub(super) offered_tools: Vec<String>,
     transport: Transport,
     root: Value,
-    next_id: u64,
+    request_ids: Arc<AtomicU64>,
     tools_changed: bool,
     tool_refresh: Option<ToolRefresh>,
+    http_tool_refresh: Option<HttpToolRefresh>,
     refreshed_tools: Option<Vec<Value>>,
     timeout: Duration,
 }
@@ -248,8 +265,7 @@ impl Client {
         mut params: Value,
         cancel: Option<crate::provider::Cancellation>,
     ) -> Result<(), Error> {
-        self.next_id += 1;
-        let id = self.next_id;
+        let id = self.next_request_id();
         if method == "tools/call" {
             params["_meta"]["progressToken"] = id.into();
         }
@@ -285,6 +301,7 @@ impl Client {
         max_wait: Duration,
     ) -> Result<Option<BatchEvent>, Error> {
         while !batch.pending.is_empty() {
+            self.poll_http_tool_refresh();
             let aborted = cancel.aborted();
             if !aborted && batch.buffered.is_none() {
                 let wait = batch
@@ -398,9 +415,7 @@ impl Client {
                     )));
                 }
                 self.handle_method(notification, &msg, true)?;
-                if matches!(self.transport, Transport::Stdio(_)) {
-                    self.start_tool_refresh();
-                }
+                self.start_tool_refresh();
                 continue;
             }
             if self.accept_tool_refresh(&msg) {
@@ -515,9 +530,10 @@ impl Client {
             offered_tools: Vec::new(),
             transport,
             root: workspace_root(cwd),
-            next_id: 0,
+            request_ids: Default::default(),
             tools_changed: false,
             tool_refresh: None,
+            http_tool_refresh: None,
             refreshed_tools: None,
             timeout: Duration::try_from_secs_f64(config["timeout"].as_f64().unwrap_or(60.0))?,
         };
@@ -600,8 +616,7 @@ impl Client {
         if cancel.is_some_and(|c| c.aborted()) {
             return Err("MCP request aborted".into());
         }
-        self.next_id += 1;
-        let id = self.next_id;
+        let id = self.next_request_id();
         if progress.is_some() {
             params["_meta"]["progressToken"] = id.into();
         }
@@ -749,12 +764,13 @@ impl Client {
                 self.accept_tool_refresh(&msg);
             }
         }
+        self.poll_http_tool_refresh();
         if let Some(tools) = self.refreshed_tools.take() {
             self.start_tool_refresh();
             self.remember_offered_tools(&tools);
             return Ok(Some(tools));
         }
-        if self.tool_refresh.is_some() {
+        if self.tool_refresh.is_some() || self.http_tool_refresh.is_some() {
             return Ok(None);
         }
         if !std::mem::take(&mut self.tools_changed) {
@@ -766,17 +782,70 @@ impl Client {
     }
 
     fn start_tool_refresh(&mut self) {
-        if self.tool_refresh.is_none()
-            && std::mem::take(&mut self.tools_changed)
-            && let Err(error) = self.send_tool_list_page(Value::new_object(), Pages::default())
+        if self.tool_refresh.is_some()
+            || self.http_tool_refresh.is_some()
+            || !std::mem::take(&mut self.tools_changed)
         {
+            return;
+        }
+        if let Transport::Http(http) = &self.transport {
+            // Paginate independently of both the tool batch and the next model request.
+            // The fork shares HTTP auth, the session ID, and the request number sequence.
+            let mut worker = Self {
+                transport: Transport::Http(Box::new(http.fork_for_request())),
+                request_ids: Arc::clone(&self.request_ids),
+                root: self.root.clone(),
+                server_name: self.server_name.clone(),
+                instructions: String::new(),
+                offered_tools: Vec::new(),
+                tools_changed: false,
+                tool_refresh: None,
+                http_tool_refresh: None,
+                refreshed_tools: None,
+                timeout: self.timeout,
+            };
+            let (send, result) = mpsc::sync_channel(1);
+            let cancel = crate::provider::Cancellation::default();
+            let worker_cancel = cancel.clone();
+            std::thread::spawn(move || {
+                let result = worker
+                    .pages_with_cancel("tools/list", "tools", Some(&worker_cancel))
+                    .map(|tools| (tools, worker.tools_changed))
+                    .map_err(|error| error.to_string());
+                let _ = send.send(result);
+            });
+            self.http_tool_refresh = Some(HttpToolRefresh { result, cancel });
+        } else if let Err(error) = self.send_tool_list_page(Value::new_object(), Pages::default()) {
             self.warn_tool_refresh(&error);
         }
     }
 
+    fn poll_http_tool_refresh(&mut self) {
+        let Some(refresh) = &self.http_tool_refresh else {
+            return;
+        };
+        let result = match refresh.result.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("MCP catalog refresh stopped".into()),
+        };
+        self.http_tool_refresh.take();
+        match result {
+            Ok((tools, changed)) => {
+                self.refreshed_tools = Some(tools);
+                self.tools_changed |= changed;
+            }
+            Err(error) => self.warn_tool_refresh(error),
+        }
+        self.start_tool_refresh();
+    }
+
+    fn next_request_id(&self) -> u64 {
+        self.request_ids.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     fn send_tool_list_page(&mut self, params: Value, pages: Pages) -> Result<(), Error> {
-        self.next_id += 1;
-        let id = self.next_id;
+        let id = self.next_request_id();
         self.send(object! {jsonrpc:"2.0",id:id,method:"tools/list",params:params})?;
         self.tool_refresh = Some(ToolRefresh {
             id,

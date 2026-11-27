@@ -226,7 +226,8 @@ def main():
     if "push:" in workflow_text:
         warnings.append("platform workflow also triggers on push; dispatch-only was the audited design")
 
-    for harness in ("benchmarks/cli.py", "benchmarks/extended.py", "benchmarks/catalog.py"):
+    for harness in ("benchmarks/cli.py", "benchmarks/extended.py", "benchmarks/catalog.py",
+                    "benchmarks/release.py"):
         path = root / harness
         try:
             ast.parse(path.read_text(encoding="utf-8"))

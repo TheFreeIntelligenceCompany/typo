@@ -12,7 +12,7 @@ product name (pi vs pi-port). No network/provider: RPC commands only.
 import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-PI, RUST = sys.argv[1], sys.argv[2]
+PI, RUST = [str(Path(binary).resolve()) for binary in sys.argv[1:3]]
 FAIL = []
 
 EXT = """
@@ -91,6 +91,22 @@ def scenario(binary, label):
         out["rpc_code"] = code
         log = (root / "fixture.log").read_text() if (root / "fixture.log").exists() else ""
         out["hooks"] = sorted({json.loads(l).get("hook") for l in log.splitlines() if l.strip()})
+        # Resume an existing session while the package is still installed.
+        # New empty sessions can defer materializing the file until a model turn.
+        session = root / "fixture-session.jsonl"
+        session.write_text(json.dumps({"type": "session", "version": 3,
+            "id": "fixture-session", "timestamp": "2026-01-01T00:00:00.000Z",
+            "cwd": str(root / "work")}) + "\n" + json.dumps({
+            "type": "message", "id": "seed", "parentId": None,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "seed"}],
+                        "stopReason": "stop", "timestamp": 1}}) + "\n")
+        code, _, err = run(binary, root, ["--mode", "rpc", "--offline", "--session", str(session)],
+                           inp='{"type":"prompt","id":"persist","message":"/fixture-hello persist"}\n')
+        assert code == 0, err
+        entries = [json.loads(line) for line in session.read_text().splitlines()]
+        out["persisted_custom_messages"] = [e["content"] for e in entries
+            if e.get("type") == "custom_message" and e.get("customType") == "fixture-msg"]
+        assert out["persisted_custom_messages"] == ["hello-from-fixture"], entries
         out["update"] = run(binary, root, ["update", "--extension", rel])
         out["remove"] = run(binary, root, ["remove", rel])
         out["list_after_remove"] = run(binary, root, ["list"])
@@ -121,18 +137,6 @@ def scenario(binary, label):
         out["err_bad_extension"] = run(binary, root,
             ["--mode", "rpc", "--offline", "--no-session", "-e", str(badext)],
             inp='{"type":"get_commands","id":"1"}\n')
-        # Session effect: extension command's custom message is persisted.
-        sdir = root / "sessions"; sdir.mkdir()
-        (root / "fixture.log").write_text("")
-        code, out_s, err = run(binary, root,
-            ["--mode", "rpc", "--offline", "--session-dir", str(sdir)],
-            inp='{"type":"prompt","id":"p1","message":"/fixture-hello persist"}\n')
-        kinds = []
-        for f in sorted(sdir.rglob("*.jsonl")):
-            for line in f.read_text().splitlines():
-                try: kinds.append(json.loads(line).get("type"))
-                except Exception: pass
-        out["session_entry_types"] = sorted(set(kinds))
         return out
     finally:
         shutil.rmtree(root, ignore_errors=True)

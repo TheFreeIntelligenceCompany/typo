@@ -26,6 +26,7 @@ pub enum Input {
     Line(String),
     SessionUpdate(Value),
     NotificationDone(u64),
+    CommandDispatched(u64),
     ExtensionShutdown(u64),
     SessionHookDone(u64, Result<Value, String>),
     SessionHookAction(
@@ -238,6 +239,7 @@ struct Server {
     mcp_status: Option<String>,
     extension_commands: crate::extensions::Commands,
     active_commands: std::collections::HashMap<u64, Cancellation>,
+    dispatching_commands: std::collections::HashSet<u64>,
     command_seq: u64,
     idle_waiters: Vec<(u64, Value)>,
     header: Value,
@@ -504,10 +506,7 @@ impl Server {
                     _ => self.deferred.push_back(Input::Line(line)),
                 },
                 Input::Eof => {
-                    self.stdin_closed = true;
-                    for cancel in self.active_commands.values() {
-                        cancel.abort();
-                    }
+                    self.close_command_input();
                     for id in dialogs.drain() {
                         self.extension_commands
                             .ui_response(&object! {id:id,cancelled:true})?;
@@ -1464,6 +1463,17 @@ impl Server {
         self.run_extension(cmd, ExtensionRequest::Input(event));
     }
 
+    fn close_command_input(&mut self) {
+        self.stdin_closed = true;
+        // The JS process may still be delivering operations issued synchronously
+        // by a command whose input line preceded EOF.
+        for (seq, cancel) in &self.active_commands {
+            if !self.dispatching_commands.contains(seq) {
+                cancel.abort();
+            }
+        }
+    }
+
     fn run_extension(&mut self, cmd: Value, request: ExtensionRequest) {
         let context = self.command_context();
         let operation = self.cancel.clone();
@@ -1473,13 +1483,18 @@ impl Server {
         let seq = self.command_seq;
         let cancel = Cancellation::default();
         self.active_commands.insert(seq, cancel.clone());
+        if matches!(&request, ExtensionRequest::Command(..)) {
+            self.dispatching_commands.insert(seq);
+        }
         thread::spawn(move || {
             let update = |event: Value| {
                 if event["type"] == "extension_abort" {
                     operation.abort();
                     return Ok(());
                 }
-                let message = if event["type"] == "extension_shutdown" {
+                let message = if event["type"] == "rpc_command_dispatched" {
+                    Input::CommandDispatched(seq)
+                } else if event["type"] == "extension_shutdown" {
                     Input::ExtensionShutdown(seq)
                 } else if event["type"] == "wait_for_idle" {
                     Input::WaitForIdle(seq, event["id"].clone())
@@ -1758,6 +1773,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         mcp_status: None,
         extension_commands: Default::default(),
         active_commands: Default::default(),
+        dispatching_commands: Default::default(),
         command_seq: 0,
         idle_waiters: Vec::new(),
         header: Value::Null,
@@ -2237,7 +2253,14 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             Input::NotificationDone(seq) => {
                 s.active_commands.remove(&seq);
             }
+            Input::CommandDispatched(seq) => {
+                s.dispatching_commands.remove(&seq);
+                if s.stdin_closed && let Some(cancel) = s.active_commands.get(&seq) {
+                    cancel.abort();
+                }
+            }
             Input::ExtensionDone(seq, cmd, result) => {
+                s.dispatching_commands.remove(&seq);
                 s.active_commands.remove(&seq);
                 write(response(
                     &cmd,
@@ -2247,11 +2270,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 ))?;
             }
             Input::Eof => {
-                for cancel in s.active_commands.values() {
-                    cancel.abort();
-                }
                 eof = true;
-                s.stdin_closed = true;
+                s.close_command_input();
                 for cancel in s.bash.values() {
                     cancel.abort()
                 }

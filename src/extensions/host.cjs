@@ -2478,7 +2478,11 @@ async function handle(request) {
             }
             if (request.op === "command") {
                 const ctx = commandContext(request.context, active.signal, update, terminalDialog);
-                try {await commands.get(request.name).handler(request.args,ctx);}
+                try {
+                    const completion = commands.get(request.name).handler(request.args,ctx);
+                    if (ctx.mode === "rpc") update({type:"rpc_command_dispatched"});
+                    await completion;
+                }
                 catch(err) {
                     const message = err instanceof Error ? err.message : String(err);
                     if (ctx.mode==="rpc") update({type:"extension_error",extensionPath:"command:"+request.name,event:"command",error:message});

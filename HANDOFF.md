@@ -4,6 +4,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 ## Verified so far
 
+- At `d7255f7`, both live OpenRouter tests passed on macOS, covering text completion, streamed tool use, and session resume. The OpenAI, Anthropic, and Gemini loopback comparisons matched official Pi for tool use and resume. The automatic compaction follow-up comparison passed four RPC timing cases and both synchronous and no-listener JSON cases on both binaries.
+
 - `tests/reference/provider-tool-sampling.py` matches Pi in seven Chat Completions and 13 Anthropic Messages cases for extension tools. A supported schema closes its objects and makes optional fields nullable, unsupported preferred schemas fall back, and unsupported required schemas produce the same assistant error without a provider request. The Anthropic cases verify restrictions on nested numeric bounds, string formats, and array minimum lengths. The pinned upstream schema sampling and Chat Completions tool choice suites passed all 56 tests, and the pinned Anthropic strict schema suite passed both tests.
 
 - All seven cases in `tests/reference/between-turn-compaction.py` match Pi, including cancellation of overflow summarization triggered by either an HTTP 400 JSON response or a streaming error. The RPC comparison checks for empty stderr, an aborted checkpoint, and no retry.

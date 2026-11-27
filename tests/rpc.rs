@@ -4149,6 +4149,53 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"
 }
 
 #[test]
+fn abort_during_tool_preparation_skips_unprepared_calls() {
+    let mut c = Client::configured(
+        "parallel-prepare-abort",
+        r#"
+printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"first","function":{"name":"bash","arguments":"{\"command\":\"touch first-done\"}"}},{"index":1,"id":"second","function":{"name":"bash","arguments":"{\"command\":\"touch second-done\"}"}}]},"finish_reason":"tool_calls"}]}'
+"#,
+        |dir| {
+            command_test_node(dir);
+            fs::write(
+                dir.join("extensions/delay.js"),
+                r#"
+export default pi => pi.on("tool_call", async event => {
+ if (event.toolCallId === "first") await new Promise(resolve => setTimeout(resolve, 700));
+});
+"#,
+            )
+            .unwrap();
+        },
+    );
+    c.send(object! {"type":"prompt",message:"run"});
+    assert_eq!(
+        c.until("type", "tool_execution_start")["toolCallId"],
+        "first"
+    );
+    c.send(object! {"type":"abort",id:"cancel"});
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    let mut acknowledged = false;
+    let mut ended = false;
+    let mut started_second = false;
+    while !acknowledged || !ended {
+        let event = c.read_before(deadline, "preparation cancellation");
+        started_second |=
+            event["type"] == "tool_execution_start" && event["toolCallId"] == "second";
+        if event["id"] == "cancel" {
+            acknowledged = true;
+            assert_eq!(event["success"], true);
+        }
+        if event["type"] == "agent_end" {
+            ended = true;
+        }
+    }
+    assert!(!started_second);
+    assert!(!c.dir.join("first-done").exists());
+    assert!(!c.dir.join("second-done").exists());
+}
+
+#[test]
 fn abort_cancels_all_parallel_shell_calls() {
     let mut c = Client::configured(
         "parallel-shell-abort",

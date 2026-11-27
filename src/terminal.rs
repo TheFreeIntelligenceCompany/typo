@@ -498,17 +498,18 @@ impl Terminal {
 
     pub(crate) fn foreground<T>(&mut self, run: impl FnOnce() -> T) -> Result<T, Error> {
         self.leave()?;
+        #[cfg(windows)]
+        let foreground_input = crate::windows_console::RawInput::foreground()?;
         let original = ORIGINAL_INPUT.with_borrow(Clone::clone);
-        let result = if let Some(original) = original {
+        let result = if let Some(_original) = original {
             // A dialog can sit on top of another raw terminal. Restore the
             // original input and screen while the foreground process owns them.
             #[cfg(unix)]
             let parent = rustix::termios::tcgetattr(&self.file)?;
-            #[cfg(windows)]
-            let parent = crate::windows_console::input_mode()?;
             let alternate =
                 MODES.with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
-            self.set_input_mode(&original)?;
+            #[cfg(unix)]
+            Self::restore_input(&self.file, &_original)?;
             let result = (|| -> Result<T, Error> {
                 write!(self.output, "\x1b[?2004l")?;
                 if alternate {
@@ -517,7 +518,8 @@ impl Terminal {
                 self.output.flush()?;
                 Ok(run())
             })();
-            self.set_input_mode(&parent)?;
+            #[cfg(unix)]
+            Self::restore_input(&self.file, &parent)?;
             if alternate {
                 write!(self.output, "\x1b[?1049h")?;
             }
@@ -526,16 +528,10 @@ impl Terminal {
             self.output.flush()?;
             run()
         };
+        #[cfg(windows)]
+        drop(foreground_input);
         self.enter()?;
         Ok(result)
-    }
-
-    fn set_input_mode(&self, mode: &InputMode) -> Result<(), Error> {
-        #[cfg(unix)]
-        Self::restore_input(&self.file, mode)?;
-        #[cfg(windows)]
-        crate::windows_console::set_input_mode(*mode)?;
-        Ok(())
     }
     pub fn key(&mut self) -> Result<Key, Error> {
         self.menu_action = None;

@@ -47,17 +47,21 @@ impl RawInput {
     }
 
     pub(crate) fn enter() -> io::Result<Self> {
-        const PROCESSED_INPUT: u32 = 0x0001;
-        const LINE_INPUT: u32 = 0x0002;
-        const ECHO_INPUT: u32 = 0x0004;
-        const QUICK_EDIT_MODE: u32 = 0x0040;
-        const EXTENDED_FLAGS: u32 = 0x0080;
+        // Pi enables VT input after libuv switches the console to raw mode.
+        const WINDOW_INPUT: u32 = 0x0008;
         const VT_INPUT: u32 = 0x0200;
+        Self::set(WINDOW_INPUT | VT_INPUT)
+    }
+
+    pub(crate) fn foreground() -> io::Result<Self> {
+        // libuv's normal mode enables processed, line, and echo input for
+        // the foreground program. A child can change flags before exiting.
+        Self::set(0x0001 | 0x0002 | 0x0004)
+    }
+
+    fn set(mode: u32) -> io::Result<Self> {
         let original = input_mode()?;
-        let raw = (original & !(PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT | QUICK_EDIT_MODE))
-            | EXTENDED_FLAGS
-            | VT_INPUT;
-        set_input_mode(raw)?;
+        set_input_mode(mode)?;
         Ok(Self(original))
     }
 }

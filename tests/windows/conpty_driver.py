@@ -552,6 +552,8 @@ def scenario_semantics(observations):
         "paste_marker_seen": observations.get("paste_marker_seen"),
         "alive_after_ctrl_c": observations.get("alive_after_ctrl_c"),
         "resize_redraw": observations.get("resize_redraw"),
+        "input_mode_during_foreground": observations.get("input_mode_during_foreground"),
+        "input_mode_after_foreground": observations.get("input_mode_after_foreground"),
         "foreground_received_draft": observations.get("foreground_received_draft"),
         "foreground_cooked_input": observations.get("foreground_cooked_input"),
         "foreground_returned_draft": observations.get("foreground_returned_draft"),
@@ -1078,6 +1080,7 @@ def run_scenario(exe, label, mode, root, timeout, cols=80, rows=24, log_dir=None
             _check(checks, "external_editor_received_draft", observations["foreground_received_draft"], report)
             # ENABLE_LINE_INPUT and ENABLE_ECHO_INPUT are the cooked input bits.
             foreground_mode = report["console"]["input"]
+            observations["input_mode_during_foreground"] = foreground_mode.get("value")
             observations["foreground_cooked_input"] = (
                 foreground_mode.get("ok") and foreground_mode["value"] & 0x6 == ready["before_input"] & 0x6
             )
@@ -1087,6 +1090,7 @@ def run_scenario(exe, label, mode, root, timeout, cols=80, rows=24, log_dir=None
             _check(checks, "external_editor_returned_draft", True)
             cleared = send(b"\x15")
             editor_mode = handoff["input_mode"]
+            observations["input_mode_after_foreground"] = cleared["input_mode"].get("value")
             observations["foreground_resumed_raw_input"] = (
                 editor_mode.get("ok") and editor_mode == cleared["input_mode"]
                 and editor_mode["value"] != ready["before_input"]

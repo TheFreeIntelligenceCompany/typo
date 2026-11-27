@@ -4229,15 +4229,15 @@ Cases in `packages/tui/test/regression-overlay-cjk-boundary.test.ts`:
 - L25 `composites an overlay at the requested column when it starts inside a wide grapheme` → **UNVERIFIED** —
 - L37 `composites an overlay when it starts at a wide grapheme boundary` → **UNVERIFIED** —
 
-| `regression-regional-indicator-width.test.ts` | 5 | PARTIAL | 4/0/0/0/1 |
+| `regression-regional-indicator-width.test.ts` | 5 | PARTIAL | 5/0/0/0/0 |
 
 Cases in `packages/tui/test/regression-regional-indicator-width.test.ts`:
 
-- L6 `treats partial flag grapheme as full-width to avoid streaming render drift` → **REVIEWED** src/width.rs::pi_visible_width_cases
-- L18 `wraps intermediate partial-flag list line before overflow` → **UNVERIFIED** —
-- L28 `treats all regional-indicator singleton graphemes as width 2` → **REVIEWED** src/width.rs::regional_indicators_and_streaming_emoji_match_pi
-- L39 `keeps full flag pairs at width 2` → **REVIEWED** src/width.rs::regional_indicators_and_streaming_emoji_match_pi
-- L46 `keeps common streaming emoji intermediates at stable width` → **REVIEWED** src/width.rs::regional_indicators_and_streaming_emoji_match_pi
+- L6 `treats partial flag grapheme as full-width to avoid streaming render drift` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L18 `wraps intermediate partial-flag list line before overflow` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L28 `treats all regional-indicator singleton graphemes as width 2` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L39 `keeps full flag pairs at width 2` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L46 `keeps common streaming emoji intermediates at stable width` → **REVIEWED** src/width.rs::upstream_suite_adapter
 
 | `regression-sigwinch-kill-eacces.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
 
@@ -4334,10 +4334,10 @@ Cases in `packages/tui/test/tui-shrink.test.ts`:
 
 Cases in `packages/tui/test/visible-width.test.ts`:
 
-- L6 `measures styled ASCII without counting escape sequences` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
-- L13 `counts tabs as three columns in styled text` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
-- L17 `measures styled non-ASCII text` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
-- L22 `treats unterminated escape sequences as zero-width control characters` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
+- L6 `measures styled ASCII without counting escape sequences` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L13 `counts tabs as three columns in styled text` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L17 `measures styled non-ASCII text` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L22 `treats unterminated escape sequences as zero-width control characters` → **REVIEWED** src/width.rs::upstream_suite_adapter
 
 | `wheel-scroll.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
 
@@ -4384,10 +4384,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 293
+- REVIEWED: 294
 - RUST: 0
 - DIFF: 354
 - TS-ONLY: 37
-- UNVERIFIED: 4360
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4751 entries)
+- UNVERIFIED: 4359
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4750 entries)
 

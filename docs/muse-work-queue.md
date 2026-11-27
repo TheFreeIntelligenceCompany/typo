@@ -14,7 +14,7 @@ The inventory contains 519 suites. Its stable assignment IDs survive a dispatche
 
 Each worker runs the upstream suite, then reuses the original assertions on the Rust implementation or replays their inputs and expected outputs in a batched test. Return the exact suite and revision, all literal and generated case identities and source locations, per-case verdict and evidence, commands and elapsed time. Distinguish verified behavior, divergence, TypeScript-only assertions, and blocked cases. Record skips and preserve failing comparisons. For the automatic queue, save the case report under `tests/reference/upstream-suites/<assignment-id>.json` on the worker branch. The coordinator reruns the comparison and merges the evidence before updating the reviewed count.
 
-For synchronous functions with JSON-safe inputs and outputs in `node:test` suites, reuse `tests/reference/run-node-suite.mjs`. It runs the original test file with Pi, submits all observed calls to a Rust adapter once, then runs the same original assertions with Pi's target module replaced entirely by the Rust results. A skipped test, unsupported operation, empty case, missing result, or failing assertion fails the run. For example, using the built pinned checkout:
+For synchronous functions with JSON-safe inputs and outputs in `node:test` suites, reuse `tests/reference/run-node-suite.mjs`. It runs the original test file with Pi, submits all observed calls to a Rust adapter once, then runs the same original assertions with Pi's target module replaced entirely by the Rust results. The runner batches additional Rust calls if an intermediate value differs from Pi. A skipped test, unsupported operation, empty case, missing result, or failing assertion fails the run. For example, using the built pinned checkout:
 
 ```sh
 node tests/reference/run-node-suite.mjs "$PI_UPSTREAM/packages/tui/test/visible-width.test.ts" \
@@ -32,6 +32,17 @@ generated cases separately from the literal inventory. After rerunning the
 checks and inspecting their assertions, the coordinator adds the report ID to
 `reviewed.txt` and regenerates the ledger. The generator rejects incomplete
 literal coverage, unknown lines and missing evidence paths.
+
+To rerun all approved suite reports, supply the built upstream checkout and
+the official Pi executable. The command builds each Rust binary once, runs
+suite commands concurrently, and writes a log per suite and a summary with
+setup time, wall time, and the number of verified literal cases. A failed
+suite exits nonzero and contributes zero to the rerun total.
+
+```sh
+python3 tests/reference/run-reviewed-suites.py --upstream "$PI_UPSTREAM" \
+  --pi "$PI_EXECUTABLE" --jobs 4 --output /tmp/pi-suite-results
+```
 
 ## Batch A — focused compatibility gaps
 

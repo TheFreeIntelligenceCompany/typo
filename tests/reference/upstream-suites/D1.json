@@ -90,5 +90,17 @@
     }
   ],
   "generated_cases": [],
-  "cli_comparisons": 7
+  "cli_comparisons": 7,
+  "argv": [
+    "{python}",
+    "tests/reference/fuzzy-parity.py",
+    "--pinned",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust-binary",
+    "{rust}",
+    "--rust-test-binary",
+    "{rust_tests}"
+  ]
 }

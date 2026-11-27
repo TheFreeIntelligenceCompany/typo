@@ -16,6 +16,7 @@ function install(config) {
     const calls = [];
     const counts = new Map();
     const table = new Map();
+    const missing = new Map();
     if (config.phase === "rust") {
         const inputs = JSON.parse(fs.readFileSync(config.inputs, "utf8"));
         const outputs = JSON.parse(fs.readFileSync(config.outputs, "utf8"));
@@ -45,7 +46,10 @@ function install(config) {
             counts.set(title, counts.get(title) + 1);
             const key = JSON.stringify([op, args]);
             if (config.phase === "rust") {
-                assert.ok(table.has(key), "Rust run reached an input absent from the Pi recording: " + key);
+                if (!table.has(key)) {
+                    missing.set(key, { title, op, args: structuredClone(args) });
+                    throw Error("additional adapter input needed for " + op);
+                }
                 return structuredClone(table.get(key));
             }
             const capturedArgs = structuredClone(args);
@@ -84,15 +88,16 @@ function install(config) {
     });
     process.on("exit", () => {
         if (config.phase === "pi") fs.writeFileSync(config.inputs, JSON.stringify(calls));
+        else fs.writeFileSync(config.missing, JSON.stringify([...missing.values()]));
         fs.writeFileSync(config.caseFile, JSON.stringify([...counts]));
     });
 }
 
-function execute(command, args, env) {
+function execute(command, args, env, collectFailure = false) {
     const result = spawnSync(command, args, { env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
     if (result.error) throw result.error;
-    if (result.status !== 0) throw Error(command + " failed\n" + result.stdout + result.stderr);
-    return result.stdout;
+    if (result.status !== 0 && !collectFailure) throw Error(command + " failed\n" + result.stdout + result.stderr);
+    return result;
 }
 
 function main([suite, specifier, names, separator, adapter, ...args]) {
@@ -104,13 +109,25 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-upstream-suite-"));
     try {
         const config = { suite: fs.realpathSync(suite), specifier, ops, inputs: path.join(root, "inputs.json"),
-            outputs: path.join(root, "outputs.json"), caseFile: path.join(root, "cases.json") };
-        const times = {};
+            outputs: path.join(root, "outputs.json"), missing: path.join(root, "missing.json"), caseFile: path.join(root, "cases.json") };
+        const times = { pi: 0, adapter: 0, rust: 0 };
         const run = phase => {
             const start = performance.now();
-            const tap = execute(process.execPath, ["--import", script, "--test", "--test-reporter=tap", config.suite],
-                { ...process.env, PI_SUITE_BATCH_CONFIG: JSON.stringify({ ...config, phase }) });
-            times[phase] = Math.round(performance.now() - start);
+            const result = execute(process.execPath, ["--import", script, "--test", "--test-reporter=tap", config.suite],
+                { ...process.env, PI_SUITE_BATCH_CONFIG: JSON.stringify({ ...config, phase }) }, phase === "rust");
+            times[phase] += Math.round(performance.now() - start);
+            if (phase === "rust" && fs.existsSync(config.missing)) {
+                const missing = JSON.parse(fs.readFileSync(config.missing, "utf8"));
+                if (missing.length) {
+                    // Rust can produce a valid intermediate value never seen on the Pi pass.
+                    // Resolve dependent calls in a further batch and let the original assertion decide.
+                    const inputs = JSON.parse(fs.readFileSync(config.inputs, "utf8"));
+                    fs.writeFileSync(config.inputs, JSON.stringify(inputs.concat(missing)));
+                    return null;
+                }
+            }
+            if (result.status !== 0) throw Error("suite failed\n" + result.stdout + result.stderr);
+            const tap = result.stdout;
             const count = Number(tap.match(/^# pass (\d+)$/m)?.[1]);
             assert.ok(count > 0 && /^# skipped 0$/m.test(tap) && /^# todo 0$/m.test(tap), "suite skipped or empty\n" + tap);
             const cases = JSON.parse(fs.readFileSync(config.caseFile, "utf8"));
@@ -119,10 +136,18 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
             return cases;
         };
         const expectedCases = run("pi");
-        const start = performance.now();
-        execute(adapter, args, { ...process.env, PI_UPSTREAM_INPUTS: config.inputs, PI_UPSTREAM_OUTPUTS: config.outputs });
-        times.adapter = Math.round(performance.now() - start);
-        assert.deepEqual(run("rust"), expectedCases, "case or call counts changed on replay");
+        for (let round = 1; ; round++) {
+            const start = performance.now();
+            execute(adapter, args, { ...process.env, PI_UPSTREAM_INPUTS: config.inputs, PI_UPSTREAM_OUTPUTS: config.outputs });
+            times.adapter += Math.round(performance.now() - start);
+            fs.rmSync(config.missing, { force: true });
+            const cases = run("rust");
+            if (cases !== null) {
+                assert.deepEqual(cases, expectedCases, "case or call counts changed on replay");
+                break;
+            }
+            assert.ok(round < 32, "suite needs more than 32 dependent adapter batches");
+        }
         console.log(JSON.stringify({ suite: config.suite, cases: expectedCases, milliseconds: times }, null, 2));
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

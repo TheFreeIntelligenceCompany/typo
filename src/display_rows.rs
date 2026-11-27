@@ -157,10 +157,14 @@ pub(crate) fn display_controls() -> &'static regex_lite::Regex {
     &CONTROLS
 }
 
-fn plain_rows(text: &str, width: usize) -> Vec<Range<usize>> {
+fn plain_rows(text: &str, width: usize, trim_wrapped: bool) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
-    for line in text.split('\n') {
+    loop {
+        let rest = &text[start..];
+        let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+        let line = &rest[..end];
+        let first_row = rows.len();
         wrap_line(
             &mut rows,
             line,
@@ -168,14 +172,28 @@ fn plain_rows(text: &str, width: usize) -> Vec<Range<usize>> {
             width,
             &mut line.grapheme_indices(true),
         );
-        start += line.len() + 1;
+        if trim_wrapped && rows.len() - first_row > 1 {
+            for range in &mut rows[first_row..] {
+                let trimmed = text[range.clone()].trim_end_matches(pi_port::ecmascript_whitespace);
+                range.end = range.start + trimmed.len();
+            }
+        }
+        if end == rest.len() {
+            break;
+        }
+        let separator = if rest[end..].starts_with("\r\n") {
+            2
+        } else {
+            1
+        };
+        start += end + separator;
     }
     rows
 }
 
 pub fn display_rows(text: &str, width: usize) -> Vec<DisplayRow> {
     if !text.contains('\x1b') {
-        return plain_rows(text, width)
+        return plain_rows(text, width, true)
             .into_iter()
             .map(DisplayRow::Plain)
             .collect();
@@ -192,7 +210,7 @@ pub fn display_rows(text: &str, width: usize) -> Vec<DisplayRow> {
     let mut controls = controls.into_iter().peekable();
     let mut style = Styles::default();
     let mut result = Vec::new();
-    for range in plain_rows(&plain, width) {
+    for range in plain_rows(&plain, width, false) {
         let mut row: String = style.0.values().map(String::as_str).collect();
         let mut pos = range.start;
         while let Some(&(at, seq)) = controls.peek()
@@ -243,7 +261,7 @@ mod tests {
         let text = "      - 🇨";
         let rows = display_rows(text, 9);
         assert_eq!(rows.len(), 2);
-        assert!(crate::width::visible_width(rows[0].text(text)) <= 9);
+        assert_eq!(rows[0].text(text), "      -");
         assert_eq!(rows[1].text(text), "🇨");
         assert_eq!(crate::width::visible_width("🇨🇳"), 2);
     }

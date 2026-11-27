@@ -27,23 +27,7 @@ PKG_OF = {
 }
 
 # Compare the assertions and inputs in the pinned test body before adding a mapping.
-WIDTH_FILE = "packages/tui/test/regression-regional-indicator-width.test.ts"
-REVIEWED = {
-    (WIDTH_FILE, "treats partial flag grapheme as full-width to avoid streaming render drift"):
-        "src/width.rs::pi_visible_width_cases",
-    **{(WIDTH_FILE, title): "src/width.rs::regional_indicators_and_streaming_emoji_match_pi"
-       for title in ("treats all regional-indicator singleton graphemes as width 2",
-                     "keeps full flag pairs at width 2",
-                     "keeps common streaming emoji intermediates at stable width")},
-}
-
-for title in ("measures styled ASCII without counting escape sequences",
-              "counts tabs as three columns in styled text", "measures styled non-ASCII text",
-              "treats unterminated escape sequences as zero-width control characters"):
-    REVIEWED["packages/tui/test/visible-width.test.ts", title] = (
-        "tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter "
-        "(original Pi assertions replayed on Rust outputs)"
-    )
+REVIEWED = {}
 
 # Pinned input vectors and field assertions verified against the Rust parser tests.
 ARGUMENT_CASES = {

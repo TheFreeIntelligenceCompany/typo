@@ -100,9 +100,20 @@ mod tests {
         let inputs = json::parse(&inputs).unwrap();
         let mut results = json::JsonValue::new_array();
         for call in inputs.members() {
-            assert_eq!(call["op"], "visibleWidth");
             let text = call["args"][0].as_str().unwrap();
-            results.push(visible_width(text)).unwrap();
+            let value = match call["op"].as_str().unwrap() {
+                "visibleWidth" => visible_width(text).into(),
+                "wrapTextWithAnsi" => {
+                    let width = call["args"][1].as_usize().unwrap();
+                    let mut lines = json::JsonValue::new_array();
+                    for row in crate::display_rows::display_rows(text, width) {
+                        lines.push(row.text(text)).unwrap();
+                    }
+                    lines
+                }
+                op => panic!("unsupported upstream operation {op}"),
+            };
+            results.push(value).unwrap();
         }
         std::fs::write(
             std::env::var_os("PI_UPSTREAM_OUTPUTS").unwrap(),

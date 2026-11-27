@@ -211,6 +211,7 @@ def main() -> int:
     parser.add_argument("--pinned", type=Path, default=Path("/tmp/pi-v100-tag-current"))
     parser.add_argument("--pi", type=Path, default=Path("/tmp/pi-v100-darwin-reference/pi/pi"))
     parser.add_argument("--rust-binary", type=Path, default=None)
+    parser.add_argument("--rust-test-binary", type=Path, help="prebuilt cargo test --bin pi-port executable")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
 
@@ -240,20 +241,12 @@ def main() -> int:
     rust: dict[str, str] = {}
     cargo_ok = False
     if node.returncode == 0 and not missing_upstream:
-        cargo, cargo_elapsed = run(
-            [
-                "cargo",
-                "test",
-                "--locked",
-                "--bin",
-                "pi-port",
-                "fuzzy::tests::upstream_",
-                "--",
-                "--test-threads=1",
-                "--nocapture",
-            ],
-            args.repo,
-        )
+        test_args = ["fuzzy::tests::upstream_", "--test-threads=1", "--nocapture"]
+        if args.rust_test_binary:
+            command = [str(args.rust_test_binary.resolve()), *test_args]
+        else:
+            command = ["cargo", "test", "--locked", "--bin", "pi-port", test_args[0], "--", *test_args[1:]]
+        cargo, cargo_elapsed = run(command, args.repo)
         print(f"Rust cargo test (setup + run): exit {cargo.returncode} in {cargo_elapsed:.2f}s")
         parse_start = time.monotonic()
         for line in cargo.stdout.splitlines():

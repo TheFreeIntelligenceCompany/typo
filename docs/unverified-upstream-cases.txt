@@ -4427,7 +4427,6 @@ packages/tui/test/regression-overlay-cjk-boundary.test.ts:7 :: excludes a wide g
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:17 :: keeps ASCII before-segment behavior at the same boundary
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:25 :: composites an overlay at the requested column when it starts inside a wide grapheme
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:37 :: composites an overlay when it starts at a wide grapheme boundary
-packages/tui/test/regression-regional-indicator-width.test.ts:18 :: wraps intermediate partial-flag list line before overflow
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:9 :: does not throw when kill(2) returns EACCES for self-signal
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:27 :: does not call kill on win32
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:42 :: preserves other error codes

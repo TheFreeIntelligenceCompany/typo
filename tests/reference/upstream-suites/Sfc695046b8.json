@@ -1,0 +1,43 @@
+{
+  "suite": "packages/tui/test/visible-width.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-node-suite.mjs",
+    "{suite}",
+    "../src/utils.ts",
+    "visibleWidth",
+    "--",
+    "{rust_tests}",
+    "width::tests::upstream_suite_adapter",
+    "--ignored",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "line": 6,
+      "title": "measures styled ASCII without counting escape sequences",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 13,
+      "title": "counts tabs as three columns in styled text",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 17,
+      "title": "measures styled non-ASCII text",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 22,
+      "title": "treats unterminated escape sequences as zero-width control characters",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    }
+  ],
+  "generated_cases": []
+}

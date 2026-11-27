@@ -687,6 +687,7 @@ for (const item of cases) {
   results.push({line: item.line, group: item.group, title: item.title, ...outcome});
 }
 writeFileSync(process.env.STREAM_RESULTS, JSON.stringify(results));
+export default function register() {}
 """
 
 
@@ -872,7 +873,7 @@ def main():
                 passed = sum(row["passed"] for row in rows)
                 print(f"{label}: {passed}/{len(rows)} passed", flush=True)
                 if result.returncode:
-                    raise RuntimeError(f"{label} exited with {result.returncode}")
+                    raise RuntimeError(f"{label} exited with {result.returncode}: {result.stderr[-1800:]} {result.stdout[-1200:]}")
             pi_rows = observations["pi"]
             rust_rows = observations["rust"]
             if [r["line"] for r in pi_rows] != [r["line"] for r in rust_rows]:

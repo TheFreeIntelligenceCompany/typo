@@ -14,7 +14,7 @@ consumes bracketed-paste markers.
 Coverage:
   * fullscreen startup, alt-screen entry, typing, bracketed paste, clear,
     resize, single/double Ctrl+C, and exit;
-  * regular-mode typing and ``/quit`` graceful shutdown;
+  * a regular-mode foreground editor handoff, draft round-trip, and /quit;
   * input/output console mode differences during the run and restoration after
     exit, when GetConsoleMode is available;
   * optional differential comparison against an official Pi executable.
@@ -552,6 +552,10 @@ def scenario_semantics(observations):
         "paste_marker_seen": observations.get("paste_marker_seen"),
         "alive_after_ctrl_c": observations.get("alive_after_ctrl_c"),
         "resize_redraw": observations.get("resize_redraw"),
+        "foreground_received_draft": observations.get("foreground_received_draft"),
+        "foreground_cooked_input": observations.get("foreground_cooked_input"),
+        "foreground_returned_draft": observations.get("foreground_returned_draft"),
+        "foreground_resumed_raw_input": observations.get("foreground_resumed_raw_input"),
         "input_mode_changed": observations.get("console_input_changed"),
         "input_mode_restored": observations.get("console_input_restored"),
         "output_mode_restored": observations.get("console_output_restored"),
@@ -630,6 +634,9 @@ def write_test_config(root, mode):
         "defaultModel": "offline",
         "enabledModels": ["fixture/offline"],
     }
+    if mode == "regular":
+        shutil.copyfile(PROBE, project / "console_mode_probe.py")
+        settings["externalEditor"] = "python console_mode_probe.py --edit"
     (agent / "models.json").write_text(
         json.dumps(models, indent=2) + "\n", encoding="utf-8"
     )
@@ -942,7 +949,7 @@ def run_scenario(exe, label, mode, root, timeout, cols=80, rows=24, log_dir=None
         sequence[0] += 1
         if isinstance(data, bytes):
             data = data.decode("utf-8")
-        inject_via_probe(pty, control_path, ack_path, sequence[0], data, timeout)
+        return inject_via_probe(pty, control_path, ack_path, sequence[0], data, timeout)
 
     try:
         pty.start()
@@ -1060,6 +1067,33 @@ def run_scenario(exe, label, mode, root, timeout, cols=80, rows=24, log_dir=None
                 "regular_mode_has_no_alt_screen",
                 not observations["startup"]["alt_screen_enter"],
             )
+            start = len(pty.snapshot())
+            send(b"original-draft")
+            wait_for(pty, lambda data: b"original-draft" in data[start:], timeout, "original draft")
+            handoff = send(b"\x07")
+            foreground_path = project / "foreground.json"
+            wait_for(pty, lambda _: foreground_path.exists(), timeout, "external editor launch")
+            report = json.loads(foreground_path.read_text(encoding="utf-8"))
+            observations["foreground_received_draft"] = report["received"] == "original-draft"
+            _check(checks, "external_editor_received_draft", observations["foreground_received_draft"], report)
+            # ENABLE_LINE_INPUT and ENABLE_ECHO_INPUT are the cooked input bits.
+            foreground_mode = report["console"]["input"]
+            observations["foreground_cooked_input"] = (
+                foreground_mode.get("ok") and foreground_mode["value"] & 0x6 == ready["before_input"] & 0x6
+            )
+            _check(checks, "foreground_cooked_input", observations["foreground_cooked_input"], foreground_mode)
+            wait_for(pty, lambda data: b"returned-draft" in data[start:], timeout, "edited draft in resumed TUI")
+            observations["foreground_returned_draft"] = True
+            _check(checks, "external_editor_returned_draft", True)
+            cleared = send(b"\x15")
+            editor_mode = handoff["input_mode"]
+            observations["foreground_resumed_raw_input"] = (
+                editor_mode.get("ok") and editor_mode == cleared["input_mode"]
+                and editor_mode["value"] != ready["before_input"]
+            )
+            _check(checks, "foreground_resumed_raw_input", observations["foreground_resumed_raw_input"],
+                   {"before": editor_mode, "resumed": cleared["input_mode"]})
+            wait_for_quiet(pty, timeout)
             draft = b"/quit"
             echo_start = len(pty.snapshot())
             send(draft)
@@ -1388,7 +1422,7 @@ def selftest():
         {item["name"] for item in without_reference}
         == {
             "physical_terminal_manual",
-            "foreground_shell_mode_restoration",
+            "interactive_shell_cancellation",
             "official_pi_reference",
         },
     )
@@ -1396,7 +1430,7 @@ def selftest():
     check(
         "pending_with_reference",
         {item["name"] for item in with_reference}
-        == {"physical_terminal_manual", "foreground_shell_mode_restoration"},
+        == {"physical_terminal_manual", "interactive_shell_cancellation"},
     )
 
     quoting = subprocess.list2cmdline(
@@ -1480,12 +1514,11 @@ def pending_checks(reference_supplied):
             ),
         },
         {
-            "name": "foreground_shell_mode_restoration",
+            "name": "interactive_shell_cancellation",
             "status": "pending",
             "detail": (
-                "This driver does not run a foreground shell command; the Unix "
-                "PTY fixture covers that path. Windows shell cancellation remains "
-                "on the manual checklist."
+                "The regular-mode scenario runs a foreground editor. Escape cancellation "
+                "of a running !shell command remains on the Windows checklist."
             ),
         },
     ]

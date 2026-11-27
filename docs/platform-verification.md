@@ -316,16 +316,13 @@ Scenarios:
   Ctrl+C once and check the process survives, then press Ctrl+C twice and
   check a clean exit. Checks alternate-screen enter/leave, bracketed-paste
   enable/disable, cursor show, and input/output console-mode restoration.
-- `regular-quit`: type `/quit`, press Enter, and check a clean exit with
-  console-mode restoration. This exercises the non-alternate-screen editor
-  path.
+- `regular-quit` sends a draft to a real foreground editor through Ctrl+G. The child reads the draft, samples its console handles, and writes an edited draft. The driver checks the returned text and samples the TUI input mode again before clearing the draft and quitting.
 
 The driver also records these as `pending`, never as passes:
 
 - `physical_terminal_manual` — real keyboard, clipboard paste, and
   window-drag resize in Windows Terminal or a console window.
-- `foreground_shell_mode_restoration` — a foreground shell command is not
-  run by this driver; the Unix PTY fixture covers that path.
+- `interactive_shell_cancellation` covers Escape during a running `!shell` command. The foreground editor check exercises a separate process handoff.
 - `official_pi_reference` — only pending when `--reference` is absent. A
   supplied reference must exist and complete both scenarios, otherwise the
   comparison is a failure.

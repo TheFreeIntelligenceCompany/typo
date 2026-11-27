@@ -157,9 +157,10 @@ def _apply_control(kernel32, handle, control_path, ack_path, last_id, controls):
     if sequence <= last_id:
         return last_id
     try:
+        input_mode = _mode(kernel32, handle)
         written = _write_console_text(kernel32, handle, text)
         controls.append({"id": sequence, "written": written})
-        ack = {"id": sequence, "written": written}
+        ack = {"id": sequence, "written": written, "input_mode": input_mode}
     except BaseException as error:  # noqa: BLE001 - report the injection failure
         controls.append(
             {
@@ -191,6 +192,19 @@ def write_result(path, result):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "--edit":
+        input_fd, output_fd, handles = _console_handles()
+        try:
+            draft = pathlib.Path(argv[1])
+            write_result("foreground.json", {
+                "console": snapshot(_kernel32(), handles),
+                "received": draft.read_text(encoding="utf-8"),
+            })
+            draft.write_text("returned-draft", encoding="utf-8")
+        finally:
+            os.close(input_fd)
+            os.close(output_fd)
+        return 0
     if "--" not in argv:
         print(
             "usage: console_mode_probe.py --result PATH [--ready PATH] -- EXE [ARGS...]",

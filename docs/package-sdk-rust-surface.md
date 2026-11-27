@@ -15,7 +15,7 @@ Comparison was made against the official macOS arm64 binary
 | Package | Public exports | Extension host? |
 | --- | --- | --- |
 | `@earendil-works/pi-coding-agent` | `.`, `./rpc-entry`, `./client`, `./experimental/plugin` | Only `.` is a virtual module; the other subpaths are not supplied to extensions |
-| `@earendil-works/pi-agent-core` | `.`, `./package.json` | `.` exports the extension tool-call helper |
+| `@earendil-works/pi-agent-core` | `.`, `./package.json` | `.` exports the Agent class, loop functions, tool-call helper and stream helpers |
 | `@earendil-works/pi-ai` | `.`, `./models`, `./compat`, `./providers/*`, `./api/*`, `./utils/*`, `./oauth`, `./bedrock-provider`, `./bun-oauth` | Root is the compat module; `./compat`, `./oauth`, and `./providers/all` are virtual; other subpaths are unavailable |
 | `@earendil-works/pi-tui` | `main`/`types` only (no `exports` map) | Root only |
 | `@earendil-works/chord`, `pi-client`, `pi-codemode`, `pi-durable`, `pi-evals`, `pi-mcp`, `pi-protocol`, `pi-server`, `pi-telemetry` | Internal workspace packages | Not extension virtual modules |
@@ -98,7 +98,7 @@ not a stable upstream-compatible Rust SDK and do not model Pi's
 | `typebox`, `@sinclair/typebox` | Vendored TypeBox root (`Type`, schemas, etc.) |
 | `typebox/compile`, `@sinclair/typebox/compile` | `Compile`, `Validator`, `Code`, default export |
 | `typebox/value`, `@sinclair/typebox/value` | `Value` namespace, named value helpers, default export |
-| `@earendil-works/pi-agent-core`, `@mariozechner/pi-agent-core` | runToolCall executes extension tools with argument validation, before/after hooks and updates |
+| `@earendil-works/pi-agent-core`, `@mariozechner/pi-agent-core` | Agent, agentLoop, agentLoopContinue, runAgentLoop, runAgentLoopContinue, runToolCall, setDefaultStreamFn and streamProxy |
 | `@earendil-works/pi-tui`, `@mariozechner/pi-tui` | Rust-backed render-component module (`Text`, `Container`, `Box`, `Spacer`, `SelectList`, `Editor`, `visibleWidth`, `truncateToWidth`, `CURSOR_MARKER`, …) |
 | `@earendil-works/pi-coding-agent` | `Theme`, `theme`, `CustomEditor`, `CONFIG_DIR_NAME`, `getAgentDir`, `DynamicBorder`, key-hint helpers, tool-definition/event helpers |
 | `@mariozechner/pi-coding-agent` | Re-exports the `@earendil-works` module |
@@ -310,18 +310,16 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
 | `cargo test --locked --offline --test resources` | 67 passed |
 | `cargo test --locked --offline --test packages` | 9 passed |
 
+The original Agent and agent-loop suites run through both CLI extension hosts.
+All 77 cases pass, including 14 generated cases. Both package names expose the
+same class and functions. New agents use the host's default compatibility stream.
+[Agent comparison](../tests/reference/agent-sdk-suite.py) and [agent-loop comparison](../tests/reference/agent-core-suite.py).
+
 ## Remaining gaps (explicitly TypeScript-only or partial)
 
 - **`createAgentSession` / `AgentSession` / managers/runtime classes**: no Rust
   or JavaScript object graph. Use CLI or RPC; the TS class identity,
   constructor options, and in-process callback subscriptions remain TS-only.
-- Official Pi exposes `Agent`, `agentLoop`, `agentLoopContinue`, `runAgentLoop` and
-  `runToolCall` as functions from extensions. The Rust host implements `runToolCall`.
-  The pinned agent-loop suite exercises 37 cases inside the official extension
-  host, including four generated cases. Two exercise the tool-call helper. The
-  remaining cases track the missing agent-loop API. The native CLI's tool
-  scheduling, hook and transcript probes run separately in
-  [agent-loop-suite.py](../tests/reference/agent-loop-suite.py).
 - **Broader `pi-ai` runtime**: root/`compat` provide the registry, core
   transcript/validation helpers, built-in stream factories, and catalog
   getters. Pi's auth, image, faux, environment, and model-runtime registries

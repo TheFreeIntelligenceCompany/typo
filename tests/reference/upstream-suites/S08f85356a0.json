@@ -1,0 +1,273 @@
+{
+  "suite": "packages/agent/test/agent.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/agent-sdk-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/agent-sdk-suite.py --upstream {upstream} --suite {suite} --pi {pi} --rust {rust}",
+  "seconds": 6.949,
+  "cli_comparisons": 2,
+  "cases": [
+    {
+      "line": 107,
+      "title": "uses the configured default when a legacy caller omits streamFn",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 128,
+      "title": "should create an agent instance with default state",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 142,
+      "title": "should create an agent instance with custom initial state",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 158,
+      "title": "converts initial prompt and tools into transcript state",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 178,
+      "title": "declares tool loadout changes to the model before the next request",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 226,
+      "title": "merges tool changes into a pending system message",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 261,
+      "title": "rewrites pending tool declarations to match the executable set",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 296,
+      "title": "restores the transcript baseline when reset",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.reset"
+    },
+    {
+      "line": 323,
+      "title": "should subscribe to events",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.processEvents"
+    },
+    {
+      "line": 345,
+      "title": "emits full lifecycle events for thrown run failures",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.processEvents"
+    },
+    {
+      "line": 376,
+      "title": "should await async subscribers before prompt resolves",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.processEvents"
+    },
+    {
+      "line": 414,
+      "title": "waitForIdle should wait for async subscribers",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.processEvents"
+    },
+    {
+      "line": 449,
+      "title": "should pass the active abort signal to subscribers",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.abort"
+    },
+    {
+      "line": 487,
+      "title": "should ignore tool updates after the tool execution settles",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::executePreparedToolCall"
+    },
+    {
+      "line": 552,
+      "title": "should ignore a settled parallel tool update while another tool is still running",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::executePreparedToolCall"
+    },
+    {
+      "line": 628,
+      "title": "should update state with mutators",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 663,
+      "title": "should support steering message queue",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 673,
+      "title": "should support follow-up message queue",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 683,
+      "title": "should handle abort controller",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.abort"
+    },
+    {
+      "line": 690,
+      "title": "should reject reset while processing without corrupting the transcript",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.reset"
+    },
+    {
+      "line": 724,
+      "title": "should throw when prompt() called while streaming",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent"
+    },
+    {
+      "line": 764,
+      "title": "should throw when continue() called while streaming",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 800,
+      "title": "continue() should process queued follow-up messages after an assistant turn",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 874,
+      "title": "keeps legacy prepareNextTurn signal callback behavior",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 915,
+      "title": "forwards finishTurn through AgentOptions with the active abort signal",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.abort"
+    },
+    {
+      "line": 1057,
+      "title": "keeps steering ahead of follow-up from a non-assistant continuation tail",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1123,
+      "title": "keeps queues when finishTurn ends the run",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1150,
+      "title": "previews the next selected queued messages without consuming them",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1169,
+      "title": "forwards provider stream event observers through AgentOptions",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::streamAssistantResponse"
+    },
+    {
+      "line": 1191,
+      "title": "forwards sessionId to streamFunction options",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::streamAssistantResponse"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 841,
+      "title": "continue() keeps 'one-at-a-time' steering semantics for assistant-tail fallback",
+      "fullName": "Agent continue() keeps 'one-at-a-time' steering semantics for assistant-tail fallback",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 841,
+      "title": "continue() keeps 'all' steering semantics for assistant-tail fallback",
+      "fullName": "Agent continue() keeps 'all' steering semantics for assistant-tail fallback",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 962,
+      "title": "rejects a queued continuation from 'empty' context without draining queues",
+      "fullName": "Agent rejects a queued continuation from 'empty' context without draining queues",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 962,
+      "title": "rejects a queued continuation from 'system-only' context without draining queues",
+      "fullName": "Agent rejects a queued continuation from 'system-only' context without draining queues",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 995,
+      "title": "defers follow-up input on the first continuation request from a 'user' tail",
+      "fullName": "Agent defers follow-up input on the first continuation request from a 'user' tail",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 995,
+      "title": "defers follow-up input on the first continuation request from a 'toolResult' tail",
+      "fullName": "Agent defers follow-up input on the first continuation request from a 'toolResult' tail",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1024,
+      "title": "polls 'one-at-a-time' steering at continuation startup",
+      "fullName": "Agent polls 'one-at-a-time' steering at continuation startup",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1024,
+      "title": "polls 'all' steering at continuation startup",
+      "fullName": "Agent polls 'all' steering at continuation startup",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1086,
+      "title": "keeps queues on a error response even when finishTurn requests continuation",
+      "fullName": "Agent keeps queues on a error response even when finishTurn requests continuation",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::runLoop"
+    },
+    {
+      "line": 1086,
+      "title": "keeps queues on a aborted response even when finishTurn requests continuation",
+      "fullName": "Agent keeps queues on a aborted response even when finishTurn requests continuation",
+      "status": "verified",
+      "evidence": "src/extensions/agent-core.mjs::Agent.abort"
+    }
+  ]
+}

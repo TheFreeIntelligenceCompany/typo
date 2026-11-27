@@ -673,8 +673,8 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 
 | Upstream file | Cases | Status | Rust / differential evidence |
 | --- | ---: | --- | --- |
-| `agent-loop.test.ts` | 33 | DIFF | [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior. |
-| `agent.test.ts` | 30 | PARTIAL | [tests/sessions.rs::startup_moves_legacy_agent_root_sessions_into_their_project](../tests/sessions.rs) + Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
+| `agent-loop.test.ts` | 33 | DIFF | Both executable extension hosts pass all 33 literal and four generated assertions. [Comparison](../tests/reference/agent-core-suite.py) |
+| `agent.test.ts` | 30 | DIFF | Both executable extension hosts pass all 30 literal and ten generated assertions for state, events, streaming and queue behavior. [Comparison](../tests/reference/agent-sdk-suite.py) |
 | `e2e.test.ts` | 10 | PARTIAL | Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
 | `proxy.test.ts` | 3 | PARTIAL | [tests/events.rs::global_proxy_fills_unset_environment_and_preserves_process_overrides](../tests/events.rs) + Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
 | `utils/calculate.ts` (non-test) | — | FIXTURE | Fixture/helper for suites in this package; no independent assertion. |

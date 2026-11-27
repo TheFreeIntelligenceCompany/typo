@@ -1410,11 +1410,13 @@ impl Registry {
         mut progress: impl FnMut(usize, Value) -> Result<(), Error>,
         mut completed: impl FnMut(usize, Result<Value, String>) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        if calls.is_empty() {
+            return Ok(());
+        }
         let mut requests = Vec::with_capacity(calls.len());
         let mut originals = Vec::with_capacity(calls.len());
         let mut server_name = None;
         for (name, args) in calls {
-            let args = self.validate_arguments(&name, args)?;
             let Target::Server { server, original } = &self.tools[&name].target else {
                 return Err("MCP batch requires server tools".into());
             };

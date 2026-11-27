@@ -1510,9 +1510,6 @@ impl Agent {
             }
             let args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
                 .unwrap_or_else(|_| Value::new_object());
-            if self.mcp.validate_arguments(name, args.clone()).is_err() {
-                return Ok(None);
-            }
             jobs.push((call.clone(), name.to_owned(), args));
         }
         if !self.mcp.supports_server_batch(
@@ -1540,20 +1537,33 @@ impl Agent {
             ["resize"]
             .clone();
         let resize = self.settings.resize_images;
-        for (call, name, args) in &jobs {
-            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
-        }
         let mut results = vec![None; jobs.len()];
-        let input = jobs
-            .iter()
-            .map(|(_, name, args)| (name.clone(), args.clone()))
-            .collect();
+        let mut input = Vec::new();
+        let mut source_indices = Vec::new();
+        for (index, (call, name, args)) in jobs.iter().enumerate() {
+            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
+            match self.mcp.validate_arguments(name, args.clone()) {
+                Ok(args) => {
+                    source_indices.push(index);
+                    input.push((name.clone(), args));
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    let payload =
+                        object! {content:[{"type":"text",text:message.as_str()}],details:{}};
+                    sink.emit(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true})?;
+                    results[index] = Some((payload, true));
+                }
+            }
+        }
         let outcome = self.mcp.call_server_batch(input, &sink.cancel,
             |index, partial| {
+                let index = source_indices[index];
                 let (call, name, args) = &jobs[index];
                 sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})
             },
             |index, result| {
+                let index = source_indices[index];
                 let is_error = result.as_ref().map_or(true, |payload| payload["isError"] == true);
                 let mut payload = result.unwrap_or_else(|error| object! {content:[{"type":"text",text:error.as_str()}],details:{}});
                 crate::image::normalize_tool_result_images(&mut payload["content"], &limits, resize);

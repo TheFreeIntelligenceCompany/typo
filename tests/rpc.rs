@@ -681,8 +681,14 @@ fi
                     .dump(),
             )
             .unwrap();
-            let calls = [("first", "one"), ("second", "two")].into_iter().map(|(id,label)|
-            object! {id:id,function:{name:"mcp__docs__probe",arguments:object! {label:label}.dump()}}).collect();
+            let calls = [
+                ("first", object! {label:"one"}),
+                ("invalid", object! {}),
+                ("second", object! {label:"two"}),
+            ]
+            .into_iter()
+            .map(|(id, args)| object! {id:id,function:{name:"mcp__docs__probe",arguments:args.dump()}})
+            .collect();
             fs::write(dir.join("calls"), chat_sse::tool_calls(calls)).unwrap();
         },
     );
@@ -700,11 +706,13 @@ fi
         .iter()
         .filter(|event| event["type"] == "tool_execution_end")
         .collect();
-    assert_eq!(ends.len(), 2);
-    assert_eq!(ends[0]["toolCallId"], "second");
-    assert_eq!(ends[0]["result"]["content"][0]["text"], "two");
-    assert_eq!(ends[1]["toolCallId"], "first");
-    assert_eq!(ends[1]["result"]["content"][0]["text"], "one");
+    assert_eq!(ends.len(), 3);
+    assert_eq!(ends[0]["toolCallId"], "invalid");
+    assert_eq!(ends[0]["isError"], true);
+    assert_eq!(ends[1]["toolCallId"], "second");
+    assert_eq!(ends[1]["result"]["content"][0]["text"], "two");
+    assert_eq!(ends[2]["toolCallId"], "first");
+    assert_eq!(ends[2]["result"]["content"][0]["text"], "one");
     for (id, text) in [("first", "one"), ("second", "two")] {
         assert!(
             events
@@ -719,7 +727,7 @@ fi
         .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
         .map(|event| event["message"]["toolCallId"].as_str().unwrap())
         .collect();
-    assert_eq!(results, ["first", "second"]);
+    assert_eq!(results, ["first", "invalid", "second"]);
 }
 
 #[test]

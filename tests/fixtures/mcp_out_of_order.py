@@ -1,6 +1,7 @@
 """MCP stdio peer that completes the second call before the first."""
 import json
 import os
+from pathlib import Path
 import sys
 import time
 
@@ -8,6 +9,15 @@ import time
 def send(value):
     print(json.dumps(value), flush=True)
 
+
+def finish(call, label):
+    send({"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+        "progressToken": call["params"]["_meta"]["progressToken"], "progress": 1, "message": label}})
+    send({"jsonrpc": "2.0", "id": call["id"], "result": {
+        "content": [{"type": "text", "text": label}]}})
+
+
+peer = os.environ.get("MCP_BATCH_PEER")
 pending = []
 timed_out = None
 saw_timeout_cancel = False
@@ -24,6 +34,22 @@ for line in sys.stdin:
         if os.environ.get("MCP_BATCH_DISCONNECT") == "before-results":
             sys.exit(0)
         label = request["params"].get("arguments", {}).get("label")
+        if peer == "fast":
+            Path("fast-called").touch()
+            if os.environ.get("MCP_BATCH_PEER_DISCONNECT"):
+                sys.exit(0)
+            finish(request, label)
+            continue
+        if peer == "slow":
+            deadline = time.monotonic() + 2
+            while not Path("fast-called").exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            if Path("fast-called").exists():
+                time.sleep(0.15)
+            else:
+                label = "sibling was not dispatched concurrently"
+            finish(request, label)
+            continue
         if label == "recovery" and os.environ.get("MCP_BATCH_TIMEOUT"):
             assert saw_timeout_cancel
             send({"jsonrpc":"2.0", "id":request["id"], "result":{"content":[{"type":"text", "text":label}]}})
@@ -41,11 +67,7 @@ for line in sys.stdin:
                 if label == "slow" and os.environ.get("MCP_BATCH_TIMEOUT"):
                     timed_out = call["id"]
                     continue
-                send({"jsonrpc":"2.0", "method":"notifications/progress", "params":{
-                    "progressToken":call["params"]["_meta"]["progressToken"], "progress":1,
-                    "message":label}})
-                send({"jsonrpc":"2.0", "id":call["id"], "result":{
-                    "content":[{"type":"text", "text":label}]}})
+                finish(call, label)
                 if os.environ.get("MCP_BATCH_DISCONNECT") == "after-result":
                     sys.exit(0)
     elif method == "notifications/cancelled" and timed_out is not None:

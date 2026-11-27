@@ -1594,17 +1594,16 @@ impl Agent {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 let mut batch = Some(self.mcp.start_server_batch(input)?);
                 let mut hooks_in_flight = 0;
-                let mut transport_error = None;
                 while batch.is_some() || hooks_in_flight > 0 {
                     if let Some(active) = batch.as_mut() {
                         match self.mcp.next_server_batch_event(active, &sink.cancel) {
-                            Ok(Some(crate::mcp::BatchEvent::Waiting)) => {}
-                            Ok(Some(crate::mcp::BatchEvent::Progress(index, partial))) => {
+                            Some(crate::mcp::BatchEvent::Waiting) => {}
+                            Some(crate::mcp::BatchEvent::Progress(index, partial)) => {
                                 let (call, name, args) = &jobs[source_indices[index]];
                                 sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})?;
                                 continue;
                             }
-                            Ok(Some(crate::mcp::BatchEvent::Completed(index, result))) => {
+                            Some(crate::mcp::BatchEvent::Completed(index, result)) => {
                                 let index = source_indices[index];
                                 let outcome = result.map_err(Into::into);
                                 if let Some(mut event) = result_events[index].take() {
@@ -1653,11 +1652,7 @@ impl Agent {
                                 }
                                 continue;
                             }
-                            Ok(None) => batch = None,
-                            Err(error) => {
-                                batch = None;
-                                transport_error = Some(error);
-                            }
+                            None => batch = None,
                         }
                     }
                     let message = if hooks_in_flight == 0 {
@@ -1685,7 +1680,7 @@ impl Agent {
                         }
                     }
                 }
-                transport_error.map_or(Ok(()), Err)
+                Ok(())
             })
         };
         if let Err(error) = outcome {

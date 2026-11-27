@@ -12,6 +12,9 @@ def send(message):
     print(json.dumps(dict(jsonrpc="2.0", **message)), flush=True)
 
 current_tool = os.environ["MCP_FIXTURE_NAME"]
+replacement_tool = os.environ.get("MCP_REPLACE_WITH")
+replacement_listed = False
+withdrawn_calls = []
 
 def publish_from_idle():
     global current_tool
@@ -42,7 +45,7 @@ for line in sys.stdin:
         assert Path(unquote(urlparse(root["uri"]).path)) == path
         result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}, "resources": {}},
                   "serverInfo": {"name": "fixture", "version": "1"}}
-        if os.environ.get("MCP_START_EMPTY") or os.environ.get("MCP_REPLACE_WITH"):
+        if os.environ.get("MCP_START_EMPTY") or replacement_tool:
             del result["capabilities"]["resources"]
     elif method == "notifications/initialized":
         continue
@@ -77,14 +80,19 @@ for line in sys.stdin:
                          {"progressToken": token, "progress": 2, "message": "Finishing"}]:
             send({"method": "notifications/progress", "params": progress})
         if req["params"]["name"] != current_tool:
-            send({"id": req["id"], "error": {"code": -32601,
-                  "message": "Tool mcp__peer__" + req["params"]["name"] + " not found"}})
+            error = {"id": req["id"], "error": {"code": -32601,
+                     "message": "Tool mcp__peer__" + req["params"]["name"] + " not found"}}
+            if replacement_tool and current_tool == replacement_tool and not replacement_listed:
+                # Hold the stale call until the replacement list is sent so the
+                # next provider request observes the new catalog under load.
+                withdrawn_calls.append(error)
+            else:
+                send(error)
             continue
         count = req["params"]["arguments"]["count"]
         assert type(count) is int
-        replacement = os.environ.get("MCP_REPLACE_WITH")
-        if replacement and replacement != current_tool:
-            current_tool = replacement
+        if replacement_tool and replacement_tool != current_tool:
+            current_tool = replacement_tool
             send({"method": "notifications/tools/list_changed"})
         result = {"content": [{"type": "text", "text": f"count={count}"}],
                   "structuredContent": {"count": count}, "_meta": {"fixture": "internal"}}
@@ -113,6 +121,11 @@ for line in sys.stdin:
     else:
         raise AssertionError(method)
     send({"id": req["id"], "result": result})
+    if method == "tools/list" and req["params"].get("cursor") == "page2" and current_tool == replacement_tool:
+        replacement_listed = True
+        for error in withdrawn_calls:
+            send(error)
+        withdrawn_calls.clear()
 
 if os.environ.get("MCP_CLOSE_MARKER"):
     Path(os.environ["MCP_CLOSE_MARKER"]).write_text("closed")

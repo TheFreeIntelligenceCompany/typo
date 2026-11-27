@@ -115,6 +115,20 @@ pub(super) struct Batch {
     buffered: Option<(Instant, String)>,
 }
 
+impl Batch {
+    pub(super) fn new(method: &'static str) -> Self {
+        Self {
+            method,
+            pending: Default::default(),
+            buffered: None,
+        }
+    }
+
+    pub(super) fn pending_indices(self) -> impl Iterator<Item = usize> {
+        self.pending.into_values().map(|(index, _)| index)
+    }
+}
+
 #[derive(Default)]
 struct Pages {
     cursors: HashSet<String>,
@@ -213,34 +227,26 @@ impl Client {
         Ok(Some(json::parse(line)?))
     }
 
-    pub(super) fn start_batch(
+    pub(super) fn start_batch_request(
         &mut self,
-        method: &'static str,
-        requests: Vec<Value>,
-    ) -> Result<Batch, Error> {
-        if !self.supports_batch() {
-            return Err("Concurrent MCP HTTP requests are not supported yet".into());
-        }
+        batch: &mut Batch,
+        index: usize,
+        mut params: Value,
+    ) -> Result<(), Error> {
+        self.next_id += 1;
+        let id = self.next_id;
+        params["_meta"]["progressToken"] = id.into();
+        self.send(object! {jsonrpc:"2.0",id:id,method:batch.method,params:params})?;
         // Report requests that expire together in the order they were sent.
-        let mut pending = std::collections::BTreeMap::new();
-        for (index, mut params) in requests.into_iter().enumerate() {
-            self.next_id += 1;
-            let id = self.next_id;
-            params["_meta"]["progressToken"] = id.into();
-            self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
-            pending.insert(id, (index, Instant::now()));
-        }
-        Ok(Batch {
-            method,
-            pending,
-            buffered: None,
-        })
+        batch.pending.insert(id, (index, Instant::now()));
+        Ok(())
     }
 
     pub(super) fn next_batch_event(
         &mut self,
         batch: &mut Batch,
         cancel: &crate::provider::Cancellation,
+        max_wait: Duration,
     ) -> Result<Option<BatchEvent>, Error> {
         while !batch.pending.is_empty() {
             let aborted = cancel.aborted();
@@ -251,7 +257,7 @@ impl Client {
                     .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
                     .min()
                     .unwrap_or(Duration::ZERO)
-                    .min(Duration::from_millis(5));
+                    .min(max_wait);
                 let Transport::Stdio(transport) = &self.transport else {
                     return Err("Concurrent MCP HTTP requests are not supported yet".into());
                 };
@@ -345,8 +351,13 @@ impl Client {
         mut completed: impl FnMut(usize, &Result<Value, String>) -> Result<(), Error>,
     ) -> Result<Vec<Result<Value, String>>, Error> {
         let mut results = vec![None; requests.len()];
-        let mut batch = self.start_batch(method, requests)?;
-        while let Some(event) = self.next_batch_event(&mut batch, cancel)? {
+        let mut batch = Batch::new(method);
+        for (index, request) in requests.into_iter().enumerate() {
+            self.start_batch_request(&mut batch, index, request)?;
+        }
+        while let Some(event) =
+            self.next_batch_event(&mut batch, cancel, Duration::from_millis(5))?
+        {
             match event {
                 BatchEvent::Waiting => {}
                 BatchEvent::Progress(index, params) => progress(index, &params)?,

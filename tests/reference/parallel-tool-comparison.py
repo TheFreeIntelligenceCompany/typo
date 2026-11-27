@@ -23,6 +23,7 @@ def run(binary, scenario):
         agent = root / "agent"
         agent.mkdir()
         requests = []
+        multi_peer = scenario.startswith("mcp-peers")
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -62,7 +63,8 @@ def run(binary, scenario):
                             tool_inputs = tool_inputs[:1]
                         calls = [
                             {"index": index, "id": call_id, "type": "function", "function": {
-                                "name": "mcp__docs__probe", "arguments": json.dumps(args)}}
+                                "name": f"mcp__{call_id if multi_peer else 'docs'}__probe",
+                                "arguments": json.dumps(args)}}
                             for index, (call_id, args) in enumerate(tool_inputs)
                         ]
                     if scenario in ("bash-updates", "bash-throttle", "bash-truncation", "bash-byte-truncation"):
@@ -100,7 +102,7 @@ def run(binary, scenario):
             (agent / "models.json").write_text(json.dumps(model))
             if scenario.startswith("mcp"):
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
-                (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"docs": {
+                servers = {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
                     **({"timeout": 0.5} if scenario in ("mcp-timeout", "mcp-result-hooks-slow") else {}),
                     "env": {
@@ -110,7 +112,13 @@ def run(binary, scenario):
                         "mcp-result-hooks": {"MCP_BATCH_STAGGER": "1"},
                         "mcp-disconnect-single": {"MCP_BATCH_DISCONNECT": "before-results"},
                     }.get(scenario, {})
-                }}}))
+                }}
+                if multi_peer:
+                    servers = {name: {"command": sys.executable, "args": [str(peer)], "exposure": "direct",
+                                      "env": {"MCP_BATCH_PEER": name}} for name in ("slow", "fast")}
+                    if scenario == "mcp-peers-disconnect":
+                        servers["fast"]["env"]["MCP_BATCH_PEER_DISCONNECT"] = "1"
+                (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
@@ -187,7 +195,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
+            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
@@ -214,7 +222,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate")
+    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers", "mcp-peers-disconnect")
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

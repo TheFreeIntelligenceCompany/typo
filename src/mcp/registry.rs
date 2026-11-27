@@ -8,7 +8,10 @@ use crate::{Error, provider::Cancellation, resources::Resources};
 use json::{JsonValue as Value, object};
 use pi_port::Args;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    time::Duration,
+};
 
 struct Tool {
     validator: std::sync::OnceLock<Result<super::arguments::Schema, String>>,
@@ -40,8 +43,13 @@ struct Connection {
 }
 
 pub(crate) struct ServerBatch {
-    server: String,
     originals: Vec<String>,
+    peers: VecDeque<ServerRequests>,
+    failures: VecDeque<(usize, String)>,
+}
+
+struct ServerRequests {
+    server: String,
     resources: bool,
     requests: Batch,
 }
@@ -1395,22 +1403,13 @@ impl Registry {
             .is_some_and(|tool| matches!(tool.target, Target::Server { .. }))
     }
     pub(crate) fn supports_server_batch(&self, names: &[&str]) -> bool {
-        let mut server_name = None;
-        for name in names {
-            let Some(tool) = self.tools.get(*name).filter(|tool| tool.active) else {
-                return false;
-            };
-            let Target::Server { server, .. } = &tool.target else {
-                return false;
-            };
-            if server_name.is_some_and(|previous| previous != server) {
-                return false;
-            }
-            server_name = Some(server);
-        }
-        server_name.is_some_and(|name| {
-            self.connections.iter().any(|connection| {
-                &connection.server.name == name && connection.client.supports_batch()
+        names.iter().all(|name| {
+            self.tools.get(*name).is_some_and(|tool| {
+                tool.active
+                    && matches!(&tool.target, Target::Server { server, .. } if self
+                        .connections
+                        .iter()
+                        .any(|connection| &connection.server.name == server && connection.client.supports_batch()))
             })
         })
     }
@@ -1419,52 +1418,107 @@ impl Registry {
         &mut self,
         calls: Vec<(String, Value)>,
     ) -> Result<ServerBatch, Error> {
-        let mut requests = Vec::with_capacity(calls.len());
-        let mut originals = Vec::with_capacity(calls.len());
-        let mut server_name = None;
-        for (name, args) in calls {
+        let mut batch = ServerBatch {
+            originals: Vec::with_capacity(calls.len()),
+            peers: VecDeque::new(),
+            failures: VecDeque::new(),
+        };
+        for (index, (name, args)) in calls.into_iter().enumerate() {
             let Target::Server { server, original } = &self.tools[&name].target else {
                 return Err("MCP batch requires server tools".into());
             };
-            if server_name
-                .as_ref()
-                .is_some_and(|previous| previous != server)
-            {
-                return Err("MCP batch spans servers".into());
+            let connection = self
+                .connections
+                .iter_mut()
+                .find(|connection| &connection.server.name == server)
+                .ok_or("Missing MCP connection")?;
+            let peer_index = batch
+                .peers
+                .iter()
+                .position(|peer| &peer.server == server)
+                .unwrap_or_else(|| {
+                    batch.peers.push_back(ServerRequests {
+                        server: server.clone(),
+                        resources: connection.resources,
+                        requests: Batch::new("tools/call"),
+                    });
+                    batch.peers.len() - 1
+                });
+            batch.originals.push(original.clone());
+            if let Err(error) = connection.client.start_batch_request(
+                &mut batch.peers[peer_index].requests,
+                index,
+                object! {name:original.as_str(),arguments:args},
+            ) {
+                batch.failures.push_back((index, error.to_string()));
             }
-            server_name = Some(server.clone());
-            originals.push(original.clone());
-            requests.push(object! {name:original.as_str(),arguments:args});
         }
-        let server = server_name.ok_or("Empty MCP batch")?;
-        let connection = self
-            .connections
-            .iter_mut()
-            .find(|connection| connection.server.name == server)
-            .ok_or("Missing MCP connection")?;
-        let requests = connection.client.start_batch("tools/call", requests)?;
-        Ok(ServerBatch {
-            server,
-            originals,
-            resources: connection.resources,
-            requests,
-        })
+        Ok(batch)
     }
 
     pub(crate) fn next_server_batch_event(
         &mut self,
         batch: &mut ServerBatch,
         cancel: &Cancellation,
-    ) -> Result<Option<BatchEvent>, Error> {
-        let connection = self
-            .connections
-            .iter_mut()
-            .find(|connection| connection.server.name == batch.server)
-            .ok_or("Missing MCP connection")?;
-        let event = connection
-            .client
-            .next_batch_event(&mut batch.requests, cancel)?;
-        Ok(event.map(|event| match event {
+    ) -> Option<BatchEvent> {
+        if let Some((index, error)) = batch.failures.pop_front() {
+            return Some(BatchEvent::Completed(index, Err(error)));
+        }
+        let peers = batch.peers.len();
+        let max_wait = if peers == 1 {
+            Duration::from_millis(5)
+        } else {
+            Duration::ZERO
+        };
+        for _ in 0..peers {
+            let mut peer = batch.peers.pop_front().expect("pending MCP peer");
+            let event = self
+                .connections
+                .iter_mut()
+                .find(|connection| connection.server.name == peer.server)
+                .ok_or_else(|| Error::from("Missing MCP connection"))
+                .and_then(|connection| {
+                    connection
+                        .client
+                        .next_batch_event(&mut peer.requests, cancel, max_wait)
+                });
+            match event {
+                Ok(None) => {}
+                Ok(Some(BatchEvent::Waiting)) => batch.peers.push_back(peer),
+                Ok(Some(event)) => {
+                    let event = Self::convert_batch_event(&batch.originals, &peer, event);
+                    batch.peers.push_back(peer);
+                    return Some(event);
+                }
+                Err(error) => {
+                    let error = error.to_string();
+                    batch.failures.extend(
+                        peer.requests
+                            .pending_indices()
+                            .map(|index| (index, error.clone())),
+                    );
+                    if let Some((index, error)) = batch.failures.pop_front() {
+                        return Some(BatchEvent::Completed(index, Err(error)));
+                    }
+                }
+            }
+        }
+        if batch.peers.is_empty() {
+            return None;
+        }
+        // Poll all live peers before waiting so a slow peer does not delay a ready one.
+        if peers > 1 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Some(BatchEvent::Waiting)
+    }
+
+    fn convert_batch_event(
+        originals: &[String],
+        peer: &ServerRequests,
+        event: BatchEvent,
+    ) -> BatchEvent {
+        match event {
             BatchEvent::Waiting => BatchEvent::Waiting,
             BatchEvent::Progress(index, params) => {
                 let text = params["message"]
@@ -1481,23 +1535,18 @@ impl Registry {
                     index,
                     object! {
                         content:[{"type":"text",text:text.as_str()}],
-                        details:{server:batch.server.as_str(),tool:batch.originals[index].as_str()}
+                        details:{server:peer.server.as_str(),tool:originals[index].as_str()}
                     },
                 )
             }
             BatchEvent::Completed(index, result) => {
                 let result = result.and_then(|value| {
-                    super::result::convert(
-                        &batch.server,
-                        &batch.originals[index],
-                        value,
-                        batch.resources,
-                    )
-                    .map_err(|error| error.to_string())
+                    super::result::convert(&peer.server, &originals[index], value, peer.resources)
+                        .map_err(|error| error.to_string())
                 });
                 BatchEvent::Completed(index, result)
             }
-        }))
+        }
     }
 
     pub fn validate_arguments(&self, name: &str, arguments: Value) -> Result<Value, Error> {

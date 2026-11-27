@@ -8,6 +8,63 @@ use std::{
 
 type ProgressCallback<'a> = dyn FnMut(&Value) -> Result<(), Error> + 'a;
 
+#[cfg(all(test, unix))]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn routes_out_of_order_responses_and_progress_to_their_requests() {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_out_of_order.py"
+        );
+        let config = object! {command:"python3",args:[script],timeout:5};
+        let (mut client, _, _) =
+            Client::connect("batch", &config, None, &std::env::current_dir().unwrap()).unwrap();
+        let mut progress = Vec::new();
+        let results = client
+            .request_batch_with_progress(
+                "tools/call",
+                vec![
+                    object! {name:"first",arguments:{}},
+                    object! {name:"second",arguments:{}},
+                ],
+                &crate::provider::Cancellation::default(),
+                |index, params| {
+                    progress.push((index, params["message"].to_string()));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(progress, [(1, "second".into()), (0, "first".into())]);
+        assert_eq!(results[0].as_ref().unwrap()["content"][0]["text"], "first");
+        assert_eq!(results[1].as_ref().unwrap()["content"][0]["text"], "second");
+        assert!(client.request("ping", object! {}).unwrap().is_object());
+    }
+
+    #[test]
+    fn cancelling_a_pending_batch_keeps_the_connection_usable() {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_out_of_order.py"
+        );
+        let config = object! {command:"python3",args:[script],timeout:5};
+        let (mut client, _, _) =
+            Client::connect("batch", &config, None, &std::env::current_dir().unwrap()).unwrap();
+        let cancellation = crate::provider::Cancellation::with_timeout(Duration::from_millis(100));
+        let results = client
+            .request_batch_with_progress(
+                "tools/call",
+                vec![object! {name:"waiting",arguments:{}}],
+                &cancellation,
+                |_, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(results[0].as_ref().unwrap_err(), "MCP request aborted");
+        assert!(client.request("ping", object! {}).unwrap().is_object());
+    }
+}
+
 enum Transport {
     Stdio(StdioTransport),
     Http(Box<Http>),
@@ -43,6 +100,118 @@ fn workspace_root(cwd: &Path) -> Value {
 }
 
 impl Client {
+    /// Send a group of requests on one connection and route responses by ID.
+    /// Results retain request order even when the server answers out of order.
+    #[allow(dead_code)] // The parallel MCP scheduler will call this after registry integration.
+    pub(super) fn request_batch_with_progress(
+        &mut self,
+        method: &str,
+        requests: Vec<Value>,
+        cancel: &crate::provider::Cancellation,
+        mut progress: impl FnMut(usize, &Value) -> Result<(), Error>,
+    ) -> Result<Vec<Result<Value, String>>, Error> {
+        if matches!(self.transport, Transport::Http(_)) {
+            return Err("Concurrent MCP HTTP requests are not supported yet".into());
+        }
+        if cancel.aborted() {
+            return Ok(requests
+                .into_iter()
+                .map(|_| Err("MCP request aborted".into()))
+                .collect());
+        }
+        let mut pending = std::collections::HashMap::new();
+        let mut results = vec![None; requests.len()];
+        for (index, mut params) in requests.into_iter().enumerate() {
+            self.next_id += 1;
+            let id = self.next_id;
+            params["_meta"]["progressToken"] = id.into();
+            self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
+            pending.insert(id, (index, Instant::now()));
+        }
+        while !pending.is_empty() {
+            let now = Instant::now();
+            let expired: Vec<_> = pending
+                .iter()
+                .filter_map(|(&id, &(_, start))| {
+                    (cancel.aborted() || now.duration_since(start) >= self.timeout).then_some(id)
+                })
+                .collect();
+            for id in expired {
+                let (index, _) = pending.remove(&id).expect("pending request");
+                let aborted = cancel.aborted();
+                let reason = if aborted {
+                    "Aborted"
+                } else {
+                    "Request timed out"
+                };
+                let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}});
+                results[index] = Some(Err(if aborted {
+                    "MCP request aborted".into()
+                } else {
+                    format!(
+                        "MCP request timed out after {}ms",
+                        self.timeout.as_secs_f64() * 1000.0
+                    )
+                }));
+            }
+            if pending.is_empty() {
+                break;
+            }
+            let wait = pending
+                .values()
+                .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
+                .min()
+                .unwrap_or(Duration::ZERO)
+                .min(Duration::from_millis(50));
+            let received = match &self.transport {
+                Transport::Stdio(s) => s.messages.recv_timeout(wait),
+                Transport::Http(h) => h.recv(wait),
+            };
+            let line = match received {
+                Ok(line) => line?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err("MCP server closed the response stream".into()),
+            };
+            let msg = json::parse(&line)?;
+            if msg["jsonrpc"] != "2.0" {
+                return Err("Invalid JSON-RPC version".into());
+            }
+            if let Some(notification) = msg["method"].as_str() {
+                if notification == "notifications/progress"
+                    && msg["params"]["progress"].is_number()
+                    && let Some(id) = msg["params"]["progressToken"].as_u64()
+                    && let Some((index, start)) = pending.get_mut(&id)
+                {
+                    *start = Instant::now();
+                    progress(*index, &msg["params"])?;
+                }
+                self.handle_method(notification, &msg)?;
+                continue;
+            }
+            let Some(id) = msg["id"].as_u64() else {
+                continue;
+            };
+            let Some((index, _)) = pending.remove(&id) else {
+                continue;
+            };
+            let result = if msg.has_key("error") {
+                Err(msg["error"]["message"]
+                    .as_str()
+                    .unwrap_or("MCP request failed")
+                    .to_owned())
+            } else if !msg.has_key("result") {
+                Err("Missing MCP result".into())
+            } else {
+                validated_result(method, msg["result"].clone()).map_err(|error| error.to_string())
+            };
+            results[index] = Some(result);
+        }
+        Ok(results
+            .into_iter()
+            .map(|result| result.expect("completed MCP request"))
+            .collect())
+    }
+
     fn send(&mut self, msg: Value) -> Result<(), Error> {
         match &mut self.transport {
             Transport::Stdio(s) => s.send(msg),

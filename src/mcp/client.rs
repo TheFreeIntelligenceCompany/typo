@@ -2,6 +2,7 @@ use super::{http::Http, stdio::StdioTransport};
 use crate::Error;
 use json::{JsonValue as Value, object};
 use std::{
+    collections::HashSet,
     path::Path,
     time::{Duration, Instant},
 };
@@ -114,6 +115,34 @@ pub(super) struct Batch {
     buffered: Option<(Instant, String)>,
 }
 
+#[derive(Default)]
+struct Pages {
+    cursors: HashSet<String>,
+    items: Vec<Value>,
+}
+
+impl Pages {
+    fn append(&mut self, method: &str, key: &str, page: &Value) -> Result<Option<Value>, Error> {
+        self.items.extend(page[key].members().cloned());
+        let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        if !self.cursors.insert(cursor.to_owned()) {
+            return Err(format!("MCP {method} returned duplicate cursor: {cursor}").into());
+        }
+        if self.cursors.len() == 1000 {
+            return Err(format!("MCP {method} exceeded 1000 pages").into());
+        }
+        Ok(Some(object! {cursor:cursor}))
+    }
+}
+
+struct ToolRefresh {
+    id: u64,
+    sent: Instant,
+    pages: Pages,
+}
+
 pub(crate) enum BatchEvent {
     Waiting,
     Progress(usize, Value),
@@ -132,6 +161,8 @@ pub(super) struct Client {
     root: Value,
     next_id: u64,
     tools_changed: bool,
+    tool_refresh: Option<ToolRefresh>,
+    refreshed_tools: Option<Vec<Value>>,
     timeout: Duration,
 }
 fn workspace_root(cwd: &Path) -> Value {
@@ -238,6 +269,7 @@ impl Client {
                 .buffered
                 .as_ref()
                 .map_or_else(Instant::now, |(received, _)| *received);
+            self.expire_tool_refresh(now);
             let expired = batch.pending.iter().find_map(|(&id, &(_, start))| {
                 (aborted || now.saturating_duration_since(start) >= self.timeout).then_some(id)
             });
@@ -275,6 +307,10 @@ impl Client {
                     return Ok(Some(BatchEvent::Progress(*index, msg["params"].clone())));
                 }
                 self.handle_method(notification, &msg)?;
+                self.start_tool_refresh();
+                continue;
+            }
+            if self.accept_tool_refresh(&msg) {
                 continue;
             }
             let Some(id) = msg["id"].as_u64() else {
@@ -375,6 +411,8 @@ impl Client {
             root: workspace_root(cwd),
             next_id: 0,
             tools_changed: false,
+            tool_refresh: None,
+            refreshed_tools: None,
             timeout: Duration::try_from_secs_f64(config["timeout"].as_f64().unwrap_or(60.0))?,
         };
         let setup = (|| -> Result<_, Error> {
@@ -491,21 +529,18 @@ impl Client {
             } else {
                 wait
             };
-            let received = match &self.transport {
-                Transport::Stdio(s) => s
-                    .messages
-                    .recv_timeout(interval)
-                    .map(|frame| frame.map(|(_, line)| line)),
-                Transport::Http(h) => h.recv(interval),
-            };
-            let line = match received {
-                Ok(line) => line?,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            let (received, line) = match self.receive_frame(interval) {
+                Ok(frame) => frame?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    self.expire_tool_refresh(Instant::now());
+                    continue;
+                }
                 Err(_) if matches!(self.transport, Transport::Stdio(_)) => {
                     return Err("MCP connection closed".into());
                 }
                 Err(_) => return Err("MCP server closed the response stream".into()),
             };
+            self.expire_tool_refresh(received);
             let Some(msg) = self.decode_message(&line)? else {
                 continue;
             };
@@ -524,7 +559,7 @@ impl Client {
                 self.handle_method(method, &msg)?;
                 continue;
             }
-            if msg["id"].as_u64() != Some(id) {
+            if self.accept_tool_refresh(&msg) || msg["id"].as_u64() != Some(id) {
                 continue;
             }
             if msg.has_key("error") {
@@ -542,6 +577,18 @@ impl Client {
                 return Err("Missing MCP result".into());
             }
             return validated_result(method, msg["result"].clone());
+        }
+    }
+
+    fn receive_frame(
+        &self,
+        wait: Duration,
+    ) -> Result<std::io::Result<(Instant, String)>, std::sync::mpsc::RecvTimeoutError> {
+        match &self.transport {
+            Transport::Stdio(s) => s.messages.recv_timeout(wait),
+            Transport::Http(h) => h
+                .recv(wait)
+                .map(|frame| frame.map(|line| (Instant::now(), line))),
         }
     }
 
@@ -573,25 +620,34 @@ impl Client {
         &mut self,
         cancel: &crate::provider::Cancellation,
     ) -> Result<Option<Vec<Value>>, Error> {
-        // While a model request is running, server messages may accumulate on the transport.
-        // Poll only at a request boundary, when no client request is awaiting its reply.
+        // At a request boundary, consume queued notifications and completed refresh
+        // replies. A refresh started during a batch may still be in flight.
         for _ in 0..256 {
-            let received = match &self.transport {
-                Transport::Stdio(s) => s
-                    .messages
-                    .recv_timeout(Duration::ZERO)
-                    .map(|frame| frame.map(|(_, line)| line)),
-                Transport::Http(h) => h.recv(Duration::ZERO),
+            let Ok(frame) = self.receive_frame(Duration::ZERO) else {
+                self.expire_tool_refresh(Instant::now());
+                break;
             };
-            let Ok(line) = received else { break };
-            let Some(msg) = self.decode_message(&line?)? else {
+            let (received, line) = frame?;
+            self.expire_tool_refresh(received);
+            let Some(msg) = self.decode_message(&line)? else {
                 continue;
             };
-            if msg["jsonrpc"] == "2.0"
-                && let Some(method) = msg["method"].as_str()
-            {
-                self.handle_method(method, &msg)?;
+            if msg["jsonrpc"] != "2.0" {
+                continue;
             }
+            if let Some(method) = msg["method"].as_str() {
+                self.handle_method(method, &msg)?;
+            } else {
+                self.accept_tool_refresh(&msg);
+            }
+        }
+        if let Some(tools) = self.refreshed_tools.take() {
+            self.start_tool_refresh();
+            self.remember_offered_tools(&tools);
+            return Ok(Some(tools));
+        }
+        if self.tool_refresh.is_some() {
+            return Ok(None);
         }
         if !std::mem::take(&mut self.tools_changed) {
             return Ok(None);
@@ -599,6 +655,78 @@ impl Client {
         let tools = self.pages_with_cancel("tools/list", "tools", Some(cancel))?;
         self.remember_offered_tools(&tools);
         Ok(Some(tools))
+    }
+
+    fn start_tool_refresh(&mut self) {
+        if self.tool_refresh.is_none()
+            && std::mem::take(&mut self.tools_changed)
+            && let Err(error) = self.send_tool_list_page(Value::new_object(), Pages::default())
+        {
+            self.warn_tool_refresh(&error);
+        }
+    }
+
+    fn send_tool_list_page(&mut self, params: Value, pages: Pages) -> Result<(), Error> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(object! {jsonrpc:"2.0",id:id,method:"tools/list",params:params})?;
+        self.tool_refresh = Some(ToolRefresh {
+            id,
+            sent: Instant::now(),
+            pages,
+        });
+        Ok(())
+    }
+
+    fn accept_tool_refresh(&mut self, msg: &Value) -> bool {
+        let Some(mut refresh) = self
+            .tool_refresh
+            .take_if(|refresh| msg["id"].as_u64() == Some(refresh.id))
+        else {
+            return false;
+        };
+        let outcome = if msg.has_key("error") {
+            Err(msg["error"]["message"]
+                .as_str()
+                .unwrap_or("MCP request failed")
+                .to_owned()
+                .into())
+        } else {
+            validated_result("tools/list", msg["result"].clone())
+                .and_then(|page| refresh.pages.append("tools/list", "tools", &page))
+        };
+        match outcome {
+            Ok(Some(params)) => {
+                if let Err(error) = self.send_tool_list_page(params, refresh.pages) {
+                    self.warn_tool_refresh(&error);
+                }
+            }
+            Ok(None) => self.refreshed_tools = Some(refresh.pages.items),
+            Err(error) => self.warn_tool_refresh(&error),
+        }
+        self.start_tool_refresh();
+        true
+    }
+
+    fn expire_tool_refresh(&mut self, now: Instant) {
+        let timeout = self.timeout;
+        let Some(refresh) = self
+            .tool_refresh
+            .take_if(|request| now.saturating_duration_since(request.sent) >= timeout)
+        else {
+            return;
+        };
+        let id = refresh.id;
+        let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:"Request timed out"}});
+        self.warn_tool_refresh(format_args!(
+            "MCP request timed out after {}ms",
+            timeout.as_secs_f64() * 1000.0
+        ));
+        self.start_tool_refresh();
+    }
+
+    fn warn_tool_refresh(&self, error: impl std::fmt::Display) {
+        eprintln!("Warning: MCP: {}: {error}", self.server_name);
     }
 
     fn remember_offered_tools(&mut self, tools: &[Value]) {
@@ -618,20 +746,14 @@ impl Client {
         cancel: Option<&crate::provider::Cancellation>,
     ) -> Result<Vec<Value>, Error> {
         let mut params = Value::new_object();
-        let mut seen = std::collections::HashSet::new();
-        let mut items = Vec::new();
-        for _ in 0..1000 {
-            let result = self.request_with_cancel(method, params.clone(), cancel)?;
-            items.extend(result[key].members().cloned());
-            let Some(cursor) = result["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
-                return Ok(items);
+        let mut pages = Pages::default();
+        loop {
+            let result = self.request_with_cancel(method, params, cancel)?;
+            let Some(next) = pages.append(method, key, &result)? else {
+                return Ok(pages.items);
             };
-            if !seen.insert(cursor.to_owned()) {
-                return Err(format!("MCP {method} returned duplicate cursor: {cursor}").into());
-            }
-            params["cursor"] = cursor.into();
+            params = next;
         }
-        Err(format!("MCP {method} exceeded 1000 pages").into())
     }
 }
 

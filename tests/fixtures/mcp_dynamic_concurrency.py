@@ -19,7 +19,10 @@ def send(**message):
         print(json.dumps(dict(jsonrpc="2.0", **message)), flush=True)
 
 
-def send_tools(request_id, name):
+def send_tools(request_id, name, cursor):
+    if name == "new" and scenario == "before-result" and not cursor:
+        send(id=request_id, result={"tools": [], "nextCursor": "replacement"})
+        return
     if name == "new" and scenario == "after-request":
         deadline = time.monotonic() + 2
         while not Path("provider-requested").exists() and time.monotonic() < deadline:
@@ -35,6 +38,8 @@ def send_tools(request_id, name):
     }]})
     if name == "new":
         replacement_listed.set()
+        if scenario == "after-request":
+            Path("refresh-reply-sent").write_text("refresh completed\n")
 
 
 def send_removed(request_id):
@@ -56,7 +61,8 @@ for line in sys.stdin:
             "serverInfo": {"name": "test", "version": "1"},
         })
     elif method == "tools/list":
-        threading.Thread(target=send_tools, args=(request["id"], current), daemon=True).start()
+        cursor = request.get("params", {}).get("cursor")
+        threading.Thread(target=send_tools, args=(request["id"], current, cursor), daemon=True).start()
     elif method == "tools/call":
         if request["params"]["name"] != current:
             threading.Thread(target=send_removed, args=(request["id"],), daemon=True).start()

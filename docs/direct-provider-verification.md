@@ -149,3 +149,6 @@ binaries produce the artifact; a candidate-only failure is a production bug,
 a both-binaries failure is an account/model/endpoint problem, not parity.
 Rows L4–L8 were not run here: no authorized credentials were available in
 this worktree, and none were requested or accessed.
+
+
+The host compared provider-level retries with agent retries disabled. A first HTTP 503 followed by success produced two requests, one successful assistant message, and zero agent retry events for Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and Azure Responses. Before the Anthropic correction, Rust stopped after the first 503. The Responses session replay comparison also matched all eleven assistant items across a model switch, including legacy text signatures, reasoning visibility and fallback IDs. The fixture runs both executables against a local endpoint. [Replay comparison](../tests/reference/responses-signature-replay.py)

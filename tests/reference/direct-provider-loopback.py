@@ -454,11 +454,13 @@ def run_rpc_scenario(exe, base_models, provider, api, scenario, failures):
         os.makedirs(agent); os.makedirs(work)
         open(os.path.join(agent, "models.json"), "w").write(json.dumps(base_models))
         settings = json.loads(json.dumps(RETRY_SETTINGS))
+        if scenario == "provider_retry":
+            settings["retry"].update(enabled=False, provider={"maxRetries": 1, "maxRetryDelayMs": 4000})
         if scenario == "abort_retry": settings["retry"]["baseDelayMs"] = 60000
         open(os.path.join(agent, "settings.json"), "w").write(json.dumps(settings))
         with LOCK: COUNTS.clear(); before = len(REQUESTS)
         SLOW_RELEASE.clear()
-        prompt_word = {"abort_stream": "slowstream", "abort_retry": "always503"}.get(scenario, scenario)
+        prompt_word = {"abort_stream": "slowstream", "abort_retry": "always503", "provider_retry": "retryonce"}.get(scenario, scenario)
         rpc = Rpc(exe, agent, work, provider)
         try:
             # Prompt response is only a preflight ack; do not block on it or
@@ -492,6 +494,7 @@ def run_rpc_scenario(exe, base_models, provider, api, scenario, failures):
 EXPECTED = {
     "retryonce": {"requests": 2, "starts": [(1, 2, 1)], "ends": [(True, 1)]},
     "always503": {"requests": 3, "starts": [(1, 2, 1), (2, 2, 2)], "ends": [(False, 2)]},
+    "provider_retry": {"requests": 2, "starts": [], "ends": []},
     "perm400": {"requests": 1, "starts": [], "ends": []},
     "abort_stream": {"requests": 1, "starts": [], "ends": []},
     "abort_retry": {"requests": 1, "starts": [(1, 2, 60000)], "ends": [(False, 1)]},
@@ -499,7 +502,10 @@ EXPECTED = {
 
 def check_rpc_scenarios(pi, rust, base_models, failures):
     for provider, api, _suffix, _key in RPC_APIS:
-        for scenario in ("retryonce", "always503", "perm400", "abort_stream", "abort_retry"):
+        scenarios = ["retryonce", "always503", "perm400", "abort_stream", "abort_retry"]
+        if api in ("anthropic-messages", "openai-completions", "openai-responses", "azure-openai-responses"):
+            scenarios.append("provider_retry")
+        for scenario in scenarios:
             got = {}
             for label, exe in [("pi", pi), ("rust", rust)]:
                 try: got[label] = run_rpc_scenario(exe, base_models, provider, api, scenario, failures)
@@ -514,8 +520,8 @@ def check_rpc_scenarios(pi, rust, base_models, failures):
             exp = EXPECTED[scenario]
             for key, want in exp.items():
                 if a[key] != want: failures.append(f"{api}/{scenario} pi {key}={a[key]} expected {want}")
-            if scenario == "retryonce" and (not a["assistants"] or a["assistants"][-1][0] != MARKER):
-                failures.append(f"{api}/retryonce final text pi={a['assistants']}")
+            if scenario in ("retryonce", "provider_retry") and (not a["assistants"] or a["assistants"][-1][0] != MARKER):
+                failures.append(f"{api}/{scenario} final text pi={a['assistants']}")
             if scenario == "abort_stream" and (not a["assistants"] or a["assistants"][-1][1] != "aborted"):
                 failures.append(f"{api}/abort_stream final stop pi={a['assistants']}")
 

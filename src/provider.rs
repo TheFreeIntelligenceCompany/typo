@@ -1101,13 +1101,13 @@ fn complete_inner(
             return Ok(result);
         }
     }
-    // Upstream wraps the SDK create call in retryProviderRequest for
-    // Chat Completions, Responses, Azure Responses and Google; the Codex
-    // transport runs its own retry loop before this point.
+    // These SDKs share Pi’s initial request retry policy. Codex handles retries in its transport.
     let retry_provider_request = crate::google::uses_api(model)
         || matches!(
             model["api"].as_str(),
-            Some("openai-completions" | "openai-responses" | "azure-openai-responses")
+            Some(
+                "anthropic-messages" | "openai-completions" | "openai-responses" | "azure-openai-responses"
+            )
         );
     let max_retries = if retry_provider_request && !warming {
         connection.provider_retries.max_retries

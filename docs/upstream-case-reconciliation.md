@@ -2892,7 +2892,28 @@ Cases in `packages/ai/test/anthropic-tool-name-normalization.test.ts`:
 - L164 `should handle custom tools that don't match any CC tool names` → **UNVERIFIED** —
 
 | `assistant-message-frame.test.ts` | 20 | PARTIAL | 0/0/0/0/20 |
-| `azure-openai-base-url.test.ts` | 17 | PARTIAL | 0/0/0/0/17 |
+| `azure-openai-base-url.test.ts` | 17 | PARTIAL | 1/0/0/0/16 |
+
+Cases in `packages/ai/test/azure-openai-base-url.test.ts`:
+
+- L122 `normalizes Cognitive Services root endpoints to /openai/v1` → **UNVERIFIED** —
+- L127 `normalizes Microsoft Foundry root endpoints to /openai/v1` → **UNVERIFIED** —
+- L132 `normalizes Azure OpenAI root endpoints to /openai/v1` → **UNVERIFIED** —
+- L137 `normalizes /openai to /openai/v1` → **UNVERIFIED** —
+- L142 `preserves /openai/v1 endpoints` → **UNVERIFIED** —
+- L147 `normalizes /openai/v1/responses to /openai/v1` → **UNVERIFIED** —
+- L152 `preserves explicit non-Azure proxy paths` → **UNVERIFIED** —
+- L157 `strips query params when normalizing Azure host URLs` → **UNVERIFIED** —
+- L162 `preserves query params on non-Azure proxy URLs` → **UNVERIFIED** —
+- L167 `throws on invalid URLs` → **UNVERIFIED** —
+- L177 `clamps prompt_cache_key to OpenAI's 64-character limit` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (local-azure, long session ID)
+- L188 `disables server-side response storage` → **UNVERIFIED** —
+- L198 `honors supportsStrictMode: false` → **UNVERIFIED** —
+- L224 `builds correct default URL from AZURE_OPENAI_RESOURCE_NAME` → **UNVERIFIED** —
+- L234 `forwards parsed events in order before normalizing the response` → **UNVERIFIED** —
+- L266 `uses pi's User-Agent by default` → **UNVERIFIED** —
+- L270 `lets explicit headers override the default User-Agent` → **UNVERIFIED** —
+
 | `azure-openai-responses-reasoning-replay.test.ts` | 2 | RUST | 0/0/0/0/2 |
 
 Cases in `packages/ai/test/azure-openai-responses-reasoning-replay.test.ts`:
@@ -3548,7 +3569,25 @@ Cases in `packages/ai/test/openai-completions-empty-tools.test.ts`:
 - L233 `sends session affinity headers for Workers AI through Cloudflare AI Gateway` → **UNVERIFIED** —
 - L253 `still emits tools: [] for Anthropic/LiteLLM proxy when conversation has tool history` → **UNVERIFIED** —
 
-| `openai-completions-prompt-cache.test.ts` | 14 | PARTIAL | 0/0/0/0/14 |
+| `openai-completions-prompt-cache.test.ts` | 14 | DIFF | 14/0/0/0/0 |
+
+Cases in `packages/ai/test/openai-completions-prompt-cache.test.ts`:
+
+- L115 `sets prompt_cache_key for direct OpenAI requests when caching is enabled` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-openai, default)
+- L122 `sets prompt_cache_retention to 24h for direct OpenAI requests when cacheRetention is long` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-openai, long)
+- L129 `clamps prompt_cache_key to OpenAI's 64-character limit` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-openai, long session ID)
+- L136 `omits prompt cache fields when cacheRetention is none` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-openai, none)
+- L143 `omits prompt cache fields for non-OpenAI base URLs without compatible long retention` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-disabled)
+- L154 `uses PI_CACHE_RETENTION for direct OpenAI requests` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-openai, environment long)
+- L162 `sends known session-affinity headers when compat.sendSessionAffinityHeaders is enabled` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-affinity, default)
+- L184 `sends Baseten session affinity for built-in catalog models` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (baseten/zai-org/GLM-5.2)
+- L192 `uses OpenAI no-session format when configured` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-nosession)
+- L206 `uses OpenRouter session-affinity header when configured` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-openrouter)
+- L221 `sends OpenRouter session-affinity header by default for built-in OpenRouter models` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (openrouter/auto)
+- L233 `omits OpenRouter session-affinity data when disabled` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (no-affinity)
+- L246 `omits session-affinity headers when cacheRetention is none` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-affinity, none)
+- L258 `lets explicit headers override generated session-affinity headers` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (cache-affinity, explicit headers)
+
 | `openai-completions-provider-stream-event.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
 Cases in `packages/ai/test/openai-completions-provider-stream-event.test.ts`:
@@ -4310,10 +4349,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 248
+- REVIEWED: 263
 - RUST: 0
 - DIFF: 311
 - TS-ONLY: 37
-- UNVERIFIED: 4448
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4796 entries)
+- UNVERIFIED: 4433
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4781 entries)
 

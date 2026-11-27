@@ -2479,7 +2479,6 @@ packages/ai/test/azure-openai-base-url.test.ts:152 :: preserves explicit non-Azu
 packages/ai/test/azure-openai-base-url.test.ts:157 :: strips query params when normalizing Azure host URLs
 packages/ai/test/azure-openai-base-url.test.ts:162 :: preserves query params on non-Azure proxy URLs
 packages/ai/test/azure-openai-base-url.test.ts:167 :: throws on invalid URLs
-packages/ai/test/azure-openai-base-url.test.ts:177 :: clamps prompt_cache_key to OpenAI's 64-character limit
 packages/ai/test/azure-openai-base-url.test.ts:188 :: disables server-side response storage
 packages/ai/test/azure-openai-base-url.test.ts:198 :: honors supportsStrictMode: false
 packages/ai/test/azure-openai-base-url.test.ts:224 :: builds correct default URL from AZURE_OPENAI_RESOURCE_NAME
@@ -3146,20 +3145,6 @@ packages/ai/test/openai-completions-empty-tools.test.ts:200 :: resolves Cloudfla
 packages/ai/test/openai-completions-empty-tools.test.ts:214 :: preserves inline upstream Authorization for Cloudflare AI Gateway BYOK requests
 packages/ai/test/openai-completions-empty-tools.test.ts:233 :: sends session affinity headers for Workers AI through Cloudflare AI Gateway
 packages/ai/test/openai-completions-empty-tools.test.ts:253 :: still emits tools: [] for Anthropic/LiteLLM proxy when conversation has tool history
-packages/ai/test/openai-completions-prompt-cache.test.ts:115 :: sets prompt_cache_key for direct OpenAI requests when caching is enabled
-packages/ai/test/openai-completions-prompt-cache.test.ts:122 :: sets prompt_cache_retention to 24h for direct OpenAI requests when cacheRetention is long
-packages/ai/test/openai-completions-prompt-cache.test.ts:129 :: clamps prompt_cache_key to OpenAI's 64-character limit
-packages/ai/test/openai-completions-prompt-cache.test.ts:136 :: omits prompt cache fields when cacheRetention is none
-packages/ai/test/openai-completions-prompt-cache.test.ts:143 :: omits prompt cache fields for non-OpenAI base URLs without compatible long retention
-packages/ai/test/openai-completions-prompt-cache.test.ts:154 :: uses PI_CACHE_RETENTION for direct OpenAI requests
-packages/ai/test/openai-completions-prompt-cache.test.ts:162 :: sends known session-affinity headers when compat.sendSessionAffinityHeaders is enabled
-packages/ai/test/openai-completions-prompt-cache.test.ts:184 :: sends Baseten session affinity for built-in catalog models
-packages/ai/test/openai-completions-prompt-cache.test.ts:192 :: uses OpenAI no-session format when configured
-packages/ai/test/openai-completions-prompt-cache.test.ts:206 :: uses OpenRouter session-affinity header when configured
-packages/ai/test/openai-completions-prompt-cache.test.ts:221 :: sends OpenRouter session-affinity header by default for built-in OpenRouter models
-packages/ai/test/openai-completions-prompt-cache.test.ts:233 :: omits OpenRouter session-affinity data when disabled
-packages/ai/test/openai-completions-prompt-cache.test.ts:246 :: omits session-affinity headers when cacheRetention is none
-packages/ai/test/openai-completions-prompt-cache.test.ts:258 :: lets explicit headers override generated session-affinity headers
 packages/ai/test/openai-completions-provider-stream-event.test.ts:58 :: exposes provider chunks including OpenRouter metadata
 packages/ai/test/openai-completions-raw-stop-reason.test.ts:61 :: preserves raw finish reasons for successful stops
 packages/ai/test/openai-completions-raw-stop-reason.test.ts:71 :: preserves raw finish reasons for provider error stops

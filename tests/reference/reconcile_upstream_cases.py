@@ -146,6 +146,30 @@ REVIEWED.update({
     for title, field in PROMPT_CASES.items()
 })
 
+CACHE_CASES = {
+    "sets prompt_cache_key for direct OpenAI requests when caching is enabled": "cache-openai, default",
+    "sets prompt_cache_retention to 24h for direct OpenAI requests when cacheRetention is long": "cache-openai, long",
+    "clamps prompt_cache_key to OpenAI's 64-character limit": "cache-openai, long session ID",
+    "omits prompt cache fields when cacheRetention is none": "cache-openai, none",
+    "omits prompt cache fields for non-OpenAI base URLs without compatible long retention": "cache-disabled",
+    "uses PI_CACHE_RETENTION for direct OpenAI requests": "cache-openai, environment long",
+    "sends known session-affinity headers when compat.sendSessionAffinityHeaders is enabled": "cache-affinity, default",
+    "sends Baseten session affinity for built-in catalog models": "baseten/zai-org/GLM-5.2",
+    "uses OpenAI no-session format when configured": "cache-nosession",
+    "uses OpenRouter session-affinity header when configured": "cache-openrouter",
+    "sends OpenRouter session-affinity header by default for built-in OpenRouter models": "openrouter/auto",
+    "omits OpenRouter session-affinity data when disabled": "no-affinity",
+    "omits session-affinity headers when cacheRetention is none": "cache-affinity, none",
+    "lets explicit headers override generated session-affinity headers": "cache-affinity, explicit headers"
+}
+for title, scenario in CACHE_CASES.items():
+    REVIEWED["packages/ai/test/openai-completions-prompt-cache.test.ts", title] = (
+        f"tests/reference/direct-provider-loopback.py::cache_requests ({scenario})"
+    )
+REVIEWED["packages/ai/test/azure-openai-base-url.test.ts", "clamps prompt_cache_key to OpenAI's 64-character limit"] = (
+    "tests/reference/direct-provider-loopback.py::cache_requests (local-azure, long session ID)"
+)
+
 # The first seven titles occur in both directional suites. Each Rust table
 # row checks the complete forward and backward cursor sequences.
 WORD_FILE = "packages/tui/test/word-navigation.test.ts"

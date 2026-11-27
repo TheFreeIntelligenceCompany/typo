@@ -413,9 +413,13 @@ pub(super) fn request(
     } else if !direct_chatgpt && (azure || compat["supportsMaxOutputTokens"] != false) {
         body["max_output_tokens"] = options.output_limit.max(16).into();
     }
-    if options.cache_retention() != "none"
-        && let Some(session) = options.cache_session()
-    {
+    // Azure uses the session key independently of cache retention.
+    let cache_key = if azure {
+        options.cache_session
+    } else {
+        options.cache_session()
+    };
+    if let Some(session) = cache_key {
         body["prompt_cache_key"] = session.chars().take(64).collect::<String>().into();
     }
     let explicit_cache = compat["supportsExplicitPromptCacheMode"] == true;

@@ -668,9 +668,8 @@ fn openai_request(
             .any(|host| connection.url.contains(host))
         });
     let long_cache = options.long_cache(supports_long);
-    let cache_enabled = options.cache_retention() != "none";
     if let Some(session) = options.cache_session()
-        && ((connection.url.contains("api.openai.com") && cache_enabled) || long_cache)
+        && (connection.url.contains("api.openai.com") || long_cache)
     {
         request["prompt_cache_key"] = session.chars().take(64).collect::<String>().into();
     }

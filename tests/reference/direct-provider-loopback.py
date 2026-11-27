@@ -895,6 +895,111 @@ def run_bedrock_sigv4(exe, base_models, failures):
                 failures.append(f"bedrock/sigv4/{os.path.basename(exe)} missing x-amz-date")
         return {"auth": auth, "texts": texts}
 
+def cache_requests(exe, models, env_retention):
+    """Read cache keys, retention, and affinity from real registry streamSimple requests."""
+    from pathlib import Path
+    models = json.loads(json.dumps(models))
+    providers = models["providers"]
+    base = providers["local-oai"]["baseUrl"]
+    session = {"sessionId": "affinity-fixture"}
+    for name, suffix, compat in (
+        ("cache-openai", "/api.openai.com", {}),
+        ("cache-disabled", "", {"supportsLongCacheRetention": False}),
+        ("cache-affinity", "", {"sendSessionAffinityHeaders": True}),
+        ("cache-nosession", "/api.openai.com", {"sendSessionAffinityHeaders": True, "sessionAffinityFormat": "openai-nosession"}),
+        ("cache-openrouter", "", {"sendSessionAffinityHeaders": True, "sessionAffinityFormat": "openrouter"}),
+    ):
+        providers[name] = {"api": "openai-completions", "apiKey": "fixture", "baseUrl": base + suffix,
+                           "models": [{"id": "m", "compat": compat}]}
+    for builtin in ("baseten", "fireworks", "openrouter"):
+        providers[builtin] = {"baseUrl": base, "apiKey": "fixture"}
+    providers["no-affinity"] = {"baseUrl": base + "/openrouter.ai", "api": "openai-completions",
+                                "apiKey": "fixture", "models": [{"id": "m", "compat": {"sendSessionAffinityHeaders": False}}]}
+    long_id = "x" * 67
+    scenarios = [
+        ("cache-openai", session),
+        ("cache-openai", dict(session, cacheRetention="long")),
+        ("cache-openai", {"sessionId": long_id}),
+        ("cache-openai", dict(session, cacheRetention="none")),
+        ("cache-disabled", dict(session, cacheRetention="long")),
+        ("local-oai", {"cacheRetention": "long"}),
+        ("cache-affinity", session),
+        ("cache-nosession", session),
+        ("cache-openrouter", session),
+        ("cache-affinity", dict(session, cacheRetention="none")),
+        ("cache-affinity", dict(session, headers={"session_id": "override-session",
+                                                  "x-client-request-id": "override-request",
+                                                  "x-session-affinity": "override-affinity"})),
+        ("local-azure", {"sessionId": long_id}),
+        ("local-azure", {"cacheRetention": "none", "sessionId": long_id}),
+        ("local-codex", {"sessionId": long_id, "transport": "sse"}),
+        ("local-resp", {"cacheRetention": "none", "sessionId": long_id}),
+        ("cache-openai", dict(session, cacheRetention="short")),
+        ("baseten/zai-org/GLM-5.2", session),
+        ("fireworks/accounts/fireworks/models/glm-5p3", session),
+        ("fireworks/accounts/fireworks/routers/glm-5p3-fast", session),
+        ("openrouter/auto", session),
+        ("no-affinity", session),
+    ]
+    ext = """
+    import fs from "node:fs";
+    export default function (pi) {
+      pi.on("session_start", async (_event, ctx) => {
+        const results = [];
+        for (const [name, options] of CASES) {
+          const [provider, ...parts] = name.split("/");
+          const model = ctx.modelRegistry.find(provider, parts.join("/") || "m");
+          if (!model || new URL(model.baseUrl).hostname !== "127.0.0.1") {
+            throw new Error("Expected loopback model for " + name);
+          }
+          const context = {messages:[{role:"user", content:[{type:"text", text:"hi"}], timestamp:0}]};
+          const headers = {...options.headers, "x-fixture-index": String(results.length)};
+          const result = await ctx.modelRegistry.streamSimple(model, context, {...options, headers}).result();
+          results.push([result.stopReason, result.errorMessage]);
+        }
+        fs.writeFileSync("results.json", JSON.stringify(results));
+      });
+    }
+    """.replace("CASES", json.dumps(scenarios))
+    with tempfile.TemporaryDirectory(prefix="pi-cache-") as tmp:
+        root = Path(tmp)
+        (root / "models.json").write_text(json.dumps(models))
+        (root / "probe.ts").write_text(ext)
+        env = {"HOME": tmp, "PATH": os.environ["PATH"], "PI_CODING_AGENT_DIR": tmp, "PI_OFFLINE": "1"}
+        if env_retention:
+            env["PI_CACHE_RETENTION"] = env_retention
+        with LOCK:
+            before = len(SEEN)
+        result = subprocess.run([exe, "--mode", "rpc", "--no-session", "--provider", "local-oai",
+                                 "--model", "m", "-e", "./probe.ts"], env=env, cwd=tmp,
+                                input='{"type":"get_commands","id":"done"}\n', capture_output=True,
+                                text=True, timeout=90, check=True)
+        if not (root / "results.json").is_file():
+            raise AssertionError(f"Registry cache probe did not finish: {result.stderr}")
+        completed = json.loads((root / "results.json").read_text())
+        assert len(completed) == len(scenarios) and all(
+            stop in ("stop", "toolUse") for stop, _ in completed), completed
+        with LOCK:
+            requests = SEEN[before:]
+    assert len(requests) == len(scenarios), (len(requests), len(scenarios))
+    assert [r["headers"].get("x-fixture-index") for r in requests] == [str(i) for i in range(len(scenarios))]
+    body_fields = ("session_id", "prompt_cache_key", "prompt_cache_retention", "prompt_cache_options")
+    header_fields = ("session_id", "session-id", "x-session-id", "x-client-request-id", "x-session-affinity")
+    return [(name, opts, {k: req["body"][k] for k in body_fields if k in req["body"]},
+             {k: req["headers"][k] for k in header_fields if k in req["headers"]})
+            for (name, opts), req in zip(scenarios, requests)]
+
+
+def check_prompt_cache(pi, rust, models, failures):
+    for retention in (None, "long"):
+        reference = cache_requests(pi, models, retention)
+        candidate = cache_requests(rust, models, retention)
+        for expected, actual in zip(reference, candidate, strict=True):
+            if expected != actual:
+                failures.append(f"cache env={retention} case={expected[:2]} pi={expected[2:]} rust={actual[2:]}")
+        print(f"[prompt cache] compared {len(reference)} wire requests with PI_CACHE_RETENTION={retention}")
+
+
 def check_transport_config(pi, rust, base_models, failures):
     for name, run in (("azure", run_azure_config), ("bedrock-sigv4", run_bedrock_sigv4)):
         got = {}
@@ -983,6 +1088,7 @@ def main():
     check_rpc_scenarios(pi, rust, models, failures)
     check_ws_scenarios(pi, rust, models, failures)
     check_transport_config(pi, rust, models, failures)
+    check_prompt_cache(pi, rust, models, failures)
     server.shutdown()
     server.server_close()
     if failures:

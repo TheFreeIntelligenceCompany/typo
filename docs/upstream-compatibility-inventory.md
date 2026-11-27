@@ -50,9 +50,9 @@ to run rather than asserting every upstream case in the file is duplicated.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `packages/coding-agent/test` | 309 | 2476 | 144 | 1 | 106 | 1 | 57 |
 | `packages/agent/test` | 4 | 76 | 0 | 1 | 3 | 0 | 0 |
-| `packages/ai/test` | 164 | 1553 | 70 | 0 | 90 | 4 | 0 |
+| `packages/ai/test` | 164 | 1553 | 70 | 1 | 89 | 4 | 0 |
 | `packages/tui/test` | 42 | 946 | 3 | 0 | 39 | 0 | 0 |
-| **Total** | **519** | **5051** | **217** | **2** | **238** | **5** | **57** |
+| **Total** | **519** | **5051** | **217** | **3** | **237** | **5** | **57** |
 
 Non-test fixtures/helpers also listed in the full tables: 64 files (`FIXTURE` / helper rows). Total files inventoried: 583.
 
@@ -706,7 +706,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `anthropic-thinking-disable.test.ts` | 8 | RUST | [tests/events.rs::anthropic_messages_streams_signed_thinking_then_replays_tool_results](../tests/events.rs) |
 | `anthropic-tool-name-normalization.test.ts` | 4 | RUST | [tests/terminal.rs::anthropic_subscription_grants_and_tool_round_trip](../tests/terminal.rs) |
 | `assistant-message-frame.test.ts` | 20 | PARTIAL | [tests/terminal.rs::saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities](../tests/terminal.rs) + Provider behavior exercised via Rust loopback integration: [tests/events.rs](../tests/events.rs), [src/responses.rs](../src/responses.rs), [src/anthropic.rs](../src/anthropic.rs); no 1:1 case mapping asserted |
-| `azure-openai-base-url.test.ts` | 17 | PARTIAL | [tests/rpc.rs::rpc_bash_accepts_a_custom_shell_file_url](../tests/rpc.rs) |
+| `azure-openai-base-url.test.ts` | 17 | PARTIAL | [Azure base URL, API version, deployment and cache-key wire checks](../tests/reference/direct-provider-loopback.py). |
 | `azure-openai-responses-reasoning-replay.test.ts` | 2 | RUST | [src/responses.rs::azure_final_response_backfills_encrypted_reasoning_for_replay](../src/responses.rs) |
 | `azure-openai-tool-choice.test.ts` | 2 | RUST | [tests/events.rs::openai_direct_tool_choice_preserves_tool_definitions](../tests/events.rs) + DIFF: [provider-tool-sampling.py](../tests/reference/provider-tool-sampling.py) |
 | `azure-utils.ts` (non-test) | — | TS-ONLY / N-A | Shared TS helper, not a suite. |
@@ -789,7 +789,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `openai-codex-stream.test.ts` | 25 | PARTIAL | [tests/terminal.rs::codex_oauth_browser_device_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) |
 | `openai-completions-cache-control-format.test.ts` | 4 | PARTIAL | [tests/rpc.rs::switching_models_invalidates_a_pending_cache_refresh](../tests/rpc.rs) |
 | `openai-completions-empty-tools.test.ts` | 11 | RUST | [tests/events.rs::chat_completions_streams_and_replays_grammar_tools](../tests/events.rs) |
-| `openai-completions-prompt-cache.test.ts` | 14 | PARTIAL | [tests/rpc.rs::thinking_notification_from_prompt_hook_does_not_block_the_request](../tests/rpc.rs) |
+| `openai-completions-prompt-cache.test.ts` | 14 | DIFF | [Wire comparison](../tests/reference/direct-provider-loopback.py) exercises all 14 literal titles and both generated Fireworks catalog cases through extension registry streams. |
 | `openai-completions-provider-stream-event.test.ts` | 1 | RUST | [tests/events.rs::provider_stream_error_preserves_transcript_and_resumes_without_failed_tool_calls](../tests/events.rs) |
 | `openai-completions-raw-stop-reason.test.ts` | 2 | PARTIAL | [tests/rpc.rs::rpc_bash_spills_large_raw_output_even_when_sanitized_output_fits](../tests/rpc.rs) |
 | `openai-completions-reasoning-details.test.ts` | 4 | PARTIAL | [tests/sessions.rs::structured_reasoning_survives_resume_and_is_removed_from_cross_model_requests](../tests/sessions.rs) |

@@ -42,7 +42,7 @@ impl Table {
         }
     }
 
-    pub fn render(&self, width: usize, styled: bool) -> String {
+    pub fn render(&self, width: usize, styled: bool, header_style: &str) -> String {
         let columns = self.rows.first().map_or(0, Vec::len);
         let budget = width.saturating_sub(3 * columns + 1);
         if columns == 0 || budget < columns {
@@ -89,7 +89,7 @@ impl Table {
                         .map_or("", |part| part.text(&row[col]));
                     let padding = " ".repeat(width.saturating_sub(visible_width(text)));
                     rendered.push(if styled && index == 0 {
-                        format!("\x1b[1m{text}{padding}\x1b[0m")
+                        format!("{header_style}{text}{padding}\x1b[0m")
                     } else {
                         format!("{text}{padding}")
                     });

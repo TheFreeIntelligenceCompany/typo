@@ -1,4 +1,5 @@
 //! Render assistant Markdown for a terminal without changing the stored message.
+mod latex;
 mod table;
 
 use super::{Agent, printable};
@@ -13,6 +14,24 @@ pub(crate) struct Markdown {
     colors: HashMap<String, String>,
     styled: bool,
     hyperlinks: bool,
+    /// Keep the source marker of ordered and unordered list items instead of
+    /// renumbering them. Pi exposes this as `preserveOrderedListMarkers`.
+    preserve_ordered_list_markers: bool,
+    /// Keep the backslash that escapes a punctuation character instead of
+    /// rendering only the escaped character. Pi exposes this as
+    /// `preserveBackslashEscapes`.
+    preserve_backslash_escapes: bool,
+    /// Render `$...$`, `$$...$$`, `\\(...\\)` and `\\[...\\]` as math.
+    render_latex: bool,
+    /// Base text style used for content that Pi renders with a default style,
+    /// such as collapsed reasoning traces.
+    default_style: Option<DefaultStyle>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DefaultStyle {
+    pub(crate) color: Option<String>,
+    pub(crate) italic: bool,
 }
 
 fn hyperlinks() -> bool {
@@ -78,6 +97,10 @@ impl Markdown {
             styled: env::var_os("NO_COLOR").is_none_or(|s| s.is_empty())
                 && env::var("TERM").as_deref() != Ok("dumb"),
             hyperlinks: hyperlinks(),
+            preserve_ordered_list_markers: false,
+            preserve_backslash_escapes: false,
+            render_latex: true,
+            default_style: None,
         }
     }
     pub(crate) fn for_agent(agent: &Agent) -> Self {
@@ -114,20 +137,29 @@ impl Markdown {
         if self.output_pad == 0 || text.is_empty() {
             return text.to_owned();
         }
+        let margin = " ".repeat(self.output_pad);
         text.split('\n')
             .map(|line| {
                 if line.is_empty() {
                     String::new()
                 } else {
-                    format!(" {line}")
+                    format!("{margin}{line}")
                 }
             })
             .collect::<Vec<_>>()
             .join("\n")
     }
     pub(crate) fn render_untransformed(&self, src: &str, width: usize) -> String {
-        let safe = printable(src).replace('\t', "   ");
-        let mut doc = Document::new(self, width);
+        let safe = trim_partial_closing_fence(&printable(src).replace('\t', "   "));
+        let (safe, math) = extract_math(&safe);
+        let safe = if self.preserve_backslash_escapes {
+            protect_backslash_escapes(&safe)
+        } else {
+            safe
+        };
+        let safe = protect_single_tildes(&safe);
+        let safe = autolink_bare_urls(&safe);
+        let mut doc = Document::new(self, width, &safe);
         let options =
             Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
         for (event, range) in Parser::new_ext(&safe, options).into_offset_iter() {
@@ -137,11 +169,476 @@ impl Markdown {
                 doc.table = Some(table::Table::new(&safe[range]));
                 continue;
             }
-            doc.event(event);
+            doc.event(event, range);
         }
         doc.flush();
-        doc.lines.join("\n")
+        let mut output = doc.lines.join("\n");
+        for span in math {
+            let rendered = if self.render_latex
+                && !span.pending
+                && let Some(rendered) = latex::render(&span.text, span.display)
+            {
+                rendered
+            } else if span.trim_raw {
+                span.raw.trim().to_owned()
+            } else {
+                span.raw.clone()
+            };
+            output = output.replace(&span.placeholder, &rendered);
+        }
+        if self.preserve_backslash_escapes {
+            output = restore_backslash_escapes(&output);
+        }
+        restore_single_tildes(&output)
     }
+}
+
+struct MathSpan {
+    placeholder: String,
+    raw: String,
+    text: String,
+    display: bool,
+    pending: bool,
+    trim_raw: bool,
+}
+
+fn placeholder(index: usize) -> String {
+    format!("\u{e100}{index}\u{e101}")
+}
+
+fn is_escaped(source: &str, index: usize) -> bool {
+    let mut backslashes = 0;
+    let bytes = source.as_bytes();
+    let mut cursor = index;
+    while cursor > 0 && bytes[cursor - 1] == b'\\' {
+        backslashes += 1;
+        cursor -= 1;
+    }
+    backslashes % 2 == 1
+}
+
+fn find_unescaped(source: &str, needle: &str, from: usize) -> Option<usize> {
+    let mut index = source[from..].find(needle).map(|i| from + i)?;
+    while is_escaped(source, index) {
+        index = source[index + needle.len()..].find(needle)? + index + needle.len();
+    }
+    Some(index)
+}
+
+fn looks_like_pending_math(source: &str) -> bool {
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+            return true;
+        }
+        if "_^=+*/<>()[]|±≤≥≠≈∈→⇒∞∫∑√-".contains(c) {
+            return true;
+        }
+    }
+    false
+}
+
+fn environment_like(source: &str) -> bool {
+    let mut chars = source.chars().peekable();
+    match chars.peek() {
+        Some(c) if c.is_ascii_uppercase() || *c == '_' => {}
+        _ => return false,
+    }
+    while let Some(c) = chars.peek() {
+        if c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_' {
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    match chars.next() {
+        None => true,
+        Some(c) if !c.is_ascii_alphanumeric() && !c.is_whitespace() => chars.next().is_none(),
+        _ => false,
+    }
+}
+
+fn valid_dollar(content: &str, after: &str) -> bool {
+    if content.is_empty()
+        || content.ends_with(char::is_whitespace)
+        || content.contains('`')
+        || after.starts_with(|c: char| c.is_ascii_digit())
+        || (environment_like(content)
+            && after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+    {
+        return false;
+    }
+    true
+}
+
+fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < line.len() {
+        if line[i..].starts_with('`') {
+            let run = line[i..].chars().take_while(|c| *c == '`').count();
+            let marker = "`".repeat(run);
+            let end = line[i + run..]
+                .find(&marker)
+                .map_or(line.len(), |j| i + run + j + run);
+            out.push_str(&line[i..end]);
+            i = end;
+            continue;
+        }
+        let rest = &line[i..];
+        let opening = if rest.starts_with("$$") {
+            Some(("$$", "$$"))
+        } else if rest.starts_with("\\(") {
+            Some(("\\(", "\\)"))
+        } else if rest.starts_with("\\[") {
+            Some(("\\[", "\\]"))
+        } else if rest.starts_with('$')
+            && !rest[1..].starts_with(char::is_whitespace)
+        {
+            Some(("$", "$"))
+        } else {
+            None
+        };
+        if let Some((open, close)) = opening
+            && !is_escaped(line, i)
+        {
+            let content_start = i + open.len();
+            if let Some(close_start) = find_unescaped(line, close, content_start) {
+                let content = &line[content_start..close_start];
+                let after = &line[close_start + close.len()..];
+                if !content.is_empty()
+                    && !content.contains('\n')
+                    && (open != "$" || valid_dollar(content, after))
+                {
+                    let index = spans.len();
+                    spans.push(MathSpan {
+                        placeholder: placeholder(index),
+                        raw: line[i..close_start + close.len()].to_owned(),
+                        text: content.to_owned(),
+                        display: false,
+                        pending: false,
+                        trim_raw: false,
+                    });
+                    out.push_str(&placeholder(index));
+                    i = close_start + close.len();
+                    continue;
+                }
+            } else if open.starts_with('\\')
+                || looks_like_pending_math(&line[content_start..])
+            {
+                let index = spans.len();
+                spans.push(MathSpan {
+                    placeholder: placeholder(index),
+                    raw: line[i..].to_owned(),
+                    text: line[content_start..].to_owned(),
+                    display: false,
+                    pending: true,
+                    trim_raw: false,
+                });
+                out.push_str(&placeholder(index));
+                return out;
+            }
+        }
+        let c = rest.chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
+const ESCAPE_SENTINEL: char = '\u{e200}';
+const TILDE_SENTINEL: char = '\u{e201}';
+
+fn protect_backslash_escapes(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && chars
+                .peek()
+                .is_some_and(|next| next.is_ascii_punctuation())
+        {
+            out.push(ESCAPE_SENTINEL);
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn restore_backslash_escapes(source: &str) -> String {
+    source.replace(ESCAPE_SENTINEL, "\\")
+}
+
+fn protect_single_tildes(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    let mut fence: Option<(char, usize)> = None;
+    let mut line_start = true;
+    while let Some(c) = chars.next() {
+        if line_start {
+            let mut run = 0;
+            let mut probe = chars.clone();
+            while probe.peek() == Some(&c) && (c == '`' || c == '~') {
+                probe.next();
+                run += 1;
+            }
+            if matches!(c, '`' | '~') && run >= 3 {
+                match fence {
+                    Some((open, len)) if open == c && run >= len => fence = None,
+                    None => fence = Some((c, run)),
+                    _ => {}
+                }
+            }
+            line_start = false;
+        }
+        if c == '~' && fence.is_none() {
+            if chars.peek() != Some(&'~') {
+                out.push(TILDE_SENTINEL);
+                continue;
+            }
+            out.push(c);
+            out.push(chars.next().unwrap());
+            continue;
+        }
+        if c == '\n' || c == '\r' {
+            line_start = true;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn restore_single_tildes(source: &str) -> String {
+    source.replace(TILDE_SENTINEL, "~")
+}
+
+fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
+    let mut out = String::with_capacity(source.len());
+    let mut spans = Vec::new();
+    let mut i = 0;
+    let mut fence: Option<(char, usize)> = None;
+    while i < source.len() {
+        let line_end = source[i..]
+            .find('\n')
+            .map_or(source.len(), |j| i + j);
+        let line = &source[i..line_end];
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let run = trimmed
+            .chars()
+            .take_while(|c| *c == '`' || *c == '~')
+            .count();
+        if run >= 3 {
+            let ch = trimmed.chars().next().unwrap();
+            match fence {
+                Some((open, len)) if open == ch && run >= len => fence = None,
+                None => fence = Some((ch, run)),
+                _ => {}
+            }
+            out.push_str(line);
+        } else if fence.is_some() {
+            out.push_str(line);
+        } else if indent <= 3
+            && (trimmed.starts_with("$$") || trimmed.starts_with("\\["))
+            && !is_escaped(source, i + indent)
+        {
+            let close = if trimmed.starts_with("$$") { "$$" } else { "\\]" };
+            let content_start = i + indent + 2;
+            if let Some(close_start) = find_unescaped(source, close, content_start) {
+                let content = &source[content_start..close_start];
+                if !content.trim().is_empty() {
+                    let close_end = close_start + close.len();
+                    let close_line_end = source[close_end..]
+                        .find('\n')
+                        .map_or(source.len(), |j| close_end + j);
+                    let index = spans.len();
+                    spans.push(MathSpan {
+                        placeholder: placeholder(index),
+                        raw: source[i..close_line_end].to_owned(),
+                        text: content.trim().to_owned(),
+                        display: true,
+                        pending: false,
+                        trim_raw: true,
+                    });
+                    out.push_str(&placeholder(index));
+                    i = close_line_end;
+                } else {
+                    out.push_str(line);
+                }
+            } else {
+                let content = &source[content_start..];
+                if close == "\\]" || looks_like_pending_math(content) {
+                    let index = spans.len();
+                    spans.push(MathSpan {
+                        placeholder: placeholder(index),
+                        raw: source[i..].to_owned(),
+                        text: content.to_owned(),
+                        display: true,
+                        pending: true,
+                        trim_raw: true,
+                    });
+                    out.push_str(&placeholder(index));
+                    i = source.len();
+                } else {
+                    out.push_str(line);
+                }
+            }
+        } else {
+            out.push_str(&inline_math(line, &mut spans));
+        }
+        if i <= line_end {
+            i = line_end;
+        }
+        if i < source.len() && source[i..].starts_with('\n') {
+            out.push('\n');
+            i += 1;
+        }
+    }
+    (out, spans)
+}
+
+fn trim_partial_closing_fence(src: &str) -> String {
+    let Some((head, last)) = src.rsplit_once('\n') else {
+        return src.to_owned();
+    };
+    let marker = last.trim();
+    let Some(ch) = marker.chars().next() else {
+        return src.to_owned();
+    };
+    if !matches!(ch, '`' | '~')
+        || marker.len() < 2
+        || marker.chars().any(|c| c != ch)
+        || last.trim_start().len() != last.len()
+    {
+        return src.to_owned();
+    }
+    let mut closing: Option<usize> = None;
+    for line in head.lines().rev() {
+        let trimmed = line.trim_start();
+        let opening = trimmed.chars().take_while(|c| *c == ch).count();
+        if opening < 3 {
+            continue;
+        }
+        if closing.is_none() {
+            if opening > marker.len() {
+                return head.trim_end_matches('\n').to_owned();
+            }
+            closing = Some(opening);
+        } else if opening >= closing.unwrap() {
+            break;
+        }
+    }
+    src.to_owned()
+}
+
+fn autolink_bare_urls(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut fence: Option<(char, usize)> = None;
+    for (index, line) in src.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let trimmed = line.trim_start();
+        let run = trimmed.chars().take_while(|c| *c == '`' || *c == '~').count();
+        if run >= 3 {
+            let ch = trimmed.chars().next().unwrap();
+            match fence {
+                Some((open, len)) if open == ch && run >= len => fence = None,
+                None => fence = Some((ch, run)),
+                _ => {}
+            }
+            out.push_str(line);
+            continue;
+        }
+        if fence.is_some() {
+            out.push_str(line);
+            continue;
+        }
+        out.push_str(&autolink_line(line));
+    }
+    out
+}
+
+fn autolink_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(backtick) = rest.find('`') {
+        out.push_str(&autolink_text(&rest[..backtick]));
+        let run = rest[backtick..].chars().take_while(|c| *c == '`').count();
+        let end = rest[backtick + run..]
+            .find(&"`".repeat(run))
+            .map(|i| backtick + run + i + run)
+            .unwrap_or(rest.len());
+        out.push_str(&rest[backtick..end]);
+        rest = &rest[end..];
+    }
+    out.push_str(&autolink_text(rest));
+    out
+}
+
+fn autolink_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let tail = &text[i..];
+        if tail.starts_with('<') {
+            if let Some(end) = tail.find('>') {
+                out.push_str(&tail[..=end]);
+                i += end + 1;
+                continue;
+            }
+        }
+        if (tail.starts_with("http://") || tail.starts_with("https://"))
+            && (i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric())
+        {
+            let end = tail
+                .char_indices()
+                .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+                .map_or(tail.len(), |(j, _)| j);
+            let mut url = &tail[..end];
+            while url.ends_with(['.', ',', ';', ':', '!', '?', ')', ']', '}']) {
+                url = &url[..url.len() - 1];
+            }
+            if url.len() > "https://".len() {
+                out.push('<');
+                out.push_str(url);
+                out.push('>');
+                i += url.len();
+                continue;
+            }
+        }
+        let word_end = tail
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
+            .map_or(tail.len(), |(j, _)| j);
+        let word = &tail[..word_end];
+        if word.len() > 3
+            && !text[..i].ends_with("mailto:")
+            && (i == 0
+                || !matches!(
+                    text[..i].chars().next_back(),
+                    Some(c) if c.is_ascii_alphanumeric() || ".%+_-@".contains(c)
+                ))
+            && !word.starts_with('@')
+            && word.contains('@')
+            && word.rsplit_once('.').is_some_and(|(_, tld)| {
+                (2..=12).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic())
+            })
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".%+_-@".contains(c))
+        {
+            out.push('<');
+            out.push_str(word);
+            out.push('>');
+            i += word.len();
+            continue;
+        }
+        let ch = tail.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 impl Default for Markdown {
     fn default() -> Self {
@@ -149,14 +646,23 @@ impl Default for Markdown {
     }
 }
 
+struct ListState {
+    start: Option<u64>,
+    loose: bool,
+    items: usize,
+}
+
 struct Document<'a> {
     theme: &'a Markdown,
     width: usize,
+    source: &'a str,
+    base_style: String,
     lines: Vec<String>,
     line: String,
     styles: Vec<String>,
-    lists: Vec<Option<u64>>,
+    lists: Vec<ListState>,
     items: Vec<(String, usize, bool)>,
+    item_quotes: Vec<usize>,
     quotes: usize,
     code: Option<String>,
     link: Option<(String, String, bool)>,
@@ -164,15 +670,36 @@ struct Document<'a> {
     table: Option<table::Table>,
 }
 impl<'a> Document<'a> {
-    fn new(theme: &'a Markdown, width: usize) -> Self {
+    fn new(theme: &'a Markdown, width: usize, source: &'a str) -> Self {
+        let base_style = if theme.styled {
+            let mut style = String::new();
+            if let Some(default) = &theme.default_style {
+                if let Some(color) = &default.color {
+                    style.push_str(color);
+                }
+                if default.italic {
+                    style.push_str("\x1b[3m");
+                }
+            }
+            style
+        } else {
+            String::new()
+        };
         Self {
             theme,
             width: width.max(1),
+            source,
             lines: vec![],
-            line: String::new(),
-            styles: vec![],
+            line: base_style.clone(),
+            base_style: base_style.clone(),
+            styles: if base_style.is_empty() {
+                vec![]
+            } else {
+                vec![base_style]
+            },
             lists: vec![],
             items: vec![],
+            item_quotes: vec![],
             quotes: 0,
             code: None,
             link: None,
@@ -214,12 +741,12 @@ impl<'a> Document<'a> {
         self.space = false;
     }
     fn flush(&mut self) {
-        if self.line.is_empty() {
+        if self.line.is_empty() || self.line == self.base_style {
             return;
         }
         self.begin();
         let quote = self.painted("QuoteBorder", "│ ").repeat(self.quotes);
-        let indent = " ".repeat(self.items.len().saturating_sub(1) * 2);
+        let indent = " ".repeat(self.items.len().saturating_sub(1) * 4);
         let (first, width) = self
             .items
             .last()
@@ -248,21 +775,48 @@ impl<'a> Document<'a> {
                 line.replace("\x1b[0m", &format!("\x1b[0m{quote_style}"))
             );
         }
+        let reset = if self.theme.styled { "\x1b[0m" } else { "" };
+        let marker_before_quote = self
+            .item_quotes
+            .last()
+            .is_some_and(|depth| self.quotes > *depth);
         for (i, row) in crate::display_rows::display_rows(&line, available)
             .iter()
             .enumerate()
         {
-            self.lines.push(format!(
-                "{quote}{indent}{}{}",
-                if i == 0 { &first } else { &continuation },
-                row.text(&line)
-            ));
+            let base = if i > 0 && self.quotes == 0 {
+                self.base_style.as_str()
+            } else {
+                ""
+            };
+            let marker = if i == 0 { &first } else { &continuation };
+            if marker_before_quote {
+                self.lines.push(format!(
+                    "{indent}{marker}{quote}{base}{}{reset}",
+                    row.text(&line)
+                ));
+            } else {
+                self.lines.push(format!(
+                    "{quote}{indent}{marker}{base}{}{reset}",
+                    row.text(&line)
+                ));
+            }
         }
         if let Some(item) = self.items.last_mut() {
             item.2 = true;
         }
     }
-    fn event(&mut self, event: Event<'_>) {
+    fn push_text(&mut self, text: &str) {
+        if let Some(code) = &mut self.code {
+            code.push_str(text);
+        } else {
+            if let Some((_, label, _)) = &mut self.link {
+                label.push_str(text);
+            }
+            self.line.push_str(&printable(text));
+        }
+    }
+    fn event(&mut self, event: Event<'_>, range: std::ops::Range<usize>) {
         if let Some(table) = self.table.as_mut() {
             match event {
                 Event::Start(Tag::TableHead | Tag::TableRow) => {
@@ -279,10 +833,14 @@ impl<'a> Document<'a> {
                 }
                 Event::End(TagEnd::Table) => {
                     let table = self.table.take().unwrap();
-                    let indent = self.items.len().saturating_sub(1) * 2
+                    let indent = self.items.len().saturating_sub(1) * 4
                         + self.items.last().map_or(0, |item| item.1)
                         + self.quotes * 2;
-                    self.line = table.render(self.width.saturating_sub(indent), self.theme.styled);
+                    self.line = table.render(
+                        self.width.saturating_sub(indent),
+                        self.theme.styled,
+                        &self.theme.style("", "\x1b[1m"),
+                    );
                     self.flush();
                     self.space = self.items.is_empty();
                     return;
@@ -311,6 +869,12 @@ impl<'a> Document<'a> {
                 Tag::Paragraph => {
                     self.flush();
                     self.begin();
+                    if self.items.last().is_some_and(|item| item.2)
+                        && self.lists.last().is_some_and(|list| list.loose)
+                        && self.lines.last().is_some_and(|line| !line.is_empty())
+                    {
+                        self.lines.push(String::new());
+                    }
                 }
                 Tag::Emphasis => self.push_style("", "\x1b[3m"),
                 Tag::Strong => self.push_style("", "\x1b[1m"),
@@ -318,24 +882,58 @@ impl<'a> Document<'a> {
                 Tag::BlockQuote(_) => {
                     self.flush();
                     self.begin();
+                    if self.quotes == 0 && !self.base_style.is_empty() {
+                        if self.styles.first() == Some(&self.base_style) {
+                            self.styles.remove(0);
+                        }
+                        if self.line == self.base_style {
+                            self.line.clear();
+                        }
+                    }
                     self.quotes += 1;
                 }
                 Tag::List(start) => {
                     self.flush();
+                    if !blank_line_before(self.source, range.start) {
+                        self.space = false;
+                    }
                     self.begin();
-                    self.lists.push(start);
+                    let loose = self.source[range.clone()]
+                        .lines()
+                        .any(|line| line.trim().is_empty());
+                    self.lists.push(ListState {
+                        start,
+                        loose,
+                        items: 0,
+                    });
                 }
                 Tag::Item => {
                     self.flush();
-                    let marker = match self.lists.last_mut() {
-                        Some(Some(n)) => {
+                    let gap = blank_line_before(self.source, range.start);
+                    if gap && self.lists.last().is_some_and(|list| list.items > 0) {
+                        self.lines.push(String::new());
+                    }
+                    if let Some(list) = self.lists.last_mut() {
+                        list.items += 1;
+                    }
+                    let source = &self.source[range.clone()];
+                    let preserved = self
+                        .theme
+                        .preserve_ordered_list_markers
+                        .then(|| list_marker(source))
+                        .flatten();
+                    let marker = preserved.unwrap_or_else(|| match self.lists.last_mut() {
+                        Some(ListState {
+                            start: Some(n), ..
+                        }) => {
                             let s = format!("{n}. ");
                             *n = n.saturating_add(1);
                             s
                         }
                         _ => "- ".into(),
-                    };
+                    });
                     self.items.push((marker.clone(), marker.len(), false));
+                    self.item_quotes.push(self.quotes);
                 }
                 Tag::CodeBlock(kind) => {
                     self.flush();
@@ -373,6 +971,10 @@ impl<'a> Document<'a> {
                 TagEnd::BlockQuote(_) => {
                     self.flush();
                     self.quotes = self.quotes.saturating_sub(1);
+                    if self.quotes == 0 && !self.base_style.is_empty() {
+                        self.styles.insert(0, self.base_style.clone());
+                        self.line = self.base_style.clone();
+                    }
                     self.space = true;
                 }
                 TagEnd::Item => {
@@ -381,6 +983,7 @@ impl<'a> Document<'a> {
                     }
                     self.flush();
                     self.items.pop();
+                    self.item_quotes.pop();
                 }
                 TagEnd::List(_) => {
                     self.flush();
@@ -413,16 +1016,15 @@ impl<'a> Document<'a> {
                 }
                 _ => {}
             },
-            Event::Text(text) | Event::InlineHtml(text) | Event::Html(text) => {
-                if let Some(code) = &mut self.code {
-                    code.push_str(&text);
+            Event::Text(text) => {
+                let text = if self.theme.preserve_backslash_escapes || !self.theme.render_latex {
+                    self.source[range.clone()].to_owned()
                 } else {
-                    if let Some((_, label, _)) = &mut self.link {
-                        label.push_str(&text);
-                    }
-                    self.line.push_str(&printable(&text));
-                }
+                    text.to_string()
+                };
+                self.push_text(&text);
             }
+            Event::InlineHtml(text) | Event::Html(text) => self.push_text(&text),
             Event::Code(text) => {
                 if let Some((_, label, _)) = &mut self.link {
                     label.push_str(&text);
@@ -445,6 +1047,45 @@ impl<'a> Document<'a> {
             }
             _ => {}
         }
+    }
+}
+
+fn blank_line_before(source: &str, offset: usize) -> bool {
+    source[..offset.min(source.len())]
+        .trim_end_matches([' ', '\t', '\r'])
+        .ends_with("\n\n")
+}
+
+fn list_marker(source: &str) -> Option<String> {
+    let line = source.lines().next()?;
+    let indent = line.len() - line.trim_start().len();
+    if indent > 3 {
+        return None;
+    }
+    let line = &line[indent..];
+    let mut chars = line.char_indices();
+    let (_, first) = chars.next()?;
+    if matches!(first, '-' | '+' | '*') {
+        return match line[first.len_utf8()..].chars().next() {
+            None | Some(' ' | '\t') => Some(format!("{first} ")),
+            _ => None,
+        };
+    }
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if digits > 9 {
+        return None;
+    }
+    let sep = line.as_bytes().get(digits).copied()?;
+    if !matches!(sep, b'.' | b')') {
+        return None;
+    }
+    match line.as_bytes().get(digits + 1) {
+        None => Some(format!("{}{} ", &line[..digits], sep as char)),
+        Some(b' ' | b'\t') => Some(format!("{}{} ", &line[..digits], sep as char)),
+        _ => None,
     }
 }
 
@@ -471,3 +1112,6 @@ mod tests {
         assert_eq!(narrow.replace('\n', ""), source.replace('\n', ""));
     }
 }
+
+#[cfg(test)]
+mod parity;

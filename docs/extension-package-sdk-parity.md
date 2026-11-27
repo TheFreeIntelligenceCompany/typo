@@ -47,17 +47,8 @@ malformed-manifest case so this upstream crash does not mask other cases.
   port exposes no TS SDK; observable equivalents are the CLI package
   commands and RPC, covered above and in [packages.rs](../tests/packages.rs).
   TS-only by construction; no Rust implementation planned in this lane.
-- **Extension API surface**: the executable B7 inventory is
-  [extension-api-surface.md](extension-api-surface.md). Its fixture
-  ([extension-api-surface.py](../tests/reference/extension-api-surface.py))
-  compares Pi 1.0.0 and the port method by method and event by event. The
-  name-level audit this bullet replaces was incomplete: it did not test
-  `ctx.compact`, the command-context session actions, six
-  `ctx.modelRegistry` methods, native provider objects, `resources_discover`,
-  or `ui_prompt_start`/`ui_prompt_end`. String-name provider registration,
-  tool/command/flag registration, hook payloads, mutations, and registration
-  diagnostics (apart from the native-provider-object case) do match and are
-  covered there.
+  The extension import comparison covers virtual package modules and the export maps. [Package SDK results](package-sdk-rust-surface.md)
+- The extension API probe compares registration, hooks, command context and model registry operations against Pi. The current inventory includes native provider registration and a named provider authentication difference. [Extension API results](extension-api-surface.md)
 - **Custom rendering** (`renderCall`/`renderResult`, custom editors,
   headers/widgets/dialogs): exercised only by the PTY fixtures in
   [terminal.rs](../tests/terminal.rs). This sandbox has no PTY devices

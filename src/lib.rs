@@ -1,11 +1,28 @@
+//! Command-line argument parsing used by the `pi-port` binary.
+//!
+//! Pi 1.0.0's SDK (`createAgentSession`, `AgentSession`, session/model
+//! managers) is an in-process TypeScript API. This crate is not a drop-in
+//! replacement for that SDK: the public items below are the small, testable
+//! argument surface shared by the binary and its integration tests. Scripts
+//! and other languages should use the CLI or RPC mode instead; extensions see
+//! the package modules supplied by [`crate`]'s JavaScript host at runtime.
+//!
+//! `Args` mirrors the upstream parser's accepted flags and diagnostics, but
+//! field stability is not promised as a general-purpose Rust SDK.
+
 use std::collections::BTreeMap;
 
+/// Source-order index of a diagnostic collected while parsing arguments.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticIndex {
     Error(usize),
     Warning(usize),
 }
 
+/// Parsed command-line flags, positional messages, and diagnostics.
+///
+/// This mirrors Pi's `Args` shape for CLI compatibility; it is not the
+/// TypeScript SDK's session/configuration object.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Args {
     pub help: bool,
@@ -58,6 +75,7 @@ pub struct Args {
     pub diagnostic_order: Vec<DiagnosticIndex>,
 }
 impl Args {
+    /// Whether the invocation would open Pi's interactive terminal UI.
     pub fn is_interactive(&self, stdin_tty: bool, stdout_tty: bool) -> bool {
         !self.print
             && !matches!(self.mode.as_deref(), Some("rpc" | "json"))
@@ -65,6 +83,7 @@ impl Args {
             && stdout_tty
     }
 
+    /// Whether startup metadata must be written through the redirected path.
     pub fn redirect_startup_output(&self, stdin_tty: bool, stdout_tty: bool) -> bool {
         let plain_metadata =
             !self.print && self.mode.is_none() && (self.help || self.list_models.is_some());
@@ -81,6 +100,7 @@ impl Args {
             .push(DiagnosticIndex::Warning(self.warnings.len()));
         self.warnings.push(message);
     }
+    /// Iterate errors and warnings in their original argument order.
     pub fn diagnostics(&self) -> impl Iterator<Item = (&'static str, &str)> {
         self.diagnostic_order.iter().map(|index| match *index {
             DiagnosticIndex::Error(i) => ("Error", self.errors[i].as_str()),
@@ -95,14 +115,17 @@ impl Args {
         }
     }
 }
+/// Trim ECMAScript whitespace and return `None` for an empty session name.
 pub fn normalize_session_name(name: &str) -> Option<&str> {
     let name = name.trim_matches(ecmascript_whitespace);
     (!name.is_empty()).then_some(name)
 }
 
+/// Pi's JavaScript-compatible whitespace test (`String.prototype.trim` rules).
 pub fn ecmascript_whitespace(c: char) -> bool {
     c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
 }
+/// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     let mut it = args.into_iter().peekable();
     let mut out = Args::default();

@@ -840,14 +840,15 @@ pub(crate) fn extension_registry_snapshot(
                 status["label"] = var.into();
             }
         }
+        let builtin = chat_group(id).is_some() || ADDITIONAL.iter().any(|group| group.provider == id);
         let name = cfg["name"].as_str().unwrap_or_else(|| {
-            if chat_group(id).is_some() || ADDITIONAL.iter().any(|group| group.provider == id) {
+            if builtin {
                 crate::provider_names::display_name(id)
             } else {
                 registrations[id]["oauth"]["name"].as_str().unwrap_or(id)
             }
         });
-        providers[id] = object! {name:name, configured:configured, oauth:oauth, status:status};
+        providers[id] = object! {name:name, configured:configured, oauth:oauth, builtin:builtin, status:status};
         if copilot_models(id, stored, registry.api_key(id).is_some()).is_some() {
             providers[id]["availableModelIds"] = stored["availableModelIds"].clone();
         }

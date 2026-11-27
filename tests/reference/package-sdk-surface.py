@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Package/SDK module surface against Pi 1.0.0 and the Rust port.
+
+Usage: python3 tests/reference/package-sdk-surface.py <pi> <rust>
+
+The fixture extension imports every extension-visible package alias/subpath the
+Rust host claims to supply, exercises the TypeBox compile/value entry points,
+uses the pi-ai compat API registry with an in-process provider stream, reads a
+catalog model, and checks the supported TUI/coding-agent helper subset. No
+network or credentials are used. The real GitLab Duo custom-provider example is
+then loaded with --list-models to verify its runtime imports resolve.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+PI, RUST = [str(Path(binary).resolve()) for binary in sys.argv[1:3]]
+FAIL = []
+# Default to the official distribution's examples (next to the Pi binary).
+# Override when comparing a source checkout binary: PI_GITLAB_DUO_EXAMPLE=...
+EXAMPLE = Path(os.environ.get(
+    "PI_GITLAB_DUO_EXAMPLE",
+    Path(PI).parent / "examples/extensions/custom-provider-gitlab-duo",
+))
+
+EXT = r'''
+import * as fs from "node:fs";
+import { Type } from "typebox";
+import * as compile from "typebox/compile";
+import * as value from "typebox/value";
+import * as sinclair from "@sinclair/typebox";
+import * as sinclairCompile from "@sinclair/typebox/compile";
+import * as sinclairValue from "@sinclair/typebox/value";
+import * as ai from "@earendil-works/pi-ai";
+import * as compat from "@earendil-works/pi-ai/compat";
+import * as legacyAi from "@mariozechner/pi-ai";
+import * as legacyCompat from "@mariozechner/pi-ai/compat";
+import * as providersAll from "@earendil-works/pi-ai/providers/all";
+import * as legacyProvidersAll from "@mariozechner/pi-ai/providers/all";
+import * as tui from "@earendil-works/pi-tui";
+import * as legacyTui from "@mariozechner/pi-tui";
+import * as coding from "@earendil-works/pi-coding-agent";
+import * as legacyCoding from "@mariozechner/pi-coding-agent";
+import * as oauth from "@earendil-works/pi-ai/oauth";
+
+const schema = Type.Object({ name: Type.String(), count: Type.Integer() });
+const good = { name: "x", count: 1 };
+const bad = { name: "x", count: 1.5 };
+
+export default function (pi) {
+  pi.registerCommand("surface-check", { description: "Package/SDK surface fixture", handler: async () => {
+    const log = process.env.PI_FIXTURE_LOG;
+    const record = (key, data) => fs.appendFileSync(log, JSON.stringify({ key, data }) + "\n");
+    const validator = compile.Compile(schema);
+    record("typebox", {
+      root: Type.String().type,
+      compileGood: validator.Check(good),
+      compileBad: validator.Check(bad),
+      valueGood: value.Value.Check(schema, good),
+      valueBad: value.Value.Check(schema, bad),
+      namedValueGood: value.Check(schema, good),
+      sinclairRoot: sinclair.Type.String().type,
+      sinclairCompile: sinclairCompile.Compile(schema).Check(good),
+      sinclairValue: sinclairValue.Check(schema, good),
+      defaults: [compile.default === compile.Compile, value.default === value.Value],
+      codeKeys: Object.keys(compile.Code(schema)).sort(),
+      codeType: typeof compile.Code(schema).Code,
+      code: compile.Code(schema).Code,
+      codeExternal: compile.Code(schema).External,
+    });
+    record("aliases", {
+      aiStringEnum: JSON.stringify(ai.StringEnum(["a", "b"], { description: "d" })),
+      compatStringEnum: JSON.stringify(compat.StringEnum(["a", "b"])),
+      legacyStringEnum: JSON.stringify(legacyAi.StringEnum(["a", "b"])),
+      legacyCompatStringEnum: JSON.stringify(legacyCompat.StringEnum(["a"]))
+        === JSON.stringify(compat.StringEnum(["a"])),
+      uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ai.uuidv7()),
+      model: providersAll.getBuiltinModel("anthropic", "claude-haiku-4-5")?.name,
+      modelListed: providersAll.getBuiltinModels("anthropic").some(m => m.id === "claude-haiku-4-5"),
+      providerListed: providersAll.getBuiltinProviders().includes("anthropic"),
+      providers: providersAll.getBuiltinProviders(),
+      anthropicModels: providersAll.getBuiltinModels("anthropic").map(m => m.id),
+      generatedAt: providersAll.getBuiltinModelDataGeneratedAt(),
+      legacyModel: legacyProvidersAll.getBuiltinModel("anthropic", "claude-haiku-4-5")?.name,
+      compatGetModel: compat.getModel("anthropic", "claude-haiku-4-5")?.name,
+      compatGetModels: compat.getModels("anthropic").some(m => m.id === "claude-haiku-4-5"),
+      compatGetProviders: compat.getProviders().includes("anthropic"),
+    });
+
+    const api = "fixture-compat-api";
+    let normalized;
+    compat.registerApiProvider({
+      api,
+      stream(model, context, options) {
+        normalized = context.messages.map(m => m.role);
+        const message = { role: "assistant", content: [{ type: "text", text: "fixture-ok" }],
+          api, provider: model.provider, model: model.id, timestamp: 0, stopReason: "stop",
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+        const stream = compat.createAssistantMessageEventStream();
+        stream.push({ type: "start", partial: message });
+        stream.push({ type: "done", reason: "stop", message });
+        stream.end();
+        return stream;
+      },
+      streamSimple(model, context, options) {
+        normalized = context.messages.map(m => m.role);
+        const message = { role: "assistant", content: [{ type: "text", text: "fixture-ok" }],
+          api, provider: model.provider, model: model.id, timestamp: 0, stopReason: "stop",
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+        const stream = compat.createAssistantMessageEventStream();
+        stream.push({ type: "start", partial: message });
+        stream.push({ type: "done", reason: "stop", message });
+        stream.end();
+        return stream;
+      },
+    }, "surface-fixture");
+    const registered = compat.getApiProvider(api);
+    const plugins = compat.getApiProviders().map(p => p.api).filter(name => name === api);
+    const model = { provider: "fixture", id: "fixture-model", api, name: "Fixture", reasoning: false,
+      input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 1000, maxTokens: 100 };
+    const context = { messages: [
+      { role: "system", content: "fixture-system" },
+      { role: "user", content: [{ type: "text", text: "fixture-user" }] },
+    ] };
+    const answer = await compat.completeSimple(model, context, {});
+    record("compat", {
+      registered: registered?.api,
+      count: plugins.length,
+      roles: normalized,
+      text: answer.content[0]?.text,
+      stopReason: answer.stopReason,
+      streamFactory: typeof compat.createAssistantMessageEventStream,
+      builtinApis: ["anthropicMessagesApi", "openAIResponsesApi", "openAICompletionsApi",
+        "googleGenerativeAIApi", "googleVertexApi", "mistralConversationsApi",
+        "azureOpenAIResponsesApi", "bedrockConverseStreamApi", "openAICodexResponsesApi",
+        "piMessagesApi"].every(name => typeof compat[name] === "function"),
+      legacyAliases: typeof compat.streamAnthropic === "function" && typeof compat.streamSimpleAnthropic === "function",
+    });
+    compat.unregisterApiProviders("surface-fixture");
+    record("unregistered", compat.getApiProvider(api) === undefined);
+
+    // Module presence/arguments only: exact TUI cell painting is covered by the
+    // terminal fixtures and has pre-existing rendering differences.
+    const textLines = new tui.Text("hello").render(10);
+    const legacyTextLines = new legacyTui.Text("hello").render(10);
+    record("tui", {
+      text: [Array.isArray(textLines), textLines.length],
+      legacyText: [Array.isArray(legacyTextLines), legacyTextLines.length],
+      width: tui.visibleWidth("a界"),
+      truncateIsString: typeof tui.truncateToWidth("hello", 3) === "string",
+      cursor: tui.CURSOR_MARKER,
+      classes: [typeof tui.Container, typeof tui.Box, typeof tui.Spacer, typeof tui.SelectList,
+        typeof tui.Editor, typeof tui.Text],
+    });
+    record("coding", {
+      configDir: coding.CONFIG_DIR_NAME,
+      agentDir: coding.getAgentDir() === process.env.PI_CODING_AGENT_DIR,
+      legacyAgentDir: legacyCoding.getAgentDir() === process.env.PI_CODING_AGENT_DIR,
+      theme: typeof coding.Theme,
+      border: new coding.DynamicBorder().render(4),
+      keyText: typeof coding.keyText("app.exit"),
+      hints: [typeof coding.keyHint("app.exit", "exit"), typeof coding.rawKeyHint("ctrl+c", "exit")],
+      helpers: [coding.defineTool({name:"x"})?.name, coding.isToolCallEventType("read", {toolName:"read"})],
+    });
+    record("oauthKeys", Object.keys(oauth).sort());
+  }});
+}
+'''
+
+def env_for(root: Path):
+    return dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(root / "agent"),
+                PI_FIXTURE_LOG=str(root / "fixture.log"), PI_OFFLINE="1",
+                NO_COLOR="1", FORCE_COLOR="0")
+
+def norm(text: str, root: Path):
+    return text.replace(str(root), "<ROOT>").replace("pi-port", "pi")
+
+def run(binary, root, args, inp=None):
+    p = subprocess.run([binary, *args], cwd=root / "work", env=env_for(root), input=inp,
+                       text=True, capture_output=True, timeout=90)
+    return p.returncode, norm(p.stdout, root), norm(p.stderr, root)
+
+def scenario(binary):
+    root = Path(tempfile.mkdtemp(prefix="sdk-surface-")).resolve()
+    try:
+        (root / "agent").mkdir(); (root / "work").mkdir()
+        (root / "surface.ts").write_text(EXT)
+        out = {}
+        code, stdout, stderr = run(binary, root, ["--mode", "rpc", "--offline", "--no-session", "-e", str(root / "surface.ts")],
+            '{"type":"get_commands","id":"c1"}\n{"type":"prompt","id":"p1","message":"/surface-check"}\n')
+        records = {}
+        log = root / "fixture.log"
+        if log.exists():
+            for line in log.read_text().splitlines():
+                item = json.loads(line)
+                records[item["key"]] = item["data"]
+        out["records"] = records
+        out["rpc"] = {"code": code, "commands": "surface-check" in stdout, "error": stderr.strip()}
+
+        if EXAMPLE.exists():
+            code, stdout, stderr = run(binary, root, ["--offline", "--list-models", "-e", str(EXAMPLE)])
+            out["gitlabExample"] = {
+                "code": code,
+                "noModels": "No models available" in stdout,
+                "error": "" if code == 0 and "Failed to load extension" not in stderr else stderr.strip()[:400],
+            }
+        return out
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+def main():
+    results = {}
+    for label, binary in [("pi", PI), ("rust", RUST)]:
+        results[label] = scenario(binary)
+        print(f"--- {label} ---")
+        print(json.dumps(results[label], indent=1, sort_keys=True)[:8000])
+    for key in sorted(set(results["pi"]) | set(results["rust"])):
+        if results["pi"].get(key) != results["rust"].get(key):
+            FAIL.append(key)
+            print(f"MISMATCH {key}:\n  pi  ={results['pi'].get(key)!r}\n  rust={results['rust'].get(key)!r}")
+    print("RESULT:", "FAIL " + ",".join(FAIL) if FAIL else "PASS")
+    sys.exit(1 if FAIL else 0)
+
+if __name__ == "__main__":
+    main()

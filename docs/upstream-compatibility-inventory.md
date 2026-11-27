@@ -174,6 +174,8 @@ fixture [package-globs.json](../tests/reference/package-globs.json)).
 **TypeScript-only explanation:** Pi's SDK is a TypeScript library API
 (`AgentSession`, managers, stream-option objects). The Rust port exposes no TS SDK;
 its observable equivalents are the CLI package commands and RPC, mapped above.
+Extension-visible package modules and the differential fixture are documented in
+[package-sdk-rust-surface.md](package-sdk-rust-surface.md).
 SDK cases that assert in-process TS class behavior (not CLI/RPC wire behavior) are
 `TS-ONLY / N-A` or `PARTIAL` in the table and are **not** claimed as Rust parity.
 

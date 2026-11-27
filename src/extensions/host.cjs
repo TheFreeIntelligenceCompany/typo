@@ -670,9 +670,219 @@ function loadTypeScriptSource(url, context) {
 }
 
 function installModuleHooks(request, transcriptUrl) {
+    // Pi exposes these package names to extensions through its virtual-module
+    // map. The Rust host backs the names it can provide exactly and leaves the
+    // in-process agent runtime as a documented TypeScript-only gap.
+    const typeboxValueExports = [
+        "Assert","Check","Clean","Clone","Convert","Create","Decode","Default","Diff",
+        "Encode","Equal","Errors","HasCodec","Hash","Parse","Patch","Pointer","Repair"
+    ].map(name => `const __piValue_${name} = exports_value.${name};\nexport { __piValue_${name} as ${name} };`).join("\n");
+    const typeboxCompile = `${request.toolValidation}
+        // TypeBox compile/code.mjs, adapted from typebox 1.3.27 (MIT).
+        function TsIgnore() { return \`// @ts-ignore\`; }
+        function Separator() { return \`\`; }
+        function ImportSection(build) {
+            const context = build.UseUnevaluated() ? [\`import { CheckContext } from "typebox/schema"\`] : [];
+            return [...context, \`import { Hashing } from "typebox/system"\`,
+                \`import { Format } from "typebox/format"\`, \`import { Guard } from "typebox/guard"\`];
+        }
+        function ExternalSection(build) {
+            const { identifier } = build.External();
+            return [Separator(), TsIgnore(), \`let \${identifier} = []\`, Separator(), TsIgnore(),
+                \`export function SetExternal(external) { \${identifier} = external.variables }\`];
+        }
+        function FunctionSection(build) {
+            return build.Functions().map(func => [Separator(), TsIgnore(), \`\${func};\`].join("\\n"));
+        }
+        function ExportSection(build) {
+            const body = build.UseUnevaluated()
+                ? \`const context = new CheckContext({}, {}); return \${build.Entry()}\`
+                : \`return \${build.Entry()}\`;
+            return [Separator(), TsIgnore(), \`export function Check(value) { \${body} }\`];
+        }
+        export function Code(...args) {
+            const [context, type] = args.length === 2 ? [args[0], args[1]] : [{}, args[0]];
+            const build = Build(context, type);
+            const code = [...ImportSection(build), ...ExternalSection(build),
+                ...FunctionSection(build), ...ExportSection(build)].join("\\n");
+            return { External: build.External(), Code: code };
+        }
+        export { Compile, Validator };
+        export default Compile;
+`;
+    const typeboxValue = `${request.toolValidation}
+export { exports_value as Value };
+${typeboxValueExports}
+export default exports_value;
+`;
+    const piAi = `
+        import {Type} from "typebox";
+        import {normalizeContext} from ${JSON.stringify(transcriptUrl)};
+        export {Type};
+        export {validateToolCall, validateToolArguments} from ${JSON.stringify(validationUrl)};
+        export * from ${JSON.stringify(transcriptUrl)};
+        ${request.streamHelpers}
+        export function StringEnum(values, options) {
+            return Type.Unsafe({type:"string", enum:values,
+                ...(options?.description && {description:options.description}),
+                ...(options?.default && {default:options.default})});
+        }
+
+        // Compat API registry, adapted from Pi 1.0.0 packages/ai/src/compat.ts (MIT).
+        // Built-in API factories delegate to the Rust provider stream through the
+        // host bridge; registered extension providers run in JavaScript directly.
+        const apiProviderRegistry = new Map();
+        function wrapStream(api, stream) {
+            return (model, context, options) => {
+                if (model.api !== api) throw new Error("Mismatched api: " + model.api + " expected " + api);
+                return stream(model, context, options);
+            };
+        }
+        function wrapStreamSimple(api, streamSimple) {
+            return (model, context, options) => {
+                if (model.api !== api) throw new Error("Mismatched api: " + model.api + " expected " + api);
+                return streamSimple(model, context, options);
+            };
+        }
+        export function registerApiProvider(provider, sourceId) {
+            apiProviderRegistry.set(provider.api, {provider:{
+                api:provider.api,
+                stream:wrapStream(provider.api,provider.stream),
+                streamSimple:wrapStreamSimple(provider.api,provider.streamSimple)
+            },sourceId});
+        }
+        export function getApiProvider(api) { return apiProviderRegistry.get(api)?.provider; }
+        export function getApiProviders() {
+            return Array.from(apiProviderRegistry.values(), entry => entry.provider);
+        }
+        export function unregisterApiProviders(sourceId) {
+            for (const [api,entry] of apiProviderRegistry) if (entry.sourceId === sourceId) apiProviderRegistry.delete(api);
+        }
+        export function resetApiProviders() {
+            apiProviderRegistry.clear();
+            registerBuiltInApiProviders();
+        }
+        function resolveApiProvider(api) {
+            const provider = getApiProvider(api);
+            if (!provider) throw new Error("No API provider registered for api: " + api);
+            return provider;
+        }
+        const hostRegistryChat = globalThis[Symbol.for("pi-port.registry-chat")];
+        function hostStream(simple, model, context, options) {
+            if (typeof hostRegistryChat !== "function")
+                throw new Error("pi-port provider streaming is only available inside the extension host");
+            return hostRegistryChat(simple ? "models.streamSimple" : "models.stream", model, context, options);
+        }
+        function builtinApi(api) {
+            return {
+                api,
+                stream:(model,context,options) => hostStream(false,model,context,options),
+                streamSimple:(model,context,options) => hostStream(true,model,context,options)
+            };
+        }
+        let bedrockModule;
+        export function setBedrockProviderModule(module) { bedrockModule = module; }
+        export const anthropicMessagesApi = () => builtinApi("anthropic-messages");
+        export const azureOpenAIResponsesApi = () => builtinApi("azure-openai-responses");
+        export const googleGenerativeAIApi = () => builtinApi("google-generative-ai");
+        export const googleVertexApi = () => builtinApi("google-vertex");
+        export const mistralConversationsApi = () => builtinApi("mistral-conversations");
+        export const openAICodexResponsesApi = () => builtinApi("openai-codex-responses");
+        export const openAICompletionsApi = () => builtinApi("openai-completions");
+        export const openAIResponsesApi = () => builtinApi("openai-responses");
+        export const piMessagesApi = () => builtinApi("pi-messages");
+        export const bedrockConverseStreamApi = () => bedrockModule ?? builtinApi("bedrock-converse-stream");
+        const BUILTIN_APIS = [
+            ["anthropic-messages",anthropicMessagesApi()],
+            ["openai-completions",openAICompletionsApi()],
+            ["openai-responses",openAIResponsesApi()],
+            ["openai-codex-responses",openAICodexResponsesApi()],
+            ["azure-openai-responses",azureOpenAIResponsesApi()],
+            ["google-generative-ai",googleGenerativeAIApi()],
+            ["google-vertex",googleVertexApi()],
+            ["mistral-conversations",mistralConversationsApi()],
+            ["bedrock-converse-stream",bedrockConverseStreamApi()],
+            ["pi-messages",piMessagesApi()]
+        ];
+        export function registerBuiltInApiProviders() {
+            for (const [api,streams] of BUILTIN_APIS) if (!getApiProvider(api)) registerApiProvider(streams);
+        }
+        registerBuiltInApiProviders();
+        const anthropicStreams = anthropicMessagesApi();
+        const azureOpenAIResponsesStreams = azureOpenAIResponsesApi();
+        const googleGenerativeAIStreams = googleGenerativeAIApi();
+        const googleVertexStreams = googleVertexApi();
+        const mistralConversationsStreams = mistralConversationsApi();
+        const openAICodexResponsesStreams = openAICodexResponsesApi();
+        const openAICompletionsStreams = openAICompletionsApi();
+        const openAIResponsesStreams = openAIResponsesApi();
+        export const streamAnthropic = anthropicStreams.stream;
+        export const streamSimpleAnthropic = anthropicStreams.streamSimple;
+        export const streamAzureOpenAIResponses = azureOpenAIResponsesStreams.stream;
+        export const streamSimpleAzureOpenAIResponses = azureOpenAIResponsesStreams.streamSimple;
+        export const streamGoogle = googleGenerativeAIStreams.stream;
+        export const streamSimpleGoogle = googleGenerativeAIStreams.streamSimple;
+        export const streamGoogleVertex = googleVertexStreams.stream;
+        export const streamSimpleGoogleVertex = googleVertexStreams.streamSimple;
+        export const streamMistral = mistralConversationsStreams.stream;
+        export const streamSimpleMistral = mistralConversationsStreams.streamSimple;
+        export const streamOpenAICodexResponses = openAICodexResponsesStreams.stream;
+        export const streamSimpleOpenAICodexResponses = openAICodexResponsesStreams.streamSimple;
+        export const streamOpenAICompletions = openAICompletionsStreams.stream;
+        export const streamSimpleOpenAICompletions = openAICompletionsStreams.streamSimple;
+        export const streamOpenAIResponses = openAIResponsesStreams.stream;
+        export const streamSimpleOpenAIResponses = openAIResponsesStreams.streamSimple;
+        export function stream(model, context, options) {
+            return resolveApiProvider(model.api).stream(model, normalizeContext(context), options);
+        }
+        export function streamSimple(model, context, options) {
+            return resolveApiProvider(model.api).streamSimple(model, normalizeContext(context), options);
+        }
+        export async function complete(model, context, options) {
+            return stream(model, context, options).result();
+        }
+        export async function completeSimple(model, context, options) {
+            return streamSimple(model, context, options).result();
+        }
+        const modelCatalog = globalThis[Symbol.for("pi-port.model-catalog")];
+        export const getModel = (provider,id) => modelCatalog?.model("chat",provider,id);
+        export const getModels = provider => modelCatalog?.models("chat",provider) ?? [];
+        export const getProviders = () => modelCatalog?.providers() ?? [];
+    `;
+    const providersAll = `
+        // Static catalog reads backed by the Rust host's current registry snapshot.
+        const catalog = globalThis[Symbol.for("pi-port.model-catalog")];
+        const read = (type,provider,id) => catalog?.model(type,provider,id);
+        const readAll = (type,provider) => catalog?.models(type,provider) ?? [];
+        export const getBuiltinModel = (provider,id) => read("chat",provider,id);
+        export const getBuiltinImageModel = (provider,id) => read("image",provider,id);
+        export const getBuiltinClassifierModel = (provider,id) => read("classifier",provider,id);
+        export const getBuiltinProviders = () => catalog?.providers() ?? [];
+        export const getBuiltinModels = provider => readAll("chat",provider);
+        export const getBuiltinImageModels = provider => readAll("image",provider);
+        export const getBuiltinClassifierModels = provider => readAll("classifier",provider);
+        export const getAllBuiltinModels = provider => [
+            ...getBuiltinModels(provider),...getBuiltinImageModels(provider),...getBuiltinClassifierModels(provider)
+        ];
+        export const getBuiltinModelDataGeneratedAt = () => 1790880788962;
+        export function builtinProviders() {
+            throw new Error("builtinProviders() is unavailable in the pi-port extension host; use ctx.modelRegistry");
+        }
+        export function builtinModels() {
+            throw new Error("builtinModels() is unavailable in the pi-port extension host; use ctx.modelRegistry");
+        }
+    `;
     const modules = new Map([
         ["typebox", request.typebox],
+        ["typebox/compile", typeboxCompile],
+        ["typebox/value", typeboxValue],
+        ["@sinclair/typebox", request.typebox],
+        ["@sinclair/typebox/compile", typeboxCompile],
+        ["@sinclair/typebox/value", typeboxValue],
+        ["@mariozechner/pi-tui", request.renderComponents],
         ["@earendil-works/pi-tui", request.renderComponents],
+        ["@earendil-works/pi-agent-core", "// In-process agent runtime is TypeScript-only; types erase at runtime."],
+        ["@mariozechner/pi-agent-core", "// In-process agent runtime is TypeScript-only; types erase at runtime."],
         ["@earendil-works/pi-coding-agent", `
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
@@ -704,18 +914,17 @@ function installModuleHooks(request, transcriptUrl) {
             export const isGrepToolResult = e => e.toolName === "grep";
             export const isLsToolResult = e => e.toolName === "ls";
         `],
-        ["@earendil-works/pi-ai", `
-            import {Type} from "typebox";
-            export {Type};
-            export {validateToolCall, validateToolArguments} from ${JSON.stringify(validationUrl)};
-            export * from ${JSON.stringify(transcriptUrl)};
-            ${request.streamHelpers}
-            export function StringEnum(values, options) {
-                return Type.Unsafe({type:"string", enum:values,
-                    ...(options?.description && {description:options.description}),
-                    ...(options?.default && {default:options.default})});
-            }
-        `]
+        ["@mariozechner/pi-coding-agent", `
+            export * from "@earendil-works/pi-coding-agent";
+        `],
+        ["@earendil-works/pi-ai", piAi],
+        ["@earendil-works/pi-ai/compat", piAi],
+        ["@mariozechner/pi-ai", piAi],
+        ["@mariozechner/pi-ai/compat", piAi],
+        ["@earendil-works/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
+        ["@mariozechner/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
+        ["@earendil-works/pi-ai/providers/all", providersAll],
+        ["@mariozechner/pi-ai/providers/all", providersAll],
     ]);
     registerHooks({
         resolve(name, context, next) {
@@ -1525,6 +1734,12 @@ async function initialize(request) {
         transcriptApi=await import(transcriptUrl);
         modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));
         validationUrl="data:text/javascript;base64,"+Buffer.from(request.toolValidation).toString("base64");
+        globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
+        globalThis[Symbol.for("pi-port.model-catalog")]={
+            model:(type,provider,id) => registryGroup(type,provider)?.get(id),
+            models:(type,provider) => [...(registryGroup(type,provider)?.values() ?? [])],
+            providers:() => Object.entries(registryProviders).filter(([,provider]) => provider.builtin).map(([id]) => id).sort()
+        };
         installModuleHooks(request, transcriptUrl);
         customUi=await import("data:text/javascript;base64,"+Buffer.from(request.customUi).toString("base64"));
         componentTools=await import("data:text/javascript;base64,"+Buffer.from(request.renderComponents).toString("base64"));

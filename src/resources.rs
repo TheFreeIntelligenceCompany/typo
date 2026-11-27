@@ -113,8 +113,8 @@ pub(crate) fn offline(cli: bool) -> bool {
 
 pub fn agent_dir() -> Result<PathBuf, Error> {
     if let Some(dir) = env::var_os("PI_CODING_AGENT_DIR").filter(|dir| !dir.is_empty()) {
-        let dir = PathBuf::from(dir);
-        return Ok(crate::path_input::expand_home(&dir.to_string_lossy()).unwrap_or(dir));
+        // Pi's expandTildePath (normalizePath) also resolves file:// URLs.
+        return crate::path_input::normalize(&dir.to_string_lossy());
     }
     crate::path_input::home_dir()
         .map(|home| home.join(".pi-port/agent"))

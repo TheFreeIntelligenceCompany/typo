@@ -961,7 +961,7 @@ impl Session {
             } else if let Ok(d) = env::var("PI_CODING_AGENT_SESSION_DIR")
                 && !d.is_empty()
             {
-                crate::path_input::expand_home(&d).unwrap_or_else(|| PathBuf::from(d))
+                crate::path_input::normalize(&d)?
             } else {
                 Self::default_directory(cwd)?
             },

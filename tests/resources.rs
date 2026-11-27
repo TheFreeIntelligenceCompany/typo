@@ -3040,6 +3040,24 @@ fn packages_supply_scoped_extensions_prompts_skills_and_export_themes() {
 }
 
 #[test]
+fn config_resource_precedence_matches_pi_ranking() {
+    // The reference script asserts Pi-derived winners; running the Rust
+    // binary in both slots proves the port produces those winners.
+    let status = Command::new("python3")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/reference/config-resource-precedence.py"
+            ),
+            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 #[cfg(unix)]
 fn update_models_waits_for_catalogs_and_preserves_cached_models_on_failure() {
     let status = std::process::Command::new("python3")

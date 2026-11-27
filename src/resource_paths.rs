@@ -135,30 +135,52 @@ pub fn roots<'a>(r: &'a Resources, kind: &str, disabled: bool, extra: &[String])
             }
         }
     }
+    let to_root = |entry: crate::package_resources::PackageResource| {
+        let cli_override = entry.scope == "temporary" && matches!(kind, "extensions" | "skills");
+        Root {
+            path: entry.path,
+            source: if cli_override {
+                "cli".into()
+            } else {
+                entry.source
+            },
+            scope: entry.scope,
+            package_origin: !cli_override,
+            base: entry.base,
+            patterns: &Value::Null,
+            project_overrides: &Value::Null,
+            agents: false,
+        }
+    };
+    // Pi precedence (package-manager resourcePrecedenceRank + loader merge):
+    // CLI/temporary first, then project local/auto, user local/auto, then
+    // configured packages, and raw --skill/--prompt-template/--theme paths last.
     let mut roots: Vec<_> = cli
         .into_iter()
-        .chain(configured.into_iter().filter(|_| !disabled))
         .filter(|entry| entry.enabled)
-        .map(|entry| {
-            let cli_override =
-                entry.scope == "temporary" && matches!(kind, "extensions" | "skills");
-            Root {
-                path: entry.path,
-                source: if cli_override {
-                    "cli".into()
-                } else {
-                    entry.source
-                },
-                scope: entry.scope,
-                package_origin: !cli_override,
-                base: entry.base,
-                patterns: &Value::Null,
-                project_overrides: &Value::Null,
-                agents: false,
-            }
-        })
+        .map(&to_root)
         .collect();
-    roots.extend(top_level_roots(r, kind, disabled, extra));
+    roots.extend(top_level_roots(r, kind, disabled, &[]));
+    if !disabled {
+        roots.extend(
+            configured
+                .into_iter()
+                .filter(|entry| entry.enabled)
+                .map(&to_root),
+        );
+    }
+    for entry in extra {
+        roots.push(Root {
+            path: resolve(&r.cwd, entry),
+            source: "local".into(),
+            package_origin: false,
+            scope: "temporary",
+            base: r.cwd.clone(),
+            patterns: &Value::Null,
+            project_overrides: &Value::Null,
+            agents: false,
+        });
+    }
     roots
 }
 

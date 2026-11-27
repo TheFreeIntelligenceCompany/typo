@@ -1307,7 +1307,11 @@ impl Server {
                 write(response(&compact, Err("Compaction cancelled".into())))?;
             }
             self.pending_switches.push_back((cmd.clone(), target));
-            self.cancel.abort();
+            // Pi queues a fork/switch behind a running compaction instead of
+            // cancelling it (#9178); an active turn is aborted as before.
+            if self.state["isCompacting"] != true {
+                self.cancel.abort();
+            }
             return Ok(());
         }
         self.finish_session_switch(cmd, target)

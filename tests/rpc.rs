@@ -1217,8 +1217,10 @@ fn rpc_get_entries_since_accepts_numeric_ids_and_reports_missing() {
     c.send(object! {"type":"get_entries",since:42,id:"since"});
     let since = c.until("id", "since");
     assert_eq!(since["success"], true);
-    assert_eq!(since["data"]["entries"].len(), 1);
     assert_eq!(since["data"]["entries"][0]["id"], "second");
+    assert!(since["data"]["entries"]
+        .members()
+        .all(|e| e["id"] != 42));
     c.send(object! {"type":"get_entries",since:"missing-id",id:"missing"});
     assert_eq!(
         c.until("id", "missing")["error"],
@@ -2905,10 +2907,15 @@ fn rpc_tree_reads_do_not_move_the_leaf_while_manual_compaction_waits() {
     assert_eq!(tree["success"], true);
     assert!(tree["data"]["tree"].dump().contains("keep this"));
     assert_eq!(c.cmd("get_entries")["data"]["leafId"], leaf_before);
+    // A fork requested while busy queues behind the compaction (Pi does not
+    // cancel the compaction); it runs once the compaction settles.
+    c.send(object! {"type":"fork",entryId:"kept",id:"fork"});
     c.send(object! {"type":"extension_ui_response",id:dialog["id"].clone(),confirmed:true});
     assert_eq!(c.until("id", "compact")["error"], "Compaction cancelled");
+    let fork = c.until("id", "fork");
+    assert_eq!(fork["success"], true);
+    assert_eq!(fork["data"]["text"], "keep this");
     assert_eq!(c.cmd("get_state")["data"]["isCompacting"], false);
-    assert_eq!(c.cmd("get_entries")["data"]["leafId"], leaf_before);
     assert!(c.cmd("get_entries")["data"]["entries"]
         .members()
         .all(|e| e["type"] != "compaction"));

@@ -107,6 +107,19 @@ fn navigates_session_tree_without_forking() {
 }
 
 #[test]
+fn branch_summary_rejects_tool_calls_and_length_limited_replies() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/tree_summary_errors.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn shell_hooks_render_and_persist_in_both_editor_modes() {
     let status = Command::new("python3")
         .args([

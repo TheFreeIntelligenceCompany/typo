@@ -6,6 +6,8 @@ use crate::{
 use json::{JsonValue as Value, object};
 use std::collections::BTreeSet;
 
+pub(crate) const MANUAL_PROMPT_BLOCKED: &str = "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.";
+
 #[derive(Debug)]
 pub struct Failure {
     pub message: String,

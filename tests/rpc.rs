@@ -3097,6 +3097,52 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"summary text"},"finish_r
 }
 
 #[test]
+fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
+    let mut c = Client::configured("compact-hook-prompt", ANSWER, |dir| {
+        command_test_node(dir);
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"compaction":{"keepRecentTokens":1}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("extensions/compact.ts"),
+            r#"export default pi => {
+  pi.on("session_before_compact", (_, ctx) => ctx.ui.notify("before idle: " + ctx.isIdle(), "info"));
+  pi.on("session_compact", (_, ctx) => {
+    ctx.ui.notify("after idle: " + ctx.isIdle(), "info");
+    pi.sendUserMessage("manual hook follow-up", {deliverAs: "followUp"});
+  });
+};"#,
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"prompt",message:"seed compactable history"});
+    c.until("type", "agent_settled");
+    c.send(object! {"type":"compact",id:"compact"});
+    c.until("type", "compaction_start");
+    assert_eq!(c.until("method", "notify")["message"], "before idle: false");
+    assert_eq!(c.until("method", "notify")["message"], "after idle: false");
+    let rejected = c.until("type", "extension_error");
+    assert_eq!(rejected["extensionPath"], "<runtime>");
+    assert_eq!(rejected["event"], "send_user_message");
+    assert_eq!(
+        rejected["error"],
+        "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
+    );
+    assert_eq!(c.until("type", "compaction_end")["aborted"], false);
+    assert_eq!(c.until("id", "compact")["success"], true);
+    assert_eq!(c.cmd("get_state")["data"]["pendingMessageCount"], 0);
+    let entries = c.cmd("get_entries");
+    assert!(
+        entries["data"]["entries"]
+            .members()
+            .any(|entry| entry["type"] == "compaction")
+    );
+    assert!(!entries.dump().contains("manual hook follow-up"));
+}
+
+#[test]
 fn manual_compaction_can_be_cancelled_without_appending_a_checkpoint() {
     let mut c = Client::configured("abort-compact", "exec sleep 30", |dir| {
         fs::write(

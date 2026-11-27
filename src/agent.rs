@@ -1081,7 +1081,7 @@ impl Agent {
         instructions: Option<&str>,
         sink: &Events,
     ) -> Result<Value, crate::compaction::Failure> {
-        self.compact_with(instructions, sink, "manual", false, || Ok(()))
+        self.compact_with(instructions, sink, "manual", false, false, || Ok(()))
     }
     fn compact_with(
         &mut self,
@@ -1089,6 +1089,7 @@ impl Agent {
         sink: &Events,
         reason: &str,
         will_retry: bool,
+        streaming: bool,
         on_start: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Value, crate::compaction::Failure> {
         let mut from_extension = false;
@@ -1112,7 +1113,10 @@ impl Agent {
                     if let Some(instructions) = instructions {
                         event["customInstructions"] = instructions.into();
                     }
-                    let reply = self.session_event_result(event, sink)?;
+                    let context = self.tool_context(sink)?;
+                    let reply = self
+                        .extensions
+                        .lifecycle(&event, context, cancel, |update| sink.emit(update))?;
                     if reply["cancel"] == true {
                         cancelled_by_extension = true;
                         return Err("Compaction cancelled".into());
@@ -1201,7 +1205,27 @@ impl Agent {
                 .then(|| session.transcript.last().unwrap().clone());
             self.publish_projection(sink)?;
             if let Some(stored) = stored {
-                self.session_event_result(object!{"type":"session_compact",compactionEntry:stored,reason:reason,willRetry:will_retry,fromExtension:from_extension},sink)?;
+                let mut context = self.tool_context(sink)?;
+                context["streaming"] = streaming.into();
+                let commands = self.extension_commands().clone();
+                commands.lifecycle_with_session_actions(
+                    object! {"type":"session_compact",compactionEntry:stored,reason:reason,
+                    willRetry:will_retry,fromExtension:from_extension},
+                    context,
+                    cancel,
+                    |update| sink.emit(update),
+                    &mut |action| {
+                        if reason == "manual"
+                            && matches!(
+                                action,
+                                crate::extensions::SessionAction::SendUserMessage { .. }
+                            )
+                        {
+                            return Err(crate::compaction::MANUAL_PROMPT_BLOCKED.into());
+                        }
+                        self.handle_extension_action(action, sink)
+                    },
+                )?;
             }
             Ok(result)
         })();
@@ -1212,7 +1236,7 @@ impl Agent {
         })
     }
 
-    fn check_threshold(&mut self, sink: &Events) -> Result<(), Error> {
+    fn check_threshold(&mut self, sink: &Events, streaming: bool) -> Result<(), Error> {
         if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(());
         }
@@ -1267,7 +1291,7 @@ impl Agent {
         } else {
             "threshold"
         };
-        self.auto_compact(sink, reason, false)?;
+        self.auto_compact(sink, reason, false, streaming)?;
         Ok(())
     }
 
@@ -1287,7 +1311,7 @@ impl Agent {
         let projection = session_message::project_with_sources(branch.clone());
         let tokens = crate::context::projected_usage(&branch, &projection).tokens;
         if u128::from(tokens) + u128::from(reserve) > u128::from(window) {
-            self.auto_compact(sink, "threshold", false)?;
+            self.auto_compact(sink, "threshold", false, true)?;
         }
         Ok(())
     }
@@ -1297,9 +1321,10 @@ impl Agent {
         sink: &Events,
         reason: &str,
         will_retry: bool,
+        streaming: bool,
     ) -> Result<bool, Error> {
         let mut started = false;
-        let result = self.compact_with(None, sink, reason, will_retry, || {
+        let result = self.compact_with(None, sink, reason, will_retry, streaming, || {
             started = true;
             sink.emit(object! {"type":"compaction_start",reason:reason})
         });
@@ -1372,7 +1397,7 @@ impl Agent {
         }
         *attempted = true;
         self.omit_last_attempt(sink)?;
-        self.auto_compact(sink, "overflow", true)
+        self.auto_compact(sink, "overflow", true, true)
     }
 
     pub(crate) fn message_count(&self) -> usize {
@@ -3755,7 +3780,7 @@ impl Agent {
         };
         connection.preflight()?;
         if connection.descriptor["api"] != "pi-virtual" {
-            self.check_threshold(sink)?;
+            self.check_threshold(sink, false)?;
         }
         self.apply_pending_loadout()?;
         let before_start = if self.extensions.listens("before_agent_start") {
@@ -4311,7 +4336,7 @@ impl Agent {
                     .compaction
                     .tokens("reserveTokens", self.selected()?)?;
                 if tokens.saturating_add(reserve) > window {
-                    self.auto_compact(sink, "threshold", false)?;
+                    self.auto_compact(sink, "threshold", false, true)?;
                 }
             }
             let now = session::millis();
@@ -4507,7 +4532,7 @@ impl Agent {
                 }
                 self.end_agent_run(new_messages, false, sink)?;
                 if stop == "error" && !overflow {
-                    self.check_threshold(sink)?;
+                    self.check_threshold(sink, true)?;
                 }
                 return Err(AssistantFailure(error).into());
             }
@@ -4548,7 +4573,7 @@ impl Agent {
                 if matches!(stop, "error" | "aborted") {
                     self.end_agent_run(new_messages, false, sink)?;
                     if stop == "error" && !overflow {
-                        self.check_threshold(sink)?;
+                        self.check_threshold(sink, true)?;
                     }
                     return Err(AssistantFailure(assistant["errorMessage"].to_string()).into());
                 }
@@ -4559,7 +4584,7 @@ impl Agent {
                 let mut pending = sink.dequeue(true)?;
                 if pending.is_empty() && !requested {
                     self.end_agent_run(new_messages, false, sink)?;
-                    self.check_threshold(sink)?;
+                    self.check_threshold(sink, true)?;
                     return Ok(final_text);
                 }
                 self.compact_before_next_turn(sink)?;
@@ -4635,7 +4660,7 @@ impl Agent {
             let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
                 self.end_agent_run(new_messages, false, sink)?;
-                self.check_threshold(sink)?;
+                self.check_threshold(sink, true)?;
                 return Ok(reply["content"].as_str().unwrap_or("").to_owned());
             }
             self.compact_before_next_turn(sink)?;

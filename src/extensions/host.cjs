@@ -1449,7 +1449,8 @@ async function initialize(request) {
                     if (!context?.sessionActions || !controllers.has(context.requestId)) {
                         throw Error("Custom messages are unavailable in this extension callback");
                     }
-                    void registryOperation("session.sendMessage",message,options,{busy:!context.ctx.isIdle()})
+                    const streaming = context.sessionData.streaming ?? !context.ctx.isIdle();
+                    void registryOperation("session.sendMessage",message,options,{busy:streaming})
                         .catch(() => {});
                 }, sendUserMessage(content, options) {
                     requireRuntime();
@@ -1457,7 +1458,8 @@ async function initialize(request) {
                     if (!context?.sessionActions || !controllers.has(context.requestId)) {
                         throw Error("User messages are unavailable in this extension callback");
                     }
-                    void registryOperation("session.sendUserMessage",content,options,{busy:!context.ctx.isIdle()})
+                    const streaming = context.sessionData.streaming ?? !context.ctx.isIdle();
+                    void registryOperation("session.sendUserMessage",content,options,{busy:streaming})
                         .catch(() => {});
                 }, getThinkingLevel() {
                     return requireRuntime().thinkingLevel;

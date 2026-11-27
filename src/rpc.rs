@@ -1196,6 +1196,7 @@ impl Server {
         let mut sink = Events::new(true);
         sink.channel = Some(tx.clone());
         sink.cancel = cancel;
+        sink.queue = Some(self.queue.clone());
         thread::spawn(move || {
             let result = agent.compact(cmd["customInstructions"].as_str(), &sink);
             let _ = tx.send(Input::Compacted(agent, cmd, result));
@@ -1662,7 +1663,10 @@ impl Server {
             && self.state["isStreaming"] != true
             && self.pending_prompt.is_none()
         {
-            return write(response(&cmd, Err("Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.".into())));
+            return write(response(
+                &cmd,
+                Err(crate::compaction::MANUAL_PROMPT_BLOCKED.into()),
+            ));
         }
         if cmd["type"] == "bash" {
             if let Err(e) = self.bash(cmd.clone()) {

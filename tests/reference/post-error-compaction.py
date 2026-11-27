@@ -79,16 +79,21 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
             ]
             if queue_followup:
                 extension = root / "followup.mjs"
-                extension.write_text(
-                    """export default function (pi) {
+                if queue_followup == "session_compact":
+                    hook = """
+  pi.on("session_compact", (event, ctx) => {
+    if (event.reason === "threshold" && !ctx.isIdle()) {
+      pi.sendUserMessage("followup fixture text", {deliverAs: "followUp"});
+    }
+  });"""
+                else:
+                    hook = """
   pi.on("agent_end", event => {
     if (event.messages.some(message => message.role === "assistant" && message.stopReason === "error")) {
       pi.sendUserMessage("followup fixture text", {deliverAs: "followUp"});
     }
-  });
-}
-"""
-                )
+  });"""
+                extension.write_text("export default function (pi) {\n" + hook + "\n}\n")
                 command += ["--extension", str(extension)]
 
             def prompt(text):
@@ -132,8 +137,9 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     cases = (
-        (19990, False, False), (20, False, False), (None, False, False),
-        (19990, True, False), (20, False, True), (19990, False, True),
+        (19990, False, None), (20, False, None), (None, False, None),
+        (19990, True, None), (20, False, "agent_end"), (19990, False, "agent_end"),
+        (19990, False, "session_compact"),
     )
     for seed_tokens, stale_usage, queue_followup in cases:
         reference, candidate = (run(path, seed_tokens, stale_usage, queue_followup) for path in sys.argv[1:])

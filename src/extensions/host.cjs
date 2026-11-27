@@ -3117,6 +3117,14 @@ async function handle(request) {
                 }
                 const bedrockPayload = event.type === "before_provider_request" && ctx.model?.api === "bedrock-converse-stream";
                 if (bedrockPayload) convertBedrockBlobs(event.payload, value => Uint8Array.from(Buffer.from(value,"base64")));
+                // Pi builds these keys into every openai-completions payload, even
+                // when their values are undefined. JSON.stringify drops undefined
+                // on the way back to Rust, so the wire request stays unchanged.
+                if (event.type === "before_provider_request" && ctx.model?.api === "openai-completions" && event.payload && typeof event.payload === "object") {
+                    for (const key of ["prompt_cache_key","prompt_cache_retention"]) {
+                        if (!Object.hasOwn(event.payload, key)) event.payload[key] = undefined;
+                    }
+                }
                 if(event.type==="session_before_tree" || event.type==="session_before_compact") event.signal=active.signal;
                 if(event.type==="session_before_compact"){
                     const ops=event.preparation.fileOps;

@@ -61,10 +61,6 @@ MR_METHODS = [
     "getRegisteredProviderIds", "hasConfiguredAuth", "isUsingOAuth", "refresh", "registerProvider",
     "registerVirtualModel", "stream", "streamSimple", "unregisterProvider", "unregisterVirtualModel",
 ]
-# Pi's loopback openai-completions payload carries cache hints that the Rust
-# transport only emits for cache-capable endpoints. This is a provider
-# transport difference, not an extension-event mutation difference.
-TRANSPORT_PAYLOAD_KEYS = {"prompt_cache_key", "prompt_cache_retention"}
 MR_GAPS = set()
 BASE_CTX_GAPS = {"compact"}
 COMMAND_CTX_GAPS = set(COMMAND_CTX_ONLY) | BASE_CTX_GAPS
@@ -247,7 +243,6 @@ export default function (pi) {
   pi.on("before_provider_request", (e) => {
     const keys = Object.keys(e.payload || {}).sort();
     rec({hook: "before_provider_request", keys: Object.keys(e).sort(), payloadKeys: keys,
-         transportKeys: keys.filter((k) => %TRANSPORT% .includes(k)),
          lastMessages: (e.payload?.messages || []).map((m) => m.role)});
     return {...e.payload, probeMarker: "before"};
   });
@@ -341,7 +336,7 @@ export default function (pi) {
     pi.sendMessage({customType: "probe-msg", content: "from-command", display: true});
   }});
 }
-'''.replace("%TRANSPORT%", json.dumps(sorted(TRANSPORT_PAYLOAD_KEYS)))
+'''
 
 DIAG_EXT = r'''
 import * as fs from "node:fs";
@@ -1160,13 +1155,6 @@ def main():
             rust_item = {k: v for k, v in rust_item.items() if k != "missing"}
             pi_builtin = pi_item.get("values", {}).pop("builtin", [])
             rust_builtin = rust_item.get("values", {}).pop("builtin", [])
-        if op == "before_provider_request":
-            pi_item = {**pi_item, "payloadKeys": [k for k in pi_item.get("payloadKeys", [])
-                                                   if k not in TRANSPORT_PAYLOAD_KEYS],
-                       "transportKeys": "known"}
-            rust_item = {**rust_item, "payloadKeys": [k for k in rust_item.get("payloadKeys", [])
-                                                       if k not in TRANSPORT_PAYLOAD_KEYS],
-                         "transportKeys": "known"}
         compare(f"surface.{op}", pi_item, rust_item)
 
     pi_api = next((x for x in pi_log if x.get("op") == "api_results"), {})
@@ -1213,10 +1201,6 @@ def main():
         compare(f"turn.{key}", results["pi"]["turn"][key], results["rust"]["turn"][key])
     pi_turn = results["pi"]["turn"]["log"]
     rust_turn = results["rust"]["turn"]["log"]
-    def transport_keys(log):
-        return next(x["transportKeys"] for x in log if x.get("hook") == "before_provider_request")
-    known_gap("provider_transport", transport_keys(pi_turn), transport_keys(rust_turn), [])
-
     pi_resources = [x for x in pi_turn if x.get("hook") == "resources_discover"]
     rust_resources = [x for x in rust_turn if x.get("hook") == "resources_discover"]
     known_gap("resources_discover", len(pi_resources), len(rust_resources), 0)
@@ -1255,15 +1239,6 @@ def main():
             if hook == "before_agent_start":
                 pi_item = {k: v for k, v in pi_item.items() if k != "systemPromptLen"}
                 rust_item = {k: v for k, v in rust_item.items() if k != "systemPromptLen"}
-            if hook == "before_provider_request":
-                pi_item = {**pi_item,
-                           "payloadKeys": [k for k in pi_item.get("payloadKeys", [])
-                                           if k not in TRANSPORT_PAYLOAD_KEYS],
-                           "transportKeys": "known"}
-                rust_item = {**rust_item,
-                             "payloadKeys": [k for k in rust_item.get("payloadKeys", [])
-                                             if k not in TRANSPORT_PAYLOAD_KEYS],
-                             "transportKeys": "known"}
             compare(f"turn.{hook}.{index}", pi_item, rust_item)
 
     # --- diagnostics ---

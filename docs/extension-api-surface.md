@@ -49,7 +49,7 @@ The fixture:
 | Tools/commands/settings | active set, command list, settings keys equal | equal | MATCH; `getAllTools()` order differs |
 | Hook payloads | keys/types/values and mutations compared | equal for fired hooks | MATCH except `systemPrompt` text |
 | Registration diagnostics | 40 operations | 40 | Native provider object registration now matches |
-| Provider request | loopback Chat Completions body | same messages/tools/marker | GAP: two cache-hint keys |
+| Provider request | loopback Chat Completions body | same messages/tools/cache hints/marker | MATCH |
 
 Hook and action parity exercised in both binaries:
 
@@ -199,21 +199,7 @@ Pi places extension tools before the model-only `codemode` and `tool_search`
 entries; Rust appends them after. An extension that relies on array index
 rather than name would see the difference.
 
-### 9. Provider transport cache hints
-
-The loopback Chat Completions request differs by two top-level keys:
-
-- Pi: `prompt_cache_key`, `prompt_cache_retention`
-- Rust: neither
-
-This is a provider-transport policy difference, not an extension-hook
-mutation: both binaries apply the `before_provider_request` marker and send
-the same messages, tools, headers, and stream shape. Rust emits cache hints
-only for cache-capable endpoints. The fixture excludes these keys from the
-ordinary payload comparison and asserts their exact presence/absence in
-`gap.provider_transport.*`.
-
-### 10. System-prompt `docs` section / packaging
+### 9. System-prompt `docs` section / packaging
 
 `before_agent_start` has the same five keys, `systemPromptOptions` now has the
 same 11 keys and types, and the prompt override succeeds in both. The
@@ -244,6 +230,8 @@ Pi in the fixture:
 | `input` payload shape | `streamingBehavior` key exists with value `undefined` | Host adds the key when absent |
 | `tool_result` payload shape | `usage` key exists with value `undefined` | Host adds the key when absent |
 | `before_agent_start.systemPromptOptions` | `customPrompt`/`forceSystemPrompt` present as `undefined`; `appendSystemPrompt`, `contextFiles`, `skills` present with empty defaults | Host normalizes the key shape before dispatch |
+| `before_provider_request` payload shape | `openai-completions` payload always has `prompt_cache_key` and `prompt_cache_retention` keys, even when the values are `undefined` | Host adds missing keys before dispatch; `JSON.stringify` still drops them from the wire body |
+| Explicit cache retention | `streamSimple({cacheRetention})` controls cache keys, retention, and affinity headers on custom/proxied endpoints | Rust forwards `cacheRetention`, suppresses `prompt_cache_key` and affinity for `none`, and sends `prompt_cache_retention: "24h"` for `long` even without a session |
 
 The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 `on`, and Rust now matches that (no extra `clear`).
@@ -254,4 +242,4 @@ The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 2. Check built-in llama.cpp registration.
 3. Compare discovery and blocking-dialog events through C7.
 4. Match `getAllTools()` ordering.
-5. Verify transport cache hints and the packaged documentation layout against the pinned release.
+5. Verify the packaged documentation layout against the pinned release.

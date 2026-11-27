@@ -89,6 +89,7 @@ fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<Strin
                     .unwrap_or(4096)
                     .min(4096),
                 block_images: true,
+                cache_retention: Some("none"),
                 cache_session: session.header["id"].as_str(),
             };
             let mut attempt = 0;

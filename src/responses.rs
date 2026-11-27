@@ -413,22 +413,21 @@ pub(super) fn request(
     } else if !direct_chatgpt && (azure || compat["supportsMaxOutputTokens"] != false) {
         body["max_output_tokens"] = options.output_limit.max(16).into();
     }
-    if let Some(session) = options.cache_session {
+    if options.cache_retention() != "none"
+        && let Some(session) = options.cache_session()
+    {
         body["prompt_cache_key"] = session.chars().take(64).collect::<String>().into();
     }
     let explicit_cache = compat["supportsExplicitPromptCacheMode"] == true;
-    if !direct_chatgpt && !codex && !azure && options.cache_session.is_none() && explicit_cache {
-        body["prompt_cache_options"] = object! {mode:"explicit"};
-    } else if !direct_chatgpt
-        && !codex
-        && !azure
-        && options.long_cache(compat["supportsLongCacheRetention"] != false)
-    {
-        if explicit_cache {
+    let long_cache = options.long_cache(compat["supportsLongCacheRetention"] != false);
+    if !direct_chatgpt && !codex && !azure && explicit_cache {
+        if options.cache_retention() == "none" {
+            body["prompt_cache_options"] = object! {mode:"explicit"};
+        } else if long_cache {
             body["prompt_cache_options"] = object! {ttl:"30m"};
-        } else {
-            body["prompt_cache_retention"] = "24h".into();
         }
+    } else if !direct_chatgpt && !codex && !azure && long_cache {
+        body["prompt_cache_retention"] = "24h".into();
     }
     if !definitions.is_empty() {
         body["tools"] = wire_tools(model, definitions, grammars, false)?.into();

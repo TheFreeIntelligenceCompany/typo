@@ -118,6 +118,7 @@ impl Replay {
             observer: observer.as_ref(),
             output_limit: 1,
             block_images: self.block_images,
+            cache_retention: None,
             cache_session: Some(&self.session_id),
         };
         let mut stream = crate::stream::Stream::default();

@@ -5142,6 +5142,7 @@ impl Agent {
                             message_start: Some(&start),
                             output_limit: self.estimate.output_limit(&conn.descriptor),
                             block_images: self.settings.block_images,
+                            cache_retention: None,
                             cache_session: self
                                 .session
                                 .as_ref()

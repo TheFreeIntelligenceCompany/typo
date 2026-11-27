@@ -121,6 +121,7 @@ fn summarize_labeled(
             message_start: None,
             output_limit: limit,
             block_images: true,
+            cache_retention: Some("none"),
             cache_session: None,
         },
         &mut stream,

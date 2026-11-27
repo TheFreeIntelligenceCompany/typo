@@ -219,6 +219,9 @@ pub(crate) fn chat(
             message_start: Some(&start),
             output_limit: options["maxTokens"].as_u64().unwrap_or(cap).min(cap),
             block_images: false,
+            cache_retention: options["cacheRetention"]
+                .as_str()
+                .filter(|value| !value.is_empty()),
             cache_session: options["sessionId"].as_str(),
         },
         &mut stream,

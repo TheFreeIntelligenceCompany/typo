@@ -471,19 +471,45 @@ pub struct RequestOptions<'a> {
     pub observer: Option<&'a crate::extensions::ProviderObserver<'a>>,
     pub output_limit: u64,
     pub block_images: bool,
-    /// Summaries are one-off requests and do not write a prompt cache.
+    /// Cache retention explicitly requested by the caller. Unset falls back to
+    /// the legacy PI_CACHE_RETENTION opt-in.
+    pub cache_retention: Option<&'a str>,
+    /// Session id used for prompt-cache keys and provider affinity headers.
     pub cache_session: Option<&'a str>,
 }
 
 impl RequestOptions<'_> {
+    pub fn cache_retention(&self) -> &str {
+        self.cache_retention.unwrap_or_else(|| {
+            if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
+                "long"
+            } else {
+                "short"
+            }
+        })
+    }
+
+    /// Retention as seen by providers whose backend default applies when unset.
+    pub fn optional_cache_retention(&self) -> Option<&str> {
+        self.cache_retention.or_else(|| {
+            (std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long")).then_some("long")
+        })
+    }
+
+    /// Session id after cacheRetention "none" suppresses cache routing.
+    pub fn cache_session(&self) -> Option<&str> {
+        self.cache_session
+            .filter(|_| self.cache_retention() != "none")
+    }
+
     pub fn long_cache(&self, supported: bool) -> bool {
-        self.cache_session.is_some()
-            && supported
-            && std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long")
+        supported && self.cache_retention() == "long"
     }
 
     pub fn cache_control(&self, supports_long: bool) -> Option<json::JsonValue> {
-        self.cache_session?;
+        if self.cache_retention() == "none" {
+            return None;
+        }
         let mut control = object! {"type":"ephemeral"};
         if self.long_cache(supports_long) {
             control["ttl"] = "1h".into();
@@ -642,8 +668,9 @@ fn openai_request(
             .any(|host| connection.url.contains(host))
         });
     let long_cache = options.long_cache(supports_long);
-    if let Some(session) = options.cache_session
-        && (connection.url.contains("api.openai.com") || long_cache)
+    let cache_enabled = options.cache_retention() != "none";
+    if let Some(session) = options.cache_session()
+        && ((connection.url.contains("api.openai.com") && cache_enabled) || long_cache)
     {
         request["prompt_cache_key"] = session.chars().take(64).collect::<String>().into();
     }
@@ -904,7 +931,7 @@ fn complete_inner(
     let model = &connection.descriptor;
     let observer = options.observer;
     let (key, mut header_options) =
-        connection.prepare_headers(options.cache_session, &sink.cancel)?;
+        connection.prepare_headers(options.cache_session(), &sink.cancel)?;
     if let Some(hook) = observer.filter(|h| h.listens("before_provider_headers")) {
         header_options = hook.dispatch(
             &object! {"type":"before_provider_headers",headers:header_options},
@@ -928,6 +955,9 @@ fn complete_inner(
         }
         if let Some(id) = options.cache_session {
             options_json["sessionId"] = id.into();
+        }
+        if let Some(retention) = options.cache_retention {
+            options_json["cacheRetention"] = retention.into();
         }
         let vision = model["input"].members().any(|kind| kind == "image");
         let filtered;
@@ -1060,7 +1090,7 @@ fn complete_inner(
     let response_hook = observer.filter(|h| h.listens("after_provider_response"));
     let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));
     let headers =
-        connection.finish_headers(&request, options.cache_session, &key, &header_options)?;
+        connection.finish_headers(&request, options.cache_session(), &key, &header_options)?;
     if model["api"] == "anthropic-messages" {
         request.remove("betas");
         request["stream"] = true.into();
@@ -1088,7 +1118,7 @@ fn complete_inner(
         use crate::codex_responses::websocket;
         let account = crate::codex_responses::account_id(&key)
             .ok_or("Failed to extract accountId from token")?;
-        let ws = websocket::Options::new(connection, options.cache_session, &headers, &account)?;
+        let ws = websocket::Options::new(connection, options.cache_session(), &headers, &account)?;
         if let Some(result) = websocket::complete(
             ws,
             &request,

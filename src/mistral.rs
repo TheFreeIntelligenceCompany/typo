@@ -160,7 +160,7 @@ pub(super) fn request(
             .collect::<Result<Vec<_>, _>>()?
             .into();
     }
-    if let Some(session) = opts.cache_session.filter(|s| !s.is_empty()) {
+    if let Some(session) = opts.cache_session().filter(|s| !s.is_empty()) {
         body["promptCacheKey"] = session.into();
     }
     if model["reasoning"] == true {

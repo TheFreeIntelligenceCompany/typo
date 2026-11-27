@@ -138,7 +138,7 @@ pub(super) fn request(
     } else {
         env_value(&conn.credential_env, "AWS_BEDROCK_FORCE_CACHE").as_deref() == Some("1")
     };
-    let cache = (opts.cache_session.is_some() && cache_supported).then(|| {
+    let cache = (opts.cache_retention() != "none" && cache_supported).then(|| {
         let mut point = object! {type:"default"};
         if opts.long_cache(true) {
             point["ttl"] = "1h".into();

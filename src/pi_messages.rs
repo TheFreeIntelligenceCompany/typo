@@ -15,8 +15,8 @@ pub(crate) fn request(
     if connection.thinking != "off" {
         wire["reasoning"] = connection.thinking.into();
     }
-    if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
-        wire["cacheRetention"] = "long".into();
+    if let Some(retention) = options.optional_cache_retention() {
+        wire["cacheRetention"] = retention.into();
     }
     object! {model:connection.model.as_str(),context:{messages:messages.clone()},options:wire}
 }

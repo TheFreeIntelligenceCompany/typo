@@ -60,6 +60,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 if mode=="callback":
                     for path,status in [("/other",404),(redirect.path,400),(redirect.path+"?code=grant-fixture",200)]:
                         conn=HTTPConnection(redirect.hostname,redirect.port,timeout=10)
+                        if path == "/other":
+                            # Browsers may open a connection before sending the request.
+                            conn.connect()
+                            time.sleep(0.08)
                         conn.request("GET",path);res=conn.getresponse();assert res.status==status;res.read();conn.close()
                 else:send(params["callback_url"][0]+"?code=grant-fixture")
                 expect("Logged in to OpenRouter");expect("> ")

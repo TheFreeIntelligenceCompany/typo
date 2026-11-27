@@ -178,12 +178,9 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
+                stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-                let mut line = String::new();
-                if BufReader::new((&mut stream).take(8192))
-                    .read_line(&mut line)
-                    .is_ok()
-                {
+                if let Some(line) = callback_request(&stream) {
                     let (status, result) =
                         callback(&line, &redirect, |code| redeem(code, &verifier, &mut term));
                     let text = match status {
@@ -223,6 +220,22 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
             Some(Key::Clear) => input.clear(),
             Some(Key::Paste) => input.push_str(term.paste()?.trim()),
             _ => {}
+        }
+    }
+}
+
+fn callback_request(stream: impl Read) -> Option<String> {
+    let mut request = BufReader::new(stream.take(8192));
+    let mut line = String::new();
+    request.read_line(&mut line).ok()?;
+    let mut header = Vec::new();
+    loop {
+        header.clear();
+        if request.read_until(b'\n', &mut header).ok()? == 0 {
+            return None;
+        }
+        if header == b"\r\n" || header == b"\n" {
+            return Some(line);
         }
     }
 }

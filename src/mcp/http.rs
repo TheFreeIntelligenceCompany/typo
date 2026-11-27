@@ -277,7 +277,8 @@ impl Http {
     pub(super) fn begin_session_recovery(&mut self) {
         self.listener.take();
         self.active.take();
-        *self.endpoint.session.lock().unwrap() = None;
+        // Previously dispatched requests still belong to the expired session.
+        self.endpoint.session = Arc::new(Mutex::new(None));
     }
 
     pub(super) fn complete_session_recovery(&self) {

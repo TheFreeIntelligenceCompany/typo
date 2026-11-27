@@ -35,7 +35,8 @@ def run(binary, scenario):
         fast_finished = threading.Event()
         anonymous = scenario == "anonymous-404"
         always_expire = scenario == "stale-twice"
-        parallel = scenario == "stale-parallel"
+        parallel = scenario in ("stale-parallel", "simultaneous-expiry")
+        stale_requests = threading.Barrier(2) if scenario == "simultaneous-expiry" else None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -123,6 +124,8 @@ def run(binary, scenario):
                         self.fail(404, "fixture anonymous failure")
                         return
                     if session == "stale-fixture" or (always_expire and session == "fresh-fixture"):
+                        if stale_requests is not None:
+                            stale_requests.wait(timeout=5)
                         self.fail(404, "gone")
                         return
                     if label == "fast":
@@ -187,7 +190,7 @@ def run(binary, scenario):
                                             ("slow", "stale-fixture")), 2), counters
                 assert results == [("slow", False, "slow")], results
                 assert updates == [("slow", "recovered")], updates
-            elif scenario == "stale-parallel":
+            elif parallel:
                 assert counters == (2, 2, (("fast", "fresh-fixture"), ("fast", "stale-fixture"),
                                             ("slow", "fresh-fixture"), ("slow", "stale-fixture")), 2), counters
                 # Completion is fast-then-slow; the transcript keeps call order.
@@ -216,7 +219,8 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("stale-single", "stale-parallel", "stale-twice", "anonymous-404")
+    scenarios = sys.argv[3:] or ("stale-single", "stale-parallel", "simultaneous-expiry",
+                                 "stale-twice", "anonymous-404")
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

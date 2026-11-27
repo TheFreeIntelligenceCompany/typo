@@ -435,34 +435,13 @@ pub fn branch_entries<'a>(
     leaf: Option<&'a str>,
 ) -> impl Iterator<Item = &'a Value> {
     let mut cursor = leaf;
-    let mut backwards = entries.iter().rev();
-    let mut indexed = None;
-    let mut traversed = 0;
+    let mut by_id: HashMap<_, _> = entries
+        .iter()
+        .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
+        .collect();
     std::iter::from_fn(move || {
         let id = cursor.take()?;
-        let entry = backwards
-            .find(|entry| entry["id"].as_str() == Some(id))
-            .or_else(|| {
-                // Append logs normally put every parent before its children. Rebuilt
-                // transcripts can violate that order, so index IDs only when needed.
-                let by_id = indexed.get_or_insert_with(|| {
-                    let mut by_id: HashMap<_, _> = entries
-                        .iter()
-                        .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
-                        .collect();
-                    // Remove the entries already visited to stop even on a cycle.
-                    let mut visited = leaf;
-                    for _ in 0..traversed {
-                        let Some(entry) = visited.and_then(|id| by_id.remove(id)) else {
-                            break;
-                        };
-                        visited = entry["parentId"].as_str();
-                    }
-                    by_id
-                });
-                by_id.remove(id)
-            })?;
-        traversed += 1;
+        let entry = by_id.remove(id)?;
         cursor = entry["parentId"].as_str();
         Some(entry)
     })
@@ -1203,9 +1182,7 @@ impl Session {
             leaf = id.clone().into();
             let index = transcript.len();
             transcript.push(e);
-            if entries.insert(id, index).is_some() {
-                return Err("Duplicate session entry id".into());
-            }
+            entries.insert(id, index);
         }
         let mut cursor = leaf.as_str();
         let mut visited = HashSet::new();
@@ -1374,6 +1351,19 @@ impl Session {
 
 #[cfg(test)]
 mod discovery_tests {
+    #[test]
+    fn branch_uses_latest_duplicate_even_when_records_are_out_of_order() {
+        use super::*;
+        let entries = vec![
+            object! {id:"root",parentId:Value::Null,value:"old"},
+            object! {id:"child",parentId:"root"},
+            object! {id:"root",parentId:Value::Null,value:"new"},
+            object! {id:"leaf",parentId:"child"},
+        ];
+        let branch: Vec<_> = branch_entries(&entries, Some("leaf")).collect();
+        assert_eq!(branch.len(), 3);
+        assert_eq!(branch[2]["value"], "new");
+    }
     use super::*;
 
     #[cfg(windows)]

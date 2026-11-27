@@ -26,6 +26,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 - Seven upstream OpenAI Responses fixture files passed 59 tests, with one file and four tests skipped. Eleven Rust Responses integration tests passed. A Rust regression verifies the upstream empty tool-output placeholder. The upstream terminal-event file passed all 14 tests, and the Rust terminal-status and Responses integration filters passed 14 tests covering early EOF, failed and incomplete responses, unfinished tools, and streaming updates.
 
+- Pi and the Rust CLI now open sessions with duplicate entry IDs and use the last record in the active branch. RPC and session integration tests passed, including an out-of-order ancestry regression. Three upstream session-manager suites passed 77 tests. Branch traversal now builds an ID index, so include large-session branch traversal in the next performance comparison.
+
 ## Remaining verification
 
 1. **Finish the startup migrations.** The session regression covers repeat startup, filename collisions, malformed first lines, and unrelated JSONL files. Confirm session and prompt migration on native Windows. Verify legacy credential migration on native Windows. Verify the interactive legacy extension-directory acknowledgment on native Windows.

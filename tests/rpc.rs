@@ -836,6 +836,36 @@ export default pi=>{
 }
 
 #[test]
+fn rpc_loads_duplicate_session_entry_ids_using_the_last_record() {
+    let mut c = Client::configured("duplicate-ids", ANSWER, |dir| {
+        let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};
+        let first = object! {"type":"message",id:"same",parentId:Value::Null,
+        message:{role:"user",content:"first"}};
+        let last = object! {"type":"message",id:"same",parentId:Value::Null,
+        message:{role:"user",content:"second"}};
+        fs::write(
+            dir.join("fixture-sessions/source.jsonl"),
+            format!("{header}\n{first}\n{last}\n"),
+        )
+        .unwrap();
+    });
+    c.send(
+        object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"source"},
+    );
+    assert_eq!(c.until("id", "source")["success"], true);
+    assert_eq!(
+        c.cmd("get_messages")["data"]["messages"][0]["content"],
+        "second"
+    );
+    let entries = c.cmd("get_entries");
+    let duplicates = entries["data"]["entries"]
+        .members()
+        .filter(|entry| entry["id"] == "same")
+        .count();
+    assert_eq!(duplicates, 2);
+}
+
+#[test]
 fn rpc_clone_recovers_surviving_history_when_an_ancestor_is_missing() {
     let mut c = Client::configured("clone-orphan", ANSWER, |dir| {
         let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};

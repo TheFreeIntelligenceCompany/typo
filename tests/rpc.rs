@@ -4149,6 +4149,41 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"
 }
 
 #[test]
+fn abort_cancels_all_parallel_shell_calls() {
+    let mut c = Client::configured(
+        "parallel-shell-abort",
+        r#"
+printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"sleep 10; touch a-done\"}"}},{"index":1,"id":"b","function":{"name":"bash","arguments":"{\"command\":\"sleep 10; touch b-done\"}"}}]},"finish_reason":"tool_calls"}]}'
+"#,
+        |_| {},
+    );
+    c.send(object! {"type":"prompt",message:"run"});
+    let first = c.until("type", "tool_execution_start");
+    let second = c.until("type", "tool_execution_start");
+    assert_eq!(first["toolCallId"], "a");
+    assert_eq!(second["toolCallId"], "b");
+    c.send(object! {"type":"abort",id:"cancel"});
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    let mut ends = Vec::new();
+    let mut acknowledged = false;
+    while ends.len() < 2 || !acknowledged {
+        let event = c.read_before(deadline, "parallel shell cancellation");
+        if event["type"] == "tool_execution_end" {
+            assert_eq!(event["isError"], true);
+            ends.push(event["toolCallId"].as_str().unwrap().to_owned());
+        }
+        if event["id"] == "cancel" {
+            assert_eq!(event["success"], true);
+            acknowledged = true;
+        }
+    }
+    ends.sort();
+    assert_eq!(ends, ["a", "b"]);
+    assert!(!c.dir.join("a-done").exists());
+    assert!(!c.dir.join("b-done").exists());
+}
+
+#[test]
 fn rpc_abort_reaches_an_extension_tool_and_preserves_its_module_state() {
     let mut c = Client::configured(
         "extension-abort",

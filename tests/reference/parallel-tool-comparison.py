@@ -33,8 +33,8 @@ def run(binary, scenario):
                             "id": call_id,
                             "type": "function",
                             "function": {
-                                "name": "bash" if scenario == "builtin" else "probe",
-                                "arguments": json.dumps({"command": command} if scenario == "builtin" else {"delay": delay}),
+                                "name": ("ls" if scenario == "mixed" and index == 1 else "bash") if scenario in ("builtin", "mixed") else "probe",
+                                "arguments": json.dumps(({"path": "."} if scenario == "mixed" and index == 1 else {"command": command}) if scenario in ("builtin", "mixed") else {"delay": delay}),
                             },
                         }
                         for index, (call_id, command, delay) in enumerate(
@@ -65,7 +65,9 @@ def run(binary, scenario):
             }}}
             (agent / "models.json").write_text(json.dumps(model))
             extension_args = []
-            if scenario != "builtin":
+            if scenario == "mixed":
+                extension_args = ["--tools", "bash,ls"]
+            elif scenario != "builtin":
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario == "sequential" else ""
                 extension.write_text('''export default pi => pi.registerTool({
@@ -101,7 +103,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
     differences = []
-    for scenario in ("builtin", "extension", "sequential"):
+    for scenario in ("builtin", "mixed", "extension", "sequential"):
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

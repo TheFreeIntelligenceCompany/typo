@@ -1465,10 +1465,9 @@ impl Agent {
         contextual
     }
 
-    // The general scheduler must also handle extension hooks, MCP and mixed tool
-    // batches. This first path handles independent built-in shell calls without
-    // hooks, while retaining the existing executor for all other batches.
-    fn parallel_shell_batch(
+    // Mutating file tools, extensions and MCP need the general scheduler.
+    // Shell and read-only search tools can use this path without shared state.
+    fn parallel_builtin_batch(
         &mut self,
         calls: &Value,
         stop: &str,
@@ -1476,8 +1475,6 @@ impl Agent {
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
         if stop == "length"
             || calls.len() < 2
-            || self.extensions.registered.contains("bash")
-            || self.extensions.registered.contains("powershell")
             || [
                 "tool_call",
                 "tool_result",
@@ -1491,9 +1488,14 @@ impl Agent {
         }
         let mut jobs = Vec::new();
         for call in calls.members() {
-            let Some(name @ ("bash" | "powershell")) = call["function"]["name"].as_str() else {
+            let Some(name @ ("bash" | "powershell" | "ls" | "find" | "grep")) =
+                call["function"]["name"].as_str()
+            else {
                 return Ok(None);
             };
+            if self.extensions.registered.contains(name) {
+                return Ok(None);
+            }
             if !self
                 .definitions
                 .members()
@@ -3666,7 +3668,7 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            let parallel = self.parallel_shell_batch(&reply["tool_calls"], stop, sink)?;
+            let parallel = self.parallel_builtin_batch(&reply["tool_calls"], stop, sink)?;
             for (index, call) in reply["tool_calls"].members().enumerate() {
                 self.sync_rpc_selection();
                 self.refresh_mcp_tools(sink)?;

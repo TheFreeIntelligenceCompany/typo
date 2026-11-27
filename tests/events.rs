@@ -3039,10 +3039,15 @@ esac
 }
 
 #[test]
-fn shell_tool_batch_completes_concurrently_but_records_results_in_call_order() {
-    let f = Fixture::new(
-        "parallel-shell",
-        r#"#!/bin/sh
+fn builtin_tool_batches_complete_concurrently_but_record_results_in_call_order() {
+    for mixed in [false, true] {
+        let f = Fixture::new(
+            if mixed {
+                "parallel-mixed"
+            } else {
+                "parallel-shell"
+            },
+            r#"#!/bin/sh
 set -eu
 cat >/dev/null
 if [ -e sent ]; then
@@ -3052,49 +3057,56 @@ else
     cat calls
 fi
 "#,
-    );
-    let calls = [("slow", "sleep 0.7; printf slow"), ("fast", "printf fast")]
-        .into_iter()
-        .map(|(id, command)| json::object! {id:id,function:{name:"bash",arguments:json::object!{command:command}.dump()}})
-        .collect();
-    fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
-    let output = f.command().output().unwrap();
-    assert!(output.status.success());
-    let events: Vec<_> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| json::parse(line).unwrap())
-        .collect();
-    let tool_events: Vec<_> = events
-        .iter()
-        .filter_map(|event| {
-            matches!(
-                event["type"].as_str(),
-                Some("tool_execution_start" | "tool_execution_end")
-            )
-            .then(|| {
-                (
-                    event["type"].as_str().unwrap(),
-                    event["toolCallId"].as_str().unwrap(),
+        );
+        let calls = vec![
+            json::object! {id:"slow",function:{name:"bash",arguments:json::object!{command:"sleep 0.7; printf slow"}.dump()}},
+            if mixed {
+                json::object! {id:"fast",function:{name:"ls",arguments:json::object!{path:"."}.dump()}}
+            } else {
+                json::object! {id:"fast",function:{name:"bash",arguments:json::object!{command:"printf fast"}.dump()}}
+            },
+        ];
+        fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+        let output = f.command().args(["--tools", "bash,ls"]).output().unwrap();
+        assert!(output.status.success());
+        let events: Vec<_> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| json::parse(line).unwrap())
+            .collect();
+        let tool_events: Vec<_> = events
+            .iter()
+            .filter_map(|event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("tool_execution_start" | "tool_execution_end")
                 )
+                .then(|| {
+                    (
+                        event["type"].as_str().unwrap(),
+                        event["toolCallId"].as_str().unwrap(),
+                    )
+                })
             })
-        })
-        .collect();
-    assert_eq!(
-        tool_events,
-        [
-            ("tool_execution_start", "slow"),
-            ("tool_execution_start", "fast"),
-            ("tool_execution_end", "fast"),
-            ("tool_execution_end", "slow")
-        ]
-    );
-    let results: Vec<_> = events
-        .iter()
-        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
-        .map(|event| event["message"]["toolCallId"].as_str().unwrap())
-        .collect();
-    assert_eq!(results, ["slow", "fast"]);
+            .collect();
+        assert_eq!(
+            tool_events,
+            [
+                ("tool_execution_start", "slow"),
+                ("tool_execution_start", "fast"),
+                ("tool_execution_end", "fast"),
+                ("tool_execution_end", "slow")
+            ]
+        );
+        let results: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                event["type"] == "message_end" && event["message"]["role"] == "toolResult"
+            })
+            .map(|event| event["message"]["toolCallId"].as_str().unwrap())
+            .collect();
+        assert_eq!(results, ["slow", "fast"]);
+    }
 }
 
 #[test]

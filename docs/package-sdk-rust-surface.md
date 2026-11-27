@@ -187,6 +187,25 @@ Built-in providers implement the same observable callbacks as Pi 1.0.0:
 - Radius persisted-catalog restore, legacy `gatewayConfig` import, network
   refresh at a custom gateway, abort handling, and config error messages.
 - The image and classifier comparison checks successful calls through the SDK's resolved models, explicit API keys, model headers, per-call overrides and removed headers. Both binaries post to a loopback OpenRouter image endpoint, a TypeSafe classifier endpoint, and a Cloudflare Workers AI endpoint with an account placeholder. Their request contents, authentication, answers, image blocks, and usage agree. The fixture also covers unconfigured, unsupported and cancelled operations.
+- SDK media transport hooks execute JavaScript `fetch`, `onPayload`, and
+  `onResponse` callbacks in the extension host while Rust keeps the request,
+  retry, timeout, and cancellation loop. A parallel three-provider loopback
+  comparison verifies the callback order, custom authorization replacement,
+  payload rewrites, option-header deletion, response status and headers, and
+  one-time payload/response hooks. Retry comparisons cover an image and
+  System One retry after a `retry-after-ms` response, Cloudflare
+  `x-should-retry: false`, a System One maximum-delay rejection, and
+  timeout-once/timeout-final classifier attempts. The same fixture checks
+  abort before dispatch (no callbacks), abort while a custom fetch is waiting
+  (`Request aborted`), and exact callback exception messages with no retry.
+  Image fetch rejections are normalized to the OpenAI client's
+  `Connection error.` just like Pi.
+- `llama.cpp` classifier hooks use the same Rust path, but there is no
+  identical package-SDK entry point on both binaries: the pinned catalog has
+  no llama provider, and the port's virtual `pi-ai` root does not expose
+  `createModels` or `createProvider`. The native llama transport and Code Mode
+  catalog isolation remain covered by the Rust event tests rather than this
+  package differential.
 
 Catalog OAuth login remains a parity gap. Pi exposes interactive OAuth login through each provider object. The Rust CLI has login flows, but its package SDK still returns an error from this callback. The SDK comparison exercises API-key login, stored OAuth resolution and the refresh flows listed above.
 
@@ -289,7 +308,13 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
   Interactive browser/device flows stay in the CLI. `logout` is provided by
   the bundled collection. The C8 lane still owns the separate
   `ctx.modelRegistry` provider-authentication facade.
-- Successful SDK media calls have loopback coverage for three APIs. JavaScript fetch overrides, payload and response hooks, retry timing, and in-flight cancellation still need direct comparisons.
+- SDK media transport hooks are loopback-compared for OpenRouter images,
+  TypeSafe System One, and Cloudflare Workers AI, including retries,
+  timeouts, cancellation, parallel calls, and callback exceptions. A direct
+  `llama.cpp` package-hook comparison remains unavailable because the port's
+  virtual package surface has no mutable Models/provider constructor and the
+  built-in catalog has no llama provider; its native classifier path is still
+  exercised by Rust event tests.
 - Native OAuth refresh for Anthropic, Copilot, OpenAI, Codex, xAI and Meta still needs package-SDK verification.
 - **TUI rendering**: module and argument behavior are present, but exact cell
   painting is outside this assignment. Known differences remain in

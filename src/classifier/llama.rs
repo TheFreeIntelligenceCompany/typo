@@ -142,13 +142,14 @@ impl<'a> Question<'a> {
     }
 }
 
-type Post<'a> = dyn FnMut(&str, &Value) -> Result<Value, Error> + 'a;
+type Post<'a> = dyn FnMut(&str, &Value, bool) -> Result<Value, Error> + 'a;
 type TokenCache = BTreeMap<(String, String, String), Option<i64>>;
 static TOKENS: LazyLock<Mutex<TokenCache>> = LazyLock::new(Default::default);
 fn tokenize(model: &str, text: &str, post: &mut Post<'_>) -> Result<Vec<i64>, Error> {
     let reply = post(
         "tokenize",
         &object! {model:model,content:text,add_special:false,parse_special:false},
+        false,
     )?;
     if !reply["tokens"].is_array() {
         return Err("llama.cpp returned an unexpected tokenization".into());
@@ -204,7 +205,7 @@ pub(crate) fn classify(
     model: &str,
     context: &Value,
     temperature: f64,
-    mut post: impl FnMut(&str, &Value) -> Result<Value, Error>,
+    mut post: impl FnMut(&str, &Value, bool) -> Result<Value, Error>,
 ) -> Result<Value, Error> {
     if !temperature.is_finite() || temperature <= 0. {
         return Err(format!("Temperature must be a positive number, got {temperature}").into());
@@ -231,6 +232,7 @@ pub(crate) fn classify(
         let templated = post(
             "apply-template",
             &object! {model:model,messages:[{role:"system",content:SYSTEM},{role:"user",content:format!("{prefix}{}",q.task)}],chat_template_kwargs:{enable_thinking:false}},
+            false,
         )?;
         let mut prompt = templated["prompt"]
             .as_str()
@@ -243,6 +245,7 @@ pub(crate) fn classify(
             let reply = post(
                 "completion",
                 &object! {model:model,prompt:prompt.as_str(),n_predict:1,n_probs:depth,post_sampling_probs:false,cache_prompt:true,temperature:0},
+                true,
             )?;
             let top = &reply["completion_probabilities"][0]["top_logprobs"];
             if !top.is_array() {
@@ -332,7 +335,7 @@ mod tests {
             ),
         ] {
             let mut depths = Vec::new();
-            let error = classify(server, "small", &context, 1., |path, body| {
+            let error = classify(server, "small", &context, 1., |path, body, _| {
                 Ok(match path {
                     "tokenize" => {
                         let mut ids = array![9];

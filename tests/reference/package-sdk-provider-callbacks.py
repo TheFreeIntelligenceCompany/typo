@@ -7,7 +7,8 @@ Exercises @earendil-works/pi-ai/providers/all after createModels(): synthetic
 credential/model stores, fake auth contexts, and loopback HTTP endpoints only.
 No real credentials, ambient environment or provider hosts are used, and the
 fixture never makes a live provider call. OAuth login (browser/device flows) and
-additional real providers remain open. The image and classifier fixtures use loopback servers.
+additional real providers remain open. The image and classifier fixtures use loopback servers,
+including custom fetch, payload/response hooks, retries, timeouts, cancellation and callback errors.
 """
 import json, os, re, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -637,6 +638,308 @@ export default function (pi) {
       record("successfulMedia", {images, answers, workersAI, requests});
     });
 
+    // ------------------------------------------------------------------
+    // SDK media transport hooks: custom fetch, payload rewrite, response
+    // observation, retries, timeouts, cancellation, and callback failures.
+    const mediaContext = {state:{text:"hi"}, questions:{check:{type:"bool",instructions:"A greeting?",criteria:{true:"yes", false:"no"}}}};
+    const mediaRoute = (model, baseUrl, scenario, suffix = "/v1") => ({
+      ...model,
+      baseUrl: baseUrl + suffix,
+      headers: {...model.headers, "X-Scenario": scenario, "X-Model": "literal-model", "X-Option": "default"},
+    });
+    function requestData(request, body) {
+      const headers = Object.fromEntries(Object.entries(initHeaders(request)));
+      return {
+        url: normalizeText(request.url),
+        scenario: request.headers["x-scenario"] ?? null,
+        authorization: request.headers.authorization ?? null,
+        fetchHeader: request.headers["x-fetch-hook"] ?? null,
+        optionHeader: request.headers["x-option"] ?? null,
+        removed: request.headers["x-remove"] ?? null,
+        payload: JSON.parse(body),
+        headers,
+      };
+    }
+    function initHeaders(request) {
+      const result = {};
+      for (const name of ["x-scenario", "x-model", "x-option", "x-remove"]) {
+        if (request.headers[name] !== undefined) result[name] = request.headers[name];
+      }
+      return result;
+    }
+
+    await withServer((request, response, body, entry) => {
+      Object.assign(entry, requestData(request, body));
+      delete entry.form;
+      response.setHeader("Content-Type", "application/json");
+      response.setHeader("x-hook-response", "fixture-response");
+      const classification = {answers:{check:{type:"noul", noul:0.875}}, usage:{input_tokens:4, output_tokens:2}};
+      if (request.url.endsWith("/chat/completions")) {
+        response.end(JSON.stringify({id:"image-hook", choices:[{message:{content:"hook preview",images:[{image_url:{url:"data:image/png;base64,YQ=="}}]}}], usage:{prompt_tokens:4,completion_tokens:2}}));
+      } else if (request.url.endsWith("/run")) {
+        response.end(JSON.stringify({success:true, result:{state:"Completed", result:classification}}));
+      } else {
+        response.end(JSON.stringify(classification));
+      }
+    }, async (baseUrl, requests) => {
+      const fetches = [];
+      const payloads = [];
+      const responses = [];
+      const options = label => {
+        const customFetch = async (url, init) => {
+          const raw = init.headers instanceof Headers ? Object.fromEntries(init.headers) : (init.headers ?? {});
+          const headers = Object.fromEntries(Object.entries(raw).map(([name, value]) => [name.toLowerCase(), String(value)]));
+          let sent = null;
+          try { sent = JSON.parse(init.body); } catch {}
+          fetches.push({
+            label,
+            url: normalizeText(String(url)),
+            method: init.method,
+            authorization: headers.authorization ?? null,
+            fetchHeader: headers["x-fetch-hook"] ?? null,
+            optionHeader: headers["x-option"] ?? null,
+            scenario: headers["x-scenario"] ?? null,
+            hasSignal: init.signal instanceof AbortSignal,
+            payload: sent,
+          });
+          return fetch(String(url), {
+            ...init,
+            headers: {...headers, "x-fetch-hook": label, authorization: (headers.authorization ?? "none") + "+fetch"},
+          });
+        };
+        return {
+          apiKey: "fixture-explicit",
+          headers: {"x-option": "per-call", "x-remove": null},
+          maxRetries: 0,
+          fetch: customFetch,
+          onPayload: async (payload, model) => {
+            payloads.push({label, op: model.id, model: payload?.model ?? null, keys: Object.keys(payload ?? {}).sort()});
+            return {...payload, xHook: label};
+          },
+          onResponse: async (response, model) => {
+            responses.push({
+              label,
+              op: model.id,
+              status: response.status,
+              hookHeader: response.headers["x-hook-response"] ?? null,
+              contentType: response.headers["content-type"] ?? null,
+            });
+          },
+        };
+      };
+      const [images, answers, workersAI] = await Promise.all([
+        imageProvider.generateImages(mediaRoute(imageModel, baseUrl, "image-hooks"), {input:[{type:"text",text:"preview"}]}, options("image")),
+        classifierProvider.classify(mediaRoute(classifierModel, baseUrl, "system-hooks"), mediaContext, options("system-one")),
+        byId.get("cloudflare-workers-ai").classify(
+          mediaRoute(byId.get("cloudflare-workers-ai").getAllModels().find(model => model.type === "classifier"), baseUrl, "cloudflare-hooks", "/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai"),
+          mediaContext,
+          {...options("cloudflare"), env:{CLOUDFLARE_ACCOUNT_ID:"acct-fixture"}},
+        ),
+      ]);
+      const order = (a, b) => `${a.label}:${a.op ?? ""}:${a.url ?? ""}`.localeCompare(`${b.label}:${b.op ?? ""}:${b.url ?? ""}`);
+      record("mediaHooks", {
+        images,
+        answers,
+        workersAI,
+        requests: requests.sort((a, b) => a.url.localeCompare(b.url)),
+        fetches: fetches.sort(order),
+        payloads: payloads.sort((a, b) => `${a.label}:${a.op}`.localeCompare(`${b.label}:${b.op}`)),
+        responses: responses.sort((a, b) => `${a.label}:${a.op}`.localeCompare(`${b.label}:${b.op}`)),
+      });
+    });
+
+    const classification = {answers:{check:{type:"noul", noul:0.875}}, usage:{input_tokens:4, output_tokens:2}};
+    const retryCounts = new Map();
+    const retryCalls = [];
+    await withServer((request, response, body, entry) => {
+      Object.assign(entry, requestData(request, body));
+      delete entry.form;
+      entry.attempt = (retryCounts.get(entry.scenario) ?? 0) + 1;
+      retryCounts.set(entry.scenario, entry.attempt);
+      const send = (status, data, headers = {}) => {
+        response.statusCode = status;
+        for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+        response.setHeader("content-type", "application/json");
+        response.end(typeof data === "string" ? data : JSON.stringify(data));
+      };
+      if (entry.scenario === "image-retry-once" && entry.attempt === 1) {
+        return send(500, {error:{message:"image temporary"}}, {"retry-after-ms":"0"});
+      }
+      if (entry.scenario === "image-fail") {
+        return send(500, {error:{message:"image failed"}}, {"retry-after-ms":"0"});
+      }
+      if (entry.scenario === "system-retry-once" && entry.attempt === 1) {
+        return send(500, "temporary", {"retry-after-ms":"0"});
+      }
+      if (entry.scenario === "cloudflare-no-retry") {
+        return send(503, "maintenance", {"x-should-retry":"false"});
+      }
+      if (entry.scenario === "system-max-delay") {
+        return send(429, "slow down", {"retry-after":"277403"});
+      }
+      if ((entry.scenario === "system-timeout-once" && entry.attempt === 1) || entry.scenario === "system-timeout-all") {
+        setTimeout(() => {
+          if (!response.writableEnded) send(200, classification);
+        }, 2000).unref?.();
+        return;
+      }
+      if (request.url.endsWith("/chat/completions")) {
+        return send(200, {id:"image-retry", choices:[{message:{content:"retry preview",images:[{image_url:{url:"data:image/png;base64,YQ=="}}]}}], usage:{prompt_tokens:4,completion_tokens:2}});
+      }
+      if (request.url.endsWith("/run")) {
+        return send(200, {success:true, result:{state:"Completed", result:classification}});
+      }
+      return send(200, classification);
+    }, async (baseUrl, requests) => {
+      const options = (scenario, extra = {}) => {
+        const stats = {scenario, payload:0, fetches:0, responses:0};
+        retryCalls.push(stats);
+        return {
+          apiKey: "fixture-explicit",
+          headers: {"x-scenario": scenario},
+          maxRetries: 0,
+          fetch: (url, init) => { stats.fetches += 1; return fetch(url, init); },
+          onPayload: payload => { stats.payload += 1; return payload; },
+          onResponse: () => { stats.responses += 1; },
+          ...extra,
+        };
+      };
+      const retries = {};
+      retries.imageRetryOnce = await imageProvider.generateImages(
+        mediaRoute(imageModel, baseUrl, "image-retry-once"),
+        {input:[{type:"text",text:"retry"}]},
+        options("image-retry-once", {maxRetries:1}),
+      );
+      retries.imageFail = await imageProvider.generateImages(
+        mediaRoute(imageModel, baseUrl, "image-fail"),
+        {input:[{type:"text",text:"fail"}]},
+        options("image-fail"),
+      );
+      retries.systemRetryOnce = await classifierProvider.classify(
+        mediaRoute(classifierModel, baseUrl, "system-retry-once"),
+        mediaContext,
+        options("system-retry-once", {maxRetries:1}),
+      );
+      retries.cloudflareNoRetry = await byId.get("cloudflare-workers-ai").classify(
+        mediaRoute(byId.get("cloudflare-workers-ai").getAllModels().find(model => model.type === "classifier"), baseUrl, "cloudflare-no-retry", "/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai"),
+        mediaContext,
+        {...options("cloudflare-no-retry", {maxRetries:2}), env:{CLOUDFLARE_ACCOUNT_ID:"acct-fixture"}},
+      );
+      retries.systemMaxDelay = await classifierProvider.classify(
+        mediaRoute(classifierModel, baseUrl, "system-max-delay"),
+        mediaContext,
+        options("system-max-delay", {maxRetries:2, maxRetryDelayMs:1000}),
+      );
+      retries.systemTimeoutOnce = await classifierProvider.classify(
+        mediaRoute(classifierModel, baseUrl, "system-timeout-once"),
+        mediaContext,
+        options("system-timeout-once", {maxRetries:1, timeoutMs:300}),
+      );
+      retries.systemTimeoutAll = await classifierProvider.classify(
+        mediaRoute(classifierModel, baseUrl, "system-timeout-all"),
+        mediaContext,
+        options("system-timeout-all", {maxRetries:1, timeoutMs:300}),
+      );
+      // A custom fetch can observe the SDK timeout and still return a valid
+      // response. The provider classifies a timeout only if the fetch throws.
+      retries.systemIgnoresTimeout = await classifierProvider.classify(
+        mediaRoute(classifierModel, baseUrl, "system-ignores-timeout"), mediaContext,
+        {apiKey:"fixture-explicit", maxRetries:0, timeoutMs:5, fetch:async (_url, init) => {
+          if (!init.signal.aborted) {
+            await new Promise(resolve => init.signal.addEventListener("abort", resolve, {once:true}));
+          }
+          return new Response(JSON.stringify(classification), {headers:{"content-type":"application/json"}});
+        }},
+      );
+      record("mediaRetries", {retries, calls: retryCalls, requests: requests.sort((a, b) => `${a.scenario}:${a.attempt}`.localeCompare(`${b.scenario}:${b.attempt}`))});
+    });
+
+    // Cancellation before and during an in-flight hook request.
+    const abortAuth = authContext({TYPESAFE_API_KEY:"env-typesafe"});
+    const abortModels = collection(memoryCredentials(), memoryModels(), abortAuth);
+    const abortCounts = {payload:0, fetch:0, response:0};
+    const abortController = new AbortController();
+    const duringAbort = abortModels.classify(
+      {...classifierModel, baseUrl:"http://127.0.0.1:9/v1"},
+      mediaContext,
+      {
+        apiKey: "fixture-explicit",
+        signal: abortController.signal,
+        maxRetries: 2,
+        onPayload: payload => { abortCounts.payload += 1; return payload; },
+        onResponse: () => { abortCounts.response += 1; },
+        fetch: (_url, init) => new Promise((_resolve, reject) => {
+          abortCounts.fetch += 1;
+          const abort = () => reject(init.signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
+          if (init.signal.aborted) abort();
+          else init.signal.addEventListener("abort", abort, {once:true});
+        }),
+      },
+    );
+    setTimeout(() => abortController.abort(), 50);
+    const duringAbortResult = await duringAbort;
+    const preAbort = new AbortController();
+    preAbort.abort();
+    const preAbortCounts = {payload:0, fetch:0, response:0};
+    const preAbortResult = await abortModels.classify(
+      {...classifierModel, baseUrl:"http://127.0.0.1:9/v1"},
+      mediaContext,
+      {
+        apiKey:"fixture-explicit",
+        signal:preAbort.signal,
+        onPayload: payload => { preAbortCounts.payload += 1; return payload; },
+        onResponse: () => { preAbortCounts.response += 1; },
+        fetch: () => { preAbortCounts.fetch += 1; throw new Error("must not fetch"); },
+      },
+    );
+    record("mediaAborts", {during:{result:duringAbortResult, counts:abortCounts}, before:{result:preAbortResult, counts:preAbortCounts}});
+
+    // Callback exceptions must surface unchanged and must not retry.
+    const hookErrors = {};
+    hookErrors.fetch = await imageProvider.generateImages(
+      {...imageModel, baseUrl:"http://127.0.0.1:9/v1"},
+      {input:[{type:"text",text:"fetch error"}]},
+      {apiKey:"fixture-explicit", maxRetries:2, onPayload:()=>undefined, fetch:()=>{ throw new Error("fetch boom"); }},
+    );
+    hookErrors.payload = await imageProvider.generateImages(
+      {...imageModel, baseUrl:"http://127.0.0.1:9/v1"},
+      {input:[{type:"text",text:"payload error"}]},
+      {apiKey:"fixture-explicit", maxRetries:2, onPayload:()=>{ throw new Error("payload boom"); }, fetch:()=>{ throw new Error("must not fetch"); }},
+    );
+    hookErrors.systemFetch = await classifierProvider.classify(
+      {...classifierModel, baseUrl:"http://127.0.0.1:9/v1"},
+      mediaContext,
+      {apiKey:"fixture-explicit", maxRetries:2, onPayload:payload=>payload, fetch:()=>{ throw new Error("classifier fetch boom"); }},
+    );
+    hookErrors.systemPayload = await classifierProvider.classify(
+      {...classifierModel, baseUrl:"http://127.0.0.1:9/v1"},
+      mediaContext,
+      {apiKey:"fixture-explicit", maxRetries:2, onPayload:()=>{ throw new Error("classifier payload boom"); }, fetch:()=>{ throw new Error("must not fetch"); }},
+    );
+    await withServer((request, response, body, entry) => {
+      Object.assign(entry, requestData(request, body));
+      delete entry.form;
+      response.setHeader("Content-Type", "application/json");
+      const classification = {answers:{check:{type:"noul", noul:0.875}}, usage:{input_tokens:4, output_tokens:2}};
+      if (request.url.endsWith("/chat/completions")) {
+        response.end(JSON.stringify({id:"image-response-error", choices:[{message:{content:"ok",images:[]}}], usage:{prompt_tokens:1,completion_tokens:1}}));
+      } else {
+        response.end(JSON.stringify(classification));
+      }
+    }, async (baseUrl, requests) => {
+      hookErrors.response = await imageProvider.generateImages(
+        mediaRoute(imageModel, baseUrl, "response-error"),
+        {input:[{type:"text",text:"response error"}]},
+        {apiKey:"fixture-explicit", maxRetries:2, onPayload:payload=>payload, onResponse:()=>{ throw new Error("response boom"); }},
+      );
+      hookErrors.systemResponse = await classifierProvider.classify(
+        mediaRoute(classifierModel, baseUrl, "classifier-response-error"),
+        mediaContext,
+        {apiKey:"fixture-explicit", maxRetries:2, onPayload:payload=>payload, onResponse:()=>{ throw new Error("classifier response boom"); }},
+      );
+      record("mediaHookErrors", {...hookErrors, requests});
+    });
+
     // Radius persisted restore, legacy import, gateway network, abort, and OAuth.
     const radiusModelId = byId.get("radius").getModels()[0].id;
     const restoredProvider = providersAll.radiusProvider();
@@ -983,6 +1286,9 @@ def main():
         for provider in ("anthropic", "openai", "openai-codex", "openrouter", "xai", "github-copilot"):
             if not records.get(f"oauth:{provider}", {}).get("toAuth"):
                 FAIL.append(f"{label} missing OAuth observations for {provider}")
+        ignored_timeout = records["mediaRetries"]["retries"]["systemIgnoresTimeout"]
+        if ignored_timeout.get("stopReason") != "stop" or ignored_timeout.get("answers", {}).get("check", {}).get("probability") != 0.875:
+            FAIL.append(f"{label} custom fetch result after timeout")
         media = records.get("successfulMedia", {})
         paths = [r["url"] for r in media.get("requests", [])]
         if paths != ["/v1/chat/completions", "/v1/systemone", "/accounts/acct-fixture/ai/run"]:

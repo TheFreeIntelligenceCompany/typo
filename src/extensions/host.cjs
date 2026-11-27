@@ -1130,6 +1130,7 @@ function updateModelRegistry(snapshot) {
     baseRegistryTypes ??= copyRegistryTypes(registryTypes);
 }
 const modelOperations = new Map();
+const modelHookControllers = new Map();
 let nextModelOperation = 0;
 function registryOperation(name, model, context, options = {}, onEvent, sdkProvider = false) {
     const {requestId} = extensionContext.getStore() ?? {};
@@ -1137,15 +1138,71 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
     catch (error) { return Promise.reject(error); }
     const {signal,...settings} = options;
     if (signal?.aborted) return Promise.reject(Error("Request was aborted"));
+    const callbacks = sdkProvider ? {
+        fetch:typeof options.fetch === "function" ? options.fetch : undefined,
+        onPayload:typeof options.onPayload === "function" ? options.onPayload : undefined,
+        onResponse:typeof options.onResponse === "function" ? options.onResponse : undefined,
+    } : {};
+    const hooks = sdkProvider ? {
+        fetch:callbacks.fetch !== undefined,
+        onPayload:callbacks.onPayload !== undefined,
+        onResponse:callbacks.onResponse !== undefined,
+        signal:signal !== undefined,
+    } : undefined;
     const id = ++nextModelOperation;
     return new Promise((resolve, reject) => {
         const abort = () => write(JSON.stringify({requestId,cancelModelOperation:id})+"\n");
         const cleanup = () => signal?.removeEventListener("abort",abort);
-        const message = JSON.stringify({requestId,modelOperation:{id,name,sdkProvider,args:[model,context,settings]}});
-        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId});
+        const operation = {id,name,sdkProvider,args:[model,context,settings]};
+        if (hooks) operation.hooks = hooks;
+        const message = JSON.stringify({requestId,modelOperation:operation});
+        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId,callbacks});
         signal?.addEventListener("abort",abort,{once:true});
         write(message+"\n");
     });
+}
+
+async function runModelHook(request) {
+    const operation = modelOperations.get(request.operationId);
+    const reply = {op:"model_operation_hook_result",hookId:request.hookId};
+    if (!operation) {
+        reply.error = {name:"Error",message:"Extension context is no longer active"};
+        write(JSON.stringify(reply)+"\n");
+        return;
+    }
+    const controller = new AbortController();
+    modelHookControllers.set(request.hookId,{controller,operationId:request.operationId});
+    let timeoutSignal;
+    try {
+        const result = await extensionContext.run({requestId:operation.requestId}, async () => {
+            if (request.hook === "fetch") {
+                const fetchImpl = operation.callbacks.fetch ?? globalThis.fetch;
+                timeoutSignal = request.timeoutMs === undefined ? undefined : AbortSignal.timeout(request.timeoutMs);
+                const signal = timeoutSignal ? AbortSignal.any([controller.signal, timeoutSignal])
+                    : request.signal === true ? controller.signal : undefined;
+                const response = await fetchImpl(request.url,{...request.init,signal});
+                const headers = {};
+                response.headers.forEach((value,name) => {headers[name] = value;});
+                return {status:response.status,statusText:response.statusText,headers,body:await response.text()};
+            }
+            if (request.hook === "onPayload") {
+                const value = await operation.callbacks.onPayload?.(request.payload,request.model);
+                return {defined:value !== undefined,value:value === undefined ? null : value};
+            }
+            if (request.hook === "onResponse") {
+                await operation.callbacks.onResponse?.({status:request.status,headers:request.headers},request.model);
+                return {defined:true,value:null};
+            }
+            throw Error(`Unknown model operation hook ${request.hook}`);
+        });
+        reply.result = result;
+    } catch (error) {
+        reply.timedOut = timeoutSignal?.aborted === true && !controller.signal.aborted;
+        reply.error = {name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code};
+    } finally {
+        modelHookControllers.delete(request.hookId);
+    }
+    write(JSON.stringify(reply)+"\n");
 }
 let modelStreamApi;
 function registryChat(name, model, context, options) {
@@ -2928,6 +2985,11 @@ async function emitMessageUpdate(message, assistantMessageEvent, ctx, update) {
 
 async function handle(request) {
     const {requestId} = request;
+    if (request.op === "model_operation_hook") { await runModelHook(request); return; }
+    if (request.op === "model_operation_hook_cancel") {
+        modelHookControllers.get(request.hookId)?.controller.abort();
+        return;
+    }
     if (request.op === "model_registry") { updateModelRegistry(request.snapshot); return; }
     if (request.op === "model_operation_result") {
         const operation = modelOperations.get(request.operationId);

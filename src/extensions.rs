@@ -248,6 +248,197 @@ impl Drop for ModelOperations {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum HookError {
+    Aborted,
+    Timeout,
+    Callback(String),
+    Host(String),
+}
+
+pub(crate) struct HookResponse {
+    pub status: u16,
+    pub headers: Value,
+    pub body: String,
+}
+
+/// Executes JavaScript `fetch`, `onPayload`, and `onResponse` callbacks for a
+/// model operation running on a worker thread. Hook requests use their own
+/// reply channel because `Host::request` is routed by the main request-ID loop.
+#[derive(Clone)]
+pub(crate) struct ModelHooks {
+    host: Arc<Host>,
+    operation_id: u64,
+    fetch: bool,
+    payload: bool,
+    response: bool,
+    signal: bool,
+}
+
+impl ModelHooks {
+    pub(crate) fn new(host: Arc<Host>, operation_id: u64, flags: &Value) -> Self {
+        Self {
+            host,
+            operation_id,
+            fetch: flags["fetch"] == true,
+            payload: flags["onPayload"] == true,
+            response: flags["onResponse"] == true,
+            signal: flags["signal"] == true,
+        }
+    }
+
+    pub(crate) fn has_any(&self) -> bool {
+        self.fetch || self.payload || self.response
+    }
+
+    pub(crate) fn has_payload(&self) -> bool {
+        self.payload
+    }
+
+    pub(crate) fn has_response(&self) -> bool {
+        self.response
+    }
+
+    pub(crate) fn has_signal(&self) -> bool {
+        self.signal
+    }
+
+    fn invoke(
+        &self,
+        hook: &str,
+        args: Value,
+        cancel: &Cancellation,
+        timeout: Option<Duration>,
+        abortable: bool,
+    ) -> Result<Value, HookError> {
+        let hook_id = self.host.hook_sequence.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.host
+            .hook_replies
+            .lock()
+            .unwrap()
+            .insert(hook_id, sender);
+        let mut message = object! {
+            op:"model_operation_hook",
+            operationId:self.operation_id,
+            hookId:hook_id,
+            hook:hook,
+        };
+        for (key, value) in args.entries() {
+            message[key] = value.clone();
+        }
+        if let Some(timeout) = timeout {
+            message["timeoutMs"] = (timeout.as_millis() as u64).into();
+        }
+        if let Err(error) = self.host.send(&message) {
+            self.host.hook_replies.lock().unwrap().remove(&hook_id);
+            return Err(HookError::Host(error.to_string()));
+        }
+        loop {
+            if abortable && cancel.aborted() {
+                let _ = self.host.send(&object! {
+                    op:"model_operation_hook_cancel",
+                    operationId:self.operation_id,
+                    hookId:hook_id,
+                });
+                self.host.hook_replies.lock().unwrap().remove(&hook_id);
+                return Err(HookError::Aborted);
+            }
+            match receiver.recv_timeout(Duration::from_millis(25)) {
+                Ok(reply) => {
+                    if reply["timedOut"] == true && !cancel.aborted() {
+                        return Err(HookError::Timeout);
+                    }
+                    let error = &reply["error"];
+                    if error.is_object() {
+                        let name = error["name"].as_str().unwrap_or_default();
+                        let message = error["message"]
+                            .as_str()
+                            .unwrap_or("Model operation hook failed");
+                        if abortable && name == "AbortError" && cancel.aborted() {
+                            return Err(HookError::Aborted);
+                        }
+                        return Err(HookError::Callback(message.to_owned()));
+                    }
+                    return Ok(reply["result"].clone());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.host.hook_replies.lock().unwrap().remove(&hook_id);
+                    return Err(HookError::Host("Extension host exited".into()));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn on_payload(
+        &self,
+        payload: &Value,
+        model: &Value,
+        cancel: &Cancellation,
+    ) -> Result<Option<Value>, HookError> {
+        let reply = self.invoke(
+            "onPayload",
+            object! {payload:payload.clone(),model:model.clone()},
+            cancel,
+            None,
+            false,
+        )?;
+        Ok((reply["defined"] == true).then(|| reply["value"].clone()))
+    }
+
+    pub(crate) fn on_response(
+        &self,
+        status: u16,
+        headers: &Value,
+        model: &Value,
+        cancel: &Cancellation,
+    ) -> Result<(), HookError> {
+        self.invoke(
+            "onResponse",
+            object! {status:status,headers:headers.clone(),model:model.clone()},
+            cancel,
+            None,
+            false,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn fetch(
+        &self,
+        url: &str,
+        headers: Value,
+        body: &str,
+        cancel: &Cancellation,
+        timeout: Option<Duration>,
+        signal: bool,
+    ) -> Result<HookResponse, HookError> {
+        let reply = self.invoke(
+            "fetch",
+            object! {
+                url:url,
+                init:{method:"POST",headers:headers,body:body},
+                signal:signal,
+            },
+            cancel,
+            timeout,
+            true,
+        )?;
+        let status = reply["status"]
+            .as_u64()
+            .and_then(|status| u16::try_from(status).ok())
+            .ok_or_else(|| HookError::Host("Custom fetch returned an invalid status".into()))?;
+        let body = reply["body"]
+            .as_str()
+            .ok_or_else(|| HookError::Host("Custom fetch returned an invalid body".into()))?;
+        Ok(HookResponse {
+            status,
+            headers: reply["headers"].clone(),
+            body: body.to_owned(),
+        })
+    }
+}
+
 pub(crate) struct Host {
     child: Mutex<Child>,
     input: Mutex<BufWriter<ChildStdin>>,
@@ -262,6 +453,8 @@ pub(crate) struct Host {
     pub providers: crate::catalog::ProviderRegistrations,
     operation_registry: Mutex<Option<crate::catalog::ProviderRegistrations>>,
     registry_snapshot: Mutex<Option<RegistrySnapshot>>,
+    hook_sequence: AtomicU64,
+    hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>>,
 }
 impl Drop for Host {
     fn drop(&mut self) {
@@ -375,6 +568,9 @@ eval(source.toString('utf8'));"#,
         let stdout = child.stdout.take().unwrap();
         let routes: Routes = Arc::new(Mutex::new(Some(HashMap::new())));
         let reader = routes.clone();
+        let hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let hook_reader = Arc::clone(&hook_replies);
         let mcp_servers = Arc::new(Mutex::new(None));
         let active_tools = Arc::new(Mutex::new(None));
         let tool_updates = Arc::clone(&active_tools);
@@ -449,6 +645,15 @@ eval(source.toString('utf8'));"#,
                     *tool_updates.lock().unwrap() = Some(frame["activeToolsSelection"].clone());
                     continue;
                 }
+                if frame["op"] == "model_operation_hook_result" {
+                    if let Some(hook) = frame["hookId"]
+                        .as_u64()
+                        .and_then(|id| hook_reader.lock().unwrap().remove(&id))
+                    {
+                        let _ = hook.try_send(frame);
+                    }
+                    continue;
+                }
                 let Some(id) = frame["requestId"].as_u64() else {
                     break;
                 };
@@ -505,6 +710,8 @@ eval(source.toString('utf8'));"#,
             providers,
             operation_registry: Mutex::new(None),
             registry_snapshot: Mutex::new(None),
+            hook_sequence: AtomicU64::new(1),
+            hook_replies,
         })
     }
     pub fn stream_provider(
@@ -580,6 +787,7 @@ eval(source.toString('utf8'));"#,
             .ok_or("Missing model operation ID")?;
         let cancel = Cancellation::default();
         operations.0.lock().unwrap().insert(id, cancel.clone());
+        let hooks = ModelHooks::new(host.clone(), id, &operation["hooks"]);
         let active = operations.0.clone();
         let started = std::thread::Builder::new()
             .name("extension-model-operation".into())
@@ -786,7 +994,7 @@ eval(source.toString('utf8'));"#,
                         }
                     });
                 match result {
-                    Ok(request) => reply["result"] = request.execute(&cancel),
+                    Ok(request) => reply["result"] = request.execute(&cancel, Some(&hooks)),
                     Err(error) => {
                         reply["result"] = crate::model_call::failed_operation(
                             operation["name"].as_str().unwrap_or_default(),

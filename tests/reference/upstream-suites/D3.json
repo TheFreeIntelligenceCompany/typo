@@ -1,0 +1,503 @@
+{
+  "suite": "packages/tui/test/markdown.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/markdown-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--rust-tests",
+    "{rust_tests}"
+  ],
+  "cases": [
+    {
+      "line": 31,
+      "title": "caches transformed Markdown by source and available width",
+      "status": "divergent",
+      "reason": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'source'\n-   'source 76'\n  ]\n"
+    },
+    {
+      "line": 69,
+      "title": "should render simple nested list",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 95,
+      "title": "should render deeply nested list",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 116,
+      "title": "should render ordered nested list",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 136,
+      "title": "should normalize ordered list markers by default",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 144,
+      "title": "should preserve source list markers when configured",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 172,
+      "title": "should render mixed ordered and unordered nested lists",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 192,
+      "title": "should render blank lines between loose list items",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 223,
+      "title": "should render task list markers",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 231,
+      "title": "should maintain numbering when code blocks are not indented (LLM output)",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 268,
+      "title": "should indent wrapped unordered list lines",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 276,
+      "title": "should indent wrapped ordered list lines",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 284,
+      "title": "should indent wrapped ordered list lines with multi-digit markers",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 292,
+      "title": "should indent wrapped nested list lines",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 300,
+      "title": "should indent wrapped nested list lines under ordered parents",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 308,
+      "title": "should render and wrap blockquotes inside list items",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 316,
+      "title": "should render and wrap code blocks inside list items",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 331,
+      "title": "should render simple table",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 355,
+      "title": "should render row dividers between data rows",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 373,
+      "title": "should keep column width at least the longest word",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 401,
+      "title": "should render table with alignment",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 423,
+      "title": "should handle tables with varying column widths",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 444,
+      "title": "should wrap table cells when table exceeds available width",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 472,
+      "title": "should not leak wrapped link styles into table borders or plain cells",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 523,
+      "title": "should restore the enclosing style after a wrapped table link",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 571,
+      "title": "should wrap long cell content to multiple lines",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 596,
+      "title": "should wrap long unbroken tokens inside table cells (not only at line start)",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 633,
+      "title": "should wrap styled inline code inside table cells without breaking borders",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 660,
+      "title": "should handle extremely narrow width gracefully",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 683,
+      "title": "should render table correctly when it fits naturally",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 709,
+      "title": "should respect paddingX when calculating table width",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 733,
+      "title": "should not add a trailing blank line when table is the last rendered block",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 755,
+      "title": "should render lists and tables together",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 786,
+      "title": "renders inline dollar and parenthesis delimiters",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 799,
+      "title": "renders display dollar delimiters without Markdown escape corruption",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 816,
+      "title": "renders display bracket delimiters",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 835,
+      "title": "aligns matrix rows with the opening delimiter",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 856,
+      "title": "renders lower limits beneath display operators",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 871,
+      "title": "renders math inside lists and tables",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 890,
+      "title": "does not treat currency, shell variables, or code spans as math",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 905,
+      "title": "preserves unsupported and incomplete LaTeX exactly",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 915,
+      "title": "preserves incomplete backslash delimiters while streaming",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 929,
+      "title": "does not render LaTeX inside escaped delimiters or code fences",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 937,
+      "title": "allows LaTeX rendering to be disabled",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 969,
+      "title": "switches from raw to rendered math when a streamed delimiter closes",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 986,
+      "title": "should normalize escaped punctuation by default",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 994,
+      "title": "should preserve source backslash escapes when configured",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1006,
+      "title": "should preserve gray italic styling after inline code",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1034,
+      "title": "should preserve gray italic styling after bold text",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1060,
+      "title": "should not leak styles into following lines when rendered in TUI",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1100,
+      "title": "should have only one blank line between code block and following paragraph",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1130,
+      "title": "should normalize paragraph and code block spacing to one blank line",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1160,
+      "title": "should not add a trailing blank line when code block is the last rendered block",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1178,
+      "title": "should have only one blank line between divider and following paragraph",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1206,
+      "title": "should not add a trailing blank line when divider is the last rendered block",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1220,
+      "title": "should have only one blank line between heading and following paragraph",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1246,
+      "title": "should not add a trailing blank line when heading is the last rendered block",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1260,
+      "title": "should have only one blank line between blockquote and following paragraph",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1288,
+      "title": "should not add a trailing blank line when blockquote is the last rendered block",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1302,
+      "title": "should apply consistent styling to all lines in lazy continuation blockquote",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1337,
+      "title": "should apply consistent styling to explicit multiline blockquote",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1367,
+      "title": "should render list content inside blockquotes",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1390,
+      "title": "should wrap long blockquote lines and add border to each wrapped line",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1416,
+      "title": "should properly indent wrapped blockquote lines with styling",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1447,
+      "title": "should render inline formatting inside blockquotes and reapply quote styling after",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1479,
+      "title": "should preserve heading styling after inline code",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1508,
+      "title": "should preserve heading styling after inline code for h1",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1524,
+      "title": "should not leak h1 underline into padding when inline code is the last token",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1548,
+      "title": "should preserve heading styling after bold text",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1564,
+      "title": "should render ~~text~~ as strikethrough",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1576,
+      "title": "should keep ~text~ as plain text",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1593,
+      "title": "should not duplicate URL for autolinked emails",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1607,
+      "title": "should not duplicate URL for bare URLs",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1620,
+      "title": "should show URL in parentheses when hyperlinks are not supported",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1632,
+      "title": "should show mailto URL in parentheses when hyperlinks are not supported",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1644,
+      "title": "should emit OSC 8 hyperlink sequence when terminal supports hyperlinks",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1665,
+      "title": "should use OSC 8 for mailto links when terminal supports hyperlinks",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1679,
+      "title": "should use OSC 8 for bare URLs when terminal supports hyperlinks",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1696,
+      "title": "should render content with HTML-like tags as text",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1717,
+      "title": "should render HTML tags in code blocks correctly",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 1733,
+      "title": "stabilizes partial closing fence rendering",
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
+    }
+  ],
+  "generated_cases": []
+}

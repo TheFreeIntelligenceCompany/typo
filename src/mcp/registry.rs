@@ -603,12 +603,11 @@ impl Registry {
     }
 
     fn ensure_connection(&mut self, server: &str) -> Result<(), String> {
-        if self
-            .connections
-            .iter()
-            .any(|connection| connection.server.name == server)
-        {
-            return Ok(());
+        if let Some(connection) = self.connections.iter_mut().find(|c| c.server.name == server) {
+            if !connection.client.peer_exited() {
+                return Ok(());
+            }
+            self.note_disconnected(server);
         }
         let awaited = self
             .awaiting_sign_in
@@ -1313,14 +1312,15 @@ impl Registry {
             self.sync_registered(&entries, &mut defs, model_only);
             defs
         });
+        let mut disconnected = Vec::new();
         for i in 0..self.connections.len() {
-            if cancel.aborted() || i >= self.connections.len() {
+            if cancel.aborted() {
                 break;
             }
             let changed = self.connections[i].client.changed_tools(cancel);
             if changed.is_err() && self.connections[i].client.is_closed() {
                 let name = self.connections[i].server.name.clone();
-                self.note_disconnected(&name);
+                disconnected.push(name);
                 continue;
             }
             let connection = &self.connections[i];
@@ -1358,6 +1358,9 @@ impl Registry {
             self.searchable.retain(|name| !owned(name));
             self.tools.retain(|_, t| !t.target.belongs_to(&server.name));
             self.insert(entries, defs);
+        }
+        for name in disconnected {
+            self.note_disconnected(&name);
         }
         for mut pending in std::mem::take(&mut self.awaiting_sign_in) {
             let server = &pending.server;
@@ -1606,7 +1609,9 @@ impl Registry {
             Target::Server { server, original } => {
                 let server = server.clone();
                 let original = original.clone();
-                self.ensure_connection(&server).map_err(Error::from)?;
+                if !batch.peers.iter().any(|peer| peer.server == server) {
+                    self.ensure_connection(&server).map_err(Error::from)?;
+                }
                 let connection = self
                     .connections
                     .iter()
@@ -1643,7 +1648,9 @@ impl Registry {
                 let (call, servers, params) = ResourceCall::prepare(*tool, &args, names, cancel)?;
                 for server in &servers {
                     // Reconnect dropped peers; failures surface per request below.
-                    let _ = self.ensure_connection(server);
+                    if !batch.peers.iter().any(|peer| &peer.server == server) {
+                        let _ = self.ensure_connection(server);
+                    }
                 }
                 if servers.is_empty() {
                     batch.ready.push_back(BatchEvent::Completed(
@@ -2174,18 +2181,15 @@ mod tests {
             })
             .unwrap();
         assert_eq!(first["content"][0]["text"], "first");
-        // The peer exited after replying; this call observes the drop and,
-        // like Pi, fails instead of replaying a call that may have run.
-        let dropped = registry
-            .call(
-                "mcp__life__probe",
-                object! {label:"second"},
-                &cancel,
-                |_| Ok(()),
-            )
-            .unwrap_err();
-        assert!(dropped.to_string().contains("closed"), "{dropped}");
-        // The next call reconnects: exactly one more handshake.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !registry.connections[0].client.peer_exited() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let second = registry
+            .call("mcp__life__probe", object! {label:"second"}, &cancel, |_| Ok(()))
+            .unwrap();
+        assert_eq!(second["content"][0]["text"], "second");
         let third = registry
             .call("mcp__life__probe", object! {label:"third"}, &cancel, |_| {
                 Ok(())

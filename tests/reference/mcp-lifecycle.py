@@ -143,6 +143,10 @@ def run(binary, scenario):
                     message = {"jsonrpc": "2.0", "id": request["id"], "result": result}
                     self.reply(json.dumps(message).encode())
                     return
+                if method == "resources/templates/list":
+                    self.reply(json.dumps({"jsonrpc": "2.0", "id": request["id"],
+                                           "result": {"resourceTemplates": []}}).encode())
+                    return
                 if method == "resources/list":
                     result = {"resources": [{"uri": "docs://a", "name": "Doc A"}]}
                     message = {"jsonrpc": "2.0", "id": request["id"], "result": result}
@@ -224,7 +228,7 @@ def run(binary, scenario):
                 inits = len((state / "inits").read_text().splitlines())
                 outcome += ((inits, (state / "shutdown").exists()),)
                 assert results == [("first", False, "first"),
-                                   ("second", True, "MCP connection closed"),
+                                   ("second", False, "second"),
                                    ("third", False, "third")], results
                 assert outcome[-1] == (2, True), outcome
             elif scenario == "http-discovery-retry":
@@ -234,7 +238,7 @@ def run(binary, scenario):
             elif scenario == "http-discovery-exhausted":
                 assert counters["initialize"] == 3, counters
                 assert provider_tools == [], provider_tools
-                assert results == [], results
+                assert results == [("call", True, "Tool mcp__docs__probe not found")], results
             elif scenario == "http-header-auth-call":
                 assert results == [("call", True,
                                     "MCP server requires authentication")], results

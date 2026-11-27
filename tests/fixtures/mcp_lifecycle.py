@@ -47,6 +47,8 @@ try:
         elif method == "resources/list":
             send({"id": request["id"], "result": {
                 "resources": [{"uri": "docs://a", "name": "Doc A"}]}})
+        elif method == "resources/templates/list":
+            send({"id": request["id"], "result": {"resourceTemplates": []}})
         elif method == "resources/read":
             send({"id": request["id"], "result": {"contents": [{
                 "uri": request["params"]["uri"], "text": "doc body"}]}})
@@ -58,5 +60,7 @@ try:
                 sys.exit(3)
         elif method == "ping":
             send({"id": request["id"], "result": {}})
+        elif "id" in request:
+            send({"id": request["id"], "error": {"code": -32601, "message": "Method not found"}})
 finally:
     (state / "shutdown").write_text("eof\n")

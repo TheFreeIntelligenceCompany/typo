@@ -140,6 +140,10 @@ impl StdioTransport {
         })
     }
 
+    pub(super) fn has_exited(&mut self) -> bool {
+        self.child.try_wait().is_ok_and(|status| status.is_some())
+    }
+
     pub(super) fn setup_error(&mut self, error: Error) -> Error {
         self.close();
         let bytes = self

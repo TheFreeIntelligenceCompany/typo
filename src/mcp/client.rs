@@ -891,9 +891,18 @@ impl Client {
         // At a request boundary, consume queued notifications and completed refresh
         // replies. A refresh started during a batch may still be in flight.
         for _ in 0..256 {
-            let Ok(frame) = self.receive_frame(Duration::ZERO) else {
-                self.expire_tool_refresh(Instant::now());
-                break;
+            let frame = match self.receive_frame(Duration::ZERO) {
+                Ok(frame) => frame,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+                    if matches!(self.transport, Transport::Stdio(_)) =>
+                {
+                    self.closed = true;
+                    return Err("MCP connection closed".into());
+                }
+                Err(_) => {
+                    self.expire_tool_refresh(Instant::now());
+                    break;
+                }
             };
             let (received, line) = frame?;
             self.expire_tool_refresh(received);
@@ -1054,6 +1063,13 @@ impl Client {
 
     fn warn_tool_refresh(&self, error: impl std::fmt::Display) {
         eprintln!("Warning: MCP: {}: {error}", self.server_name);
+    }
+
+    pub(super) fn peer_exited(&mut self) -> bool {
+        match &mut self.transport {
+            Transport::Stdio(peer) => peer.has_exited(),
+            Transport::Http(_) => false,
+        }
     }
 
     /// True once the stdio peer is gone; the registry reconnects on the next call.

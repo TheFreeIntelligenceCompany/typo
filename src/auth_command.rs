@@ -177,6 +177,15 @@ impl Options {
             );
         }
         let record = &auth[provider.as_str()];
+        if self.refresh
+            && record["type"] == "api_key"
+            && record.has_key("key")
+            && !record["key"].is_string()
+        {
+            return Ok(
+                object! {status:"invalid",provider:provider.as_str(),reason:"invalid_state"},
+            );
+        }
         if !catalog::has_credentials(&provider, custom, record) {
             return Ok(state("credentials_not_configured"));
         }
@@ -186,6 +195,12 @@ impl Options {
             let command = record["key"].as_str().filter(|key| key.starts_with('!'));
             let value = if !self.refresh && record["type"] == "api_key" && command.is_some() {
                 command.map(str::to_owned)
+            } else if self.refresh
+                && record["type"] == "oauth"
+                && !record.has_key("expires")
+                && record["access"].is_string()
+            {
+                record["access"].as_str().map(str::to_owned)
             } else {
                 crate::connection::stored_token(
                     &provider,

@@ -351,3 +351,21 @@ fn no_refresh_validates_every_stored_credential_record() {
         );
     }
 }
+
+#[test]
+fn refresh_checks_match_legacy_partial_credential_records() {
+    let p = Profile::new("partial-records");
+    p.write("auth.json", r#"{"openai":{"type":"api_key","key":42}}"#);
+    assert_eq!(
+        p.check(&["--provider", "openai", "--credentials"], 2),
+        object! {status:"invalid",provider:"openai",reason:"invalid_state"}
+    );
+    p.write(
+        "auth.json",
+        r#"{"openai":{"type":"oauth","access":"fixture"}}"#,
+    );
+    assert_eq!(
+        p.check(&["--provider", "openai", "--credentials"], 0),
+        object! {status:"ready",provider:"openai",authType:"oauth",credentials:"fixture"}
+    );
+}

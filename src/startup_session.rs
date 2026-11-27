@@ -134,7 +134,20 @@ pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
     if !select(args, &launch_cwd)? {
         return Ok(None);
     }
-    let mut session = Session::open(args)?;
+    let mut session = Session::open(args).map_err(|error| {
+        // Pi's explicit session/fork openers report failures with an Error prefix,
+        // unlike selector misses and existing-id conflicts, which are printed bare.
+        let message = error.to_string();
+        if (args.session.is_some() || args.fork.is_some())
+            && !message.starts_with("No session found matching")
+            && !message.starts_with("Session already exists with id")
+            && !message.starts_with("Error:")
+        {
+            format!("Error: {message}").into()
+        } else {
+            error
+        }
+    })?;
     let tui = args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal());
     let runtime_cwd = match &session {
         Some(_) if args.continue_session && args.session.is_none() => launch_cwd,

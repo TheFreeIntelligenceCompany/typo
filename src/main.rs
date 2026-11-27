@@ -361,7 +361,8 @@ fn run(mut args: Args) -> Result<(), Error> {
         return Ok(());
     }
     if let Some(input) = &args.export {
-        let path = export::file(input, args.messages.first().map(String::as_str), &args)?;
+        let path = export::file(input, args.messages.first().map(String::as_str), &args)
+            .map_err(|error| format!("Error: {error}"))?;
         println!("Exported to: {}", path.display());
         return Ok(());
     }

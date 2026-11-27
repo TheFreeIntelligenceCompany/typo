@@ -691,6 +691,145 @@ fn startup_reports_all_argument_diagnostics_in_command_line_order() {
 }
 
 #[test]
+fn end_of_options_treats_dash_prompts_as_messages_88() {
+    // Upstream suite/regressions/7269-cli-end-of-options.test.ts.
+    for prompt in [
+        "- summarize the following points for me",
+        "--answer my question briefly",
+    ] {
+        let a = parse_args(["-ne", "--no-session", "-p", "--", prompt].map(str::to_owned));
+        assert_eq!(a.messages, vec![prompt.to_owned()] as Vec<String>);
+        assert_eq!(a.unknown_flags.len(), 0);
+        assert_eq!(a.errors, vec![] as Vec<String>);
+        assert_eq!(a.warnings, vec![] as Vec<String>);
+    }
+}
+
+#[test]
+fn end_of_options_stops_option_parsing_while_retaining_file_handling_89() {
+    // Upstream suite/regressions/7269-cli-end-of-options.test.ts.
+    let a = parse_args(
+        [
+            "--unknown-flag",
+            "value",
+            "--",
+            "--provider",
+            "openai",
+            "-c",
+            "@prompt.md",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(
+        a.unknown_flags.get("unknown-flag"),
+        Some(&Some("value".to_owned()))
+    );
+    assert!(a.provider.is_none());
+    assert!(!a.continue_session);
+    assert_eq!(
+        a.messages,
+        vec![
+            "--provider".to_owned(),
+            "openai".to_owned(),
+            "-c".to_owned()
+        ] as Vec<String>
+    );
+    assert_eq!(a.file_args, vec!["prompt.md".to_owned()] as Vec<String>);
+    assert_eq!(a.errors, vec![] as Vec<String>);
+}
+
+#[test]
+fn stable_entrypoint_treats_server_as_a_message_so_version_wins_90() {
+    // Upstream experimental-cli-entry.test.ts: stable entry does not
+    // dispatch the experimental server/client commands.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        .args(["server", "--server-id", "invalid", "--version"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        out.stdout,
+        format!("{}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn session_and_export_errors_match_the_reference_messages() {
+    // Upstream session-file-invalid.test.ts and the --export CLI path.
+    let dir = std::env::temp_dir().join(format!("pi-port-cli-args-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let invalid = dir.join("not-a-session.log");
+    std::fs::write(&invalid, "{\"type\":\"event\",\"data\":\"not a session\"}\n").unwrap();
+    let run = |args: &[String]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .args(args)
+            .env("PI_CODING_AGENT_DIR", dir.join("agent"))
+            .env("PI_OFFLINE", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let invalid_arg = invalid.to_string_lossy().into_owned();
+
+    let out = run(&["--session".into(), invalid_arg.clone(), "-p".into(), "hi".into()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        format!("Error: Session file is not a valid pi session: {invalid_arg}")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&invalid).unwrap(),
+        "{\"type\":\"event\",\"data\":\"not a session\"}\n"
+    );
+
+    let out = run(&["--fork".into(), invalid_arg.clone(), "-p".into(), "hi".into()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        format!(
+            "Error: Cannot fork: source session file is empty or invalid: {invalid_arg}"
+        )
+    );
+
+    let out = run(&["--export".into(), invalid_arg.clone()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        format!("Error: Session file is not a valid pi session: {invalid_arg}")
+    );
+
+    let missing = dir.join("missing.jsonl").to_string_lossy().into_owned();
+    let out = run(&["--export".into(), missing.clone()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        format!("Error: File not found: {missing}")
+    );
+
+    let out = run(&[
+        "--session".into(),
+        dir.to_string_lossy().into_owned(),
+        "-p".into(),
+        "hi".into(),
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        "Error: EISDIR: illegal operation on a directory, read"
+    );
+
+    let out = run(&["--session".into(), "nonexistent-id".into(), "-p".into(), "hi".into()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        "No session found matching 'nonexistent-id'"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn rejects_invalid_session_options_before_startup() {
     for (args, message) in [
         (

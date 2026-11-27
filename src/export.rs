@@ -161,7 +161,13 @@ pub fn file(input: &str, output: Option<&str>, args: &pi_port::Args) -> Result<P
     if !path.exists() {
         return Err(format!("File not found: {}", path.display()).into());
     }
-    let session = Session::read_export(path)?;
+    let session = Session::read_export(path.clone()).map_err(|error| {
+        if error.is::<crate::session::InvalidSessionHeader>() {
+            format!("Session file is not a valid pi session: {}", path.display()).into()
+        } else {
+            error
+        }
+    })?;
     let files = if args.use_theme.is_some() {
         let mut resources = crate::resources::Resources::load(
             &std::env::current_dir()?,

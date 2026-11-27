@@ -356,7 +356,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `edit-tool-no-full-redraw.test.ts` | 3 | RUST | [tests/events.rs::tool_edit_preserves_bom_crlf_and_failed_batch_leaves_original_intact](../tests/events.rs) |
 | `experimental-agent-controller.test.ts` | 3 | UNRESOLVED | [tests/sessions.rs::startup_moves_legacy_agent_root_sessions_into_their_project](../tests/sessions.rs) |
 | `experimental-cli-command.test.ts` | 6 | UNRESOLVED | [tests/terminal.rs::native_path_attachments_and_command_arguments_complete_without_extensions](../tests/terminal.rs) |
-| `experimental-cli-entry.test.ts` | 3 | UNRESOLVED | [tests/rpc.rs::turn_end_extension_saves_provider_capture_as_a_custom_entry](../tests/rpc.rs) |
+| `experimental-cli-entry.test.ts` | 3 | RUST | Stable-entry case: [tests/arguments.rs::stable_entrypoint_treats_server_as_a_message_so_version_wins_90](../tests/arguments.rs) + DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py); the experimental server/client entrypoint itself is TS-only (B1) |
 | `experimental-cli-resolution.test.ts` | 2 | UNRESOLVED | [tests/rpc.rs::cli_fallback_uses_the_full_copilot_catalog_while_available_models_follow_oauth](../tests/rpc.rs) |
 | `experimental-client-tui.test.ts` | 0 | PARTIAL | [tests/terminal.rs::saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities](../tests/terminal.rs) |
 | `experimental-durable-support.ts` (non-test) | — | FIXTURE | Fixture/helper for suites in this package; no independent assertion. |
@@ -499,7 +499,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `sdk-stream-options.test.ts` | 10 | UNRESOLVED | [tests/rpc.rs::follows_queued_input_after_stream_finishes](../tests/rpc.rs) |
 | `session-context-edit.test.ts` | 18 | RUST | [tests/rpc.rs::exporting_active_rpc_session_includes_live_agent_context](../tests/rpc.rs) |
 | `session-cwd.test.ts` | 3 | PARTIAL | [tests/terminal.rs::shares_session_via_gist_or_radius_and_can_cancel](../tests/terminal.rs) |
-| `session-file-invalid.test.ts` | 1 | RUST | [tests/sessions.rs::session_paths_expand_home_and_resolve_file_urls_before_opening](../tests/sessions.rs) |
+| `session-file-invalid.test.ts` | 1 | RUST | [tests/arguments.rs::session_and_export_errors_match_the_reference_messages](../tests/arguments.rs) + [tests/sessions.rs::session_paths_expand_home_and_resolve_file_urls_before_opening](../tests/sessions.rs) |
 | `session-id-readonly.test.ts` | 6 | RUST | [tests/sessions.rs::refuses_invalid_session_id_before_contacting_provider](../tests/sessions.rs) |
 | `session-info-modified-timestamp.test.ts` | 1 | RUST | [src/session.rs::blank_session_info_clears_the_previous_title](../src/session.rs) |
 | `session-manager/build-context.test.ts` | 16 | RUST | [tests/rpc.rs::exporting_active_rpc_session_includes_live_agent_context](../tests/rpc.rs) |
@@ -522,7 +522,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `skills.test.ts` | 28 | PARTIAL | [tests/rpc.rs::commands_query_uses_enabled_templates_and_manually_invokable_skills](../tests/rpc.rs) |
 | `startup-session-name.test.ts` | 1 | RUST | [tests/terminal.rs::cross_workspace_session_startup_uses_the_saved_project_and_launcher_files](../tests/terminal.rs) |
 | `status-indicator.test.ts` | 5 | PARTIAL | [tests/terminal.rs::working_indicator_updates_in_both_modes_and_yields_to_streams_and_dialogs](../tests/terminal.rs) |
-| `stdout-cleanliness.test.ts` | 2 | UNRESOLVED | [tests/sessions.rs::json_mode_keeps_stdout_empty_when_an_attachment_cannot_be_loaded](../tests/sessions.rs) |
+| `stdout-cleanliness.test.ts` | 2 | DIFF | DIFF: [cli-argument-parity.py](../tests/reference/cli-argument-parity.py) (compiled reference binary keeps --help on stdout in every mode; the Node-source test's stderr routing does not reproduce in the Bun binary) + [tests/packages.rs::mode_help_preserves_release_stdout_and_routes_package_progress_to_stderr](../tests/packages.rs) |
 | `streaming-render-debug.ts` (non-test) | — | TS-ONLY / N-A | Manual debug script, not a suite. |
 | `suite/README.md` (non-test) | — | FIXTURE | Fixture/helper for suites in this package; no independent assertion. |
 | `suite/agent-session-bash-persistence.test.ts` | 11 | RUST | [tests/rpc.rs::switch_session_to_missing_path_defers_persistence_until_a_prompt](../tests/rpc.rs) |
@@ -592,7 +592,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `suite/regressions/7193-event-bus-lifecycle.test.ts` | 1 | UNRESOLVED | [tests/rpc.rs::rpc_lifecycle_and_transcript_queries](../tests/rpc.rs) |
 | `suite/regressions/7209-model-selector-filter-resets-selection.test.ts` | 2 | RUST | [tests/sessions.rs::failed_virtual_model_response_does_not_replace_the_saved_physical_selection](../tests/sessions.rs) |
 | `suite/regressions/7253-manual-compact-during-response.test.ts` | 1 | UNRESOLVED | [tests/sessions.rs::failed_virtual_model_response_does_not_replace_the_saved_physical_selection](../tests/sessions.rs) |
-| `suite/regressions/7269-cli-end-of-options.test.ts` | 1 | UNRESOLVED | [tests/rpc.rs::turn_end_extension_saves_provider_capture_as_a_custom_entry](../tests/rpc.rs) |
+| `suite/regressions/7269-cli-end-of-options.test.ts` | 3 | RUST | [tests/arguments.rs::end_of_options_treats_dash_prompts_as_messages_88](../tests/arguments.rs), [tests/arguments.rs::end_of_options_stops_option_parsing_while_retaining_file_handling_89](../tests/arguments.rs); the harness prompt-turn case is a session prompt covered by the agent suites |
 | `suite/regressions/7290-json-stream-linear.test.ts` | 1 | RUST | [tests/events.rs::incomplete_stream_reports_assistant_error_in_json_mode](../tests/events.rs) |
 | `suite/regressions/7301-stalled-availability-refresh.test.ts` | 3 | UNRESOLVED | [tests/terminal.rs::xai_oauth_device_flow_refresh_and_inference](../tests/terminal.rs) |
 | `suite/regressions/7443-model-command-cached-match.test.ts` | 2 | RUST | [tests/rpc.rs::extension_command_reads_live_model_and_thinking_level_after_rpc_changes](../tests/rpc.rs) |

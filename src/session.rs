@@ -153,7 +153,7 @@ fn valid_header(entry: &Value) -> bool {
 }
 
 #[derive(Debug)]
-struct InvalidSessionHeader(&'static str);
+pub(crate) struct InvalidSessionHeader(&'static str);
 
 impl std::fmt::Display for InvalidSessionHeader {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1068,7 +1068,16 @@ impl Session {
             fork.flush()?;
             fork
         } else if let Some(p) = path.filter(|p| p.exists()) {
-            Self::load(p)?
+            if p.is_dir() {
+                return Err("EISDIR: illegal operation on a directory, read".into());
+            }
+            Self::load(p.clone()).map_err(|error| {
+                if error.is::<InvalidSessionHeader>() {
+                    format!("Session file is not a valid pi session: {}", p.display()).into()
+                } else {
+                    error
+                }
+            })?
         } else {
             Self::fresh(args.session_id.as_deref(), cwd_path, Some(&dir), explicit)?
         };

@@ -25,7 +25,8 @@ independent Rust CLI owned by dennisonbertram (see [README.md](../README.md)).
 | Class | Meaning |
 | --- | --- |
 | `PTY` | True pseudoterminal run of a real executable (`tests/terminal.rs` fixtures, or a `tests/reference/` differential). Strongest TUI evidence. |
-| `PTY-NEW` | The new differential in this lane ([tui-editor-parity.py](../tests/reference/tui-editor-parity.py)); written and syntax-checked here, **not yet executed** (see Mismatches). |
+| `PTY-NEW` | The editor differential in this lane ([tui-editor-parity.py](../tests/reference/tui-editor-parity.py)); written and syntax-checked in the first pass, **not yet executed** (see Mismatches). |
+| `PTY-EXT` | The extension-rendering differential ([extension-render-parity.py](../tests/reference/extension-render-parity.py)); executed here against Pi 1.0.0 and the Rust binary in regular, fullscreen, replay, resize, truecolor, and indexed-color runs. |
 | `UNIT` | Rust unit test on the same pure logic (editor, layout, fuzzy, width). No terminal involved. |
 | `RPC/JSON` | Extension hook exercised over RPC/JSON events, no TUI rendering claimed. |
 | `NATIVE` | Platform-specific native evidence (`.node` helper, clipboard, console). Never generalize it to other platforms. |
@@ -57,6 +58,7 @@ cold-build Rust). `PARTIAL` = topic-level evidence only, no 1:1 case map.
 | M3 | On macOS, the reconciler ran the new PTY differential against official Pi and the integrated executable. Both modes matched on all ten editing sequences, history recall, and Ctrl+D exit. Pressing Up recalled the last submission with the cursor at its start. | Verified |
 | M4 | Rust `--version` prints the crate version (`0.1.0` lineage), not `1.0.0` (already recorded in the inventory). Unchanged here; observable difference to keep visible. | Known diff |
 | M5 | HANDOFF's known-failing `preprompt-compaction-followup.py` touches extension `before_agent_start` prompt ordering. It is a compaction/RPC lane item, listed under Remaining gaps so the hook surface here does not silently claim it. | Known fail |
+| M6 | A later run in this branch did allocate real PTYs and executed the extension-rendering differential (new section below) against official Pi and the Rust binary. M1/M3 still describe the first-pass editor differential, which remains for the reconciler. | Verified |
 
 ## `packages/tui/test` — editor core
 
@@ -189,17 +191,133 @@ Run it with:
 python3 tests/reference/tui-editor-parity.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
 ```
 
+## Extension rendering differential (executed, true PTY)
+
+[tests/reference/extension-render-parity.py](../tests/reference/extension-render-parity.py)
+compares extension-owned cells, not just a screenshot: every checkpoint is
+read through a self-written VT emulator ([pty_cells.py](../tests/reference/pty_cells.py))
+that records row text and canonical SGR runs (foreground, background, attrs,
+column range). It drives both executables in a real PTY, answers terminal
+queries deterministically, and scrubs the surrounding tmux/terminal
+environment. No provider, network, credential, or live model is used.
+
+```sh
+# truecolor (default run)
+python3 tests/reference/extension-render-parity.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+
+# indexed 256-color fallback
+PARITY_COLOR=256 python3 tests/reference/extension-render-parity.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+```
+
+Both commands finished `All extension-owned rendering markers match.` The
+script covers:
+
+- **Chrome, regular and fullscreen, 100x32:** custom header and footer
+  components (including extension statuses and width-sensitive rows), above-
+  and below-editor widgets, an 11-line widget array, custom entry and custom
+  message renderers with `expanded`/`outputPad`, a renderer that throws, and
+  a `display:false` custom message that must stay hidden.
+- **Components:** `visibleWidth` with tab/CJK/combining/emoji/regional-
+  indicator input; `truncateToWidth` default ellipsis, zero/empty/pad/
+  no-ellipsis/ANSI cases; `Text` wrapping, tab expansion, whitespace-only
+  input, asymmetric padding; `Box` background and padding.
+- **Themes:** live `/light` and `/dark` switching without restart; truecolor
+  RGB runs and the indexed-color fallback (`48;5;…`) must both match.
+- **Resize:** re-render from 100x32 to 50x18, then 80x24 to 60x20 in replay.
+- **Replay and scroll:** a managed session JSONL with 20 history pairs, a
+  tool call/result, visible and hidden custom messages, custom entries, and
+  broken renderers; PageUp/PageDown/Home/End, Ctrl+O expansion, and resize
+  all compared.
+- **Tool render shell:** the default Pi wrapper (`Spacer(1)` plus
+  `Box(1,1)` with `toolPendingBg`/`toolSuccessBg`/`toolErrorBg`) around
+  `renderCall`/`renderResult`, including the final `TOOLRESULT|final|…`
+  child and fallback when a result renderer throws.
+
+The run produced 24 chrome markers in each mode (some with two or three
+width/theme variants), all seven replay markers, and confirmed on both
+binaries that the hidden custom message was absent. Style runs matched
+exactly, including the dark custom-message box `rgb(58,48,85)`, label
+`rgb(167,152,215)` bold, body `rgb(157,165,169)`, dark tool status
+backgrounds, and light-theme `rgb(230,228,238)`.
+
+### Rendering fixes made for this differential
+
+| Area | Before | Now |
+| --- | --- | --- |
+| `truncateToWidth` | Rust used `…` and conditional reset | Pi default `"..."`, always emits reset before/after the ellipsis, including when only the ellipsis fits |
+| Width of tabs | Control characters counted as 0 | Tab counts as **3** cells in `visibleWidth` and grapheme measurement; rendered extension lines normalize tabs to three spaces |
+| `Text` | Padded/truncated one line only | Wraps with `wrapTextWithAnsi`, expands tabs, skips whitespace-only content, adjusts `paddingX`, pads every line to the component width |
+| Widget arrays | `" "+line`, no wrapping, 10 lines then hard-coded marker | Each line is a `Text(line,1,0)` (wraps/pads); after 10 lines the muted `"... (widget truncated)"` marker |
+| Custom entry/message fallback | Plain colored text | `Spacer(1)` + `Box(1,1,theme.bg("customMessageBg"))`; bold `[type]` label, blank spacer, themed body; renderer errors use the same box |
+| Tool render shell | Raw call header then result body, no Pi background box | Host composes Pi's default shell and exposes `renderShell`; Rust prints that shell once and suppresses the duplicate saved tool-result row |
+| Renderer failure | A failed result renderer still emitted a call-only shell, hiding the persisted result | Shell is emitted only when the call and (when a result exists) result renderers both succeed; otherwise Rust's normal fallback shows the result text |
+| Header/footer tabs | Raw tabs reached the terminal | `safeRendererLine` expands tabs to three spaces before stripping non-SGR controls |
+
+Relevant code: [host.cjs](../src/extensions/host.cjs)
+(`setTerminalWidget`, `renderTool`, `render_custom`,
+`safeRendererLine`), [render-components.mjs](../src/extensions/render-components.mjs)
+(`visibleWidth`, `truncateToWidth`, `wrapTextWithAnsi`, `Text`, `Box`,
+`Spacer`), and [interactive/transcript.rs](../src/interactive/transcript.rs)
+(`renderShell` consumption in saved and live tool paths).
+
+### Core TUI differences kept out of the extension comparison
+
+These were observed in the same PTYs but are core layout/editor work, not
+extension rendering, so the script locates marker rows by content and does
+not fail on their offsets:
+
+1. **Editor placement.** Pi pins a boxed editor (two border rows plus a
+   content row) and the custom footer to the bottom in both modes. Rust's
+   regular mode uses an inline `>` prompt and puts widgets/footer directly
+   below it.
+2. **Fullscreen transcript fallback.** In Rust, `Viewport::show_initial`
+   writes the transcript inline whenever it fits above `term.height - 1`;
+   Pi's fullscreen viewport always reserves the editor/footer region. With a
+   short transcript, Rust therefore looks like regular mode inside the
+   alternate screen.
+3. **Scroll chrome.** With an overflowing replay transcript, Pi allocates
+   rows 1–18 to the viewport and shows `↑23 ↓23` plus
+   `↓ Jump to latest message · End` indicators below it. Rust renders the
+   transcript through row 23 and the `>` prompt on row 24, without the
+   scroll indicators.
+4. **Core user-message styling.** Pi renders user messages with a dark
+   cyan background (`rgb(33,59,73)`) and light text (`rgb(222,224,225)`);
+   the Rust prompt/transcript path does not. Extension markers are unaffected,
+   so this is recorded rather than folded into the extension diff.
+
+### PTY setup requirements recorded by this pass
+
+- Pi relocates a `--session` file outside
+  `$PI_CODING_AGENT_DIR/sessions/`; replay fixtures must be created under the
+  managed tree (for example `sessions/parity/replay.jsonl`) with the session
+  header's `cwd` set to the canonical root (macOS `/private/var/...`, not
+  `/var/...`).
+- A PTY resize must set `TIOCSWINSZ` **and** send `SIGWINCH`; Node Pi listens
+  via the stdout `resize` event, while Rust re-reads the ioctl size.
+- Pi requires custom header/footer components to truncate their own lines.
+  An over-wide line aborts Pi with `Rendered line … exceeds terminal width`
+  and points at `visibleWidth()`/`truncateToWidth()`. The Rust host tolerates
+  and wraps such lines; the fixture uses width-safe strings so both binaries
+  reach the comparison.
+- `tests/fixtures/widgets.py`, `viewport.py`, `extension_themes.py`, and
+  `extension_custom_ui.py` reach their rendering/theme/input assertions but
+  their `/quit` subprocess wait times out in this tmux/PTY environment.
+  `tests/fixtures/transcript.py` (default and `--custom`),
+  `extension_header.py`, and `parallel_render.py` exit cleanly. The timeout
+  is fixture/environment teardown, not a rendering difference.
+
 ## Remaining gaps (explicit)
 
-1. **No fresh PTY evidence in this lane** (M1). Every `PTY` row needs the
-   reconciler's host run; `interactive-mode-status.test.ts` (36 cases),
+1. **Editor differential still needs a reconciler run** (M1). The
+   extension-rendering differential in this branch now has fresh PTY
+   evidence, but `tui-editor-parity.py` and the older `PTY` rows still need
+   the coordinator's host run. `interactive-mode-status.test.ts` (36 cases),
    CJK overlay compositing and slice-order regressions,
    `native-clipboard-linux.test.ts`, `native-module-path.test.ts`,
    lazy/SEA extension loading, and `edit-tool-no-full-redraw.test.ts`
-   have no Rust name at all (`GAP`). This branch's sandbox also denied
-   PTY allocation and had ~0.5 GiB free disk, so its new Rust unit tests
-   and PTY script changes are syntax-checked only; the coordinator must
-   run both (exact commands below).
+   have no Rust name at all (`GAP`).
 2. **Editor case-for-case map missing.** 194 `editor.test.ts` cases vs.
    ~40 Rust PTY cases + 12 differential cases. Sticky column, character
    jump, and autocomplete CJK/debounce families need individual names
@@ -215,6 +333,10 @@ python3 tests/reference/tui-editor-parity.py /tmp/pi-v100-darwin-reference/pi/pi
    states, overlay focus, and style-leak regressions are unmapped.
 6. **Version string** (M4) remains an intentional-looking observable diff
    to resolve at packaging time, not in this lane.
+7. **Core fullscreen layout** is still not at parity: the boxed bottom
+   editor, reserved viewport rows, scroll indicators, and core user-message
+   background are named above. Extension-owned cells match despite those
+   offsets; closing them is a separate TUI-layout task.
 
 ## Commands for the root agent / reconciler
 
@@ -224,8 +346,12 @@ cargo build --locked
 cargo test --locked --test terminal --test events --test resources --test rpc
 cargo test --locked editor fuzzy display_rows editor_layout keybinding_config
 
-# New differential in this lane (needs free PTY devices, no network)
+# Editor differential in this lane (needs free PTY devices, no network)
 python3 tests/reference/tui-editor-parity.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+
+# Executed extension-rendering differential (truecolor + indexed fallback)
+python3 tests/reference/extension-render-parity.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+PARITY_COLOR=256 python3 tests/reference/extension-render-parity.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
 
 # Upstream oracle (needs the built test tree, not the bare pinned source)
 node --test packages/tui/test/editor.test.ts packages/tui/test/fuzzy.test.ts packages/tui/test/wrap-ansi.test.ts

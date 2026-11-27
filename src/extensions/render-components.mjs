@@ -2,23 +2,290 @@ import {stripVTControlCharacters} from "node:util";
 
 // Basic text components for extensions without a local pi-tui installation.
 // The terminal wraps the resulting Unicode text to its actual column width.
-export class Text {
-    constructor(text = "", paddingX = 1, paddingY = 1) {
-        this.text = text;
-        this.paddingX = paddingX;
-        this.paddingY = paddingY;
+const graphemeSegmenter = new Intl.Segmenter(undefined, {granularity:"grapheme"});
+const cjkBreakRegex = /[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}\p{Script_Extensions=Bopomofo}]/u;
+
+function cellWidth(cluster) {
+    if (cluster === "\t") return 3;
+    if (/^[\p{Mark}\p{Control}\p{Format}]+$/u.test(cluster)) return 0;
+    if (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(cluster)) return 2;
+    const code=cluster.codePointAt(0);
+    return code>=0x1100 && (code<=0x115f || (code>=0x2e80 && code<=0xa4cf)
+        || (code>=0xac00 && code<=0xd7a3) || (code>=0xf900 && code<=0xfaff)
+        || (code>=0xfe10 && code<=0xfe6f) || (code>=0xff01 && code<=0xff60)
+        || (code>=0x20000 && code<=0x3fffd)) ? 2 : 1;
+}
+function isPrintableAscii(text) {
+    for (let i=0;i<text.length;i++) {
+        const code=text.charCodeAt(i);
+        if (code<0x20 || code>0x7e) return false;
     }
-    setText(text) { this.text = text; }
-    setCustomBgFn(fn) { this.bg = fn; }
+    return true;
+}
+function ansiCodeLength(text,index) {
+    if (text[index]!=="\x1b") return 0;
+    const next=text[index+1];
+    if (next==="[") {
+        for (let i=index+2;i<text.length;i++) {
+            const c=text[i];
+            if (c>="0" && c<="9" || c===";" || c===":" || c==="?") continue;
+            return c>="@" && c<="~" ? i-index+1 : 0;
+        }
+        return 0;
+    }
+    if (next==="]") {
+        for (let i=index+2;i<text.length;i++) {
+            if (text[i]==="\x07") return i-index+1;
+            if (text[i]==="\x1b" && text[i+1]==="\\") return i-index+2;
+        }
+        return 0;
+    }
+    return 0;
+}
+function extractAnsiCode(text,index) {
+    const length=ansiCodeLength(text,index);
+    return length ? {code:text.slice(index,index+length),length} : null;
+}
+class AnsiTracker {
+    constructor(){this.reset();}
+    reset(){
+        this.bold=this.dim=this.italic=this.underline=this.blink=this.inverse=this.hidden=this.strikethrough=false;
+        this.fgColor=this.bgColor=null;
+    }
+    process(code) {
+        if (!code.endsWith("m")) return;
+        const match=code.match(/\x1b\[([\d;]*)m/);
+        if (!match) return;
+        const params=match[1];
+        if (params==="" || params==="0") { this.reset(); return; }
+        const parts=params.split(";");
+        for (let i=0;i<parts.length;i++) {
+            const n=Number.parseInt(parts[i],10);
+            if (n===38 || n===48) {
+                if (parts[i+1]==="5" && parts[i+2]!==undefined) {
+                    const color=`${parts[i]};${parts[i+1]};${parts[i+2]}`;
+                    if (n===38) this.fgColor=color; else this.bgColor=color;
+                    i+=2; continue;
+                }
+                if (parts[i+1]==="2" && parts[i+4]!==undefined) {
+                    const color=`${parts[i]};${parts[i+1]};${parts[i+2]};${parts[i+3]};${parts[i+4]}`;
+                    if (n===38) this.fgColor=color; else this.bgColor=color;
+                    i+=4; continue;
+                }
+            }
+            switch (n) {
+                case 0: this.reset(); break;
+                case 1: this.bold=true; break;
+                case 2: this.dim=true; break;
+                case 3: this.italic=true; break;
+                case 4: this.underline=true; break;
+                case 5: this.blink=true; break;
+                case 7: this.inverse=true; break;
+                case 8: this.hidden=true; break;
+                case 9: this.strikethrough=true; break;
+                case 21: this.bold=false; break;
+                case 22: this.bold=this.dim=false; break;
+                case 23: this.italic=false; break;
+                case 24: this.underline=false; break;
+                case 25: this.blink=false; break;
+                case 27: this.inverse=false; break;
+                case 28: this.hidden=false; break;
+                case 29: this.strikethrough=false; break;
+                case 39: this.fgColor=null; break;
+                case 49: this.bgColor=null; break;
+                default:
+                    if ((n>=30 && n<=37) || (n>=90 && n<=97)) this.fgColor=String(n);
+                    else if ((n>=40 && n<=47) || (n>=100 && n<=107)) this.bgColor=String(n);
+            }
+        }
+    }
+    getActiveCodes() {
+        const codes=[];
+        if (this.bold) codes.push("1");
+        if (this.dim) codes.push("2");
+        if (this.italic) codes.push("3");
+        if (this.underline) codes.push("4");
+        if (this.blink) codes.push("5");
+        if (this.inverse) codes.push("7");
+        if (this.hidden) codes.push("8");
+        if (this.strikethrough) codes.push("9");
+        if (this.fgColor) codes.push(this.fgColor);
+        if (this.bgColor) codes.push(this.bgColor);
+        return codes.length ? `\x1b[${codes.join(";")}m` : "";
+    }
+    getLineEndReset(){return this.underline ? "\x1b[24m" : "";}
+}
+function updateTrackerFromText(text,tracker) {
+    let i=text.indexOf("\x1b");
+    while (i!==-1) {
+        const length=ansiCodeLength(text,i);
+        if (length) { tracker.process(text.slice(i,i+length)); i+=length; }
+        else i++;
+        i=text.indexOf("\x1b",i);
+    }
+}
+function splitIntoTokensWithAnsi(text) {
+    const tokens=[];
+    let current="", pendingAnsi="", currentKind=null, i=0;
+    const flush=()=>{if(current){tokens.push(current);current="";currentKind=null;}};
+    while (i<text.length) {
+        const ansi=extractAnsiCode(text,i);
+        if (ansi) { pendingAnsi+=ansi.code; i+=ansi.length; continue; }
+        let end=text.indexOf("\x1b",i+1);
+        while (end!==-1 && ansiCodeLength(text,end)===0) end=text.indexOf("\x1b",end+1);
+        if (end===-1) end=text.length;
+        const chunk=text.slice(i,end);
+        const ascii=isPrintableAscii(chunk);
+        const pieces=ascii ? [...chunk] : [...graphemeSegmenter.segment(chunk)].map(x=>x.segment);
+        for (const segment of pieces) {
+            const segmentIsSpace=segment===" ";
+            if (!ascii && !segmentIsSpace && cjkBreakRegex.test(segment)) {
+                flush();
+                tokens.push(pendingAnsi+segment);
+                pendingAnsi="";
+                continue;
+            }
+            const kind=segmentIsSpace ? "space" : "word";
+            if (current && currentKind!==kind) flush();
+            if (pendingAnsi) { current+=pendingAnsi; pendingAnsi=""; }
+            currentKind=kind;
+            current+=segment;
+        }
+        i=end;
+    }
+    if (pendingAnsi) {
+        if (current) current+=pendingAnsi;
+        else if (tokens.length) tokens[tokens.length-1]+=pendingAnsi;
+        else current=pendingAnsi;
+    }
+    flush();
+    return tokens;
+}
+function breakLongWord(word,width,tracker) {
+    const lines=[];
+    let currentLine=tracker.getActiveCodes(), currentWidth=0;
+    let i=0;
+    const segs=[];
+    while (i<word.length) {
+        const ansi=extractAnsiCode(word,i);
+        if (ansi) { segs.push({type:"ansi",value:ansi.code}); i+=ansi.length; continue; }
+        let end=i;
+        while (end<word.length && !extractAnsiCode(word,end)) end++;
+        for (const {segment} of graphemeSegmenter.segment(word.slice(i,end))) segs.push({type:"grapheme",value:segment});
+        i=end;
+    }
+    for (const seg of segs) {
+        if (seg.type==="ansi") { currentLine+=seg.value; tracker.process(seg.value); continue; }
+        if (!seg.value) continue;
+        const w=visibleWidth(seg.value);
+        if (currentWidth+w>width) {
+            currentLine+=tracker.getLineEndReset();
+            lines.push(currentLine);
+            currentLine=tracker.getActiveCodes();
+            currentWidth=0;
+        }
+        currentLine+=seg.value;
+        currentWidth+=w;
+    }
+    if (currentLine) lines.push(currentLine);
+    return lines.length ? lines : [""];
+}
+function wrapSingleLine(line,width) {
+    if (!line) return [""];
+    if (visibleWidth(line)<=width) return [line];
+    const wrapped=[], tracker=new AnsiTracker(), tokens=splitIntoTokensWithAnsi(line);
+    let currentLine="", currentVisibleLength=0;
+    for (const token of tokens) {
+        const tokenWidth=visibleWidth(token), whitespace=token.trim()==="";
+        if (tokenWidth>width && !whitespace) {
+            if (currentLine) {
+                currentLine+=tracker.getLineEndReset();
+                wrapped.push(currentLine);
+                currentLine=""; currentVisibleLength=0;
+            }
+            const broken=breakLongWord(token,width,tracker);
+            for (let i=0;i<broken.length-1;i++) wrapped.push(broken[i]);
+            currentLine=broken[broken.length-1];
+            currentVisibleLength=visibleWidth(currentLine);
+            continue;
+        }
+        const needed=currentVisibleLength+tokenWidth;
+        if (needed>width && currentVisibleLength>0) {
+            let lineToWrap=currentLine.trimEnd();
+            lineToWrap+=tracker.getLineEndReset();
+            wrapped.push(lineToWrap);
+            if (whitespace) { currentLine=tracker.getActiveCodes(); currentVisibleLength=0; }
+            else { currentLine=tracker.getActiveCodes()+token; currentVisibleLength=tokenWidth; }
+        } else {
+            currentLine+=token;
+            currentVisibleLength+=tokenWidth;
+        }
+        updateTrackerFromText(token,tracker);
+    }
+    if (currentLine) wrapped.push(currentLine);
+    return wrapped.length ? wrapped.map(line=>line.trimEnd()) : [""];
+}
+export function wrapTextWithAnsi(text,width) {
+    if (!text) return [""];
+    const inputLines=text.split(/\r\n|\r|\n/), result=[], tracker=new AnsiTracker();
+    for (const inputLine of inputLines) {
+        const prefix=result.length ? tracker.getActiveCodes() : "";
+        result.push(...wrapSingleLine(prefix+inputLine,width));
+        updateTrackerFromText(inputLine,tracker);
+    }
+    return result.length ? result : [""];
+}
+function truncateFragmentToWidth(text,maxWidth) {
+    if (maxWidth<=0 || text.length===0) return {text:"",width:0};
+    if (isPrintableAscii(text)) {
+        const clipped=text.slice(0,maxWidth);
+        return {text:clipped,width:clipped.length};
+    }
+    let result="", width=0;
+    for (const {segment} of graphemeSegmenter.segment(text)) {
+        const w=cellWidth(segment);
+        if (width+w>maxWidth) break;
+        result+=segment; width+=w;
+    }
+    return {text:result,width};
+}
+function finalizeTruncatedResult(prefix,prefixWidth,ellipsis,ellipsisWidth,maxWidth,pad) {
+    const reset="\x1b[0m";
+    const visible=prefixWidth+ellipsisWidth;
+    const result=ellipsis.length ? `${prefix}${reset}${ellipsis}${reset}` : `${prefix}${reset}`;
+    return pad ? result+" ".repeat(Math.max(0,maxWidth-visible)) : result;
+}
+export class Text {
+    constructor(text="", paddingX=1, paddingY=1, customBgFn) {
+        this.text=text;
+        this.paddingX=paddingX;
+        this.paddingY=paddingY;
+        this.bg=customBgFn;
+    }
+    setText(text) { this.text=text; }
+    setCustomBgFn(fn) { this.bg=fn; }
     invalidate() {}
     render(width) {
-        const pad = " ".repeat(Math.min(this.paddingX, Math.floor(width / 2)));
-        const blank = Array(this.paddingY).fill("");
-        return [...blank, ...this.text.split("\n").map(line => {
-            const row = pad + line + pad;
-            return this.bg ? this.bg(row) : row;
-        }), ...blank];
+        if (!this.text || this.text.trim()==="") return [];
+        const normalized=this.text.replace(/\t/g,"   ");
+        const paddingX=Math.min(this.paddingX,Math.max(0,Math.floor((width-1)/2)));
+        const contentWidth=Math.max(1,width-paddingX*2);
+        const wrapped=wrapTextWithAnsi(normalized,contentWidth);
+        const left=" ".repeat(paddingX), right=" ".repeat(paddingX);
+        const contentLines=wrapped.map(line=>{
+            const withMargins=left+line+right;
+            if (this.bg) return applyBackgroundToLine(withMargins,width,this.bg);
+            return withMargins+" ".repeat(Math.max(0,width-visibleWidth(withMargins)));
+        });
+        const emptyLine=" ".repeat(width);
+        const empty=Array.from({length:this.paddingY},()=>this.bg?applyBackgroundToLine(emptyLine,width,this.bg):emptyLine);
+        const result=[...empty,...contentLines,...empty];
+        return result.length ? result : [""];
     }
+}
+export function applyBackgroundToLine(line,width,bgFn) {
+    const padding=Math.max(0,width-visibleWidth(line));
+    return bgFn(line+" ".repeat(padding));
 }
 export class Container {
     children = [];
@@ -83,43 +350,76 @@ export class Spacer {
     render() { return Array(this.lines).fill(""); }
 }
 
-const segments = new Intl.Segmenter(undefined, {granularity:"grapheme"});
-function cellWidth(cluster) {
-    if (/^[\p{Mark}\p{Control}\p{Format}]+$/u.test(cluster)) return 0;
-    if (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(cluster)) return 2;
-    const code=cluster.codePointAt(0);
-    return code>=0x1100 && (code<=0x115f || (code>=0x2e80 && code<=0xa4cf)
-        || (code>=0xac00 && code<=0xd7a3) || (code>=0xf900 && code<=0xfaff)
-        || (code>=0xfe10 && code<=0xfe6f) || (code>=0xff01 && code<=0xff60)
-        || (code>=0x20000 && code<=0x3fffd)) ? 2 : 1;
-}
 export function visibleWidth(text) {
+    const clean=stripVTControlCharacters(text).replace(/\t/g,"   ");
     let total=0;
-    for (const {segment} of segments.segment(stripVTControlCharacters(text))) total+=cellWidth(segment);
+    for (const {segment} of graphemeSegmenter.segment(clean)) total+=cellWidth(segment);
     return total;
 }
-export function truncateToWidth(text,width,ellipsis="…",pad=false) {
-    const total=visibleWidth(text);
-    if (total<=width) return text+(pad?" ".repeat(width-total):"");
-    let result="", used=0;
-    const end=visibleWidth(ellipsis)<=width ? ellipsis : "";
-    const budget=Math.max(0,width-visibleWidth(end));
-    const sgr=/\x1b\[[0-9;:]*m/;
-    let done=false;
-    for (const piece of text.split(/(\x1b\[[0-9;:]*m)/)) {
-        if (sgr.test(piece)) { result+=piece; continue; }
-        for (const {segment} of segments.segment(piece)) {
-            const cells=cellWidth(segment);
-            if (used+cells>budget) {done=true; break;}
-            used+=cells;
-            result+=segment;
-        }
-        if (done) break;
+export function truncateToWidth(text,width,ellipsis="...",pad=false) {
+    if (width<=0) return "";
+    if (text.length===0) return pad ? " ".repeat(width) : "";
+    const ellipsisWidth=visibleWidth(ellipsis);
+    if (ellipsisWidth>=width) {
+        const textWidth=visibleWidth(text);
+        if (textWidth<=width) return pad ? text+" ".repeat(width-textWidth) : text;
+        const clipped=truncateFragmentToWidth(ellipsis,width);
+        if (clipped.width===0) return pad ? " ".repeat(width) : "";
+        return finalizeTruncatedResult("",0,clipped.text,clipped.width,width,pad);
     }
-    if(sgr.test(result)) result+="\x1b[0m";
-    return result+end+(pad?" ".repeat(budget-used):"");
+    if (isPrintableAscii(text)) {
+        if (text.length<=width) return pad ? text+" ".repeat(width-text.length) : text;
+        const target=width-ellipsisWidth;
+        return finalizeTruncatedResult(text.slice(0,target),target,ellipsis,ellipsisWidth,width,pad);
+    }
+    const target=width-ellipsisWidth;
+    let result="", pendingAnsi="", visibleSoFar=0, keptWidth=0;
+    let keepContiguous=true, overflowed=false, exhausted=false;
+    const hasAnsi=text.includes("\x1b"), hasTabs=text.includes("\t");
+    if (!hasAnsi && !hasTabs) {
+        for (const {segment} of graphemeSegmenter.segment(text)) {
+            const w=cellWidth(segment);
+            if (keepContiguous && keptWidth+w<=target) { result+=segment; keptWidth+=w; }
+            else keepContiguous=false;
+            visibleSoFar+=w;
+            if (visibleSoFar>width) { overflowed=true; break; }
+        }
+        exhausted=!overflowed;
+    } else {
+        let i=0;
+        while (i<text.length) {
+            const ansi=extractAnsiCode(text,i);
+            if (ansi) { pendingAnsi+=ansi.code; i+=ansi.length; continue; }
+            if (text[i]==="\t") {
+                if (keepContiguous && keptWidth+3<=target) {
+                    if (pendingAnsi) { result+=pendingAnsi; pendingAnsi=""; }
+                    result+="\t"; keptWidth+=3;
+                } else { keepContiguous=false; pendingAnsi=""; }
+                visibleSoFar+=3;
+                if (visibleSoFar>width) { overflowed=true; break; }
+                i++; continue;
+            }
+            let end=i;
+            while (end<text.length && text[end]!=="\t" && !extractAnsiCode(text,end)) end++;
+            for (const {segment} of graphemeSegmenter.segment(text.slice(i,end))) {
+                const w=cellWidth(segment);
+                if (keepContiguous && keptWidth+w<=target) {
+                    if (pendingAnsi) { result+=pendingAnsi; pendingAnsi=""; }
+                    result+=segment; keptWidth+=w;
+                } else { keepContiguous=false; pendingAnsi=""; }
+                visibleSoFar+=w;
+                if (visibleSoFar>width) { overflowed=true; break; }
+            }
+            if (overflowed) break;
+            i=end;
+        }
+        exhausted=i>=text.length;
+    }
+    if (!overflowed && exhausted) {
+        return pad ? text+" ".repeat(Math.max(0,width-visibleSoFar)) : text;
+    }
+    return finalizeTruncatedResult(result,keptWidth,ellipsis,ellipsisWidth,width,pad);
 }
-
 const selectKeys = {
     "tui.select.up": ["up"],
     "tui.select.down": ["down"],

@@ -104,6 +104,7 @@ function editorEvent(request){
 }
 const sgr=/\x1b\[[0-9;:]*m/g;
 function safeRendererLine(text) {
+    text=text.replace(/\t/g,"   ");
     const strip=require("node:util").stripVTControlCharacters;
     let out="", last=0;
     for(const match of text.matchAll(sgr)) {
@@ -417,7 +418,12 @@ function setTerminalWidget(key,content,options,data) {
     terminalWidgets.delete(key);
     if(content!==undefined) {
         const component=Array.isArray(content) ? {
-            render:()=>[...content.slice(0,10).map(line=>" "+line),...(content.length>10?[" ... (widget truncated)"]:[])],
+            render:(width)=>{
+                const rows=[];
+                for(const line of content.slice(0,10)) rows.push(...new componentTools.Text(line,1,0).render(width));
+                if(content.length>10) rows.push(...new componentTools.Text(themeApi.theme.fg("muted","... (widget truncated)"),1,0).render(width));
+                return rows;
+            },
         } : content({terminal:widgetTerminal,requestRender:scheduleWidgets},themeApi.theme);
         terminalWidgets.set(key,{component,placement:options?.placement==="belowEditor"?"below":"above"});
     }
@@ -457,8 +463,9 @@ function renderTool(request, display) {
     cached.state ??= {};
     cached.args = request.args ?? cached.args ?? {};
     toolRenderState.set(id, cached);
-    const result = {args:cached.args};
+    const result = {args:cached.args,hasResult:request.result!==undefined&&request.result!==null};
     const theme=themeApi.theme;
+    const components = {};
     for (const method of ["renderCall", "renderResult"]) {
         if (typeof tool[method] !== "function" || (method === "renderResult" && !request.result)) continue;
         const ctx = {
@@ -474,9 +481,21 @@ function renderTool(request, display) {
             if (!Array.isArray(lines) || lines.some(line=>typeof line!=="string")) throw Error("Invalid rendered component");
             result[method] = lines.map(safeRendererLine).join("\n");
             cached[method] = component;
+            components[method] = component;
         } catch { delete cached[method]; }
     }
-
+    // Pi wraps default-shell tool renderers in Spacer(1) + Box(1,1,<status bg>).
+    // Keep the raw call/result strings for renderers that opt into self-shell,
+    // and expose the composed shell to the terminal transcript.
+    if (tool.renderShell !== "self" && components.renderCall && (!request.result || components.renderResult)) {
+        try {
+            const bgName = request.partial ? "toolPendingBg" : request.error ? "toolErrorBg" : "toolSuccessBg";
+            const box = new componentTools.Box(1, 1, text => theme.bg(bgName, text));
+            if (components.renderCall) box.addChild(components.renderCall);
+            if (components.renderResult) box.addChild(components.renderResult);
+            result.renderShell = ["", ...box.render(display.width)].map(safeRendererLine).join("\n");
+        } catch { delete result.renderShell; }
+    }
     return result;
 }
 let catalog;
@@ -2617,12 +2636,39 @@ async function handle(request) {
             const message = item.role === "custom";
             const renderer = (message ? messageRenderers : entryRenderers).get(item.customType);
             let result;
+            const defaultBox = body => {
+                const box = new componentTools.Box(1, 1, text => themeApi.theme.bg("customMessageBg", text));
+                box.addChild(new componentTools.Text(body, 0, 0));
+                return box.render(width).map(safeRendererLine).join("\n");
+            };
             try {
                 const component = renderer?.(item, message ? {expanded,outputPad} : {expanded}, themeApi.theme);
                 if (component) result = component.render(width).map(safeRendererLine).join("\n");
+                else if (message) {
+                    const content = typeof item.content === "string" ? item.content :
+                        (Array.isArray(item.content) ? item.content : []).filter(block => block?.type === "text").map(block => block.text).join("\n");
+                    const label = themeApi.theme.fg("customMessageLabel", `\x1b[1m[${item.customType}]\x1b[22m`);
+                    const box = new componentTools.Box(1, 1, text => themeApi.theme.bg("customMessageBg", text));
+                    box.addChild(new componentTools.Text(label, 0, 0));
+                    box.addChild(new componentTools.Spacer(1));
+                    box.addChild(new componentTools.Text(themeApi.theme.fg("customMessageText", content), 0, 0));
+                    result = box.render(width).map(safeRendererLine).join("\n");
+                }
             } catch (error) {
-                if (!message) result = themeApi.theme.fg("error", `[${item.customType}] renderer failed: ${error?.message ?? error}`);
+                if (message) {
+                    const label = themeApi.theme.fg("customMessageLabel", `\x1b[1m[${item.customType}]\x1b[22m`);
+                    const text = typeof item.content === "string" ? item.content :
+                        (Array.isArray(item.content) ? item.content : []).filter(block => block?.type === "text").map(block => block.text).join("\n");
+                    const box = new componentTools.Box(1, 1, value => themeApi.theme.bg("customMessageBg", value));
+                    box.addChild(new componentTools.Text(label, 0, 0));
+                    box.addChild(new componentTools.Spacer(1));
+                    box.addChild(new componentTools.Text(themeApi.theme.fg("customMessageText", text), 0, 0));
+                    result = box.render(width).map(safeRendererLine).join("\n");
+                } else {
+                    result = defaultBox(themeApi.theme.fg("error", `[${item.customType}] renderer failed: ${error?.message ?? error}`));
+                }
             }
+            if (result !== undefined) result = "\n" + result;
             send({result:result ?? null});
         } else if (request.op === "render_export_tools") {
             send({result: renderExportTools(request.entries, {

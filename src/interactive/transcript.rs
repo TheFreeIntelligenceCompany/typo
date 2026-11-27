@@ -264,8 +264,9 @@ pub(super) fn saved(
                 if block["type"] == "toolCall" {
                     in_thinking_run = false;
                     let call = &rendered[block["id"].as_str().unwrap_or("")];
-                    let header = call["renderCall"]
+                    let header = call["renderShell"]
                         .as_str()
+                        .or_else(|| call["renderCall"].as_str())
                         .map(renderer_text)
                         .unwrap_or_else(|| tool_header(&block["name"], &block["arguments"]));
                     if !header.is_empty() {
@@ -286,12 +287,19 @@ pub(super) fn saved(
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
         }
         "toolResult" => {
-            let output = rendered[message["toolCallId"].as_str().unwrap_or("")]["renderResult"]
-                .as_str()
-                .map(renderer_text)
-                .unwrap_or_else(|| {
-                    tool_result(message, message["isError"] == true, display.expanded)
-                });
+            let rendered = &rendered[message["toolCallId"].as_str().unwrap_or("")];
+            // A default-shell tool renders its call and result as one component,
+            // so the result is already present at the call site above.
+            let output = if rendered["renderShell"].is_string() && rendered["hasResult"] == true {
+                String::new()
+            } else {
+                rendered["renderResult"]
+                    .as_str()
+                    .map(renderer_text)
+                    .unwrap_or_else(|| {
+                        tool_result(message, message["isError"] == true, display.expanded)
+                    })
+            };
             (!output.is_empty()).then_some((false, output))
         }
         _ => None,
@@ -558,26 +566,30 @@ impl Live {
                 if event["rendered"].is_object() =>
             {
                 let rendered = &event["rendered"];
-                let header = rendered["renderCall"]
-                    .as_str()
-                    .map(renderer_text)
-                    .unwrap_or_else(|| tool_header(&event["toolName"], &rendered["args"]));
                 let is_end = kind == "tool_execution_end";
                 let result = if is_end {
                     &event["result"]
                 } else {
                     &event["partialResult"]
                 };
-                let body = rendered["renderResult"]
-                    .as_str()
-                    .map(renderer_text)
-                    .unwrap_or_else(|| tool_result(result, event["isError"] == true, expanded));
-                let text = [header, body]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .replace('\t', "    ");
+                let text = if let Some(shell) = rendered["renderShell"].as_str() {
+                    renderer_text(shell)
+                } else {
+                    let header = rendered["renderCall"]
+                        .as_str()
+                        .map(renderer_text)
+                        .unwrap_or_else(|| tool_header(&event["toolName"], &rendered["args"]));
+                    let body = rendered["renderResult"]
+                        .as_str()
+                        .map(renderer_text)
+                        .unwrap_or_else(|| tool_result(result, event["isError"] == true, expanded));
+                    [header, body]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+                .replace('\t', "    ");
                 if !text.is_empty() {
                     if is_end {
                         writeln!(out, "{text}")?;

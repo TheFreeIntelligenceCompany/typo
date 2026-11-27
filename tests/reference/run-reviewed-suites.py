@@ -11,13 +11,12 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-REPORTS = ROOT / "tests/reference/upstream-suites"
 
 
-def cargo_binary(command):
+def cargo_binary(command, repo=ROOT):
     output = subprocess.check_output(
         ["cargo", *command, "--locked", "--bin", "pi-port", "--message-format=json"],
-        cwd=ROOT, text=True,
+        cwd=repo, text=True,
     )
     for line in output.splitlines():
         item = json.loads(line)
@@ -30,6 +29,7 @@ def cargo_binary(command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", required=True, type=Path, help="built pinned Pi checkout")
+    parser.add_argument("--repo", type=Path, default=ROOT, help="Rust checkout containing the reports")
     parser.add_argument("--pi", required=True, type=Path, help="official Pi executable")
     parser.add_argument("--output", required=True, type=Path, help="directory for logs and summary.json")
     parser.add_argument("--candidate", action="store_true", help="test explicitly named reports in the worker checkout before coordinator review")
@@ -39,7 +39,9 @@ def main():
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     start = time.monotonic()
-    approved = (REPORTS / "reviewed.txt").read_text().splitlines()
+    repo = args.repo.resolve(strict=True)
+    report_dir = repo / "tests/reference/upstream-suites"
+    approved = [] if args.candidate else (report_dir / "reviewed.txt").read_text().splitlines()
     ids = args.suites or approved
     if args.candidate and not args.suites:
         parser.error("--candidate requires one or more explicit suite IDs")
@@ -48,7 +50,7 @@ def main():
     if not args.candidate and set(ids) - set(approved):
         parser.error("unreviewed suite ID: use --candidate in the worker checkout")
     count_key = "candidate_literals" if args.candidate else "verified_literals"
-    reports = {label: json.loads((REPORTS / f"{label}.json").read_text()) for label in ids}
+    reports = {label: json.loads((report_dir / f"{label}.json").read_text()) for label in ids}
     upstream = args.upstream.resolve(strict=True)
     revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
     if any(r["pin"] != revision for r in reports.values()):
@@ -63,7 +65,7 @@ def main():
     commands = [arg for r in reports.values() for arg in r["argv"]]
     for name, command in [("rust", ["build"]), ("rust_tests", ["test", "--no-run"])]:
         if "{" + name + "}" in commands:
-            values[name] = cargo_binary(command)
+            values[name] = cargo_binary(command, repo)
     setup = time.monotonic() - start
 
     def run(label):
@@ -73,7 +75,7 @@ def main():
         began = time.monotonic()
         with log.open("w") as output:
             try:
-                result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
+                result = subprocess.run(command, cwd=repo, stdout=output, stderr=subprocess.STDOUT)
                 code = result.returncode
             except OSError as error:
                 print(error, file=output)
@@ -85,7 +87,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(run, ids))
     summary = {"pi_revision": revision, "rust_revision": subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "setup_seconds": round(setup, 3),
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(), "setup_seconds": round(setup, 3),
         "wall_seconds": round(time.monotonic() - start, 3), "suites": results,
         "review_state": "candidate" if args.candidate else "reviewed",
         count_key: sum(r[count_key] for r in results)}

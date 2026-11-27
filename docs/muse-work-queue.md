@@ -43,6 +43,14 @@ A candidate run records its case count separately from the reviewed ledger.
 
 Ten local worker slots are shared with the outstanding compatibility fixes. The dispatcher starts the next suite when a slot becomes available. Its workspace manifest and log are `upstream-suites.jsonl` and `whole-suite-dispatch.log` next to the worker worktrees.
 
+A second tmux session runs `scripts/verify-suite-queue.py --queue QUEUE_DIR
+--upstream BUILT_PI_CHECKOUT --pi PI_BINARY`. It watches completion markers,
+builds and tests each candidate in its own worktree with a dedicated shared
+Cargo target, and records results in `verification/ID/COMMIT/result.json`.
+The coordinator can review a passing candidate, a failed comparison, or an
+incomplete handoff from that directory. Only reviewed evidence enters the
+ledger.
+
 Each suite owns a JSON report under `tests/reference/upstream-suites/`. Use
 `D1.json` as the format example. Give each literal its pinned line, exact
 title, and verdict. Verified cases cite a repository path and optional
@@ -62,6 +70,13 @@ suite exits nonzero and contributes zero to the rerun total.
 python3 tests/reference/run-reviewed-suites.py --upstream "$PI_UPSTREAM" \
   --pi "$PI_EXECUTABLE" --jobs 4 --output /tmp/pi-suite-results
 ```
+
+The first four reports reran 70 reviewed literal cases in 20.8 seconds on
+a warm local build at Rust revision `a054b61`. That includes 14 fuzzy
+matching, four terminal-width, five flag-width, and 47 model-resolution
+cases. The resolver suite has four additional pending titles. This timing
+measures repeat comparisons. Time spent investigating failures, writing
+adapters, and reviewing evidence is measured separately from reruns.
 
 ## Batch A — focused compatibility gaps
 

@@ -202,6 +202,41 @@ fn input_prompt(cmd: &Value) -> Result<Prompt, Error> {
     crate::input::prompt_parts(&cmd["message"], &cmd["images"])
 }
 
+/// Render a command field the way Pi's JavaScript template literals do:
+/// a missing field is `undefined`, strings are unquoted, and objects use
+/// the default Object string. Used only in protocol-visible diagnostics.
+fn js_field(cmd: &Value, key: &str) -> String {
+    if !cmd.has_key(key) {
+        return "undefined".to_owned();
+    }
+    js_value(&cmd[key])
+}
+fn js_value(value: &Value) -> String {
+    if let Some(text) = value.as_str() {
+        return text.to_owned();
+    }
+    if value.is_null() {
+        return "null".to_owned();
+    }
+    if value.is_array() {
+        return value
+            .members()
+            .map(|item| {
+                if item.is_null() {
+                    String::new()
+                } else {
+                    js_value(item)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+    if value.is_object() {
+        return "[object Object]".to_owned();
+    }
+    format!("{value}")
+}
+
 struct Replacement {
     session: Session,
     reason: &'static str,
@@ -864,7 +899,9 @@ impl Server {
                 object! {levels:crate::thinking::available(&self.state["model"])}
             }
             "set_thinking_level" => {
-                self.set_thinking(cmd["level"].as_str().ok_or("Missing thinking level")?)?;
+                // Pi clamps any level, including a missing one, to the
+                // model's first supported level instead of erroring.
+                self.set_thinking(cmd["level"].as_str().unwrap_or(""))?;
                 return Ok(None);
             }
             "cycle_thinking_level" => {
@@ -889,7 +926,11 @@ impl Server {
                         .iter()
                         .find(|m| m["id"] == cmd["modelId"] && m["provider"] == cmd["provider"])
                         .ok_or_else(|| {
-                            format!("Model not found: {}/{}", cmd["provider"], cmd["modelId"])
+                            format!(
+                                "Model not found: {}/{}",
+                                js_field(cmd, "provider"),
+                                js_field(cmd, "modelId")
+                            )
                         })?;
                     (model, None)
                 } else {
@@ -1051,7 +1092,7 @@ impl Server {
                 return Ok(None);
             }
             "abort" => return Ok(None),
-            _ => return Err(format!("Unknown command: {kind}").into()),
+            _ => return Err(format!("Unknown command: {}", js_field(cmd, "type")).into()),
         };
         Ok(Some(data))
     }
@@ -1614,7 +1655,7 @@ impl Server {
             else {
                 return write(response(
                     cmd,
-                    Err(format!("Entry not found: {since}").into()),
+                    Err(format!("Entry not found: {}", js_field(cmd, "since")).into()),
                 ));
             };
             &self.entries[index + 1..]

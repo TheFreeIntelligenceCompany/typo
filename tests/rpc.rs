@@ -884,6 +884,339 @@ fn parse_errors_leave_connection_open() {
     assert_eq!(c.cmd("get_state")["success"], true);
 }
 
+// B17: upstream rpc.test.ts / rpc-jsonl.test.ts / 5868 / prompt-semantics
+// project onto these wire invariants. Pi 1.0.0 crashes on a bare `null`
+// line (Bun TypeError in its catch block); Rust deliberately survives it
+// with the same Unknown-command response it gives other non-objects.
+#[test]
+fn rpc_protocol_malformed_frames_preserve_ids_and_stay_open() {
+    let mut c = Client::new("protocol-malformed", ANSWER);
+    let unknown = object! {"type":"response","success":false,"error":"Unknown command: undefined"};
+    for raw in ["[1,2]\n", "42\n", "\"hi\"\n", "true\n", "null\n"] {
+        c.child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(raw.as_bytes())
+            .unwrap();
+        assert_eq!(c.next(), unknown, "raw frame {raw:?}");
+    }
+    // Connection survives the `null` frame that exits Pi 1.0.0.
+    assert_eq!(c.cmd("get_state")["success"], true);
+    c.send(object! {"id":"x1"});
+    let missing_type = c.next();
+    assert_eq!(missing_type["id"], "x1");
+    assert!(!missing_type.has_key("command"));
+    assert_eq!(missing_type["error"], "Unknown command: undefined");
+    c.send(object! {"type":42,"id":"t42"});
+    let numeric_type = c.until("id", "t42");
+    assert_eq!(numeric_type["command"], 42);
+    assert_eq!(numeric_type["error"], "Unknown command: 42");
+    c.send(object! {"type":"foobar","id":Value::Null});
+    let null_id = c.next();
+    assert!(null_id.has_key("id"));
+    assert_eq!(null_id["id"], Value::Null);
+    assert_eq!(null_id["error"], "Unknown command: foobar");
+    // Duplicate request IDs each get their own response.
+    c.send(object! {"type":"get_state","id":"dup"});
+    c.send(object! {"type":"get_state","id":"dup"});
+    assert_eq!(c.until("id", "dup")["success"], true);
+    assert_eq!(c.until("id", "dup")["success"], true);
+    // A ghost extension_ui_response produces no frame at all.
+    c.send(object! {"type":"extension_ui_response","id":"ghost","value":"hi"});
+    c.send(object! {"type":"get_state","id":"after-ghost"});
+    assert_eq!(c.next()["id"], "after-ghost");
+    // Missing-field diagnostics render like Pi's JS template literals.
+    c.send(object! {"type":"set_model","id":"sm-missing"});
+    assert_eq!(
+        c.until("id", "sm-missing")["error"],
+        "Model not found: undefined/undefined"
+    );
+    c.send(object! {"type":"set_model","id":"sm-part","provider":"local"});
+    assert_eq!(
+        c.until("id", "sm-part")["error"],
+        "Model not found: local/undefined"
+    );
+    c.send(object! {"type":"get_entries","id":"ge-num","since":42});
+    assert_eq!(c.until("id", "ge-num")["error"], "Entry not found: 42");
+    c.send(object! {"type":"get_entries","id":"ge-obj","since":object!{"a":1}});
+    assert_eq!(
+        c.until("id", "ge-obj")["error"],
+        "Entry not found: [object Object]"
+    );
+    // Missing or invalid thinking levels clamp instead of erroring.
+    c.send(object! {"type":"set_thinking_level","id":"think-missing"});
+    assert_eq!(c.until("id", "think-missing")["success"], true);
+    c.send(object! {"type":"set_thinking_level","id":"think-bogus","level":"bogus"});
+    assert_eq!(c.until("id", "think-bogus")["success"], true);
+}
+
+#[test]
+fn rpc_protocol_every_command_responds_once_with_matching_id() {
+    let mut c = Client::new("protocol-every-command", ANSWER);
+    // Synchronous idle commands: exactly one response, echoed id, own name.
+    for (id, cmd, success) in [
+        ("get_state", object! {"type":"get_state"}, true),
+        (
+            "get_available_models",
+            object! {"type":"get_available_models"},
+            true,
+        ),
+        (
+            "get_available_thinking_levels",
+            object! {"type":"get_available_thinking_levels"},
+            true,
+        ),
+        (
+            "cycle_thinking_level",
+            object! {"type":"cycle_thinking_level"},
+            true,
+        ),
+        ("get_commands", object! {"type":"get_commands"}, true),
+        (
+            "get_session_stats",
+            object! {"type":"get_session_stats"},
+            true,
+        ),
+        (
+            "get_last_assistant_text",
+            object! {"type":"get_last_assistant_text"},
+            true,
+        ),
+        ("get_messages", object! {"type":"get_messages"}, true),
+        ("get_entries", object! {"type":"get_entries"}, true),
+        ("get_tree", object! {"type":"get_tree"}, true),
+        (
+            "get_fork_messages",
+            object! {"type":"get_fork_messages"},
+            true,
+        ),
+        (
+            "set_session_name",
+            object! {"type":"set_session_name","name":"  "},
+            false,
+        ),
+        (
+            "set_model_unknown",
+            object! {"type":"set_model","provider":"local","modelId":"absent"},
+            false,
+        ),
+        (
+            "get_entries_unknown",
+            object! {"type":"get_entries","since":"missing-entry"},
+            false,
+        ),
+        (
+            "fork_invalid",
+            object! {"type":"fork","entryId":"missing-entry"},
+            false,
+        ),
+        ("export_html", object! {"type":"export_html"}, false),
+        ("switch_missing", object! {"type":"switch_session"}, false),
+        ("abort", object! {"type":"abort"}, true),
+        ("abort_retry", object! {"type":"abort_retry"}, true),
+        ("abort_bash", object! {"type":"abort_bash"}, true),
+        (
+            "set_auto_compaction",
+            object! {"type":"set_auto_compaction","enabled":true},
+            true,
+        ),
+        (
+            "set_auto_retry",
+            object! {"type":"set_auto_retry","enabled":true},
+            true,
+        ),
+        (
+            "set_steering_mode",
+            object! {"type":"set_steering_mode","mode":"all"},
+            true,
+        ),
+        (
+            "set_follow_up_mode",
+            object! {"type":"set_follow_up_mode","mode":"all"},
+            true,
+        ),
+    ] {
+        let mut request = cmd;
+        request["id"] = id.into();
+        let command = request["type"].as_str().unwrap().to_owned();
+        c.send(request);
+        let response = c.until("id", id);
+        assert_eq!(response["command"].as_str(), Some(command.as_str()), "{id}");
+        assert_eq!(response["success"], success, "{id}: {response}");
+    }
+    // Manual compaction on an empty session: start/end events, then one
+    // failure response (upstream rpc-mode emits both boundary events).
+    c.send(object! {"type":"compact","id":"compact-empty"});
+    let mut kinds = Vec::new();
+    let compact = loop {
+        let frame = c.next();
+        kinds.push(frame["type"].as_str().unwrap_or("").to_owned());
+        if frame["id"] == "compact-empty" {
+            break frame;
+        }
+    };
+    assert_eq!(compact["success"], false);
+    assert!(kinds.iter().any(|k| k == "compaction_start"), "{kinds:?}");
+    assert!(kinds.iter().any(|k| k == "compaction_end"), "{kinds:?}");
+    // Queue commands publish queue_update immediately before their response.
+    c.send(object! {"type":"steer","id":"q-steer","message":"steer text"});
+    let frames = collect_until_id(&mut c, "q-steer");
+    assert_eq!(frames[0]["type"], "queue_update");
+    assert_eq!(frames[0]["steering"][0], "steer text");
+    assert_eq!(frames.last().unwrap()["data"]["disposition"], "queued");
+    c.send(object! {"type":"follow_up","id":"q-follow","message":"follow text"});
+    let frames = collect_until_id(&mut c, "q-follow");
+    assert_eq!(frames[0]["type"], "queue_update");
+    assert_eq!(frames[0]["followUp"][0], "follow text");
+    c.send(object! {"type":"clear_queue","id":"q-clear"});
+    let frames = collect_until_id(&mut c, "q-clear");
+    assert_eq!(frames[0]["type"], "queue_update");
+    assert_eq!(frames[0]["steering"].len(), 0);
+    assert_eq!(
+        frames.last().unwrap()["data"],
+        object! {steering:json::array!["steer text"],followUp:json::array!["follow text"]}
+    );
+    assert_eq!(
+        c.cmd("clear_queue")["data"],
+        object! {steering:json::array![],followUp:json::array![]}
+    );
+    // Bash updates precede its single response, which carries its id.
+    c.send(object! {"type":"bash","id":"bash-once","command":"echo hello"});
+    let frames = collect_until_id(&mut c, "bash-once");
+    assert_eq!(frames[0]["type"], "bash_execution_update");
+    assert_eq!(frames[0]["id"], "bash-once");
+    let bash_responses: Vec<_> = frames.iter().filter(|f| f["type"] == "response").collect();
+    assert_eq!(bash_responses.len(), 1);
+    assert_eq!(bash_responses[0]["data"]["exitCode"], 0);
+    // Prompt: one started ack before agent_start; one settled boundary.
+    c.send(object! {"type":"prompt","id":"p-once","message":"hello"});
+    let mut frames = Vec::new();
+    loop {
+        let frame = c.next();
+        let settled = frame["type"] == "agent_settled";
+        frames.push(frame);
+        if settled {
+            break;
+        }
+    }
+    let acks: Vec<_> = frames.iter().filter(|f| f["id"] == "p-once").collect();
+    assert_eq!(acks.len(), 1);
+    assert_eq!(acks[0]["data"]["disposition"], "started");
+    let order: Vec<_> = frames
+        .iter()
+        .map(|f| f["type"].as_str().unwrap_or(""))
+        .collect();
+    let at = |name: &str| order.iter().position(|k| *k == name).unwrap();
+    assert!(order.iter().position(|k| *k == "response").unwrap() < at("agent_start"));
+    assert!(at("agent_start") < at("turn_start"));
+    assert!(at("turn_start") < at("turn_end"));
+    assert!(at("turn_end") < at("agent_end"));
+    assert!(at("agent_end") < at("agent_settled"));
+    assert_eq!(order.iter().filter(|k| **k == "agent_settled").count(), 1);
+    assert_eq!(c.cmd("get_last_assistant_text")["data"]["text"], "answer");
+    // Session replacement commands each answer once.
+    assert_eq!(c.cmd("clone")["success"], true);
+    assert_eq!(c.cmd("new_session")["success"], true);
+    assert_eq!(c.cmd("get_state")["data"]["messageCount"], 0);
+}
+
+fn collect_until_id(c: &mut Client, id: &str) -> Vec<Value> {
+    let mut frames = Vec::new();
+    loop {
+        let frame = c.next();
+        let done = frame["id"] == id && frame["type"] == "response";
+        frames.push(frame);
+        if done {
+            return frames;
+        }
+    }
+}
+
+#[test]
+fn rpc_eof_flushes_final_line_and_exits_cleanly() {
+    let dir = std::env::temp_dir().join(format!("pi-port-rpc-eof-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let script = format!("#!/bin/sh\nset -eu\ncat > request\n{ANSWER}\n");
+    fs::write(dir.join("curl"), script).unwrap();
+    fs::set_permissions(dir.join("curl"), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        .args([
+            "--offline",
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--session-id",
+            "controlled",
+        ])
+        .env_clear()
+        .env("OPENROUTER_API_KEY", "dummy")
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, output) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    // CRLF framing is accepted, then a final line without LF still answers.
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"{\"type\":\"get_state\",\"id\":\"crlf\"}\r\n")
+        .unwrap();
+    let first: Value = json::parse(
+        &output
+            .recv_timeout(FIXTURE_WAIT)
+            .expect("CRLF get_state response"),
+    )
+    .unwrap();
+    assert_eq!(first["id"], "crlf");
+    assert_eq!(first["success"], true);
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"{\"type\":\"get_state\",\"id\":\"eof-final\"}")
+        .unwrap();
+    drop(child.stdin.take());
+    let second: Value = json::parse(
+        &output
+            .recv_timeout(FIXTURE_WAIT)
+            .expect("final-line get_state response"),
+    )
+    .unwrap();
+    assert_eq!(second["id"], "eof-final");
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "RPC did not exit after EOF");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "RPC EOF exit status: {status}");
+    let mut stderr = Vec::new();
+    std::io::Read::read_to_end(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    assert!(
+        stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn clone_and_fork_select_distinct_positions_in_ephemeral_history() {
     let mut c = Client::configured("branches", ANSWER, |dir| {

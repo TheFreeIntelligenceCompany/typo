@@ -139,9 +139,6 @@ pub(crate) fn tool_parameters(
             }
             Err(_) => false,
         }
-    } else if supports_strict && sampling.is_null() && super::prefers_strict(function) {
-        super::close_builtin_schema(&mut parameters);
-        true
     } else {
         false
     };

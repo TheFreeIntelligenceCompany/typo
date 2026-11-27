@@ -1980,7 +1980,7 @@ impl Extensions {
                 direct_functions.push(function.clone());
             }
             if active && can_declare {
-                let definition = object! {"type":"function",function:function.clone()};
+                let definition = crate::provider::tool_declaration(&function);
                 if let Some(i) = previous {
                     defs[i] = definition;
                 } else {
@@ -2233,7 +2233,7 @@ impl Extensions {
         self.direct_functions
             .iter()
             .find(|f| f["name"] == name)
-            .map(|function| object! {"type":"function",function:function.clone()})
+            .map(crate::provider::tool_declaration)
     }
     pub(crate) fn direct_names(&self) -> impl Iterator<Item = &str> {
         self.direct_functions

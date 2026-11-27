@@ -289,15 +289,15 @@ fn chat_tools(
             };
             continue;
         }
-        tool.remove("constrainedSampling");
-        if model["compat"]["supportsStrictMode"] == true {
-            let function = &mut tool["function"];
-            let strict = crate::tools::prefers_strict(function);
+        let supports_strict = model["compat"]["supportsStrictMode"] == true;
+        let (parameters, strict) =
+            crate::tools::strict_schema::tool_parameters(tool, supports_strict)?;
+        let function = &mut tool["function"];
+        function["parameters"] = parameters;
+        if supports_strict {
             function["strict"] = strict.into();
-            if strict {
-                crate::tools::close_builtin_schema(&mut function["parameters"]);
-            }
         }
+        tool.remove("constrainedSampling");
     }
     Ok(tools)
 }
@@ -688,20 +688,18 @@ pub(crate) fn transcript_tool(definition: &json::JsonValue) -> json::JsonValue {
     tool
 }
 
-pub(crate) fn tool_declarations(tools: &json::JsonValue) -> json::JsonValue {
-    tools
-        .members()
-        .map(|tool| {
-            let mut f = tool.clone();
-            let sampling = f.remove("constrainedSampling");
-            let mut definition = object! {type:"function",function:f};
-            if !sampling.is_null() {
-                definition["constrainedSampling"] = sampling;
-            }
-            definition
-        })
-        .collect::<Vec<_>>()
-        .into()
+pub(crate) fn tool_declaration(tool: &Value) -> Value {
+    let mut function = tool.clone();
+    let sampling = function.remove("constrainedSampling");
+    let mut definition = object! {type:"function",function:function};
+    if !sampling.is_null() {
+        definition["constrainedSampling"] = sampling;
+    }
+    definition
+}
+
+pub(crate) fn tool_declarations(tools: &Value) -> Value {
+    tools.members().map(tool_declaration).collect::<Vec<_>>().into()
 }
 
 pub fn wire_context(

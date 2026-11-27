@@ -43,7 +43,7 @@ pub fn definitions(enabled: &[&str]) -> JsonValue {
 pub fn prefers_strict(function: &JsonValue) -> bool {
     matches!(
         function["name"].as_str(),
-        Some("read" | "edit" | "write" | "bash" | "powershell")
+        Some("read" | "edit" | "write" | "bash")
     )
 }
 

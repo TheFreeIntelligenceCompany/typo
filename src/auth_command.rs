@@ -332,40 +332,56 @@ fn valid_read_only_oauth(record: &Value) -> bool {
 
 // JavaScript's comparison converts malformed stored expiry values to numbers.
 // Non-numeric values become NaN, which does not trigger a refresh.
+fn js_array_element(value: &Value) -> String {
+    if value.is_null() {
+        String::new()
+    } else if value.is_array() {
+        value
+            .members()
+            .map(js_array_element)
+            .collect::<Vec<_>>()
+            .join(",")
+    } else if value.is_object() {
+        "[object Object]".to_owned()
+    } else if let Some(text) = value.as_str() {
+        text.to_owned()
+    } else {
+        value.to_string()
+    }
+}
+
+fn js_number_text(text: &str) -> f64 {
+    let text = text.trim_matches(pi_port::ecmascript_whitespace);
+    if text.is_empty() {
+        return 0.0;
+    }
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0b", 2),
+        ("0B", 2),
+        ("0o", 8),
+        ("0O", 8),
+    ] {
+        if let Some(digits) = text.strip_prefix(prefix) {
+            return u64::from_str_radix(digits, radix).map_or(f64::NAN, |value| value as f64);
+        }
+    }
+    text.parse().unwrap_or(f64::NAN)
+}
+
 fn oauth_expiry_is_not_due(record: &Value, minimum_validity: u64) -> bool {
     let expiry = &record["expires"];
     let number = if !record.has_key("expires") || expiry.is_object() {
         f64::NAN
     } else if expiry.is_array() {
-        let parts: Vec<_> = expiry
-            .members()
-            .map(|value| {
-                if value.is_null() {
-                    String::new()
-                } else if let Some(text) = value.as_str() {
-                    text.to_owned()
-                } else {
-                    value.to_string()
-                }
-            })
-            .collect();
-        let text = parts.join(",");
-        if text.trim().is_empty() {
-            0.0
-        } else {
-            text.trim().parse().unwrap_or(f64::NAN)
-        }
+        js_number_text(&js_array_element(expiry))
     } else if expiry.is_null() || expiry == false {
         0.0
     } else if expiry == true {
         1.0
     } else if let Some(text) = expiry.as_str() {
-        let text = text.trim();
-        if text.is_empty() {
-            0.0
-        } else {
-            text.parse().unwrap_or(f64::NAN)
-        }
+        js_number_text(text)
     } else {
         expiry.as_f64().unwrap_or(f64::NAN)
     };

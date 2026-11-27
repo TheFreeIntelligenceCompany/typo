@@ -382,6 +382,10 @@ fn refresh_checks_handle_partial_oauth_expiry_values_like_pi() {
         ("{}", 0, "ready"),
         ("true", 2, "invalid"),
         ("9999999999999", 0, "ready"),
+        ("[[]]", 2, "invalid"),
+        ("[[null]]", 2, "invalid"),
+        (r#""0x10000000000""#, 2, "invalid"),
+        ("[[9999999999999]]", 0, "ready"),
     ] {
         p.write(
             "auth.json",

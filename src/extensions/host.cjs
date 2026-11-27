@@ -540,6 +540,14 @@ let scopedModels;
 const shortcuts = new Map();
 const flagValues = new Map();
 const dialogs = new Map();
+const STALE_CONTEXT_MESSAGE = "This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().";
+let staleMessage;
+
+function assertActive(requestId) {
+    const store = extensionContext.getStore();
+    if (staleMessage && !store?.allowStale) throw Error(staleMessage);
+    if (!controllers.has(requestId)) throw Error("Extension context is no longer active");
+}
 
 function reportError(path,event,err,ctx,update) {
     rememberExtensionError(path,err);
@@ -551,9 +559,10 @@ function reportError(path,event,err,ctx,update) {
 function appendExtensionEntry(path, fields) {
     requireRuntime();
     const context = extensionContext.getStore();
-    if (!context?.sessionActions || !controllers.has(context.requestId)) {
+    if (!context?.sessionActions) {
         throw Error("Session entries are unavailable in this extension callback");
     }
+    assertActive(context.requestId);
     const session = context.sessionData;
     let id;
     do { id = randomBytes(4).toString("hex"); }
@@ -1117,7 +1126,8 @@ const modelOperations = new Map();
 let nextModelOperation = 0;
 function registryOperation(name, model, context, options = {}, onEvent, sdkProvider = false) {
     const {requestId} = extensionContext.getStore() ?? {};
-    if (!controllers.has(requestId)) return Promise.reject(Error("Extension context is no longer active"));
+    try { assertActive(requestId); }
+    catch (error) { return Promise.reject(error); }
     const {signal,...settings} = options;
     if (signal?.aborted) return Promise.reject(Error("Request was aborted"));
     const id = ++nextModelOperation;
@@ -1125,7 +1135,7 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
         const abort = () => write(JSON.stringify({requestId,cancelModelOperation:id})+"\n");
         const cleanup = () => signal?.removeEventListener("abort",abort);
         const message = JSON.stringify({requestId,modelOperation:{id,name,sdkProvider,args:[model,context,settings]}});
-        modelOperations.set(id,{resolve,reject,cleanup,onEvent,requestId});
+        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId});
         signal?.addEventListener("abort",abort,{once:true});
         write(message+"\n");
     });
@@ -2489,6 +2499,8 @@ function buildCommandContext(data, signal, update, terminalDialog) {
         getSystemPrompt:()=>data.systemPrompt,
         getContextUsage:()=>structuredClone(data.projection.usage ?? undefined),
         waitForIdle:async()=>{
+            const {requestId} = extensionContext.getStore() ?? {};
+            if (requestId !== undefined) assertActive(requestId);
             if (!rpc || signal.aborted) return;
             const id=randomUUID();
             const snapshot=await new Promise(resolve=>{
@@ -2504,6 +2516,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             });
             if (snapshot) Object.assign(data,snapshot);
         },
+        compact:options=>extensionCompact(options,signal,update,terminalDialog),
         sessionManager:{
             getCwd:()=>process.cwd(),getSessionId:()=>data.header.id,getSessionFile:()=>data.file ? path.resolve(data.file) : undefined,
             getSessionDir:()=>data.file ? path.dirname(path.resolve(data.file)) : "",
@@ -2585,6 +2598,128 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             setEditorText:text=>updateDraft(text,false),
             getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : draft ? draft.before+draft.after : ""
         }
+    };
+}
+
+function sessionOptionParts(options, allowSetup = true) {
+    const {setup,withSession,...wire}=options ?? {};
+    if (withSession !== undefined && typeof withSession !== "function") throw TypeError("withSession must be a function");
+    if (allowSetup && setup !== undefined && typeof setup !== "function") throw TypeError("setup must be a function");
+    if (withSession) wire.withSession = true;
+    return {wire,setup:allowSetup ? setup : undefined,withSession};
+}
+
+function addReplacedSessionMethods(ctx, data, signal, update, terminalDialog) {
+    ctx.sendMessage = async (message, options) => {
+        const {requestId} = extensionContext.getStore() ?? {};
+        assertActive(requestId);
+        await registryOperation("session.sendMessage",message,options,{busy:false});
+    };
+    ctx.sendUserMessage = async (content, options) => {
+        const {requestId} = extensionContext.getStore() ?? {};
+        assertActive(requestId);
+        await registryOperation("session.sendUserMessage",content,options,{busy:false});
+    };
+    addCommandContextMethods(ctx,data,signal,update,terminalDialog);
+}
+
+function applyReplacementResult(result, options, signal, update, terminalDialog) {
+    if (!result || result.__piStale !== true) return result;
+    const context = result.__piSessionContext;
+    staleMessage = STALE_CONTEXT_MESSAGE;
+    const clean = {...result};
+    delete clean.__piStale;
+    delete clean.__piSessionContext;
+    delete clean.__piWithSession;
+    return (async () => {
+        if (!context) return clean;
+        const active = extensionContext.getStore();
+        const previous = active && {ctx:active.ctx,update:active.update,sessionData:active.sessionData};
+        const ctx = buildCommandContext(context,signal,update,terminalDialog);
+        addReplacedSessionMethods(ctx,context,signal,update,terminalDialog);
+        if (active) Object.assign(active,{ctx,update,sessionData:context,allowStale:true});
+        try {
+            if (options?.setup) await options.setup(ctx.sessionManager);
+            if (options?.withSession) await options.withSession(ctx);
+        } finally {
+            if (active) {
+                Object.assign(active,previous);
+                active.allowStale = false;
+            }
+        }
+        return clean;
+    })();
+}
+
+function normalizeCompactionResult(result) {
+    if (!result || typeof result !== "object") return result;
+    if (!Object.hasOwn(result, "usage")) result.usage = undefined;
+    if (!Object.hasOwn(result, "details")) result.details = undefined;
+    return result;
+}
+
+function extensionCompact(options, signal, update, terminalDialog) {
+    const {requestId} = extensionContext.getStore() ?? {};
+    assertActive(requestId);
+    const {onComplete,onError,...wire}=options ?? {};
+    void registryOperation("session.compact",wire).then(
+        result => onComplete?.(normalizeCompactionResult(result)),
+        error => onError?.(error));
+}
+
+const systemPromptOptionsCache = new WeakMap();
+function normalizeSystemPromptOptions(options) {
+    options ??= {};
+    const defaults = {
+        selectedTools:["read","bash","edit","write"],toolSnippets:{},toolGuidelines:{},promptGuidelines:[],
+        appendSystemPrompt:"",sections:{},contextFiles:[],skills:[],
+    };
+    for (const [key,value] of Object.entries(defaults)) {
+        if (options[key] === undefined || options[key] === null) options[key] = structuredClone(value);
+    }
+    for (const key of ["customPrompt","forceSystemPrompt"]) {
+        if (!Object.hasOwn(options,key)) options[key] = undefined;
+    }
+    options.cwd ??= process.cwd();
+    return options;
+}
+
+function addCommandContextMethods(ctx, data, signal, update, terminalDialog) {
+    ctx.compact = options => extensionCompact(options,signal,update,terminalDialog);
+    ctx.getSystemPromptOptions = () => {
+        const {requestId} = extensionContext.getStore() ?? {};
+        assertActive(requestId);
+        let options = systemPromptOptionsCache.get(data);
+        if (!options) {
+            options = normalizeSystemPromptOptions(structuredClone(data.systemPromptOptions ?? {}));
+            systemPromptOptionsCache.set(data,options);
+        }
+        return options;
+    };
+    ctx.newSession = async (options = {}) => {
+        const {wire,setup,withSession} = sessionOptionParts(options);
+        const result = await registryOperation("session.newSession",wire);
+        return applyReplacementResult(result,{setup,withSession},signal,update,terminalDialog);
+    };
+    ctx.fork = async (entryId, options = {}) => {
+        const {wire,withSession} = sessionOptionParts(options,false);
+        const result = await registryOperation("session.fork",entryId,wire);
+        const replaced = await applyReplacementResult(result,{withSession},signal,update,terminalDialog);
+        return {cancelled:replaced.cancelled === true};
+    };
+    ctx.navigateTree = async (targetId, options = {}) => {
+        const result = await registryOperation("session.navigateTree",targetId,options);
+        if (result?.__piSessionContext) Object.assign(data,result.__piSessionContext);
+        return {cancelled:result?.cancelled === true};
+    };
+    ctx.switchSession = async (sessionPath, options = {}) => {
+        const {wire,withSession} = sessionOptionParts(options,false);
+        const result = await registryOperation("session.switchSession",sessionPath,wire);
+        return applyReplacementResult(result,{withSession},signal,update,terminalDialog);
+    };
+    ctx.reload = async () => {
+        const result = await registryOperation("session.reload");
+        await applyReplacementResult(result,{},signal,update,terminalDialog);
     };
 }
 
@@ -2786,6 +2921,7 @@ async function handle(request) {
     if (request.op === "model_operation_result") {
         const operation = modelOperations.get(request.operationId);
         if (operation) {
+            if (request.result?.__piPending === true) return;
             modelOperations.delete(request.operationId);
             operation.cleanup();
             if (request.error !== undefined) operation.reject(Error(request.error));
@@ -3095,6 +3231,24 @@ async function handle(request) {
                 delete ctx.waitForIdle;
                 const event = request.event;
                 if (event.type === "input" && !Object.hasOwn(event, "streamingBehavior")) event.streamingBehavior = undefined;
+                if (event.type === "session_tree") {
+                    if (!Object.hasOwn(event, "summaryEntry")) event.summaryEntry = undefined;
+                    if (!Object.hasOwn(event, "fromExtension")) event.fromExtension = undefined;
+                }
+                if (event.type === "session_before_tree") {
+                    for (const key of ["customInstructions", "replaceInstructions", "label"]) {
+                        if (!Object.hasOwn(event.preparation, key)) event.preparation[key] = undefined;
+                    }
+                }
+                if (event.type === "session_before_compact") {
+                    if (!Object.hasOwn(event, "customInstructions")) event.customInstructions = undefined;
+                    if (!Object.hasOwn(event.preparation, "previousSummary")) event.preparation.previousSummary = undefined;
+                }
+                if (event.type === "session_compact") {
+                    for (const key of ["usage", "details"]) {
+                        if (!Object.hasOwn(event.compactionEntry, key)) event.compactionEntry[key] = undefined;
+                    }
+                }
                 if (event.type === "message_update") {
                     const {live:partial, frames} = data.assistantPartial;
                     const {captureId} = event;
@@ -3284,6 +3438,7 @@ async function handle(request) {
             }
             if (request.op === "command") {
                 const ctx = commandContext(request.context, active.signal, update, terminalDialog);
+                addCommandContextMethods(ctx,request.context,active.signal,update,terminalDialog);
                 try {
                     const completion = commands.get(request.name).handler(request.args,ctx);
                     if (ctx.mode === "rpc") update({type:"rpc_command_dispatched"});
@@ -3337,6 +3492,9 @@ async function handle(request) {
         controllers.delete(requestId);
         for (const [id,operation] of modelOperations) {
             if (operation.requestId !== requestId) continue;
+            // Compaction is fire-and-forget: ctx.compact() returns before its
+            // callbacks run, so let it finish after the originating hook returns.
+            if (operation.name === "session.compact") continue;
             modelOperations.delete(id);
             operation.cleanup();
             operation.reject(Error("Extension context is no longer active"));

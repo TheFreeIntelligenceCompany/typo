@@ -62,8 +62,6 @@ MR_METHODS = [
     "registerVirtualModel", "stream", "streamSimple", "unregisterProvider", "unregisterVirtualModel",
 ]
 MR_GAPS = set()
-BASE_CTX_GAPS = {"compact"}
-COMMAND_CTX_GAPS = set(COMMAND_CTX_ONLY) | BASE_CTX_GAPS
 
 SURFACE_EXT = r'''
 import * as fs from "node:fs";
@@ -1121,32 +1119,6 @@ def main():
     compare("surface.log.length", len(pi_log), len(rust_log))
     for index, (pi_item, rust_item) in enumerate(zip(pi_log, rust_log)):
         op = pi_item.get("op", f"#{index}")
-        if op in {"ctx_keys", "ctx_methods"}:
-            pi_item = {**pi_item,
-                       **({"keys": [k for k in pi_item["keys"] if k not in BASE_CTX_GAPS]}
-                          if "keys" in pi_item else {}),
-                       **({"missingMethods": [m for m in pi_item["missingMethods"]
-                                              if m not in BASE_CTX_GAPS]}
-                          if "missingMethods" in pi_item else {}),
-                       **({"types": {k: v for k, v in pi_item["types"].items()
-                                     if k not in BASE_CTX_GAPS}}
-                          if "types" in pi_item else {})}
-            rust_item = {**rust_item,
-                         **({"keys": [k for k in rust_item["keys"] if k not in BASE_CTX_GAPS]}
-                            if "keys" in rust_item else {}),
-                         **({"missingMethods": [m for m in rust_item["missingMethods"]
-                                                if m not in BASE_CTX_GAPS]}
-                            if "missingMethods" in rust_item else {}),
-                         **({"types": {k: v for k, v in rust_item["types"].items()
-                                       if k not in BASE_CTX_GAPS}}
-                            if "types" in rust_item else {})}
-        if op == "command_ctx_keys":
-            pi_item, rust_item = dict(pi_item), dict(rust_item)
-            for item in (pi_item, rust_item):
-                item["missing"] = [m for m in item["missing"] if m not in COMMAND_CTX_GAPS]
-                item["types"] = {k: v for k, v in item["types"].items()
-                                 if k not in COMMAND_CTX_GAPS}
-                item["keys"] = [k for k in item["keys"] if k not in COMMAND_CTX_GAPS]
         if op == "api_results":
             pi_item = {k: v for k, v in pi_item.items() if k != "allOrder"}
             rust_item = {k: v for k, v in rust_item.items() if k != "allOrder"}
@@ -1166,13 +1138,6 @@ def main():
     if pi_order != rust_order and pi_order.index("surface_tool") == rust_order.index("surface_tool"):
         compare("tool_order", pi_order, rust_order)
 
-    # Known command-context gaps are asserted explicitly.
-    pi_command = next((x for x in pi_log if x.get("op") == "command_ctx_keys"), {})
-    rust_command = next((x for x in rust_log if x.get("op") == "command_ctx_keys"), {})
-    known_gap("command_ctx", pi_command.get("missing"), rust_command.get("missing"), sorted(COMMAND_CTX_GAPS))
-    pi_base = next((x.get("missingMethods", []) for x in pi_log if x.get("op") == "ctx_keys"), [])
-    rust_base = next((x.get("missingMethods", []) for x in rust_log if x.get("op") == "ctx_keys"), [])
-    known_gap("base_ctx.compact", "compact" in pi_base, "compact" in rust_base, True)
     pi_mr = next((x for x in pi_log if x.get("op") == "model_registry"), {})
     rust_mr = next((x for x in rust_log if x.get("op") == "model_registry"), {})
     compare("model_registry.missing", pi_mr.get("missing"), rust_mr.get("missing"))

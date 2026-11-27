@@ -41,8 +41,8 @@ The fixture:
 | --- | --- | --- | --- |
 | Top-level `pi.*` | 32/32 documented methods; same `typeof` | 32/32 | MATCH |
 | `pi.events` | `emit`, `on`; unsubscribe returned; idempotent | same | MATCH |
-| Base context | 15 methods, 10 properties; `compact` present | 14/15, all 10 properties | GAP: `compact` |
-| Command context | 25 keys | 18 keys | GAP: 7 keys |
+| Base context | 15 methods, 10 properties; `compact` present | 15/15, all 10 properties | MATCH |
+| Command context | 25 keys; all six session actions | 25 keys | MATCH |
 | `ctx.sessionManager` | 15/15 methods | 15/15 | MATCH |
 | `ctx.modelRegistry` | 29 methods | 29/29 exposed | Named provider authentication compared against Pi |
 | `ctx.ui` | 28 keys; same types; sampled values equal | 28/28 | MATCH |
@@ -65,46 +65,32 @@ Hook and action parity exercised in both binaries:
   `message_end` assistant-text replacement, custom message insertion;
 - session name/label/custom entry persistence and the saved transcript.
 
-`tool_execution_update`, `project_trust`, `user_bash`, session
-switch/fork/tree/compact events, `model_select`, `thinking_level_select`, and
-`mcp_servers_change` are implemented in the port and source-mapped, but are
-not all fired by this fixture (their separate lanes cover the behavior).
+`tool_execution_update`, `project_trust`, `user_bash`, `model_select`,
+`thinking_level_select`, and `mcp_servers_change` are implemented in the port
+and source-mapped, but are not all fired by this fixture (their separate lanes
+cover the behavior).
+
+Session replacement/navigation/compaction has its own fixture:
+
+```sh
+python3 tests/reference/extension-session-operations.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+# PASS: 23 session-operation cases match Pi and the Rust port
+```
+
+It compares `newSession`, `fork` (`before`/`at`/default), `navigateTree`
+(entries, user messages, current leaf, missing entry, label), `switchSession`
+(existing and missing files), `reload`, each replacement's `withSession`
+context, the before-operation cancellation hooks, the exact stale-context
+error, persisted session branches, successful and failed `ctx.compact`
+callback/event ordering and result keys, and the successful compaction entry.
+The calls return Pi's shapes (`{cancelled}`; `reload()` returns `undefined`),
+old command contexts become stale after a successful replacement/reload, and
+the new context remains usable inside `withSession`.
 
 ## Differences found
 
-### 1. `ctx.compact()` is missing
-
-Pi exposes `ctx.compact(options?: {customInstructions?, onComplete?, onError?})`
-in the base context and command context. Rust neither defines the key nor
-provides a replacement; the fixture records `missingMethods: ["compact"]` for
-the base context and includes `compact` in the command-context gap.
-
-Impact: an extension cannot ask the runtime to compact from a hook, command,
-shortcut, or tool. Pi's call is fire-and-forget and reports completion through
-callbacks.
-
-### 2. Seven command-context methods are missing
-
-Pi's command context has 25 keys. Rust has 18. Missing in addition to
-`compact`:
-
-- `fork(entryId, options?)`
-- `getSystemPromptOptions()`
-- `navigateTree(targetId, options?)`
-- `newSession(options?)`
-- `reload()`
-- `switchSession(sessionPath, options?)`
-
-`waitForIdle()` is present in both command contexts. The six command-only
-methods and `compact` are not on Pi's event/shortcut/tool contexts either;
-the two binaries match there.
-
-Impact: commands can read and mutate the current session, but cannot perform
-Pi's session-replacement/tree/reload actions. `fork`/`navigateTree`/session
-switching remain available through the CLI/RPC command surface, not through the
-extension command API.
-
-### 3. Registry operations and named provider authentication
+### Registry operations and named provider authentication
 
 Extensions can call `getProvider`, `getRegisteredNativeProvider`, `registerProvider`, `unregisterProvider`, `registerVirtualModel` and `unregisterVirtualModel` through the context registry. The differential checks returned objects, model lookup and removal. The fixture compares:
 
@@ -147,7 +133,7 @@ image and classifier requests on both executables. Loopback comparisons cover Op
 
 The registration fixture accepts a provider object in both executables. The registry comparison also registers a native provider, checks its identity and streams a request to a loopback server. Both executables return the same text events, terminal message and registration state after removal.
 
-### 5. `resources_discover` is not emitted
+### 3. `resources_discover` is not emitted
 
 Pi fires one `resources_discover` event during startup:
 
@@ -164,7 +150,7 @@ Impact: extensions cannot add skills, prompt templates, or themes by returning
 paths from this hook. Resource paths supplied through the normal package and
 settings surfaces still work.
 
-### 6. `ui_prompt_start` / `ui_prompt_end` are not emitted
+### 4. `ui_prompt_start` / `ui_prompt_end` are not emitted
 
 Pi defines both events for the duration of a blocking extension UI prompt:
 
@@ -181,14 +167,14 @@ UI prompt.
 Impact: extensions cannot observe or bracket user-facing prompts (for example
 to suppress notifications or track attention) through these hooks.
 
-### 7. Built-in `llama.cpp` provider id
+### 5. Built-in `llama.cpp` provider id
 
 Pi's `getRegisteredProviderIds()` includes `llama.cpp`; Rust's does not. The
 fixture filters that one id from the ordinary provider-list comparison and
 asserts the exact difference separately (`gap.builtin_provider.*`). Built-in
 model use itself is outside this fixture's loopback scenario.
 
-### 8. `getAllTools()` ordering
+### 6. `getAllTools()` ordering
 
 Both return the same 11 tools with the same names, parameter-object type,
 exposure, and source. The extension tool is inserted at a different position:
@@ -241,10 +227,37 @@ Pi in the fixture:
 The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 `on`, and Rust now matches that (no extra `clear`).
 
+### Session-operation gaps
+
+The session fixture covers extension-provided summaries and labels, but a few
+corners remain:
+
+- `navigateTree(..., {summarize: true})` without an extension-provided summary
+  needs the provider-backed branch summarizer. The port returns the explicit
+  `Branch summarization is unavailable for this extension navigation` error;
+  extension summaries via `session_before_tree` work.
+- `newSession({setup})` runs the callback on the new command context, but the
+  host's `sessionManager` exposes the 15 read/label methods compared by the
+  surface fixture rather than Pi's full mutation surface, and the port does not
+  refresh the finalized context after `setup` appends an entry. Prefer
+  `withSession` when appending through `pi.*` methods.
+- `parentSession` metadata and the provider/model carry-over across `newSession`
+  are not exercised by the fixture.
+- `ctx.compact` from a `session_before_tree` handler is unavailable in the RPC
+  `ctx.navigateTree` path. That hook is dispatched through the agent lifecycle
+  without session actions, so the host reports `Session selection is
+  unavailable in this extension callback`. Pi starts the compaction (which
+  then reports the small-session error). Command contexts and
+  `session_start`, `session_before_switch`, and `session_before_fork` handlers
+  support hook compaction.
+
 ## Remaining work
 
-1. Verify `ctx.compact` and the command-context session actions through C6.
 2. Check built-in llama.cpp registration. The package-SDK comparison exercises built-in provider callbacks.
 3. Compare discovery and blocking-dialog events through C7.
 4. Match `getAllTools()` ordering.
 5. Verify the packaged documentation layout against the pinned release.
+5. Close the provider-backed branch-summary and `setup`/SessionManager gaps in
+   the session-operations section above.
+6. Route the RPC `navigateTree` `session_before_tree` hook through session
+   actions so hook `ctx.compact` matches Pi.

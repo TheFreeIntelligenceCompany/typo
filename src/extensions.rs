@@ -37,6 +37,26 @@ pub(crate) enum SessionAction {
         busy: bool,
         settled: bool,
     },
+    Compact {
+        options: Value,
+        operation_id: Value,
+    },
+    NewSession {
+        options: Value,
+    },
+    Fork {
+        entry_id: String,
+        options: Value,
+    },
+    NavigateTree {
+        target_id: String,
+        options: Value,
+    },
+    SwitchSession {
+        path: String,
+        options: Value,
+    },
+    Reload,
 }
 
 impl SessionAction {
@@ -60,6 +80,26 @@ impl SessionAction {
                 busy: args[2]["busy"] == true,
                 settled,
             },
+            "session.compact" => Self::Compact {
+                options: args[0].clone(),
+                operation_id: operation["id"].clone(),
+            },
+            "session.newSession" => Self::NewSession {
+                options: args[0].clone(),
+            },
+            "session.fork" => Self::Fork {
+                entry_id: args[0].as_str()?.to_owned(),
+                options: args[1].clone(),
+            },
+            "session.navigateTree" => Self::NavigateTree {
+                target_id: args[0].as_str()?.to_owned(),
+                options: args[1].clone(),
+            },
+            "session.switchSession" => Self::SwitchSession {
+                path: args[0].as_str()?.to_owned(),
+                options: args[1].clone(),
+            },
+            "session.reload" => Self::Reload,
             _ => return None,
         })
     }
@@ -1610,11 +1650,16 @@ impl Commands {
         id: Value,
         result: Result<Value, Error>,
     ) -> Result<(), Error> {
+        self.respond_to_session_action_message(id, result.map_err(|error| error.to_string()))
+    }
+    pub(crate) fn respond_to_session_action_message(
+        &self,
+        id: Value,
+        result: Result<Value, String>,
+    ) -> Result<(), Error> {
         let response = match result {
             Ok(value) => object! {op:"model_operation_result",operationId:id,result:value},
-            Err(error) => {
-                object! {op:"model_operation_result",operationId:id,error:error.to_string()}
-            }
+            Err(error) => object! {op:"model_operation_result",operationId:id,error:error},
         };
         self.host
             .as_ref()

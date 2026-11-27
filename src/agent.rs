@@ -94,6 +94,7 @@ fn failed_tool(message: impl ToString) -> Value {
     object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
 }
 pub struct Agent {
+    pub(crate) args: Args,
     rpc_selection: Option<std::sync::Arc<std::sync::Mutex<selection::PendingSelection>>>,
     pub(crate) cache_warmer: std::sync::Arc<crate::cache_warmer::CacheWarmer>,
     pub session: Option<session::Session>,
@@ -684,6 +685,7 @@ impl Agent {
             }
         }
         Ok(Self {
+            args: args.clone(),
             session,
             connection,
             scope,
@@ -892,6 +894,232 @@ impl Agent {
         self.set_tools_expanded(tools_expanded)?;
         self.session_event(object! {"type":"session_start",reason:"reload"}, sink)
     }
+    fn extension_replacement_result(&self, options: &Value, sink: &Events) -> Result<Value, Error> {
+        let mut result = object! {"cancelled":false,"__piStale":true};
+        if options["withSession"] == true {
+            result["__piSessionContext"] = self.extension_context(sink)?;
+            result["__piWithSession"] = true.into();
+        }
+        Ok(result)
+    }
+    fn extension_new_session(&mut self, options: &Value, sink: &Events) -> Result<Value, Error> {
+        if self.session_event_result(Self::before_switch(None), sink)?["cancel"] == true {
+            return Ok(object! {"cancelled":true});
+        }
+        let parent = options["parentSession"].as_str().filter(|s| !s.is_empty());
+        let cwd = self.settings.shell.cwd.clone();
+        let persisted = self
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.path.as_os_str().is_empty());
+        let directory = self
+            .session
+            .as_ref()
+            .and_then(|s| s.path.parent())
+            .map(std::path::Path::to_path_buf)
+            .filter(|_| persisted);
+        let session = if persisted {
+            session::Session::successor(&cwd, directory.as_deref(), parent)?
+        } else {
+            session::Session::memory(None)?
+        };
+        let mut args = self.args.clone();
+        args.session = None;
+        args.session_id = None;
+        args.fork = None;
+        args.resume = false;
+        args.continue_session = false;
+        args.name = None;
+        args.no_session = !persisted;
+        args.provider = self.connection.as_ref().map(|c| c.provider.clone());
+        args.model = self.connection.as_ref().map(|c| c.model.clone());
+        let next = Self::load(&args, Some(session))?;
+        self.replace_session(next, "new", sink)?;
+        self.extension_replacement_result(options, sink)
+    }
+    fn extension_fork(
+        &mut self,
+        entry_id: &str,
+        options: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let position = options["position"].as_str().unwrap_or("before");
+        if !matches!(position, "before" | "at") {
+            return Err("fork position must be \"before\" or \"at\"".into());
+        }
+        let clone = position == "at";
+        let mut event = Self::before_fork(entry_id, clone);
+        event["entryId"] = entry_id.into();
+        if self.session_event_result(event, sink)?["cancel"] == true {
+            return Ok(object! {"cancelled":true});
+        }
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let entry = session
+            .transcript
+            .iter()
+            .rfind(|entry| entry.has_key("id") && entry["id"] == entry_id)
+            .ok_or("Invalid entry ID for forking")?;
+        let (target, selected_text) = if clone {
+            (Some(entry_id), None)
+        } else {
+            if entry["type"] != "message" || entry["message"]["role"] != "user" {
+                return Err("Invalid entry ID for forking".into());
+            }
+            (
+                entry["parentId"].as_str().filter(|id| !id.is_empty()),
+                Some(crate::session_message::user_text(&entry["message"])),
+            )
+        };
+        let branch = session.branch(target, &self.settings.shell.cwd)?;
+        let mut args = self.args.clone();
+        args.provider = None;
+        args.model = None;
+        args.thinking = None;
+        let next = Self::load(&args, Some(branch))?;
+        self.replace_session(next, "fork", sink)?;
+        let mut result = self.extension_replacement_result(options, sink)?;
+        if let Some(text) = selected_text {
+            result["selectedText"] = text.into();
+        }
+        Ok(result)
+    }
+    fn extension_switch_session(
+        &mut self,
+        path: &str,
+        options: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let path = std::path::absolute(crate::path_input::normalize(path)?)?;
+        if self.session_event_result(Self::before_switch(Some(&path)), sink)?["cancel"] == true {
+            return Ok(object! {"cancelled":true});
+        }
+        let path = path.to_str().ok_or("Invalid session path")?;
+        let session = session::Session::open_or_create_at(path)?;
+        session.workspace()?;
+        let mut args = self.args.clone();
+        args.provider = None;
+        args.model = None;
+        args.thinking = None;
+        let next = Self::load(&args, Some(session))?;
+        self.replace_session(next, "resume", sink)?;
+        self.extension_replacement_result(options, sink)
+    }
+    pub(crate) fn extension_navigate_tree(
+        &mut self,
+        target_id: &str,
+        options: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let old_leaf = session.leaf_id().clone();
+        if target_id == old_leaf {
+            return Ok(object! {"cancelled":false});
+        }
+        let target = session
+            .transcript
+            .iter()
+            .rfind(|entry| entry.has_key("id") && entry["id"] == target_id)
+            .cloned()
+            .ok_or_else(|| format!("Entry {target_id} not found"))?;
+        let mut preparation = object! {
+            targetId:target_id,oldLeafId:old_leaf.clone(),userWantsSummary:options["summarize"] == true
+        };
+        let ancestors: std::collections::HashSet<_> =
+            session::branch_entries(&session.transcript, Some(target_id))
+                .filter_map(|entry| entry["id"].as_str())
+                .collect();
+        let mut abandoned = Vec::new();
+        let mut common = Value::Null;
+        for entry in session.branch_entries() {
+            if entry["id"]
+                .as_str()
+                .is_some_and(|id| ancestors.contains(id))
+            {
+                common = entry["id"].clone();
+                break;
+            }
+            abandoned.push(entry);
+        }
+        abandoned.reverse();
+        preparation["commonAncestorId"] = common;
+        preparation["entriesToSummarize"] = abandoned
+            .iter()
+            .map(|entry| (*entry).clone())
+            .collect::<Vec<_>>()
+            .into();
+        if let Some(instructions) = options["customInstructions"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            preparation["customInstructions"] = instructions.into();
+        }
+        if let Some(replace) = options["replaceInstructions"].as_bool() {
+            preparation["replaceInstructions"] = replace.into();
+        }
+        if let Some(label) = options["label"].as_str().filter(|s| !s.is_empty()) {
+            preparation["label"] = label.into();
+        }
+        if self.listens("session_before_tree") {
+            let result = self.session_event_result(
+                object! {"type":"session_before_tree",preparation:preparation.clone()},
+                sink,
+            )?;
+            if result["cancel"] == true {
+                return Ok(object! {"cancelled":true});
+            }
+            if result["summary"].is_object() {
+                preparation["summary"] = result["summary"].clone();
+            }
+            if result.has_key("label") {
+                preparation["label"] = result["label"].clone();
+            }
+        }
+        let (leaf, draft) = if target["type"] == "custom_message" {
+            (
+                target["parentId"].as_str().filter(|id| !id.is_empty()),
+                crate::session_message::user_text(&target),
+            )
+        } else if target["message"]["role"] == "user" {
+            (
+                target["parentId"].as_str().filter(|id| !id.is_empty()),
+                crate::session_message::user_text(&target["message"]),
+            )
+        } else {
+            (target["id"].as_str(), String::new())
+        };
+        let summary = preparation["summary"]
+            .is_object()
+            .then(|| preparation["summary"].clone());
+        if options["summarize"] == true && summary.is_none() {
+            return Err("Branch summarization is unavailable for this extension navigation".into());
+        }
+        let session = self.session.as_mut().ok_or("Missing session")?;
+        let summarized = summary.is_some();
+        session.navigate(leaf, summary)?;
+        let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
+        if summarized {
+            event["summaryEntry"] = session.transcript.last().unwrap().clone();
+            event["fromExtension"] = true.into();
+        }
+        let label = preparation["label"].as_str().filter(|s| !s.is_empty());
+        if let Some(label) = label {
+            let label_target = if summarized {
+                session.leaf_id().clone()
+            } else {
+                target_id.into()
+            };
+            session.append_entry(object! {"type":"label",targetId:label_target,label:label})?;
+        }
+        event["newLeafId"] = session.leaf_id().clone();
+        self.restore_tree_loadout()?;
+        self.rebuild_session_history()?;
+        self.session_event(event, sink)?;
+        let mut result = object! {"cancelled":false};
+        if !draft.trim().is_empty() {
+            result["editorText"] = draft.into();
+        }
+        Ok(result)
+    }
     pub(crate) fn set_tools_expanded(&self, expanded: bool) -> Result<(), Error> {
         self.settings.transcript_display.lock().unwrap().expanded = expanded;
         self.extension_commands().set_tools_expanded(expanded)
@@ -971,6 +1199,29 @@ impl Agent {
             crate::extensions::SessionAction::PreflightTurn(input) => {
                 self.run_preflight_turn(input, sink)?;
                 return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::Compact { options, .. } => {
+                let instructions = options["customInstructions"].as_str();
+                self.compact(instructions, sink)
+                    .map_err(|error| Error::from(error.to_string()))?;
+                return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::NewSession { options } => {
+                return self.extension_new_session(&options, sink);
+            }
+            crate::extensions::SessionAction::Fork { entry_id, options } => {
+                return self.extension_fork(&entry_id, &options, sink);
+            }
+            crate::extensions::SessionAction::NavigateTree { target_id, options } => {
+                return self.extension_navigate_tree(&target_id, &options, sink);
+            }
+            crate::extensions::SessionAction::SwitchSession { path, options } => {
+                return self.extension_switch_session(&path, &options, sink);
+            }
+            crate::extensions::SessionAction::Reload => {
+                let args = self.args.clone();
+                self.reload(&args, sink)?;
+                return Ok(object! {"__piStale":true});
             }
             crate::extensions::SessionAction::Thinking(level) => {
                 self.sync_rpc_selection();
@@ -3384,13 +3635,57 @@ impl Agent {
         Ok(())
     }
 
+    pub(crate) fn system_prompt_options_public(&self) -> Value {
+        self.system_prompt_options()
+    }
+    fn system_prompt_options(&self) -> Value {
+        let mut available: Vec<_> = self
+            .definitions
+            .members()
+            .filter_map(|tool| tool["function"]["name"].as_str())
+            .collect();
+        let selected = available.clone();
+        available.extend(self.prompt_resources.available_builtins.iter().copied());
+        available.extend(self.extensions.direct_names());
+        let mcp_active = self.mcp.active_names();
+        available.extend(mcp_active.iter().map(String::as_str));
+        let mut snippets = Value::new_object();
+        let mut guidelines = Value::new_object();
+        if !self.args.no_builtin_tools && !self.args.no_tools {
+            for name in ["codemode", "tool_search"] {
+                if !available.contains(&name) && !self.extensions.registered.contains(name) {
+                    available.push(name);
+                }
+            }
+        }
+        for name in &available {
+            if let Some(prompt) = self.extensions.prompt.get(*name) {
+                snippets[*name] = prompt["snippet"].clone();
+                if let Value::Array(rules) = &prompt["guidelines"]
+                    && !rules.is_empty()
+                {
+                    guidelines[*name] = prompt["guidelines"].clone();
+                }
+            } else if let Some((snippet, rules)) = system_prompt::builtin_prompt(name) {
+                snippets[*name] = snippet.into();
+                if !rules.is_empty() {
+                    guidelines[*name] = rules.to_vec().into();
+                }
+            }
+        }
+        object! {
+            cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
+            selectedTools:selected,toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array()
+        }
+    }
     pub(crate) fn extension_context(&self, sink: &Events) -> Result<Value, Error> {
         let session = self.session.as_ref().ok_or("Missing session")?;
         let context = object! {
             mode:sink.mode(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:session_message::extension_projection(&session.transcript,session.leaf_id().as_str(),self.context_window()),labels:session::resolved_labels(&session.transcript),
             file:session.path.to_str().filter(|p|!p.is_empty()),sessionName:session.name(),thinkingLevel:self.thinking(),
-            model:self.model_description(),systemPrompt:self.messages[0]["content"].clone(),busy:false,pending:false,trusted:self.prompt_resources.trusted
+            model:self.model_description(),systemPrompt:self.messages[0]["content"].clone(),busy:false,pending:false,trusted:self.prompt_resources.trusted,
+            systemPromptOptions:self.system_prompt_options()
         };
         let mut context = context;
         if sink.mode() == "tui" {

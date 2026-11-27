@@ -22,6 +22,10 @@ for line in sys.stdin:
             sys.exit(0)
         pending.append(request)
         if len(pending) == 2 and not os.environ.get("MCP_BATCH_HOLD"):
+            if os.environ.get("MCP_BATCH_NOISE"):
+                print("fixture diagnostic", flush=True)
+                send({"jsonrpc": "1.0", "id": pending[0]["id"], "result": {}})
+                send({"jsonrpc": "2.0", "id": pending[1]["id"], "error": {"code": -32603}})
             for call in reversed(pending):
                 label = call["params"].get("arguments", {}).get("label", call["params"]["name"])
                 send({"jsonrpc":"2.0", "method":"notifications/progress", "params":{

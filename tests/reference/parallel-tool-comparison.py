@@ -98,6 +98,7 @@ def run(binary, scenario):
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
                     "env": {
                         "mcp-disconnect": {"MCP_BATCH_DISCONNECT": "after-result"},
+                        "mcp-noise": {"MCP_BATCH_NOISE": "1"},
                         "mcp-disconnect-single": {"MCP_BATCH_DISCONNECT": "before-results"},
                     }.get(scenario, {})
                 }}}))
@@ -146,7 +147,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith("mcp-disconnect"):
+            if scenario.startswith("mcp-disconnect") or scenario == "mcp-noise":
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events

@@ -13,12 +13,12 @@ mod batch_tests {
     use super::*;
 
     #[test]
-    fn routes_out_of_order_responses_and_progress_to_their_requests() {
+    fn routes_out_of_order_responses_and_progress_past_invalid_frames() {
         let script = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/mcp_out_of_order.py"
         );
-        let config = object! {command:"python3",args:[script],timeout:5};
+        let config = object! {command:"python3",args:[script],timeout:5,env:{MCP_BATCH_NOISE:"1"}};
         let (mut client, _, _) =
             Client::connect("batch", &config, None, &std::env::current_dir().unwrap()).unwrap();
         let mut progress = Vec::new();
@@ -101,7 +101,34 @@ fn workspace_root(cwd: &Path) -> Value {
     object! {uri:uri,name:name.as_ref()}
 }
 
+fn valid_stdio_message(msg: &Value) -> bool {
+    if !msg.is_object() || msg["jsonrpc"] != "2.0" {
+        return false;
+    }
+    if !msg.has_key("id") {
+        return msg["method"].is_string();
+    }
+    if !msg["id"].is_string() && !msg["id"].is_number() {
+        return false;
+    }
+    if msg["method"].is_string() {
+        return true;
+    }
+    if msg.has_key("result") {
+        return !msg.has_key("error");
+    }
+    msg["error"]["code"].is_number() && msg["error"]["message"].is_string()
+}
+
 impl Client {
+    fn decode_message(&self, line: &str) -> Result<Option<Value>, Error> {
+        if matches!(self.transport, Transport::Stdio(_)) {
+            // Like Pi, discard invalid stdout frames and keep waiting for the reply.
+            return Ok(json::parse(line).ok().filter(valid_stdio_message));
+        }
+        Ok(Some(json::parse(line)?))
+    }
+
     /// Send a group of requests on one connection and route responses by ID.
     /// Results retain request order even when the server answers out of order.
     pub(super) fn request_batch_with_progress(
@@ -179,10 +206,9 @@ impl Client {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(_) => return Err("MCP connection closed".into()),
             };
-            let msg = json::parse(&line)?;
-            if msg["jsonrpc"] != "2.0" {
-                return Err("Invalid JSON-RPC version".into());
-            }
+            let Some(msg) = self.decode_message(&line)? else {
+                continue;
+            };
             if let Some(notification) = msg["method"].as_str() {
                 if notification == "notifications/progress"
                     && msg["params"]["progress"].is_number()
@@ -397,7 +423,9 @@ impl Client {
                 }
                 Err(_) => return Err("MCP server closed the response stream".into()),
             };
-            let msg = json::parse(&line)?;
+            let Some(msg) = self.decode_message(&line)? else {
+                continue;
+            };
             if msg["jsonrpc"] != "2.0" {
                 return Err("Invalid JSON-RPC version".into());
             }
@@ -470,7 +498,9 @@ impl Client {
                 Transport::Http(h) => h.recv(Duration::ZERO),
             };
             let Ok(line) = received else { break };
-            let msg = json::parse(&line?)?;
+            let Some(msg) = self.decode_message(&line?)? else {
+                continue;
+            };
             if msg["jsonrpc"] == "2.0"
                 && let Some(method) = msg["method"].as_str()
             {

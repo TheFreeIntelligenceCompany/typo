@@ -3109,9 +3109,14 @@ fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
             dir.join("extensions/compact.ts"),
             r#"export default pi => {
   pi.on("session_before_compact", (_, ctx) => ctx.ui.notify("before idle: " + ctx.isIdle(), "info"));
-  pi.on("session_compact", (_, ctx) => {
+  pi.on("session_compact", async (_, ctx) => {
     ctx.ui.notify("after idle: " + ctx.isIdle(), "info");
     pi.sendUserMessage("manual hook follow-up", {deliverAs: "followUp"});
+    ctx.ui.notify("send returned", "info");
+    await Promise.resolve();
+    ctx.ui.notify("hook resumed", "info");
+    await Promise.resolve();
+    ctx.ui.notify("hook completed", "info");
   });
 };"#,
         )
@@ -3123,13 +3128,17 @@ fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
     c.until("type", "compaction_start");
     assert_eq!(c.until("method", "notify")["message"], "before idle: false");
     assert_eq!(c.until("method", "notify")["message"], "after idle: false");
-    let rejected = c.until("type", "extension_error");
+    assert_eq!(c.next()["message"], "send returned");
+    assert_eq!(c.next()["message"], "hook resumed");
+    let rejected = c.next();
+    assert_eq!(rejected["type"], "extension_error");
     assert_eq!(rejected["extensionPath"], "<runtime>");
     assert_eq!(rejected["event"], "send_user_message");
     assert_eq!(
         rejected["error"],
         "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
     );
+    assert_eq!(c.next()["message"], "hook completed");
     assert_eq!(c.until("type", "compaction_end")["aborted"], false);
     assert_eq!(c.until("id", "compact")["success"], true);
     assert_eq!(c.cmd("get_state")["data"]["pendingMessageCount"], 0);

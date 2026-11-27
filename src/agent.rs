@@ -1207,6 +1207,10 @@ impl Agent {
             if let Some(stored) = stored {
                 let mut context = self.tool_context(sink)?;
                 context["streaming"] = streaming.into();
+                if reason == "manual" {
+                    context["manualCompactionPromptError"] =
+                        crate::compaction::MANUAL_PROMPT_BLOCKED.into();
+                }
                 let commands = self.extension_commands().clone();
                 commands.lifecycle_with_session_actions(
                     object! {"type":"session_compact",compactionEntry:stored,reason:reason,
@@ -1214,17 +1218,7 @@ impl Agent {
                     context,
                     cancel,
                     |update| sink.emit(update),
-                    &mut |action| {
-                        if reason == "manual"
-                            && matches!(
-                                action,
-                                crate::extensions::SessionAction::SendUserMessage { .. }
-                            )
-                        {
-                            return Err(crate::compaction::MANUAL_PROMPT_BLOCKED.into());
-                        }
-                        self.handle_extension_action(action, sink)
-                    },
+                    &mut |action| self.handle_extension_action(action, sink),
                 )?;
             }
             Ok(result)

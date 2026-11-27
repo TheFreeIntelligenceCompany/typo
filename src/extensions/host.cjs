@@ -1458,6 +1458,18 @@ async function initialize(request) {
                     if (!context?.sessionActions || !controllers.has(context.requestId)) {
                         throw Error("User messages are unavailable in this extension callback");
                     }
+                    const blocked = context.sessionData.manualCompactionPromptError;
+                    if (blocked) {
+                        // Pi propagates the prompt rejection through sendUserMessage before reporting it.
+                        const report = Promise.resolve().then(() => blocked).then(error => {
+                            if (controllers.get(context.requestId)?.signal.aborted === false) {
+                                context.update({type:"extension_error",extensionPath:"<runtime>",
+                                    event:"send_user_message",error});
+                            }
+                        });
+                        (context.promptRejections ??= []).push(report);
+                        return;
+                    }
                     const streaming = context.sessionData.streaming ?? !context.ctx.isIdle();
                     void registryOperation("session.sendUserMessage",content,options,{busy:streaming})
                         .catch(() => {});
@@ -2436,6 +2448,8 @@ async function handle(request) {
                         reportError(path,event.type,err,ctx,update);
                     }
                 }
+                const promptRejections = extensionContext.getStore().promptRejections;
+                if (promptRejections) await Promise.all(promptRejections);
                 let result=replacement ?? null;
                 if (event.type === "before_provider_request") {
                     if (bedrockPayload) convertBedrockBlobs(event.payload, value => typeof value === "string" ? value : Buffer.from(value).toString("base64"));

@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1061 normalized keys
+- Rust tests indexed: 1062 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4413,7 +4413,92 @@ Cases in `packages/tui/test/keybindings.test.ts`:
 | `keys.test.ts` | 60 | PARTIAL | 0/0/0/0/60 |
 | `latex.test.ts` | 20 | PARTIAL | 0/0/0/0/20 |
 | `layout.test.ts` | 15 | PARTIAL | 0/0/0/0/15 |
-| `markdown.test.ts` | 81 | PARTIAL | 0/0/0/0/81 |
+| `markdown.test.ts` | 81 | PARTIAL | 80/0/0/0/1 |
+
+Cases in `packages/tui/test/markdown.test.ts`:
+
+- L31 `caches transformed Markdown by source and available width` → **UNVERIFIED** —
+- L69 `should render simple nested list` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L95 `should render deeply nested list` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L116 `should render ordered nested list` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L136 `should normalize ordered list markers by default` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L144 `should preserve source list markers when configured` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L172 `should render mixed ordered and unordered nested lists` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L192 `should render blank lines between loose list items` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L223 `should render task list markers` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L231 `should maintain numbering when code blocks are not indented (LLM output)` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L268 `should indent wrapped unordered list lines` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L276 `should indent wrapped ordered list lines` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L284 `should indent wrapped ordered list lines with multi-digit markers` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L292 `should indent wrapped nested list lines` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L300 `should indent wrapped nested list lines under ordered parents` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L308 `should render and wrap blockquotes inside list items` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L316 `should render and wrap code blocks inside list items` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L331 `should render simple table` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L355 `should render row dividers between data rows` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L373 `should keep column width at least the longest word` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L401 `should render table with alignment` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L423 `should handle tables with varying column widths` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L444 `should wrap table cells when table exceeds available width` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L472 `should not leak wrapped link styles into table borders or plain cells` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L523 `should restore the enclosing style after a wrapped table link` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L571 `should wrap long cell content to multiple lines` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L596 `should wrap long unbroken tokens inside table cells (not only at line start)` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L633 `should wrap styled inline code inside table cells without breaking borders` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L660 `should handle extremely narrow width gracefully` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L683 `should render table correctly when it fits naturally` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L709 `should respect paddingX when calculating table width` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L733 `should not add a trailing blank line when table is the last rendered block` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L755 `should render lists and tables together` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L786 `renders inline dollar and parenthesis delimiters` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L799 `renders display dollar delimiters without Markdown escape corruption` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L816 `renders display bracket delimiters` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L835 `aligns matrix rows with the opening delimiter` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L856 `renders lower limits beneath display operators` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L871 `renders math inside lists and tables` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L890 `does not treat currency, shell variables, or code spans as math` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L905 `preserves unsupported and incomplete LaTeX exactly` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L915 `preserves incomplete backslash delimiters while streaming` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L929 `does not render LaTeX inside escaped delimiters or code fences` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L937 `allows LaTeX rendering to be disabled` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L969 `switches from raw to rendered math when a streamed delimiter closes` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L986 `should normalize escaped punctuation by default` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L994 `should preserve source backslash escapes when configured` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1006 `should preserve gray italic styling after inline code` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1034 `should preserve gray italic styling after bold text` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1060 `should not leak styles into following lines when rendered in TUI` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1100 `should have only one blank line between code block and following paragraph` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1130 `should normalize paragraph and code block spacing to one blank line` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1160 `should not add a trailing blank line when code block is the last rendered block` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1178 `should have only one blank line between divider and following paragraph` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1206 `should not add a trailing blank line when divider is the last rendered block` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1220 `should have only one blank line between heading and following paragraph` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1246 `should not add a trailing blank line when heading is the last rendered block` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1260 `should have only one blank line between blockquote and following paragraph` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1288 `should not add a trailing blank line when blockquote is the last rendered block` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1302 `should apply consistent styling to all lines in lazy continuation blockquote` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1337 `should apply consistent styling to explicit multiline blockquote` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1367 `should render list content inside blockquotes` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1390 `should wrap long blockquote lines and add border to each wrapped line` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1416 `should properly indent wrapped blockquote lines with styling` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1447 `should render inline formatting inside blockquotes and reapply quote styling after` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1479 `should preserve heading styling after inline code` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1508 `should preserve heading styling after inline code for h1` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1524 `should not leak h1 underline into padding when inline code is the last token` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1548 `should preserve heading styling after bold text` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1564 `should render ~~text~~ as strikethrough` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1576 `should keep ~text~ as plain text` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1593 `should not duplicate URL for autolinked emails` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1607 `should not duplicate URL for bare URLs` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1620 `should show URL in parentheses when hyperlinks are not supported` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1632 `should show mailto URL in parentheses when hyperlinks are not supported` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1644 `should emit OSC 8 hyperlink sequence when terminal supports hyperlinks` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1665 `should use OSC 8 for mailto links when terminal supports hyperlinks` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1679 `should use OSC 8 for bare URLs when terminal supports hyperlinks` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1696 `should render content with HTML-like tags as text` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1717 `should render HTML tags in code blocks correctly` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+- L1733 `stabilizes partial closing fence rendering` → **REVIEWED** src/interactive/markdown/upstream.rs::upstream_suite_adapter
+
 | `mouse-components.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
 
 Cases in `packages/tui/test/mouse-components.test.ts`:
@@ -4654,10 +4739,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 551
+- REVIEWED: 631
 - RUST: 0
 - DIFF: 272
 - TS-ONLY: 37
-- UNVERIFIED: 4184
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4493 entries)
+- UNVERIFIED: 4104
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4413 entries)
 

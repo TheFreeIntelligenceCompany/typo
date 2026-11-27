@@ -10,14 +10,26 @@ Upstream credit: Pi by Mario Zechner and the Pi contributors (MIT).
 
 Run: `python3 tests/reference/direct-provider-loopback.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port`
 
-Existing (unchanged): per API — `openai-completions`, `anthropic-messages`,
-`google-generative-ai` — streaming, a `read` file-tool round trip, resume
-(`--continue`), normalized core event sequence, request-0 keys / `stream`
-flag / tool names, and exactly 3 provider requests per CLI.
+Per API — all ten advertised chat APIs (`openai-completions`,
+`anthropic-messages`, `google-generative-ai`, `openai-responses`,
+`azure-openai-responses`, `openai-codex-responses`, `mistral-conversations`,
+`google-vertex`, `bedrock-converse-stream`, `pi-messages`) — streaming, a
+`read` file-tool round trip, resume (`--continue`), normalized core event
+sequence, request-0 keys / `stream` flag / tool names, and exactly 3
+provider requests per CLI. Bedrock responses are binary Amazon Event
+Stream frames with valid CRC32s built by the fixture; Codex uses a
+synthetic unsigned JWT carrying a fixture `chatgpt_account_id` claim;
+Vertex is routed on a `/vertex` base-URL suffix so its
+`:streamGenerateContent` path stays distinct from `google-generative-ai`;
+Azure is split from OpenAI Responses by the `api-key` header /
+`api-version` query. `pi-messages` carries no tool declarations, so its
+request-shape check compares keys/stream only.
 
-Added in this change (RPC mode, same three APIs, `retry.provider.maxRetries=0`
-so provider/SDK retries cannot mask the agent-level policy;
-`retry.maxRetries=2`, `baseDelayMs=1` unless noted):
+RPC mode (nine SSE APIs; Bedrock excluded because Pi's AWS SDK retries
+transport failures internally and request counts cannot isolate the
+agent-level policy), `retry.provider.maxRetries=0` so provider/SDK
+retries cannot mask the agent-level policy; `retry.maxRetries=2`,
+`baseDelayMs=1` unless noted:
 
 | Scenario | Server behaviour | Expected observable (both CLIs) |
 | --- | --- | --- |
@@ -36,10 +48,17 @@ because HTTP error phrasing is adapter-formatted in both implementations
 
 Status in this worktree: **not executed**. This sandbox refuses
 `bind(127.0.0.1)` (`PermissionError: [Errno 1] Operation not permitted`, also
-recorded in [RELEASE_AUDIT.md](../RELEASE_AUDIT.md)) and no Rust binary was
-built (cold/release builds were out of scope for this round). The reconciler
-must run the command above on the integrated revision; a failure there is a
-real differential and should be fixed in production only from that output.
+recorded in [RELEASE_AUDIT.md](../RELEASE_AUDIT.md)), and the shared disk
+was at 100% during this round, so no Rust binary could be built
+(`cargo check --locked --lib` passes, including the new Mistral,
+pi-messages, and Azure unit tests; the full test-binary link and the
+loopback run remain outstanding). The reconciler must run the command
+above on the integrated revision; a failure there is a real differential
+and should be fixed in production only from that output. Note: on this
+toolchain (Rust 1.92) the base revision already fails
+`cargo check --tests` for the `pi-port` bin target
+(`src/agent.rs:1953` type inference, `src/path_input.rs:249` moved value);
+both are committed at `74acea4` in files this change does not touch.
 
 ## Advertised transport inventory (gap list)
 
@@ -53,13 +72,13 @@ generated into `CHAT` by [build.rs](../build.rs)) or in Pi 1.0.0
 | `openai-completions` | 717 | SSE via curl (`src/provider.rs`) | yes (happy + retry/cancel) | live only via matrix below |
 | `anthropic-messages` | 348 | SSE via curl | yes (happy + retry/cancel) | live only via matrix below |
 | `google-generative-ai` | 29 | SSE via curl | yes (happy + retry/cancel) | live only via matrix below |
-| `openai-responses` | 131 | SSE via curl (`src/responses.rs`) | **no** | only OpenRouter-live + Rust unit tests; add loopback Responses SSE or run live matrix |
-| `azure-openai-responses` | 44 | SSE, Azure endpoint/deployment | **no** | needs Azure resource + `AZURE_OPENAI_API_KEY`/OAuth; live only |
-| `openai-codex-responses` | 9 | SSE **or WebSocket** (`src/codex_responses/websocket.rs`) | **no** (Rust WS unit fixtures only) | ChatGPT OAuth only; live only |
-| `bedrock-converse-stream` | 180 | AWS event-stream, SigV4/bearer (`src/bedrock.rs`) | **no** | needs AWS credentials/region; live only |
-| `mistral-conversations` | 32 | SSE (`src/mistral.rs`) | **no** | Rust unit tests only; add loopback or live |
-| `google-vertex` | 14 | SSE, ADC/OAuth + project/location (`src/google.rs`, `src/vertex_auth.rs`) | **no** | needs Google Cloud ADC; live only |
-| `pi-messages` | 28 (radius) | SSE gateway (`src/pi_messages.rs`) | **no** | needs Radius gateway credential; live only |
+| `openai-responses` | 131 | SSE via curl (`src/responses.rs`) | yes (happy + retry/cancel) | live only via matrix below |
+| `azure-openai-responses` | 44 | SSE, Azure endpoint/deployment | yes (happy + retry/cancel) | live needs Azure resource + `AZURE_OPENAI_API_KEY`/OAuth |
+| `openai-codex-responses` | 9 | SSE **or WebSocket** (`src/codex_responses/websocket.rs`) | yes, SSE happy + retry/cancel (WS unit fixtures only) | live needs ChatGPT OAuth |
+| `bedrock-converse-stream` | 180 | AWS event-stream, SigV4/bearer (`src/bedrock.rs`) | yes, happy/tool/resume only (event-stream frames) | live needs AWS credentials/region |
+| `mistral-conversations` | 32 | SSE (`src/mistral.rs`) | yes (happy + retry/cancel) | live only via matrix below |
+| `google-vertex` | 14 | SSE, ADC/OAuth + project/location (`src/google.rs`, `src/vertex_auth.rs`) | yes (happy + retry/cancel, API-key path) | live needs Google Cloud ADC |
+| `pi-messages` | 28 (radius) | SSE gateway (`src/pi_messages.rs`) | yes (happy + retry/cancel) | live needs Radius gateway credential |
 
 Non-chat advertised APIs (out of scope for this chat fixture, listed so they
 are not silently counted as covered): `openrouter-images` (image models in
@@ -83,6 +102,23 @@ Rust retries only `google-*` and `openai-completions` at that layer
 (`retry_provider_request` in [src/provider.rs](../src/provider.rs), settings
 `retry.provider.maxRetries`, default 0), Pi retries inside each SDK /
 `retryGoogleRequest`. The loopback scenarios pin it to 0 in both.
+
+## Results record (branch `muse/20261127-125258/providers`, base `74acea4`)
+
+Simulated traffic (deterministic loopback fixture, synthetic credentials):
+
+| Coverage | Model | Outcome |
+| --- | --- | --- |
+| Happy stream + `read` tool + resume, 10 APIs | `m` (fixture) | fixture implemented; **not executed** in this worktree (loopback bind refused; disk full) |
+| RPC retry/cancel/error, 9 SSE APIs | `m` (fixture) | fixture implemented; **not executed** in this worktree |
+| Mistral stream/wire, pi-messages stream/diagnostics, Azure loopback URL (Rust unit tests) | — | `cargo check --locked --lib` passes; test execution blocked by disk |
+
+Live traffic (authorized credentials, coordinator-owned): rows L1–L9 below
+were **not run** in this worktree — no authorized direct-provider
+credentials were presented and none were inspected. Earlier authorized
+OpenRouter evidence (L9 shape) is recorded in [HANDOFF.md](../HANDOFF.md).
+Record actual model and outcome per row when run; simulated `m` results
+must never be reported as live results.
 
 ## Authorized-live matrix (run only with your own credentials)
 

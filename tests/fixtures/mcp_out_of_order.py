@@ -18,6 +18,8 @@ for line in sys.stdin:
         send({"jsonrpc":"2.0", "id":request["id"], "result":{"tools":[{
             "name":"probe", "description":"out of order", "inputSchema":{"type":"object", "properties":{"label":{"type":"string"}}, "required":["label"]}}]}})
     elif method == "tools/call":
+        if os.environ.get("MCP_BATCH_DISCONNECT") == "before-results":
+            sys.exit(0)
         pending.append(request)
         if len(pending) == 2 and not os.environ.get("MCP_BATCH_HOLD"):
             for call in reversed(pending):
@@ -27,5 +29,7 @@ for line in sys.stdin:
                     "message":label}})
                 send({"jsonrpc":"2.0", "id":call["id"], "result":{
                     "content":[{"type":"text", "text":label}]}})
+                if os.environ.get("MCP_BATCH_DISCONNECT") == "after-result":
+                    sys.exit(0)
     elif method == "ping":
         send({"jsonrpc":"2.0", "id":request["id"], "result":{}})

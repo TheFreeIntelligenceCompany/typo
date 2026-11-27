@@ -177,7 +177,7 @@ impl Client {
             let line = match received {
                 Ok(line) => line?,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => return Err("MCP server closed the response stream".into()),
+                Err(_) => return Err("MCP connection closed".into()),
             };
             let msg = json::parse(&line)?;
             if msg["jsonrpc"] != "2.0" {
@@ -392,6 +392,9 @@ impl Client {
             let line = match received {
                 Ok(line) => line?,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) if matches!(self.transport, Transport::Stdio(_)) => {
+                    return Err("MCP connection closed".into());
+                }
                 Err(_) => return Err("MCP server closed the response stream".into()),
             };
             let msg = json::parse(&line)?;

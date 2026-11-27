@@ -52,10 +52,12 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
-                    if scenario in ("mcp", "mcp-invalid"):
+                    if scenario.startswith("mcp"):
                         tool_inputs = [("slow", {"label": "slow"}), ("fast", {"label": "fast"})]
                         if scenario == "mcp-invalid":
                             tool_inputs.insert(1, ("invalid", {}))
+                        elif scenario == "mcp-disconnect-single":
+                            tool_inputs = tool_inputs[:1]
                         calls = [
                             {"index": index, "id": call_id, "type": "function", "function": {
                                 "name": "mcp__docs__probe", "arguments": json.dumps(args)}}
@@ -90,17 +92,21 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
-            if scenario in ("mcp", "mcp-invalid"):
+            if scenario.startswith("mcp"):
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"docs": {
-                    "command": sys.executable, "args": [str(peer)], "exposure": "direct"
+                    "command": sys.executable, "args": [str(peer)], "exposure": "direct",
+                    "env": {
+                        "mcp-disconnect": {"MCP_BATCH_DISCONNECT": "after-result"},
+                        "mcp-disconnect-single": {"MCP_BATCH_DISCONNECT": "before-results"},
+                    }.get(scenario, {})
                 }}}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario not in ("builtin", "mcp", "mcp-invalid", "bash-updates", "bash-throttle", "bash-truncation", "bash-byte-truncation"):
+            elif scenario != "builtin" and not scenario.startswith(("mcp", "bash-")):
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
                 hooks = '''pi.on("tool_call", event => { if (event.toolCallId === "fast") event.input.delay = 20; });
@@ -130,7 +136,7 @@ export default pi => { %s pi.registerTool({
             results = [event["message"]["toolCallId"] for event in events
                        if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
             updates = [(event["toolCallId"], (event.get("partialResult", {}).get("content") or [{}])[0].get("text"))
-                       for event in events if event["type"] == "tool_execution_update" and (not scenario.startswith("bash-") or event["toolCallId"] == "slow")] if scenario in ("mcp", "mcp-invalid", "bash-updates", "bash-throttle") else []
+                       for event in events if event["type"] == "tool_execution_update" and (not scenario.startswith("bash-") or event["toolCallId"] == "slow")] if scenario.startswith("mcp") or scenario in ("bash-updates", "bash-throttle") else []
             if scenario in ("bash-truncation", "bash-byte-truncation"):
                 updates = []
                 for event in events:
@@ -140,6 +146,11 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
+            if scenario.startswith("mcp-disconnect"):
+                results = [(event["message"]["toolCallId"], event["message"]["isError"],
+                            event["message"]["content"][0]["text"])
+                           for event in events
+                           if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
             if len(requests) != 2:
                 raise RuntimeError(f"expected two provider requests, got {len(requests)}")
             log = root / "lifecycle"
@@ -154,7 +165,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp")
+    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single")
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

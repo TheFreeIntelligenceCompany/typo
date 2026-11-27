@@ -1143,6 +1143,13 @@ pub fn run(
     #[cfg(not(any(unix, windows)))]
     show_history(&agent);
     let mut sink = Events::terminal(fullscreen, agent.settings.hide_thinking);
+    // SIGTERM/SIGHUP: upstream disposes the session (session_shutdown) before
+    // restoring the terminal and exits 0. Keep the handle alive until the
+    // editor has been dropped below; the cell tracks cancel replacement.
+    #[cfg(unix)]
+    let signal_cancel = std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone()));
+    #[cfg(unix)]
+    let _signal_handle = crate::terminal::install_signal_handler(signal_cancel.clone())?;
     agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
@@ -1159,7 +1166,7 @@ pub fn run(
     let mut input = io::stdin().lock();
     let mut initial = prompts.into_iter();
     let mut decisions = TrustDecisions::new();
-    while !sink.shutdown_requested() {
+    while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
         agent.run_triggered_messages(&mut sink)?;
         if agent.prompt_resources.resolved_project_trust {
             decisions
@@ -1199,7 +1206,7 @@ pub fn run(
                 let edited = editor.read(
                     sink.take_editor_changes(),
                     &agent.settings.external_editor.clone(),
-                    || sink.shutdown_requested(),
+                    || sink.shutdown_requested() || crate::terminal::process_signal() != 0,
                     agent.cache_warmer.monitor(),
                     |editor, event, before, after| {
                         sink.set_editor_cursor(before, after);
@@ -1404,6 +1411,10 @@ pub fn run(
                 let handled = command(line, &mut agent, args, &mut decisions, fullscreen, &sink);
                 if line.starts_with('!') && sink.cancel.aborted() {
                     sink.cancel = Default::default();
+                    #[cfg(unix)]
+                    {
+                        *signal_cancel.lock().unwrap() = sink.cancel.clone();
+                    }
                 }
                 match handled {
                     Ok(true) => {
@@ -1437,12 +1448,16 @@ pub fn run(
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;
             let error = e.to_string();
-            if !sink.already_rendered_error(&error) {
+            if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
                 eprintln!("{}", printable(&error));
             }
         }
         if sink.cancel.aborted() {
             sink.cancel = Default::default();
+            #[cfg(unix)]
+            {
+                *signal_cancel.lock().unwrap() = sink.cancel.clone();
+            }
         }
     }
     agent.session_event(
@@ -1451,10 +1466,14 @@ pub fn run(
     )?;
     #[cfg(any(unix, windows))]
     drop(editor);
-    if fullscreen && agent.settings.exit_transcript {
+    // Upstream signal shutdown exits after terminal restore without the
+    // resume hint or exit transcript printed by an interactive quit.
+    let signalled = crate::terminal::process_signal() != 0;
+    if fullscreen && agent.settings.exit_transcript && !signalled {
         show_history(&agent);
     }
-    if let Some(session) = &agent.session
+    if !signalled
+        && let Some(session) = &agent.session
         && session.path.is_file()
     {
         let path = session.path.to_string_lossy();

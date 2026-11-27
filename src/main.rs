@@ -451,6 +451,10 @@ fn run(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
+    #[cfg(unix)]
+    let _signal_handle = terminal::install_signal_handler(std::sync::Arc::new(
+        std::sync::Mutex::new(sink.cancel.clone()),
+    ))?;
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
@@ -492,10 +496,19 @@ fn run(mut args: Args) -> Result<(), Error> {
         }
         Ok(())
     })();
-    result.and(agent.session_event(
+    let result = result.and(agent.session_event(
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,
-    ))
+    ));
+    // Upstream print mode disposes, then exits 129 (SIGHUP) / 143 (SIGTERM).
+    #[cfg(unix)]
+    {
+        let signal = terminal::process_signal();
+        if signal != 0 {
+            std::process::exit(128 + signal);
+        }
+    }
+    result
 }
 fn main() -> ExitCode {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();

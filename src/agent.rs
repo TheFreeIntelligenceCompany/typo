@@ -5754,11 +5754,10 @@ impl Agent {
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
-                let overflow = stop == "error"
-                    && crate::compaction::overflow_error(
-                        &error,
-                        assistant["provider"].as_str().unwrap_or(""),
-                    );
+                let overflow = crate::compaction::is_context_overflow(
+                    &assistant,
+                    conn.descriptor["contextWindow"].as_u64(),
+                );
                 if overflow {
                     if self.recover_overflow(
                         sink,
@@ -5816,13 +5815,12 @@ impl Agent {
                 attempts = 0;
             }
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
-            let cut_short = stop == "length"
-                && reply["tool_calls"].is_empty()
-                && assistant["usage"]["output"].as_u64().unwrap_or(0) < desired;
-            let overflow = stop == "error"
-                && crate::compaction::overflow_error(
-                    assistant["errorMessage"].as_str().unwrap_or(""),
-                    &conn.provider,
+            let cut_short = reply["tool_calls"].is_empty()
+                && crate::compaction::is_recoverable_length(&assistant, desired);
+            let overflow = matches!(stop, "error" | "length")
+                && crate::compaction::is_context_overflow(
+                    &assistant,
+                    conn.descriptor["contextWindow"].as_u64(),
                 );
             if !matches!(stop, "error" | "aborted") {
                 self.messages.push(

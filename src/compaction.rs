@@ -660,6 +660,41 @@ pub fn overflow_error(error: &str, provider: &str) -> bool {
             .any(|p| lower.starts_with(p)))
 }
 
+/// Match Pi's `isContextOverflow` for error messages, silent usage overflow, and
+/// length stops where the provider filled the context window with no output.
+pub fn is_context_overflow(message: &Value, context_window: Option<u64>) -> bool {
+    let stop = message["stopReason"].as_str().unwrap_or("");
+    if stop == "error"
+        && let Some(error) = message["errorMessage"].as_str()
+        && overflow_error(error, message["provider"].as_str().unwrap_or(""))
+    {
+        return true;
+    }
+    let Some(window) = context_window.filter(|window| *window > 0) else {
+        return false;
+    };
+    let input = message["usage"]["input"]
+        .as_u64()
+        .unwrap_or(0)
+        .saturating_add(message["usage"]["cacheRead"].as_u64().unwrap_or(0));
+    if stop == "stop" {
+        return input > window;
+    }
+    stop == "length"
+        && message["usage"]["output"].as_u64() == Some(0)
+        && input as f64 >= window as f64 * 0.99
+}
+
+/// Match Pi's `isRecoverableLength`: a length stop below the caller's desired
+/// output limit may recover with one bounded compact-and-retry attempt.
+pub fn is_recoverable_length(message: &Value, desired_max_output: u64) -> bool {
+    message["stopReason"].as_str() == Some("length")
+        && desired_max_output > 0
+        && message["usage"]["output"]
+            .as_u64()
+            .is_some_and(|output| output < desired_max_output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -966,5 +1001,310 @@ mod tests {
         ] {
             assert!(Settings(cfg).model_tokens("reserveTokens", "a/b").is_err());
         }
+    }
+}
+
+/// Upstream: `packages/ai/test/overflow.test.ts` at Pi 1.0.0
+/// (`a13d35a742c6ef8462812a28fbe1d8c8b7431c32`). Each test keeps the pinned
+/// input and expectation verbatim, and drives the production detector used by
+/// `Agent::check_threshold` and `Agent::recover_overflow`.
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+
+    fn error_message(error: &str, provider: &str) -> Value {
+        object! {
+            role: "assistant",
+            content: [],
+            api: "openai-completions",
+            provider: provider,
+            model: "qwen3.5:35b",
+            usage: {
+                input: 0_u64, output: 0_u64, cacheRead: 0_u64, cacheWrite: 0_u64, totalTokens: 0_u64,
+                cost: {input: 0_u64, output: 0_u64, cacheRead: 0_u64, cacheWrite: 0_u64, total: 0_u64}
+            },
+            stopReason: "error",
+            errorMessage: error,
+            timestamp: 0_u64
+        }
+    }
+
+    fn stop_message(
+        stop: &str,
+        input: u64,
+        cache_read: u64,
+        cache_write: u64,
+        output: u64,
+        api: &str,
+        provider: &str,
+        model: &str,
+    ) -> Value {
+        object! {
+            role: "assistant",
+            content: [],
+            api: api,
+            provider: provider,
+            model: model,
+            usage: {
+                input: input, output: output, cacheRead: cache_read, cacheWrite: cache_write,
+                totalTokens: input + cache_read + cache_write + output,
+                cost: {input: 0_u64, output: 0_u64, cacheRead: 0_u64, cacheWrite: 0_u64, total: 0_u64}
+            },
+            stopReason: stop,
+            timestamp: 0_u64
+        }
+    }
+
+    fn length_stop(input: u64, cache_read: u64, output: u64) -> Value {
+        stop_message(
+            "length",
+            input,
+            cache_read,
+            0,
+            output,
+            "openai-completions",
+            "test-provider",
+            "test-model",
+        )
+    }
+
+    // Overflow.test.ts:33
+    #[test]
+    fn overflow_detects_explicit_ollama_prompt_too_long_errors() {
+        let message = error_message(
+            "400 `prompt too long; exceeded max context length by 100918 tokens`",
+            "ollama",
+        );
+        assert!(is_context_overflow(&message, Some(32768)));
+    }
+
+    // Overflow.test.ts:38
+    #[test]
+    fn overflow_detects_z_ai_prompt_too_long_errors() {
+        let message = error_message(
+            "400 {\"code\":\"1261\",\"message\":\"Prompt too long\"}",
+            "zai",
+        );
+        assert!(is_context_overflow(&message, Some(1048576)));
+    }
+
+    // Overflow.test.ts:44
+    #[test]
+    fn overflow_detects_z_ai_cn_endpoint_prompt_exceeds_max_length_errors() {
+        let message = error_message(
+            "400 {\"code\":\"1261\",\"message\":\"Prompt exceeds max length\"}",
+            "zai",
+        );
+        assert!(is_context_overflow(&message, Some(1048576)));
+    }
+
+    // Overflow.test.ts:50
+    #[test]
+    fn overflow_detects_together_ai_context_length_errors() {
+        let message = error_message(
+            "400 The input (516368 tokens) is longer than the model's context length (262144 tokens).",
+            "ollama",
+        );
+        assert!(is_context_overflow(&message, Some(262144)));
+    }
+
+    // Overflow.test.ts:57
+    #[test]
+    fn overflow_detects_litellm_wrapped_openai_maximum_context_length_errors() {
+        let message = error_message(
+            "Error: 503 litellm.ServiceUnavailableError: litellm.MidStreamFallbackError: litellm.APIConnectionError: APIConnectionError: OpenAIException - Requested token count exceeds the model's maximum context length of 131072 tokens.",
+            "ollama",
+        );
+        assert!(is_context_overflow(&message, Some(131072)));
+    }
+
+    // Overflow.test.ts:64
+    #[test]
+    fn overflow_detects_openai_compatible_parenthesized_maximum_context_length_errors() {
+        let message = error_message(
+            "Error: 400 Input length (265330) exceeds model's maximum context length (262144).",
+            "ollama",
+        );
+        assert!(is_context_overflow(&message, Some(262144)));
+    }
+
+    // Overflow.test.ts:71
+    #[test]
+    fn overflow_detects_openrouter_poolside_maximum_allowed_input_length_errors() {
+        let message = error_message(
+            "Provider returned error: Input length 131393 exceeds the maximum allowed input length of 131040 tokens.",
+            "ollama",
+        );
+        assert!(is_context_overflow(&message, Some(131072)));
+    }
+
+    // Overflow.test.ts:78
+    #[test]
+    fn overflow_detects_ds4_configured_context_size_errors() {
+        assert!(is_context_overflow(
+            &error_message(
+                "400 Prompt has 256468 tokens, but the configured context size is 256000 tokens",
+                "ollama",
+            ),
+            Some(256000),
+        ));
+        assert!(is_context_overflow(
+            &error_message(
+                "Prompt has 5,958,968 tokens, but the configured context size is 256,000 tokens",
+                "ollama",
+            ),
+            Some(256000),
+        ));
+    }
+
+    // Overflow.test.ts:90
+    #[test]
+    fn overflow_does_not_treat_generic_non_overflow_ollama_errors_as_overflow() {
+        let message = error_message("500 `model runner crashed unexpectedly`", "ollama");
+        assert!(!is_context_overflow(&message, Some(32768)));
+    }
+
+    // Overflow.test.ts:95
+    #[test]
+    fn overflow_only_treats_bodyless_400_and_413_errors_as_overflow_for_cerebras() {
+        for error in ["400 status code (no body)", "413 status code (no body)"] {
+            assert!(is_context_overflow(
+                &error_message(error, "cerebras"),
+                Some(131072)
+            ));
+            assert!(!is_context_overflow(
+                &error_message(error, "opencode-go"),
+                Some(1000000)
+            ));
+        }
+    }
+
+    // Overflow.test.ts:103
+    #[test]
+    fn overflow_does_not_treat_bedrock_throttling_too_many_tokens_as_overflow() {
+        let message = error_message(
+            "Throttling error: Too many tokens, please wait before trying again.",
+            "ollama",
+        );
+        assert!(!is_context_overflow(&message, Some(200000)));
+    }
+
+    // Overflow.test.ts:110
+    #[test]
+    fn overflow_does_not_treat_bedrock_service_unavailable_as_overflow() {
+        let message = error_message(
+            "Service unavailable: The service is temporarily unavailable.",
+            "ollama",
+        );
+        assert!(!is_context_overflow(&message, Some(200000)));
+    }
+
+    // Overflow.test.ts:115
+    #[test]
+    fn overflow_does_not_treat_generic_rate_limit_errors_as_overflow() {
+        let message = error_message(
+            "Rate limit exceeded, please retry after 30 seconds.",
+            "ollama",
+        );
+        assert!(!is_context_overflow(&message, Some(200000)));
+    }
+
+    // Overflow.test.ts:120
+    #[test]
+    fn overflow_does_not_treat_http_429_style_errors_as_overflow() {
+        let message = error_message("Too many requests. Please slow down.", "ollama");
+        assert!(!is_context_overflow(&message, Some(200000)));
+    }
+
+    // Overflow.test.ts:154
+    #[test]
+    fn overflow_detects_xiaomi_style_length_stop_with_zero_output_and_filled_context() {
+        let message = stop_message(
+            "length",
+            58,
+            1048512,
+            0,
+            0,
+            "openai-completions",
+            "xiaomi",
+            "mimo-v2.5-pro",
+        );
+        assert!(is_context_overflow(&message, Some(1048576)));
+    }
+
+    // Overflow.test.ts:165
+    #[test]
+    fn recoverable_length_accepts_a_length_stop_below_the_desired_output_limit() {
+        let message = stop_message(
+            "length",
+            3,
+            253584,
+            25554,
+            16,
+            "openai-responses",
+            "openai",
+            "gpt-5.6-sol",
+        );
+        assert!(is_recoverable_length(&message, 128000));
+    }
+
+    // Overflow.test.ts:178
+    #[test]
+    fn recoverable_length_rejects_a_length_stop_that_reached_the_desired_output_limit() {
+        let message = length_stop(4062, 0, 1024);
+        assert!(!is_recoverable_length(&message, 1024));
+    }
+
+    // Overflow.test.ts:183
+    #[test]
+    fn recoverable_length_accepts_zero_output_length_stops_without_context_metadata() {
+        let message = length_stop(100, 0, 0);
+        assert!(is_recoverable_length(&message, 128000));
+    }
+
+    // Overflow.test.ts:188
+    #[test]
+    fn overflow_does_not_treat_normal_length_stops_with_output_as_context_overflow() {
+        let message = length_stop(1000, 0, 4096);
+        assert!(!is_context_overflow(&message, Some(200000)));
+    }
+
+    // Overflow.test.ts:193
+    #[test]
+    fn overflow_does_not_treat_zero_output_length_stops_far_below_context_as_overflow() {
+        let message = length_stop(100, 0, 0);
+        assert!(!is_context_overflow(&message, Some(200000)));
+    }
+
+    // The silent-overflow branch is documented in overflow.ts but not covered by
+    // a literal overflow.test.ts case. Keep the boundary and cacheRead semantics
+    // pinned here because check_threshold relies on them.
+    #[test]
+    fn overflow_detects_silent_successful_usage_above_the_context_window() {
+        let at_window = stop_message("stop", 90, 10, 0, 1, "openai-completions", "zai", "glm-5.2");
+        assert!(!is_context_overflow(&at_window, Some(100)));
+        let above_window =
+            stop_message("stop", 90, 11, 0, 1, "openai-completions", "zai", "glm-5.2");
+        assert!(is_context_overflow(&above_window, Some(100)));
+        assert!(!is_context_overflow(&above_window, None));
+        assert!(!is_context_overflow(&above_window, Some(0)));
+    }
+
+    #[test]
+    fn recoverable_length_rejects_non_length_and_unknown_output_messages() {
+        let normal = stop_message(
+            "stop",
+            1,
+            0,
+            0,
+            0,
+            "openai-completions",
+            "test-provider",
+            "test-model",
+        );
+        assert!(!is_recoverable_length(&normal, 128000));
+        let unknown_output = object! {stopReason:"length",usage:{}};
+        assert!(!is_recoverable_length(&unknown_output, 128000));
+        assert!(!is_recoverable_length(&length_stop(1, 0, 0), 0));
     }
 }

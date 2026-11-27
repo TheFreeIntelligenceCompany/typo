@@ -1,0 +1,182 @@
+{
+  "suite": "packages/ai/test/overflow.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "python3 tests/reference/compare-vitest-rust.py --upstream /tmp/pi-v100-tag-current tests/reference/upstream-suites/S272681e521.json /Users/dennison/develop/pi-morph-queue-AUo9Ig/target/debug/deps/pi_port-badda5d99b26a1ec compaction::overflow_tests",
+  "seconds": 1.231,
+  "cases": [
+    {
+      "line": 33,
+      "title": "detects explicit Ollama prompt-too-long errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_explicit_ollama_prompt_too_long_errors"
+    },
+    {
+      "line": 38,
+      "title": "detects z.ai prompt-too-long errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_z_ai_prompt_too_long_errors"
+    },
+    {
+      "line": 44,
+      "title": "detects z.ai CN endpoint prompt-exceeds-max-length errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_z_ai_cn_endpoint_prompt_exceeds_max_length_errors"
+    },
+    {
+      "line": 50,
+      "title": "detects Together AI context length errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_together_ai_context_length_errors"
+    },
+    {
+      "line": 57,
+      "title": "detects LiteLLM-wrapped OpenAI maximum context length errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_litellm_wrapped_openai_maximum_context_length_errors"
+    },
+    {
+      "line": 64,
+      "title": "detects OpenAI-compatible parenthesized maximum context length errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_openai_compatible_parenthesized_maximum_context_length_errors"
+    },
+    {
+      "line": 71,
+      "title": "detects OpenRouter Poolside maximum allowed input length errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_openrouter_poolside_maximum_allowed_input_length_errors"
+    },
+    {
+      "line": 78,
+      "title": "detects DS4 configured context size errors",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_ds4_configured_context_size_errors"
+    },
+    {
+      "line": 90,
+      "title": "does not treat generic non-overflow Ollama errors as overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_generic_non_overflow_ollama_errors_as_overflow"
+    },
+    {
+      "line": 95,
+      "title": "only treats bodyless 400 and 413 errors as overflow for Cerebras",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_only_treats_bodyless_400_and_413_errors_as_overflow_for_cerebras"
+    },
+    {
+      "line": 103,
+      "title": "does not treat Bedrock throttling 'Too many tokens' as overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_bedrock_throttling_too_many_tokens_as_overflow"
+    },
+    {
+      "line": 110,
+      "title": "does not treat Bedrock service unavailable as overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_bedrock_service_unavailable_as_overflow"
+    },
+    {
+      "line": 115,
+      "title": "does not treat generic rate limit errors as overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_generic_rate_limit_errors_as_overflow"
+    },
+    {
+      "line": 120,
+      "title": "does not treat HTTP 429 style errors as overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_http_429_style_errors_as_overflow"
+    },
+    {
+      "line": 154,
+      "title": "detects Xiaomi-style overflow (length stop with zero output and filled context)",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_xiaomi_style_length_stop_with_zero_output_and_filled_context"
+    },
+    {
+      "line": 165,
+      "title": "treats a length stop below the desired output limit as recoverable",
+      "status": "verified",
+      "evidence": "src/compaction.rs::recoverable_length_accepts_a_length_stop_below_the_desired_output_limit"
+    },
+    {
+      "line": 178,
+      "title": "does not recover a length stop that reached the desired output limit",
+      "status": "verified",
+      "evidence": "src/compaction.rs::recoverable_length_rejects_a_length_stop_that_reached_the_desired_output_limit"
+    },
+    {
+      "line": 183,
+      "title": "treats zero-output length stops as recoverable without context metadata",
+      "status": "verified",
+      "evidence": "src/compaction.rs::recoverable_length_accepts_zero_output_length_stops_without_context_metadata"
+    },
+    {
+      "line": 188,
+      "title": "does not treat normal length stops with output as context overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_normal_length_stops_with_output_as_context_overflow"
+    },
+    {
+      "line": 193,
+      "title": "does not treat zero-output length stops far below context as context overflow",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_does_not_treat_zero_output_length_stops_far_below_context_as_overflow"
+    }
+  ],
+  "generated_cases": [],
+  "skips": [],
+  "additional_checks": [
+    {
+      "name": "silent overflow compacts a completed response without retrying it",
+      "status": "verified",
+      "evidence": "tests/rpc.rs::silent_overflow_compacts_a_completed_response_without_retrying_it",
+      "command": "cargo test --locked --test rpc silent_overflow_compacts_a_completed_response_without_retrying_it -- --exact"
+    },
+    {
+      "name": "silent overflow does not compact when auto-compaction is disabled",
+      "status": "verified",
+      "evidence": "tests/rpc.rs::silent_overflow_does_not_compact_when_auto_compaction_is_disabled",
+      "command": "cargo test --locked --test rpc silent_overflow_does_not_compact_when_auto_compaction_is_disabled -- --exact"
+    },
+    {
+      "name": "truncated output retries after compaction and returns the completed reply",
+      "status": "verified",
+      "evidence": "tests/rpc.rs::truncated_output_retries_after_compaction_and_returns_the_completed_reply",
+      "command": "cargo test --locked --test rpc truncated_output_retries_after_compaction_and_returns_the_completed_reply -- --exact"
+    },
+    {
+      "name": "truncated output does not recover when auto-compaction is disabled",
+      "status": "verified",
+      "evidence": "tests/rpc.rs::truncated_output_does_not_recover_when_auto_compaction_is_disabled",
+      "command": "cargo test --locked --test rpc truncated_output_does_not_recover_when_auto_compaction_is_disabled -- --exact"
+    },
+    {
+      "name": "silent usage overflow boundary including cacheRead and absent/zero context window",
+      "status": "verified",
+      "evidence": "src/compaction.rs::overflow_detects_silent_successful_usage_above_the_context_window",
+      "command": "cargo test --locked --bin pi-port compaction::overflow_tests::overflow_detects_silent_successful_usage_above_the_context_window -- --exact"
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S272681e521.json",
+    "{rust_tests}",
+    "compaction::overflow_tests"
+  ],
+  "summary": {
+    "literal_cases": 20,
+    "verified": 20,
+    "generated_cases": 0,
+    "skipped_cases": 0,
+    "additional_checks": 5,
+    "note": "All 20 pinned literal cases passed in the upstream Vitest oracle and in the mapped production Rust detector tests. The pure suite has no generated registrations or skips. Live context-overflow.test.ts endpoint cases remain pending and are not claimed here.",
+    "setup_seconds": 22.604,
+    "wall_seconds": 23.87,
+    "oracle": "Pinned Vitest run passed all 20 literal cases; compare-vitest-rust.py remapped each title to a passing production Rust test.",
+    "live_endpoint_status": "packages/ai/test/context-overflow.test.ts endpoint cases remain pending and are not included here."
+  }
+}

@@ -1876,7 +1876,7 @@ impl Extensions {
         let mut errors: Vec<_> = all["errors"]
             .members()
             .filter_map(Value::as_str)
-            .map(str::to_owned)
+            .map(|error| format!("Error: {error}"))
             .collect();
         let load_failed = !errors.is_empty();
         let types: HashMap<_, _> = all["flags"]

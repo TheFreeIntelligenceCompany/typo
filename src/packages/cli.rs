@@ -160,14 +160,22 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 "Removing"
             };
             println!("{action} {source}...");
-            mutate(
+            let result = mutate(
                 &agent,
                 &cwd,
                 if local { "project" } else { "user" },
                 source,
                 &npm,
                 command == "remove",
-            )?;
+            );
+            // Pi's top-level handler prefixes thrown install errors with
+            // `Error: `; remove's no-match diagnostic is printed bare.
+            match (command, result) {
+                ("install", Err(e)) if !e.to_string().starts_with("Error: ") => {
+                    return Err(format!("Error: {e}").into())
+                }
+                (_, result) => result?,
+            }
             println!(
                 "{} {source}",
                 if command == "install" {

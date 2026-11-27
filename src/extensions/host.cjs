@@ -1510,7 +1510,7 @@ async function initialize(request) {
                 providers.clear();
                 for (const [name,config] of previousProviders) providers.set(name,config);
                 for (const name of localServers.keys()) mcpServers.delete(name);
-                registration = {error:'Failed to load extension "' + path + '": ' + (err instanceof Error ? err.message : String(err))};
+                registration = {error:'Failed to load extension "' + path + '": Failed to load extension: ' + (err instanceof Error ? err.message : String(err))};
             }
             loadedFactories.set(path, registration);
         }

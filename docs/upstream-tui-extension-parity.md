@@ -1,0 +1,229 @@
+# Upstream TUI/editor + extension parity — Pi 1.0.0
+
+Focused lane for `packages/tui` plus the coding-agent TUI/editor, extension
+hook, and rendering surface. It complements the full index in
+[upstream-compatibility-inventory.md](upstream-compatibility-inventory.md)
+(item 6 in [HANDOFF.md](../HANDOFF.md)) and does not edit that file, so
+parallel inventory lanes do not collide. Rows here either name a concrete
+Rust test, a true PTY comparison, or say plainly that there is none.
+
+Upstream credit: Pi is by Mario Zechner and the Pi contributors; this is an
+independent Rust CLI owned by dennisonbertram (see [README.md](../README.md)).
+
+## Pin and scope
+
+| Item | Value |
+| --- | --- |
+| Target | Pi **1.0.0**, pinned tree `/tmp/pi-v100-tag-current` |
+| Official binary | `/tmp/pi-v100-darwin-reference/pi/pi` (`--version` → `1.0.0`, re-verified) |
+| Base commit | `d7255f7803da8ff4879358257d65eb878f119469` |
+| In scope | `packages/tui/test` (42 `*.test.ts`); coding-agent interactive/editor, extension, and rendering suites listed below |
+| Out of scope | Provider wire shapes, MCP transport, sessions/compaction internals (other lanes; only their TUI/hook surface is mapped here) |
+
+## Evidence classes (read every status through these)
+
+| Class | Meaning |
+| --- | --- |
+| `PTY` | True pseudoterminal run of a real executable (`tests/terminal.rs` fixtures, or a `tests/reference/` differential). Strongest TUI evidence. |
+| `PTY-NEW` | The new differential in this lane ([tui-editor-parity.py](../tests/reference/tui-editor-parity.py)); written and syntax-checked here, **not yet executed** (see Mismatches). |
+| `UNIT` | Rust unit test on the same pure logic (editor, layout, fuzzy, width). No terminal involved. |
+| `RPC/JSON` | Extension hook exercised over RPC/JSON events, no TUI rendering claimed. |
+| `NATIVE` | Platform-specific native evidence (`.node` helper, clipboard, console). Never generalize it to other platforms. |
+| `TS-UNIT` | Upstream tests the TS class directly (e.g. `new Editor(...)`). Observable Rust equivalent must come from `PTY`/`UNIT`; the TS run itself proves nothing about Rust. |
+| `TS-ONLY` | No observable CLI surface exists (harness, demo, bench, type-only). Justified per row. |
+| `GAP` | Observable behavior with no named Rust/PTY evidence. Not parity. |
+
+Status words: `COVERED` = named evidence exists (run it; this lane did not
+cold-build Rust). `PARTIAL` = topic-level evidence only, no 1:1 case map.
+`GAP` = nothing named. A `COVERED` row is a pointer, not a fresh pass.
+
+## Verified in this pass (exact commands)
+
+| # | Command | Result |
+| --- | --- | --- |
+| V1 | `/tmp/pi-v100-darwin-reference/pi/pi --version` and `--help` | `1.0.0`; flags `--tui-mode`, `--offline`, `-e` confirmed as the differential uses them |
+| V2 | `node --test …/packages/tui/test/fuzzy.test.ts` (pinned tree) | **14 passed** (`fuzzyMatch` + `fuzzyFilter`) |
+| V3 | `node --test …/packages/tui/test/wrap-ansi.test.ts` (same tree) | **Failed to load**: `Cannot find package 'get-east-asian-width'` — this tree has no `node_modules`; env gap, not a product failure |
+| V4 | `python3 -m py_compile tests/reference/tui-editor-parity.py` + case-battery decode | Syntax OK; all 10 key batteries decode to the expected upstream texts |
+| V5 | `python3 -c "import pty; pty.openpty()"` in this sandbox | `OSError: out of pty devices` — no PTY run (Pi, Rust, or upstream virtual-terminal PTY) was executed in this pass |
+| V6 | Rust test-name audit (`grep` over `tests/terminal.rs`, `src/editor.rs`, `src/fuzzy.rs`, `src/editor_layout.rs`, `src/display_rows.rs`) | Every Rust test named below exists at the cited file; none was re-run (no cold build per lane instructions) |
+
+## Observed mismatches and limits
+
+| # | Observation | Class |
+| --- | --- | --- |
+| M1 | This sandbox denies PTY allocation and loopback binds, so `PTY` rows rest on the fixtures as committed plus HANDOFF's prior macOS passes. The reconciler must re-run them; do not read any row here as a fresh PTY pass. | Env |
+| M2 | The pinned source tree alone cannot run most upstream TUI suites (missing `node_modules`, V3). Upstream oracle runs need the built test tree (`/tmp/pi-v100-upstream-tests.5aFxGZ`, per the inventory) — a prerequisite gap, not a Pi failure. | Env |
+| M3 | On macOS, the reconciler ran the new PTY differential against official Pi and the integrated executable. Both modes matched on all ten editing sequences, history recall, and Ctrl+D exit. Pressing Up recalled the last submission with the cursor at its start. | Verified |
+| M4 | Rust `--version` prints the crate version (`0.1.0` lineage), not `1.0.0` (already recorded in the inventory). Unchanged here; observable difference to keep visible. | Known diff |
+| M5 | HANDOFF's known-failing `preprompt-compaction-followup.py` touches extension `before_agent_start` prompt ordering. It is a compaction/RPC lane item, listed under Remaining gaps so the hook surface here does not silently claim it. | Known fail |
+
+## `packages/tui/test` — editor core
+
+Upstream editor suites are `TS-UNIT` (they drive the TS `Editor` class).
+The Rust claim must come from the PTY battery plus unit tests below.
+
+| Upstream file (cases) | Evidence | Rust / PTY pointer | Status |
+| --- | --- | --- | --- |
+| `editor.test.ts` (194) | `TS-UNIT` → `PTY`+`UNIT` | [terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) via [editor.py](../tests/fixtures/editor.py) (~40 provider-visible cases); `PTY-NEW` 10-case battery; [editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace](../src/editor.rs), `vertical_navigation_preserves_column_through_wrapped_paste_markers`, `valid_paste_markers_are_atomic_in_both_directions`, `paste_size_uses_utf16_and_counts_trailing_lines` | PARTIAL — no case-for-case map of all 194; kill-ring, undo, sticky-column, character-jump sub-suites have no individual Rust names |
+| `word-navigation.test.ts` (19) | `TS-UNIT` → `UNIT` | [editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace](../src/editor.rs) (includes fullwidth-punctuation stops) | COVERED (unit level) |
+| `editor-history-keybindings.test.ts` (1) | `TS-UNIT` → `PTY` | [terminal.rs::extension_custom_editor_factory_preserves_draft_and_native_keybindings](../tests/terminal.rs) | COVERED (PTY fixture exists; not re-run, M1) |
+| `autocomplete.test.ts` (41), `autocomplete-skill-slash.test.ts` (7) | `TS-UNIT` → `PTY` | [terminal.rs::completes_discovered_slash_commands_without_losing_the_draft](../tests/terminal.rs), `native_path_attachments_and_command_arguments_complete_without_extensions`; [editor_completion.rs](../src/editor_completion.rs) | PARTIAL — CJK-trigger, debounce-abort, and async slash-argument cases have no named Rust case |
+| `fuzzy.test.ts` (14) | `TS-UNIT` → `UNIT` | [fuzzy.rs::upstream_matching_and_ranking_cases](../src/fuzzy.rs), `scores_positions_and_consecutive_matches_in_utf16_units`; upstream side re-run in V2 (14 passed) | COVERED (unit level, both sides named) |
+| `input.test.ts` (36), `stdin-buffer.test.ts` (69) | `TS-UNIT` → `PTY` | [terminal.rs::extension_custom_components_render_and_process_terminal_input](../tests/terminal.rs), `extension_terminal_listeners_chain_consume_and_unsubscribe` | PARTIAL — bracketed-paste chunking and CSI-u split-sequence cases are not individually named |
+| `keys.test.ts` (60), `keybindings.test.ts` (7) | `TS-UNIT` → `PTY` | [keybinding_config.rs::migration_keeps_explicit_names_and_orders_custom_bindings_last](../src/keybinding_config.rs); key batteries inside [editor.py](../tests/fixtures/editor.py) (Kitty CSI-u, modifyOtherKeys) | PARTIAL — non-Latin alternate-key and `parseKey` tables have no Rust unit map |
+
+## `packages/tui/test` — layout, width, rendering
+
+| Upstream file (cases) | Evidence | Rust / PTY pointer | Status |
+| --- | --- | --- | --- |
+| `wrap-ansi.test.ts` (19), `visible-width.test.ts` (4), `truncate-to-width.test.ts` (16), `truncated-text.test.ts` (9), `tab-width.test.ts` (4) | `TS-UNIT` → `UNIT` | [display_rows.rs::plugin_colors_wrap_at_visible_columns_and_resume_on_scrolled_rows](../src/display_rows.rs), `each_wrapped_link_row_has_a_complete_hyperlink`; [editor_layout.rs::wraps_at_word_boundaries_and_counts_display_cells](../src/editor_layout.rs) | PARTIAL — ANSI-order slice regression and regional-indicator width have no dedicated Rust unit name |
+| `layout.test.ts` (17) | `TS-UNIT` → `UNIT` | [editor_layout.rs::vertical_column_tracks_clamping_across_resizes](../src/editor_layout.rs), `moves_through_every_wrapped_row_and_clamps_across_empty_rows`, `extension_footer_truncates_one_line_at_grapheme_boundaries` | PARTIAL |
+| `markdown.test.ts` (85), `latex.test.ts` (20) | `TS-UNIT` → `PTY` | [terminal.rs::saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities](../tests/terminal.rs) | PARTIAL — LaTeX rendering has no named Rust case; markdown is screen-level, not block-for-block |
+| `tui-render.test.ts` (28), `tui-alt-screen.test.ts` (64), `tui-shrink.test.ts` (1) | `TS-UNIT` (virtual terminal) → `PTY` | [terminal.rs::fullscreen_scrolls_the_session_transcript_and_preserves_the_draft](../tests/terminal.rs), `terminal_modes_editing_and_exit_output` (alt-screen enter/leave + resize assertions in [editor.py](../tests/fixtures/editor.py)) | PARTIAL — render-churn and shrink-to-fit diffs are TS-harness only today |
+| `regression-overlay-cjk-boundary.test.ts` (4), `regression-regional-indicator-width.test.ts` (5), `regression-slice-by-column-ansi-order.test.ts` (2), `bug-regression-isimageline-startswith-bug.test.ts` (11) | `TS-UNIT` → — | No dedicated Rust test name found for these regressions | GAP (explicit) |
+| `colors.test.ts` (4), `terminal-colors.test.ts` (6) | `TS-UNIT` → `PTY` | Theme/PTY coverage via `saved_assistant_markdown…` and `extension_theme_catalog_named_selection_and_runtime_instance` | PARTIAL |
+| `terminal-image.test.ts` (73) | `TS-UNIT` → `PTY` | Image cases ride the transcript PTY fixtures; no image-protocol-named Rust test | PARTIAL — Kitty/iTerm cell-size cases unnamed |
+| `terminal.test.ts` (22) | `TS-UNIT`+`NATIVE` → `PTY` | [terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) incl. termios restore assertion in [editor.py](../tests/fixtures/editor.py) | PARTIAL; SIGWINCH/EACCES case is platform-specific (below) |
+
+## `packages/tui/test` — overlays, lists, mouse
+
+| Upstream file (cases) | Evidence | Rust / PTY pointer | Status |
+| --- | --- | --- | --- |
+| `overlay-non-capturing.test.ts` (44), `overlay-options.test.ts` (26), `overlay-short-content.test.ts` (1), `tui-overlay-style-leak.test.ts` (2), `tui-cell-size-input.test.ts` (2) | `TS-UNIT` → `PTY` | Dialog/overlay behavior rides [terminal.rs::extension_dialogs_accept_keys_timeout_and_abort](../tests/terminal.rs) and the picker flows in [editor.py](../tests/fixtures/editor.py) | PARTIAL — non-capturing focus and style-leak cases have no named Rust case; GAP for those two sub-behaviors |
+| `select-list.test.ts` (5), `settings-list.test.ts` (2) | `TS-UNIT` → `PTY` | Picker PTY flows ([terminal.rs::scoped_models_edits_persistence_and_cycling](../tests/terminal.rs), model/thinking pickers in [editor.py](../tests/fixtures/editor.py)) | PARTIAL |
+| `mouse-components.test.ts` (9), `wheel-scroll.test.ts` (6) | `TS-UNIT` → `PTY` | [terminal.rs::extension_widgets_follow_the_editor_and_dispose_replaced_components](../tests/terminal.rs), `fullscreen_scrolls_the_session_transcript_and_preserves_the_draft` | PARTIAL — wheel-scroll step sizing unnamed |
+| `select-list`/`settings-list` rendering at narrow widths | `TS-UNIT` → `UNIT` | [editor_layout.rs](../src/editor_layout.rs) width tests above | PARTIAL (shared with layout rows) |
+
+## Platform-specific native evidence (never generalize)
+
+These files assert behavior of Pi's bundled native helper
+(`packages/tui/native/{darwin,linux,win32}`) or OS console behavior. A pass
+on one OS/arch proves nothing elsewhere; the Rust port has its own native
+paths ([terminal.rs](../src/terminal.rs), [windows_console.rs](../src/windows_console.rs),
+[clipboard.rs](../src/clipboard.rs)).
+
+| Upstream file (cases) | Native surface | Rust pointer | Status |
+| --- | --- | --- | --- |
+| `native-platform.test.ts` (4) | Linux ARM64 `.node` ELF page size; Windows clipboard round-trip (opt-in `PI_TEST_NATIVE_CLIPBOARD=1`); darwin/win32 helper identity; Linux X11 lazy load vs Wayland | None named — Rust clipboard falls back to platform helpers exercised only inside PTY fixtures | GAP for the ELF/helper-identity assertions (they test Pi's prebuild artifact, arguably `TS-ONLY` for the port); clipboard behavior PARTIAL via PTY |
+| `native-clipboard-linux.test.ts` (10) | Linux X11/Wayland clipboard worker | No Linux-native Rust run in this lane | GAP (needs a Linux host; do not substitute the macOS PTY clipboard fixture) |
+| `native-module-path.test.ts` (2) | Candidate paths for the `.node` helper | [terminal.rs::native_path_attachments_and_command_arguments_complete_without_extensions](../tests/terminal.rs) is filename-similar only — it does **not** test module paths | GAP; inventory's COVERED mark for this row is not repeated here |
+| `regression-sigwinch-kill-eacces.test.ts` (3) | `SIGWINCH` handler surviving `kill(2)` EACCES | PTY resize is covered in [editor.py](../tests/fixtures/editor.py); the EACCES signal case is unnamed | PARTIAL (resize) / GAP (EACCES) |
+| Coding-agent `bash-close-hang-windows.test.ts`, `powershell-tool.test.ts` | Windows console/process behavior | HANDOFF: Windows checked under Wine for individual behaviors; native Windows still outstanding | GAP (native Windows) |
+
+## TypeScript-only (justified, no Rust execution exists)
+
+| File | Why TS-only |
+| --- | --- |
+| `virtual-terminal.ts`, `test-themes.ts` | Upstream test harness/fixtures, not suites |
+| `key-tester.ts`, `chat-simple.ts`, `image-test.ts` | Manual interactive demos |
+| `alt-screen-large-transcript-bench.ts`, `render-churn-bench.ts`, `viewport-overwrite-repro.ts` | Benchmarks/manual repros; Rust performance evidence lives in `benchmarks/cli.py`, not here |
+| `fixtures/clipboard-*.c/cjs` | C fixtures for Pi's native clipboard worker tests; the port has no equivalent worker to feed them to |
+| Editor/`Editor`-class internals asserted only via `editor.getText()` with no submitted-prompt equivalent (e.g. intermediate cursor getters mid-sequence) | The TS object API itself; only the final submitted text, history, and exit are observable across both executables (`PTY-NEW` covers those) |
+
+## Coding-agent interactive / editor suites
+
+| Upstream file (cases) | Evidence | Rust / PTY pointer | Status |
+| --- | --- | --- | --- |
+| `interactive-tui.test.ts` (9) | `TS-UNIT` → `PTY` | [terminal.rs::interactive_conversation_on_a_pseudoterminal](../tests/terminal.rs) | PARTIAL |
+| `interactive-mode-status.test.ts` (36) | `TS-UNIT` → `PTY` | Topic-level PTY only; inventory marks UNRESOLVED and this lane found no status-specific Rust name | GAP (explicit; high value — 36 cases) |
+| `interactive-mode-tree-navigation.test.ts` (3), `tree-selector.test.ts` (18) | `TS-UNIT` → `PTY` | [terminal.rs::navigates_session_tree_without_forking](../tests/terminal.rs) | PARTIAL — selector search/filter cases unnamed |
+| `thinking-selector.test.ts` (2) | `TS-UNIT` → `PTY` | Thinking picker flows inside [editor.py](../tests/fixtures/editor.py) (fullscreen case) | PARTIAL |
+| `chat-viewport.test.ts` (1), `status-indicator.test.ts` (6) | `TS-UNIT` → `PTY` | [terminal.rs::fullscreen_scrolls_the_session_transcript_and_preserves_the_draft](../tests/terminal.rs), `working_indicator_updates_in_both_modes_and_yields_to_streams_and_dialogs` | PARTIAL |
+| `footer-width.test.ts` (11), `footer-data-provider.test.ts` | `TS-UNIT` → `UNIT`+`PTY` | [editor_layout.rs::extension_footer_truncates_one_line_at_grapheme_boundaries](../src/editor_layout.rs); footer replacement in [widgets.py](../tests/fixtures/widgets.py) | PARTIAL |
+| `custom-editor-history-keybindings.test.ts` (1) | `TS-UNIT` → `PTY` | [terminal.rs::extension_custom_editor_factory_preserves_draft_and_native_keybindings](../tests/terminal.rs) via [extension_custom_editor.py](../tests/fixtures/extension_custom_editor.py) (both modes, factory identity, plain-component submit/close) | COVERED (fixture exists; M1) |
+| `collapsible-message-components.test.ts` (3) | `TS-UNIT` → `PTY` | [terminal.rs::renders_streaming_and_saved_tool_and_assistant_messages](../tests/terminal.rs) | PARTIAL |
+| `edit-tool-no-full-redraw.test.ts` (3) | `TS-UNIT` → — | No redraw-count Rust evidence named | GAP |
+
+## Extension hooks and rendering
+
+Hook logic without rendering is mostly `RPC/JSON`; anything an extension
+paints (tool renderers, editors, headers, widgets, dialogs) is `PTY`-only.
+
+| Upstream file (cases) | Evidence | Rust pointer | Status |
+| --- | --- | --- | --- |
+| `extensions-runner.test.ts` (59) | `TS-UNIT` → `RPC/JSON` | [events.rs::extension_hooks_control_direct_and_nested_tools_and_terminate_a_turn](../tests/events.rs), `before_agent_start_chains_prompt_overrides_and_injects_custom_messages`, `lifecycle_hooks_replace_messages_before_tools_history_and_public_events`, `input_hook_transforms_before_template_expansion_and_preserves_extension_images`; [resources.rs](../tests/resources.rs) extension hook family | PARTIAL — runner describe-blocks (shortcut conflicts, boundary/`tool_result` chaining, provider registration) have no 1:1 Rust map |
+| `extensions-discovery.test.ts` (31), `extensions-input-event.test.ts` (9) | `TS-UNIT` → `RPC/JSON`+`PTY` | [resources.rs](../tests/resources.rs) discovery cases; `input` hook also exercised at the PTY by `PTY-NEW`'s capture extension | PARTIAL |
+| `tool-execution-component.test.ts` (25), `tool-renderer-examples.test.ts` (1) | `TS-UNIT` → `PTY` | [terminal.rs::extension_tool_renderers_update_live_and_replay_at_both_detail_levels](../tests/terminal.rs) (`renderCall`/`renderResult` in [transcript.py](../tests/fixtures/transcript.py)), `concurrent_extension_tools_render_updates_in_fullscreen` ([parallel_render.py](../tests/fixtures/parallel_render.py)); [transcript.rs::fullscreen_replaces_tool_renderer_rows_as_progress_arrives](../src/interactive/transcript.rs) | PARTIAL — component-level expansion/collapse states beyond the two detail levels are unnamed |
+| `codemode-renderer.test.ts` (6) | `TS-UNIT` → `PTY`/`RPC` | Code Mode nested rendering rides the transcript PTY fixture; hook logic in [events.rs::codemode_reports_nested_calls_and_keeps_completed_file_writes_on_failure](../tests/events.rs) | PARTIAL |
+| `compaction-extensions.test.ts` (8), `compaction-extensions-example.test.ts`, `trigger-compact-extension.test.ts` | `TS-UNIT` → `RPC/JSON` | [rpc.rs::extension_custom_messages_trigger_and_queue_real_turns](../tests/rpc.rs) and compaction differentials owned by the compaction lane | PARTIAL here; ordering failure M5 stays with that lane |
+| `suite/regressions/8423-extension-factory-failure.test.ts`, `extension-factory-cache.test.ts`, `9540-extension-loader-lazy.test.ts`, `8237-node-sea-extension-loading.test.ts` | `TS-UNIT` → `PTY`/`RPC` | Factory failure/cache surface via `extension_custom_editor_factory…`; lazy/SEA loading has no Rust-named case | PARTIAL / GAP (lazy, SEA) |
+| `suite/regressions/6162-extension-active-tools-next-turn.test.ts`, `2835-tools-allowlist-filters-extension-tools.test.ts`, `3592-no-builtin-tools-keeps-extension-tools.test.ts` | `TS-UNIT` → `RPC/JSON` | [events.rs::explicitly_loaded_extension_tools_respect_model_and_script_exposure](../tests/events.rs), `extension_loadout_controls_provider_tool_declarations` | PARTIAL |
+| `suite/regressions/5433-extension-oauth-prompt-input.test.ts`, `5080-signal-shutdown-extension-cleanup.test.ts` | `TS-UNIT` → `PTY`/`RPC` | [terminal.rs::extension_oauth_login_cancellation_and_concurrent_refresh](../tests/terminal.rs); [rpc.rs::extension_shutdown_flushes_command_or_turn_and_runs_quit_hook_with_stdin_open](../tests/rpc.rs) | PARTIAL |
+| Header/footer/widget/custom-UI hooks (no single upstream file; coding-agent extension API surface) | `PTY` | [terminal.rs::extension_header_replaces_the_document_banner_in_both_terminal_modes](../tests/terminal.rs), `extension_widgets_follow_the_editor_and_dispose_replaced_components`, `extension_custom_components_render_and_process_terminal_input`, `extension_dialogs_accept_keys_timeout_and_abort`, `extension_theme_catalog_named_selection_and_runtime_instance` | COVERED at fixture level (M1); upstream has no 1:1 suite to map against, so this is Rust-PTY evidence awaiting the Pi-side differential treatment `PTY-NEW` gives the editor |
+
+## New deterministic comparison (this lane)
+
+[tui-editor-parity.py](../tests/reference/tui-editor-parity.py) — why this
+gap first: `editor.test.ts` is the largest TUI suite (194 cases) and had
+only `TS-UNIT` + Rust-only PTY evidence, i.e. no Pi-vs-Rust editor
+comparison at all. The script:
+
+- drives **both** executables through a real PTY, 80x24, in `fullscreen`
+  and `regular` modes (`--offline --no-session --tui-mode <mode> -e <capture>`);
+- loads a synthetic capture extension whose `input` handler appends
+  `event.text` as JSON lines and returns `{action:"handled"}` — no provider,
+  no network, no credential (synthetic loopback not even needed), so the
+  `input` extension hook is itself part of what is compared;
+- sends 10 key batteries (plain, Unicode, Ctrl+W, kill-ring yank,
+  backslash+Enter, Ctrl+A/E, Ctrl+Left word jump, bracketed paste,
+  grapheme backspace, undo) plus a history-recall case, and compares the
+  captured texts across binaries **and** against the expected texts taken
+  from the pinned `editor.test.ts` cases named in the script;
+- requires a clean Ctrl+D exit (code 0) from both.
+
+Determinism: fixed terminal size, offline mode, handled input (no model
+nondeterminism), file-based capture (no screen-scraping except the initial
+`> ` prompt wait). First execution is the reconciler's job (M1/M3): likely
+friction points are history after handled input, paste expansion into
+`input` events, and Ctrl+D-at-empty-prompt semantics. Treat any failure as
+a parity finding to record here, not as a script defect to silence.
+
+Run it with:
+
+```sh
+python3 tests/reference/tui-editor-parity.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+```
+
+## Remaining gaps (explicit)
+
+1. **No fresh PTY evidence in this lane** (M1). Every `PTY` row needs the
+   reconciler's host run; `interactive-mode-status.test.ts` (36 cases),
+   the four named regression files, `native-clipboard-linux.test.ts`,
+   `native-module-path.test.ts`, lazy/SEA extension loading, and
+   `edit-tool-no-full-redraw.test.ts` have no Rust name at all (`GAP`).
+2. **Editor case-for-case map missing.** 194 `editor.test.ts` cases vs.
+   ~40 Rust PTY cases + 10 new differential cases. Kill-ring rotation,
+   sticky column, character jump, and autocomplete CJK/debounce families
+   need individual names before `editor.test.ts` can leave PARTIAL.
+3. **Native Windows** TUI/console/clipboard behavior is unverified
+   (HANDOFF platform matrix); Wine results must stay labeled as Wine.
+4. **Known-failing hook ordering** (M5): `preprompt-compaction-followup.py`
+   synchronous-hook and JSON-mode prompt ordering still diverges.
+5. **Rendering depth.** Tool-renderer and overlay evidence is at two
+   detail levels and fixture screens; collapsed/expanded intermediate
+   states, overlay focus, and style-leak regressions are unmapped.
+6. **Version string** (M4) remains an intentional-looking observable diff
+   to resolve at packaging time, not in this lane.
+
+## Commands for the root agent / reconciler
+
+```sh
+# Rust gates (build once, then run the pointed-at suites)
+cargo build --locked
+cargo test --locked --test terminal --test events --test resources --test rpc
+cargo test --locked editor fuzzy display_rows editor_layout keybinding_config
+
+# New differential in this lane (needs free PTY devices, no network)
+python3 tests/reference/tui-editor-parity.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+
+# Upstream oracle (needs the built test tree, not the bare pinned source)
+node --test packages/tui/test/editor.test.ts packages/tui/test/fuzzy.test.ts packages/tui/test/wrap-ansi.test.ts
+```
+
+Native build for the final integrated binary (root agent, from HANDOFF):
+
+```sh
+cargo build --locked --release
+python3 benchmarks/cli.py /tmp/pi-v100-darwin-reference/pi/pi target/release/pi-port
+```

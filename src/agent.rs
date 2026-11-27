@@ -1378,10 +1378,17 @@ impl Agent {
 
     fn recover_overflow(
         &mut self,
-        sink: &Events,
+        sink: &mut Events,
         attempted: &mut bool,
         truncated: bool,
+        turn_index: &mut usize,
+        new_messages: &mut Value,
     ) -> Result<bool, Error> {
+        self.end_agent_run(
+            std::mem::replace(new_messages, Value::new_array()),
+            false,
+            sink,
+        )?;
         if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(false);
         }
@@ -1397,7 +1404,17 @@ impl Agent {
         }
         *attempted = true;
         self.omit_last_attempt(sink)?;
-        self.auto_compact(sink, "overflow", true, true)
+        if !self.auto_compact(sink, "overflow", true, true)? || sink.cancel.aborted() {
+            return Ok(false);
+        }
+        let pending = sink.dequeue(false)?;
+        self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+        *turn_index = 0;
+        self.start_turn(turn_index, sink)?;
+        for input in pending {
+            self.append_turn_input(input, sink, new_messages)?;
+        }
+        Ok(true)
     }
 
     pub(crate) fn message_count(&self) -> usize {
@@ -4492,16 +4509,24 @@ impl Agent {
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
-                let overflow = crate::compaction::overflow_error(
-                    &error,
-                    assistant["provider"].as_str().unwrap_or(""),
-                );
+                let overflow = stop == "error"
+                    && crate::compaction::overflow_error(
+                        &error,
+                        assistant["provider"].as_str().unwrap_or(""),
+                    );
                 if overflow {
-                    if self.recover_overflow(sink, &mut overflow_attempted, false)? {
-                        self.start_turn(&mut turn_index, sink)?;
+                    if self.recover_overflow(
+                        sink,
+                        &mut overflow_attempted,
+                        false,
+                        &mut turn_index,
+                        &mut new_messages,
+                    )? {
                         continue;
                     }
-                } else if !sink.cancel.aborted()
+                    return Err(AssistantFailure(error).into());
+                }
+                if !sink.cancel.aborted()
                     && let Some(delay) = self.settings.retry.delay(attempts, &error)
                 {
                     let rpc = sink.mode() == "rpc";
@@ -4531,7 +4556,7 @@ impl Agent {
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;
                 }
                 self.end_agent_run(new_messages, false, sink)?;
-                if stop == "error" && !overflow {
+                if stop == "error" {
                     self.check_threshold(sink, true)?;
                 }
                 return Err(AssistantFailure(error).into());
@@ -4561,18 +4586,28 @@ impl Agent {
             }
             if reply["tool_calls"].is_empty() || matches!(stop, "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
-                if (cut_short || overflow)
-                    && self.recover_overflow(sink, &mut overflow_attempted, cut_short)?
-                {
-                    if virtual_model {
-                        failed_route = Some((conn.clone(), assistant.clone()));
+                if cut_short || overflow {
+                    if self.recover_overflow(
+                        sink,
+                        &mut overflow_attempted,
+                        cut_short,
+                        &mut turn_index,
+                        &mut new_messages,
+                    )? {
+                        if virtual_model {
+                            failed_route = Some((conn.clone(), assistant.clone()));
+                        }
+                        continue;
                     }
-                    self.start_turn(&mut turn_index, sink)?;
-                    continue;
+                    return if cut_short {
+                        Ok(reply["content"].as_str().unwrap_or("").to_owned())
+                    } else {
+                        Err(AssistantFailure(assistant["errorMessage"].to_string()).into())
+                    };
                 }
                 if matches!(stop, "error" | "aborted") {
                     self.end_agent_run(new_messages, false, sink)?;
-                    if stop == "error" && !overflow {
+                    if stop == "error" {
                         self.check_threshold(sink, true)?;
                     }
                     return Err(AssistantFailure(assistant["errorMessage"].to_string()).into());

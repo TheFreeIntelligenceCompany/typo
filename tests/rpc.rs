@@ -3396,7 +3396,7 @@ export default pi => {
         hooks,
         vec![
             object! {"type":"session_before_compact",reason:"overflow",willRetry:true},
-            object! {"type":"session_compact",reason:"overflow",willRetry:true,fromExtension:false,summary:"condensed request"},
+            object! {"type":"session_compact",reason:"overflow",willRetry:true,fromExtension:false,summary:"No prior history.\n\n---\n\n**Turn Context (split turn):**\n\ncondensed request"},
             object! {"type":"session_compact_failed",reason:"overflow",willRetry:false,fromExtension:false,errorMessage:failed["errorMessage"].clone()}
         ]
     );

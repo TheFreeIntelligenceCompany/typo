@@ -417,7 +417,7 @@ pub fn checkpoint(
     if cancel.aborted() {
         return Err("Compaction cancelled".into());
     }
-    let prefix = if rows.get(cut).is_some_and(|r| r.1["role"] == "assistant") {
+    let prefix = if closed || rows.get(cut).is_some_and(|r| r.1["role"] == "assistant") {
         rows[..cut]
             .iter()
             .rposition(|(_, m)| {

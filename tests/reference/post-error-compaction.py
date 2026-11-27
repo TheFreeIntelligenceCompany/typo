@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare threshold compaction after provider errors. Pass the Pi and Rust binary paths."""
+"""Compare compaction after provider errors. Pass the Pi and Rust binary paths."""
 
 from datetime import datetime, timezone
 import http.server
@@ -13,6 +13,7 @@ import threading
 
 
 def run(binary, seed_tokens, stale_usage, queue_followup):
+    recovery = queue_followup in ("overflow", "length")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         agent = root / "agent"
@@ -20,6 +21,8 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
         session = root / "session.jsonl"
         requests = []
         followup_summaries = []
+        summary_sources = []
+        recovery_context = []
 
         class Provider(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -27,15 +30,34 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
                 messages = json.dumps(request["messages"])
                 if "context summarization assistant" in messages:
                     phase, text, tokens = "summary", "fixture checkpoint summary", 20
+                    summary_sources.append(("seed fixture history" in messages, "z" * 400 in messages))
                 elif "followup fixture text" in messages:
                     phase, text, tokens = "followup", "followup answer", 20
                     followup_summaries.append("fixture checkpoint summary" in messages)
                 elif "seed fixture history" in messages and "z" * 400 not in messages:
                     phase, text, tokens = "seed", "seed answer", seed_tokens
+                elif recovery and queue_followup in requests:
+                    phase, text, tokens = "retry", "retry answer", 20
+                    recovery_context.append((
+                        "Turn Context (split turn)" in messages, "z" * 400 in messages,
+                        "retry steering fixture text" in messages,
+                    ))
+                elif queue_followup == "length":
+                    requests.append("length")
+                    chunk = {
+                        "choices": [{"index": 0, "delta": {"content": "partial reply"}, "finish_reason": "length"}],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 1, "total_tokens": 21},
+                    }
+                    self.reply(200, "text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+                    return
                 else:
-                    requests.append("error")
-                    self.reply(500, "application/json", json.dumps({
-                        "error": {"message": "Synthetic failure without context overflow"},
+                    requests.append("overflow" if recovery else "error")
+                    error = (
+                        "Your input exceeds the context window of this model" if recovery
+                        else "Synthetic failure without context overflow"
+                    )
+                    self.reply(400 if recovery else 500, "application/json", json.dumps({
+                        "error": {"message": error},
                     }))
                     return
                 requests.append(phase)
@@ -79,10 +101,13 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
             ]
             if queue_followup:
                 extension = root / "followup.mjs"
-                if queue_followup == "session_compact":
+                if queue_followup == "session_compact" or recovery:
                     hook = """
   pi.on("session_compact", (event, ctx) => {
-    if (event.reason === "threshold" && !ctx.isIdle()) {
+    if (!ctx.isIdle()) {
+      if (event.willRetry) {
+        pi.sendUserMessage("retry steering fixture text", {deliverAs: "steer"});
+      }
       pi.sendUserMessage("followup fixture text", {deliverAs: "followUp"});
     }
   });"""
@@ -127,6 +152,11 @@ def run(binary, seed_tokens, stale_usage, queue_followup):
                 event.get("result", {}).get("summary")
                 for event in events if event["type"] == "compaction_end"
             ]
+            if recovery:
+                lifecycle_types = {"agent_start", "turn_start", "turn_end", "agent_end",
+                                   "compaction_start", "compaction_end"}
+                lifecycle = [event["type"] for event in events if event["type"] in lifecycle_types]
+                return requests, boundaries, summaries, followup_summaries, summary_sources, recovery_context, lifecycle
             return requests, boundaries, summaries, followup_summaries
         finally:
             server.shutdown()
@@ -139,12 +169,26 @@ if __name__ == "__main__":
     cases = (
         (19990, False, None), (20, False, None), (None, False, None),
         (19990, True, None), (20, False, "agent_end"), (19990, False, "agent_end"),
-        (19990, False, "session_compact"),
+        (19990, False, "session_compact"), (20, False, "overflow"), (20, False, "length"),
     )
     for seed_tokens, stale_usage, queue_followup in cases:
         reference, candidate = (run(path, seed_tokens, stale_usage, queue_followup) for path in sys.argv[1:])
         print(seed_tokens, stale_usage, queue_followup, "Pi:", reference)
         print(seed_tokens, stale_usage, queue_followup, "Rust:", candidate)
+        if queue_followup in ("overflow", "length"):
+            assert reference == (
+                ["seed", queue_followup, "summary", "summary", "retry", "followup"],
+                [("agent_end", None, False), ("compaction_start", "overflow", None),
+                 ("compaction_end", "overflow", True), ("agent_end", None, False)],
+                ["fixture checkpoint summary\n\n---\n\n**Turn Context (split turn):**\n\nfixture checkpoint summary"],
+                [True], [(True, False), (False, True)], [(True, False, True)],
+                ["agent_start", "turn_start", "turn_end", "agent_end", "compaction_start",
+                 "compaction_end", "agent_start", "turn_start", "turn_end", "turn_start",
+                 "turn_end", "agent_end"],
+            ), reference
+            if reference != candidate:
+                sys.exit("Overflow recovery behavior differs")
+            continue
         should_compact = seed_tokens == 19990 and not stale_usage
         requests = (["seed"] if seed_tokens is not None else []) + ["error"]
         boundaries = [("agent_end", None, False)]

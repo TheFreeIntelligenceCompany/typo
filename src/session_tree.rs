@@ -19,13 +19,19 @@ pub fn forest(entries: &[Value]) -> Forest {
     let mut children = vec![Vec::new(); entries.len()];
     let mut roots = Vec::new();
     for (i, entry) in entries.iter().enumerate() {
-        match entry["parentId"]
+        let node = entry["id"]
             .as_str()
             .and_then(|id| ids.get(id))
             .copied()
+            .unwrap_or(i);
+        match entry["parentId"]
+            .as_str()
+            .filter(|parent| Some(*parent) != entry["id"].as_str())
+            .and_then(|id| ids.get(id))
+            .copied()
         {
-            Some(parent) if parent != i => children[parent].push(i),
-            _ => roots.push(i),
+            Some(parent) => children[parent].push(node),
+            _ => roots.push(node),
         }
     }
     for siblings in children.iter_mut().filter(|c| c.len() > 1) {
@@ -79,6 +85,25 @@ pub fn write(entries: &[Value], out: &mut impl Write) -> io::Result<()> {
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn duplicate_tree_nodes_reference_the_latest_entry() {
+        let entries = [
+            object! {id:"duplicate",parentId:Value::Null,value:"first"},
+            object! {id:"duplicate",parentId:Value::Null,value:"second"},
+            object! {id:"child",parentId:"duplicate"},
+        ];
+        let forest = forest(&entries);
+        assert_eq!(forest.roots, vec![1, 1]);
+        assert_eq!(forest.children[1], vec![2]);
+        let mut output = Vec::new();
+        write(&entries, &mut output).unwrap();
+        let result = json::parse(std::str::from_utf8(&output).unwrap()).unwrap();
+        for node in result.members() {
+            assert_eq!(node["entry"]["value"], "second");
+            assert_eq!(node["children"][0]["entry"]["id"], "child");
+        }
+    }
 
     #[test]
     fn sorts_siblings_by_signed_timestamp_across_the_unix_epoch() {

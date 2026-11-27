@@ -232,15 +232,13 @@ impl Terminal {
     }
     #[cfg(unix)]
     fn restore_input(file: &File, mode: &InputMode) -> Result<(), Error> {
-        use rustix::termios::{LocalModes, OptionalActions, tcsetattr};
-        // On Darwin, re-entering canonical mode without flushing sets PENDIN.
-        // Keep unread input when returning to a parent editor in raw mode.
-        let action = if mode.local_modes.contains(LocalModes::ICANON) {
-            OptionalActions::Flush
-        } else {
-            OptionalActions::Now
-        };
-        tcsetattr(file, action, mode)?;
+        rustix::termios::tcsetattr(file, rustix::termios::OptionalActions::Now, mode)?;
+        #[cfg(target_vendor = "apple")]
+        if mode.local_modes.contains(rustix::termios::LocalModes::ICANON) {
+            // Darwin sets PENDIN on return to canonical mode. Let the line
+            // discipline reprocess queued input without reading or flushing it.
+            rustix::io::ioctl_fionread(file)?;
+        }
         Ok(())
     }
     pub(crate) fn acknowledge_startup(prompt: &str) -> Result<(), Error> {

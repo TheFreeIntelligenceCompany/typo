@@ -2,6 +2,20 @@
 
 Every assignment starts from the integrated main revision named in its batch manifest. Each worker owns one worktree and returns a commit, exact verification commands, results, and remaining gaps. Compare observable behavior with the official Pi 1.0.0 binary and use pinned upstream tests as the case inventory. The coordinator reviews and reconciles worker results. Never claim parity from code inspection alone when an executable comparison is possible.
 
+## Whole-suite verification
+
+The current queue assigns one pinned upstream test file to one worker. Generate the complete queue from the checkout and the assertion ledger:
+
+```sh
+python3 scripts/upstream-suite-queue.py --upstream /path/to/pi-1.0.0
+```
+
+The inventory contains 519 suites. Its stable assignment IDs survive a dispatcher restart. Suites with remaining literal titles are prioritized after the pilot suites. Suites whose literal titles have all been reviewed still need a generated-case check.
+
+Each worker runs the upstream suite, then reuses the original assertions on the Rust implementation or replays their inputs and expected outputs in a batched test. Return the exact suite and revision, all literal and generated case identities and source locations, per-case verdict and evidence, commands and elapsed time. Distinguish verified behavior, divergence, TypeScript-only assertions, and blocked cases. Record skips and preserve failing comparisons. For the automatic queue, save the case report under `tests/reference/upstream-suites/<assignment-id>.json` on the worker branch. The coordinator reruns the comparison and merges the evidence before updating the reviewed count.
+
+Ten local worker slots are shared with the outstanding compatibility fixes. The dispatcher starts the next suite when a slot becomes available. Its workspace manifest and log are `upstream-suites.jsonl` and `whole-suite-dispatch.log` next to the worker worktrees.
+
 ## Batch A — focused compatibility gaps
 
 | ID | Complete assignment | Acceptance evidence |

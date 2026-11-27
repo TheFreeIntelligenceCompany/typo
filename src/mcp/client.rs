@@ -44,6 +44,38 @@ mod batch_tests {
     }
 
     #[test]
+    fn a_slow_result_handler_does_not_expire_a_buffered_reply() {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_out_of_order.py"
+        );
+        let config = object! {command:"python3",args:[script],timeout:5};
+        let (mut client, _, _) =
+            Client::connect("batch", &config, None, &std::env::current_dir().unwrap()).unwrap();
+        client.timeout = Duration::from_millis(500);
+        let results = client
+            .request_batch_with_progress(
+                "tools/call",
+                vec![
+                    object! {name:"first",arguments:{}},
+                    object! {name:"second",arguments:{}},
+                ],
+                &crate::provider::Cancellation::default(),
+                |_, _| Ok(()),
+                |index, result| {
+                    assert!(result.is_ok());
+                    if index == 1 {
+                        std::thread::sleep(Duration::from_millis(600));
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(results[0].as_ref().unwrap()["content"][0]["text"], "first");
+        assert_eq!(results[1].as_ref().unwrap()["content"][0]["text"], "second");
+    }
+
+    #[test]
     fn cancelling_a_pending_batch_keeps_the_connection_usable() {
         let script = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -79,6 +111,7 @@ mod batch_tests {
 pub(super) struct Batch {
     method: &'static str,
     pending: std::collections::BTreeMap<u64, (usize, Instant)>,
+    buffered: Option<(Instant, String)>,
 }
 
 pub(crate) enum BatchEvent {
@@ -165,7 +198,11 @@ impl Client {
             self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
             pending.insert(id, (index, Instant::now()));
         }
-        Ok(Batch { method, pending })
+        Ok(Batch {
+            method,
+            pending,
+            buffered: None,
+        })
     }
 
     pub(super) fn next_batch_event(
@@ -174,13 +211,37 @@ impl Client {
         cancel: &crate::provider::Cancellation,
     ) -> Result<Option<BatchEvent>, Error> {
         while !batch.pending.is_empty() {
-            let now = Instant::now();
+            let aborted = cancel.aborted();
+            if !aborted && batch.buffered.is_none() {
+                let wait = batch
+                    .pending
+                    .values()
+                    .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
+                    .min()
+                    .unwrap_or(Duration::ZERO)
+                    .min(Duration::from_millis(50));
+                let Transport::Stdio(transport) = &self.transport else {
+                    return Err("Concurrent MCP HTTP requests are not supported yet".into());
+                };
+                match transport.messages.recv_timeout(wait) {
+                    Ok(frame) => batch.buffered = Some(frame?),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err("MCP connection closed".into());
+                    }
+                }
+            }
+            // A hook can occupy the agent while replies are already buffered.
+            // Expire requests against the arrival time of the next frame.
+            let now = batch
+                .buffered
+                .as_ref()
+                .map_or_else(Instant::now, |(received, _)| *received);
             let expired = batch.pending.iter().find_map(|(&id, &(_, start))| {
-                (cancel.aborted() || now.duration_since(start) >= self.timeout).then_some(id)
+                (aborted || now.saturating_duration_since(start) >= self.timeout).then_some(id)
             });
             if let Some(id) = expired {
                 let (index, _) = batch.pending.remove(&id).expect("pending request");
-                let aborted = cancel.aborted();
                 let reason = if aborted {
                     "Aborted"
                 } else {
@@ -197,21 +258,8 @@ impl Client {
                 });
                 return Ok(Some(BatchEvent::Completed(index, result)));
             }
-            let wait = batch
-                .pending
-                .values()
-                .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
-                .min()
-                .unwrap_or(Duration::ZERO)
-                .min(Duration::from_millis(50));
-            let received = match &self.transport {
-                Transport::Stdio(s) => s.messages.recv_timeout(wait),
-                Transport::Http(h) => h.recv(wait),
-            };
-            let line = match received {
-                Ok(line) => line?,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => return Err("MCP connection closed".into()),
+            let Some((received, line)) = batch.buffered.take() else {
+                continue;
             };
             let Some(msg) = self.decode_message(&line)? else {
                 continue;
@@ -222,7 +270,7 @@ impl Client {
                     && let Some(id) = msg["params"]["progressToken"].as_u64()
                     && let Some((index, start)) = batch.pending.get_mut(&id)
                 {
-                    *start = Instant::now();
+                    *start = received;
                     return Ok(Some(BatchEvent::Progress(*index, msg["params"].clone())));
                 }
                 self.handle_method(notification, &msg)?;
@@ -442,7 +490,10 @@ impl Client {
                 wait
             };
             let received = match &self.transport {
-                Transport::Stdio(s) => s.messages.recv_timeout(interval),
+                Transport::Stdio(s) => s
+                    .messages
+                    .recv_timeout(interval)
+                    .map(|frame| frame.map(|(_, line)| line)),
                 Transport::Http(h) => h.recv(interval),
             };
             let line = match received {
@@ -524,7 +575,10 @@ impl Client {
         // Poll only at a request boundary, when no client request is awaiting its reply.
         for _ in 0..256 {
             let received = match &self.transport {
-                Transport::Stdio(s) => s.messages.recv_timeout(Duration::ZERO),
+                Transport::Stdio(s) => s
+                    .messages
+                    .recv_timeout(Duration::ZERO)
+                    .map(|frame| frame.map(|(_, line)| line)),
                 Transport::Http(h) => h.recv(Duration::ZERO),
             };
             let Ok(line) = received else { break };

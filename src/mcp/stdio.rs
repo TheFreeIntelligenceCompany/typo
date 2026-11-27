@@ -13,7 +13,7 @@ use std::{
 
 pub(super) struct StdioTransport {
     child: Child,
-    pub(super) messages: Receiver<Result<String, std::io::Error>>,
+    pub(super) messages: Receiver<io::Result<(Instant, String)>>,
 
     stderr: Receiver<Vec<u8>>,
     closed: bool,
@@ -120,7 +120,7 @@ impl StdioTransport {
             loop {
                 match read_frame(&mut reader, &mut buffer, MAX_MESSAGE_BYTES) {
                     Ok(Some(line)) => {
-                        if send.send(Ok(line)).is_err() {
+                        if send.send(Ok((Instant::now(), line))).is_err() {
                             break;
                         }
                     }

@@ -56,7 +56,7 @@ def run(binary, scenario):
                         tool_inputs = [("slow", {"label": "slow"}), ("fast", {"label": "fast"})]
                         if scenario == "mcp-invalid":
                             tool_inputs.insert(1, ("invalid", {}))
-                        elif scenario in ("mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate"):
+                        elif scenario == "mcp-hooks" or scenario.startswith("mcp-result-hooks"):
                             tool_inputs.insert(1, ("blocked", {"label": "blocked"}))
                         elif scenario == "mcp-disconnect-single":
                             tool_inputs = tool_inputs[:1]
@@ -102,7 +102,7 @@ def run(binary, scenario):
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
-                    **({"timeout": 0.5} if scenario == "mcp-timeout" else {}),
+                    **({"timeout": 0.5} if scenario in ("mcp-timeout", "mcp-result-hooks-slow") else {}),
                     "env": {
                         "mcp-disconnect": {"MCP_BATCH_DISCONNECT": "after-result"},
                         "mcp-noise": {"MCP_BATCH_NOISE": "1"},
@@ -116,7 +116,7 @@ def run(binary, scenario):
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario in ("mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate"):
+            elif scenario == "mcp-hooks" or scenario.startswith("mcp-result-hooks"):
                 extension = root / "mcp-hooks.mjs"
                 extension.write_text(r'''import {appendFileSync} from "node:fs";
 export default pi => {
@@ -130,10 +130,12 @@ export default pi => {
   pi.on("tool_execution_end", event => log("end", event.toolCallId));
   RESULT_HOOK
 };
-'''.replace("RESULT_HOOK", r'''pi.on("tool_result", event => {
+'''.replace("RESULT_HOOK", r'''pi.on("tool_result", async event => {
+    if (SLOW_HOOK && event.toolCallId === "fast") await new Promise(resolve => setTimeout(resolve, 750));
     log("result", event.toolCallId);
     return {content: [{type: "text", text: "result-hook:" + event.content[0].text}]};
-  });''' if scenario.startswith("mcp-result-hooks") else ""))
+  });'''.replace("SLOW_HOOK", str(scenario == "mcp-result-hooks-slow").lower())
+                    if scenario.startswith("mcp-result-hooks") else ""))
                 extension_args = ["--extension", str(extension)]
             elif scenario != "builtin" and not scenario.startswith(("mcp", "bash-")):
                 extension = root / "probe.mjs"
@@ -175,7 +177,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith("mcp-disconnect") or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate"):
+            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
@@ -183,6 +185,13 @@ export default pi => { %s pi.registerTool({
             expected_requests = 3 if scenario == "mcp-timeout" else 2
             if len(requests) != expected_requests:
                 raise RuntimeError(f"expected {expected_requests} provider requests, got {len(requests)}")
+            if scenario == "mcp-result-hooks-slow":
+                # This scenario checks reply deadlines and transcript order.
+                # Hook interleaving has its own mcp-result-hooks-immediate scenario.
+                assert [(call_id, error) for call_id, error, _ in results] == [
+                    ("slow", False), ("blocked", True), ("fast", False)
+                ], results
+                return results
             log = root / "lifecycle"
             return execution, results, updates, log.read_text().splitlines() if log.exists() else [], (root / "target.txt").read_text() if scenario in ("mutations", "write-parallel") else None
         finally:

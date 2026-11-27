@@ -2188,18 +2188,7 @@ packages/coding-agent/test/system-prompt-updates.test.ts:112 :: a forced prompt 
 packages/coding-agent/test/system-prompt-updates.test.ts:170 :: setActiveTools emits prompt sections and tool changes before the next request
 packages/coding-agent/test/system-prompt-updates.test.ts:235 :: setActiveTools in before_agent_start controls the same request
 packages/coding-agent/test/system-prompt-updates.test.ts:276 :: keeps tool declarations stable across a session JSON round-trip
-packages/coding-agent/test/system-prompt.test.ts:17 :: shows (none) for empty tools list
-packages/coding-agent/test/system-prompt.test.ts:28 :: shows file paths guideline even with no tools
-packages/coding-agent/test/system-prompt.test.ts:41 :: keeps the default and custom prompt prefixes exact
-packages/coding-agent/test/system-prompt.test.ts:55 :: preserves an exact forced prompt without sections
-packages/coding-agent/test/system-prompt.test.ts:59 :: maps appended instructions and project context to stable sections
 packages/coding-agent/test/system-prompt.test.ts:78 :: includes all default tools when snippets are provided
-packages/coding-agent/test/system-prompt.test.ts:111 :: instructs models to resolve pi docs and examples under absolute base paths
-packages/coding-agent/test/system-prompt.test.ts:126 :: includes custom tools in available tools section when promptSnippet is provided
-packages/coding-agent/test/system-prompt.test.ts:140 :: omits custom tools from available tools section when promptSnippet is not provided
-packages/coding-agent/test/system-prompt.test.ts:153 :: appends promptGuidelines to default guidelines
-packages/coding-agent/test/system-prompt.test.ts:165 :: deduplicates and trims promptGuidelines
-packages/coding-agent/test/system-prompt.test.ts:197 :: omits skills without read or bash
 packages/coding-agent/test/system-theme.test.ts:48 :: keeps body text readable (WCAG 4.5:1) on the background and its panels
 packages/coding-agent/test/system-theme.test.ts:61 :: orders foreground roles by contrast and keeps panels close to the background
 packages/coding-agent/test/system-theme.test.ts:78 :: uses the terminal foreground and palette hues

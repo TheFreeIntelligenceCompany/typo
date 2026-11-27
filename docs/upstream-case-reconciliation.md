@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 891 normalized keys
+- Rust tests indexed: 905 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -2196,7 +2196,7 @@ Cases in `packages/coding-agent/test/suite/regressions/8724-in-memory-fork-activ
 
 Cases in `packages/coding-agent/test/suite/regressions/8935-parallel-preflight-abort.test.ts`:
 
-- L16 `does not start prepared tools after a later preflight aborts` → **DIFF** [tests/rpc.rs::abort_cancels_all_parallel_shell_calls](../tests/rpc.rs) + DIFF: [parallel-tool-comparison.py](../tests/reference/parallel-tool-comparison.py)
+- L16 `does not start prepared tools after a later preflight aborts` → **DIFF** [tests/rpc.rs::abort_cancels_all_parallel_shell_calls](../tests/rpc.rs), [tests/rpc.rs::abort_during_parallel_tool_preparation_finalizes_results_in_source_order](../tests/rpc.rs) + DIFF: [parallel-tool-comparison.py](../tests/reference/parallel-tool-comparison.py), [tool-scheduler-stress.py](../tests/reference/tool-scheduler-stress.py)
 
 | `suite/regressions/8964-extension-provider-streaming.test.ts` | 0 | RUST | 0/0/0/0/0 |
 
@@ -2301,22 +2301,22 @@ Cases in `packages/coding-agent/test/system-prompt-updates.test.ts`:
 - L235 `setActiveTools in before_agent_start controls the same request` → **UNVERIFIED** —
 - L276 `keeps tool declarations stable across a session JSON round-trip` → **UNVERIFIED** —
 
-| `system-prompt.test.ts` | 12 | RUST | 0/0/0/0/12 |
+| `system-prompt.test.ts` | 12 | RUST | 11/0/0/0/1 |
 
 Cases in `packages/coding-agent/test/system-prompt.test.ts`:
 
-- L17 `shows (none) for empty tools list` → **UNVERIFIED** —
-- L28 `shows file paths guideline even with no tools` → **UNVERIFIED** —
-- L41 `keeps the default and custom prompt prefixes exact` → **UNVERIFIED** —
-- L55 `preserves an exact forced prompt without sections` → **UNVERIFIED** —
-- L59 `maps appended instructions and project context to stable sections` → **UNVERIFIED** —
+- L17 `shows (none) for empty tools list` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: empty)
+- L28 `shows file paths guideline even with no tools` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: paths)
+- L41 `keeps the default and custom prompt prefixes exact` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: defaultPrefix and customPrefix)
+- L55 `preserves an exact forced prompt without sections` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: forced)
+- L59 `maps appended instructions and project context to stable sections` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: sections)
 - L78 `includes all default tools when snippets are provided` → **UNVERIFIED** —
-- L111 `instructs models to resolve pi docs and examples under absolute base paths` → **UNVERIFIED** —
-- L126 `includes custom tools in available tools section when promptSnippet is provided` → **UNVERIFIED** —
-- L140 `omits custom tools from available tools section when promptSnippet is not provided` → **UNVERIFIED** —
-- L153 `appends promptGuidelines to default guidelines` → **UNVERIFIED** —
-- L165 `deduplicates and trims promptGuidelines` → **UNVERIFIED** —
-- L197 `omits skills without read or bash` → **UNVERIFIED** —
+- L111 `instructs models to resolve pi docs and examples under absolute base paths` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: docs)
+- L126 `includes custom tools in available tools section when promptSnippet is provided` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: snippet)
+- L140 `omits custom tools from available tools section when promptSnippet is not provided` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: noSnippet)
+- L153 `appends promptGuidelines to default guidelines` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: guideline)
+- L165 `deduplicates and trims promptGuidelines` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: trim)
+- L197 `omits skills without read or bash` → **REVIEWED** tests/reference/prompt-hook-resources.py (pinned: noSkills)
 
 | `system-theme.test.ts` | 8 | PARTIAL | 0/0/0/0/8 |
 
@@ -4077,10 +4077,10 @@ Cases in `packages/tui/test/wheel-scroll.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 29
+- REVIEWED: 40
 - RUST: 55
 - DIFF: 404
 - TS-ONLY: 37
-- UNVERIFIED: 4519
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (5015 entries)
+- UNVERIFIED: 4508
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (5004 entries)
 

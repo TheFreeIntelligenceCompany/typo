@@ -69,6 +69,27 @@ REVIEWED.update({
     for title, symbol in ARGUMENT_CASES.items()
 })
 
+# These checks drive the real before_agent_start hook and render the same
+# options as the pinned test. The implicit default-tool case is separate.
+PROMPT_CASES = {
+    "shows (none) for empty tools list": "empty",
+    "shows file paths guideline even with no tools": "paths",
+    "keeps the default and custom prompt prefixes exact": "defaultPrefix and customPrefix",
+    "preserves an exact forced prompt without sections": "forced",
+    "maps appended instructions and project context to stable sections": "sections",
+    "instructs models to resolve pi docs and examples under absolute base paths": "docs",
+    "includes custom tools in available tools section when promptSnippet is provided": "snippet",
+    "omits custom tools from available tools section when promptSnippet is not provided": "noSnippet",
+    "appends promptGuidelines to default guidelines": "guideline",
+    "deduplicates and trims promptGuidelines": "trim",
+    "omits skills without read or bash": "noSkills",
+}
+REVIEWED.update({
+    ("packages/coding-agent/test/system-prompt.test.ts", title):
+        f"tests/reference/prompt-hook-resources.py (pinned: {field})"
+    for title, field in PROMPT_CASES.items()
+})
+
 CASE_RE = re.compile(
     r"""\b(?:test|it)(?:\.(?:skip|only|todo|concurrent|sequential))?\s*\(\s*(['"`])((?:\\.|(?!\1).)*)\1"""
 )

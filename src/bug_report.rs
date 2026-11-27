@@ -106,7 +106,7 @@ impl Report {
         let token = crate::connection::stored_token(
             "radius",
             &agent.prompt_resources.providers,
-            Some(300_000),
+            Some(crate::extensions::oauth::Validity::require(300_000)),
             &Default::default(),
         )?;
         let config = if let Some(token) = token {

@@ -9,18 +9,61 @@ fn read(path: &Path) -> Result<Value, Error> {
 }
 
 fn entries(value: &Value) -> Vec<(String, Value)> {
-    if value.is_array() {
-        value
-            .members()
+    // JavaScript's `Object.entries` treats a string as indexable code units.
+    if let Some(text) = value.as_str() {
+        return text
+            .encode_utf16()
+            .enumerate()
+            .map(|(index, unit)| {
+                (
+                    index.to_string(),
+                    Value::String(String::from_utf16_lossy(&[unit])),
+                )
+            })
+            .collect();
+    }
+    if let Value::Array(items) = value {
+        return items
+            .iter()
             .enumerate()
             .map(|(index, value)| (index.to_string(), value.clone()))
-            .collect()
-    } else {
-        value
-            .entries()
-            .map(|(key, value)| (key.to_owned(), value.clone()))
-            .collect()
+            .collect();
     }
+    value
+        .entries()
+        .map(|(key, value)| (key.to_owned(), value.clone()))
+        .collect()
+}
+
+/// JavaScript enumerates canonical array-index keys first, in ascending order.
+fn array_index(key: &str) -> Option<u32> {
+    if key.is_empty() || key.len() > 10 || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    if !key.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|index| *index != u32::MAX)
+}
+
+fn js_object(mut entries: Vec<(String, Value)>) -> Value {
+    let mut ordered = Vec::with_capacity(entries.len());
+    let mut indices = Vec::new();
+    let mut rest = Vec::new();
+    for (index, entry) in entries.drain(..).enumerate() {
+        match array_index(&entry.0) {
+            Some(key) => indices.push((key, index, entry)),
+            None => rest.push(entry),
+        }
+    }
+    indices.sort_by_key(|(key, index, _)| (*key, *index));
+    ordered.extend(indices.into_iter().map(|(_, _, entry)| entry));
+    ordered.extend(rest);
+    let mut object = Value::new_object();
+    for (key, value) in ordered {
+        let _ = object.insert(&key, value);
+    }
+    object
 }
 
 pub(crate) fn migrate() -> Vec<String> {
@@ -53,11 +96,10 @@ pub(crate) fn migrate() -> Vec<String> {
             oauth = read(&oauth_path).ok().filter(|value| !value.is_null());
             if let Some(oauth) = &oauth {
                 for (provider, record) in entries(oauth) {
-                    let mut credential = object! {type: "oauth"};
-                    for (key, value) in entries(&record) {
-                        credential.insert(&key, value)?;
-                    }
-                    auth.insert(&provider, credential)?;
+                    // `{type: "oauth", ...record}`; JSON enumerates index keys first.
+                    let mut fields = vec![("type".to_owned(), "oauth".into())];
+                    fields.extend(entries(&record));
+                    auth.insert(&provider, js_object(fields))?;
                     providers.push(provider);
                 }
             }
@@ -72,6 +114,13 @@ pub(crate) fn migrate() -> Vec<String> {
                         providers.push(provider);
                     }
                 }
+            }
+            if !providers.is_empty() {
+                *auth = js_object(
+                    auth.entries()
+                        .map(|(key, value)| (key.to_owned(), value.clone()))
+                        .collect(),
+                );
             }
             Ok(!providers.is_empty())
         },

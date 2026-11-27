@@ -97,7 +97,10 @@ with tempfile.TemporaryDirectory() as tmp:
         send("/quit");assert proc.wait(timeout=30)==0
     finally:proc.kill();proc.wait();os.close(master)
     def run(args):return subprocess.run([sys.argv[1],*args],cwd=root,env=env,capture_output=True,timeout=120)
-    key=run(["auth","print-bearer-token","--provider","anthropic","--min-expiry","70m"])
+    records=json.loads((root/"auth.json").read_text())
+    records["anthropic"]["expires"]=0
+    (root/"auth.json").write_text(json.dumps(records))
+    key=run(["auth","print-bearer-token","--provider","anthropic","--min-expiry","30m"])
     assert key.returncode==0 and key.stdout.strip()==b"sk-ant-oat-fixture-rotated",key.stderr
     msg=run(["--offline","--no-session","--provider","anthropic","--model","claude-sonnet-4-6","--tools","read","--print","read local.txt"])
     assert msg.returncode==0 and b"subscription request complete" in msg.stdout,(msg.stderr,(root/"errors").read_text())

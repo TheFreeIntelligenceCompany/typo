@@ -5,6 +5,29 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+/// Read `auth.json` the way the mutable credential store does: a missing or
+/// zero-length file is an empty store, and a JSON `null` document is rejected
+/// when a credential is read from it.
+pub(crate) fn auth_config(dir: &Path) -> Result<Value, Error> {
+    let path = dir.join("auth.json");
+    let text = match fs::read(&path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Value::new_object());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    if text.is_empty() {
+        return Ok(Value::new_object());
+    }
+    let value = json::parse(text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if value.is_null() {
+        return Err(format!("{}: expected an auth object", path.display()).into());
+    }
+    Ok(value)
+}
+
 pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
     let path = dir.join(name);
     if name == "models.json" {
@@ -250,7 +273,13 @@ pub fn update_json(
     update_json_if(
         dir,
         name,
-        || config(dir, name),
+        || {
+            if name == "auth.json" {
+                auth_config(dir)
+            } else {
+                config(dir, name)
+            }
+        },
         |doc| {
             if !doc.is_object() {
                 return Err(format!("Expected {name} to contain an object").into());

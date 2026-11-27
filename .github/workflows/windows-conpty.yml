@@ -90,6 +90,13 @@ jobs:
         run: python tests/reference/session-storage.py "$env:PI_REFERENCE_EXE" target/release/pi-port.exe
         shell: pwsh
 
+      - name: Compare legacy credential migrations against Pi
+        if: ${{ !cancelled() && steps.reference.outcome == 'success' }}
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/reference/credential-lifecycle.py "$env:PI_REFERENCE_EXE" target/release/pi-port.exe --migrations-only
+
       - name: Upload ConPTY report and raw logs
         if: always()
         uses: actions/upload-artifact@v4

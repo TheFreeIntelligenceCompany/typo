@@ -296,7 +296,7 @@ pub(super) fn login(
     };
     choices.retain(|p| if use_oauth { p.oauth } else { p.api });
     let dir = resources::agent_dir()?;
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     let labels: Vec<_> = choices
         .iter()
         .map(|p| {
@@ -444,7 +444,7 @@ pub(super) fn login(
 
 pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
     let dir = resources::agent_dir()?;
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     if !auth.is_object() {
         return Err("Expected auth.json to contain an object".into());
     }

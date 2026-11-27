@@ -49,7 +49,7 @@ fn models(provider: &str, config: &Value) -> Result<Vec<Value>, Error> {
 }
 
 pub(crate) fn restore(dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
-    let auth = resources::config(dir, "auth.json")?;
+    let auth = resources::auth_config(dir)?;
     for (id, _) in gateways(config) {
         let saved = &store[&id];
         let legacy = &auth[&id]["gatewayConfig"];
@@ -172,7 +172,7 @@ pub(crate) fn refresh_scoped(
         }
         let attempt = || -> Result<(), Error> {
             let started = crate::session::millis();
-            let Some(key) = crate::connection::stored_token(&id, registry, Some(0), cancel)? else {
+            let Some(key) = crate::connection::stored_token(&id, registry, Some(crate::extensions::oauth::Validity::new(0)), cancel)? else {
                 return Ok(());
             };
             if cancel.aborted() {

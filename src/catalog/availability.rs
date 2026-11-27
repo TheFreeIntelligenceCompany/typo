@@ -41,10 +41,6 @@ fn stored_key(record: &Value, cancel: &Cancellation) -> Result<bool, Error> {
     }
 }
 
-fn present(name: &str) -> bool {
-    env::var_os(name).is_some_and(|v| !v.is_empty())
-}
-
 pub(super) fn provider_auth(
     provider: &str,
     cfg: &Value,
@@ -56,8 +52,14 @@ pub(super) fn provider_auth(
     let runtime = registry.api_key(provider).is_some();
     // A runtime API key replaces the whole stored credential for this provider.
     let record = if runtime { &Value::Null } else { record };
-    if record["type"] == "oauth" {
+    let kind = crate::connection::stored_kind(record);
+    if kind == crate::connection::StoredKind::OAuth {
         return Ok(crate::extensions::oauth::supported(provider, cfg));
+    }
+    // A truthy record that is not a recognized credential still owns the
+    // provider, so ambient environment credentials are not consulted for it.
+    if kind == crate::connection::StoredKind::Unusable {
+        return Ok(false);
     }
     let builtin =
         chat_group(provider).is_some() || ADDITIONAL.iter().any(|g| g.provider == provider);
@@ -79,7 +81,7 @@ pub(super) fn provider_auth(
         if has_key {
             return Ok(true);
         }
-        if record["type"] != "api_key"
+        if kind == crate::connection::StoredKind::Absent
             && !runtime
             && let Some(spec) = cfg["apiKey"].as_str()
         {
@@ -95,6 +97,7 @@ pub(super) fn provider_auth(
     } else {
         env_name(provider)
     };
+    let present = |name: &str| env::var_os(name).is_some_and(|value| !value.is_empty());
     if ambient.as_deref().is_some_and(present) {
         return Ok(crate::cloudflare::Route::load(provider, vars).is_ok());
     }
@@ -146,7 +149,7 @@ pub(crate) fn available_of_type(
     for (id, registration) in registrations.entries() {
         overlay(&mut configs["providers"][id], registration);
     }
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     let virtuals = registry.virtuals.read().unwrap().clone();
     let mut available = HashSet::new();
     for (id, _) in snapshot["providers"].entries() {

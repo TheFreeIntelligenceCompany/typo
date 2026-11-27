@@ -101,14 +101,17 @@ with tempfile.TemporaryDirectory() as directory:
         send("/quit");assert proc.wait(timeout=15)==0
         (root/"fresh").touch()
         (root/"reject-refresh").touch()
+        records=json.loads((root/"auth.json").read_text())
+        records["github-copilot"]["expires"]=0
+        (root/"auth.json").write_text(json.dumps(records))
         previous=(root/"auth.json").read_bytes()
         count=(root/"queries").read_text().splitlines().count("/models")
-        failed=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","70m"],cwd=root,env=env,capture_output=True,timeout=50)
+        failed=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","30m"],cwd=root,env=env,capture_output=True,timeout=50)
         assert failed.returncode!=0 and b"Failed to resolve credential" in failed.stderr,failed
         assert (root/"auth.json").read_bytes()==previous
         assert (root/"queries").read_text().splitlines().count("/models")==count+1
         (root/"reject-refresh").unlink()
-        result=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","70m"],cwd=root,env=env,capture_output=True,timeout=50)
+        result=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","30m"],cwd=root,env=env,capture_output=True,timeout=50)
         assert result.returncode==0 and result.stdout.strip()==b"tid=id;proxy-ep=proxy.business.githubcopilot.com;u=abc",result.stderr
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]
         assert stored["availableModelIds"]==["gpt-4o"] and stored["enterpriseUrl"]=="company.test",stored

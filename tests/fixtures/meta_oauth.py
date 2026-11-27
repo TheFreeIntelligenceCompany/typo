@@ -121,7 +121,10 @@ with tempfile.TemporaryDirectory() as temp:
     assert 23.9*3600 < creds["expires"]/1000-time.time() <= 24*3600
     def run(*args):
         return subprocess.run([exe,*args],env=env,cwd=d,capture_output=True,timeout=60)
-    printed=run("auth","print-bearer-token","--provider","meta","--min-expiry","25h")
+    records=json.loads(auth.read_text())
+    records["meta"]["expires"]=0
+    auth.write_text(json.dumps(records))
+    printed=run("auth","print-bearer-token","--provider","meta","--min-expiry","1h")
     assert printed.returncode==0 and printed.stdout.strip()==b"rotated-secret-fixture",printed.stderr
     assert json.loads(auth.read_text())["meta"]["refresh"]==creds["refresh"]
     inference=run("--offline","--no-session","--provider","meta","--model","muse-spark-1.3","-p","hello")

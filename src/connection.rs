@@ -153,10 +153,7 @@ fn config_env_names(spec: &str) -> Vec<String> {
 fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
     config_env_names(spec)
         .into_iter()
-        .filter(|name| {
-            !vars[name].as_str().is_some_and(|value| !value.is_empty())
-                && !env::var(name).is_ok_and(|value| !value.is_empty())
-        })
+        .filter(|name| environment_value(vars, name).is_none())
         .collect()
 }
 
@@ -193,6 +190,16 @@ pub(crate) fn resolve_described(
             Err(error)
         }
     }
+}
+
+/// `env?.[name] || process.env[name]`, including JavaScript string coercion
+/// for truthy non-string values in a credential's `env` map.
+fn environment_value(vars: &Value, name: &str) -> Option<String> {
+    let stored = &vars[name];
+    if crate::extensions::oauth::js_truthy(stored) {
+        return crate::extensions::oauth::js_access(stored);
+    }
+    env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
@@ -232,12 +239,7 @@ fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
                 continue;
             }
         };
-        let resolved = vars[name]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| env::var(name).ok())
-            .filter(|v| !v.is_empty())
+        let resolved = environment_value(vars, name)
             .ok_or_else(|| format!("Missing environment variable {name}"))?;
         value.push_str(&resolved);
     }
@@ -250,7 +252,51 @@ enum KeySource {
     Literal,
     BearerHeader,
     ProviderConfig,
-    StoredCredential,
+}
+
+/// How a provider's `auth.json` record behaves during credential resolution.
+///
+/// The name is taken from the JavaScript credential store: a stored value that
+/// is truthy owns the provider even when it is not a recognized credential, so
+/// ambient environment credentials must not be consulted for it. Falsy JSON
+/// values (`null`, `false`, `0`, `""`) behave exactly like no record at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoredKind {
+    Absent,
+    ApiKey,
+    OAuth,
+    Unusable,
+}
+
+pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
+    let truthy = match stored {
+        Value::Null => false,
+        Value::Boolean(value) => *value,
+        Value::Short(value) => !value.is_empty(),
+        Value::Number(value) => !value.is_zero(),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    };
+    if !truthy {
+        return StoredKind::Absent;
+    }
+    match stored["type"].as_str() {
+        Some("api_key") => StoredKind::ApiKey,
+        Some("oauth") => StoredKind::OAuth,
+        _ => StoredKind::Unusable,
+    }
+}
+
+/// Ambient API keys come from the process environment. A credential's `env`
+/// map is only used while resolving that credential's own `key` template.
+fn ambient_key(provider: &str, descriptor: &Value) -> String {
+    (if descriptor["oauth"] == "radius" {
+        Some("RADIUS_API_KEY".into())
+    } else {
+        crate::catalog::env_name(provider)
+    })
+    .and_then(|name| env::var(name).ok().filter(|value| !value.is_empty()))
+    .unwrap_or_default()
 }
 
 fn key_spec(
@@ -273,17 +319,42 @@ fn key_spec(
             KeySource::Literal,
         ));
     }
-    if stored["type"] == "api_key" {
-        if let Some(key) = stored["key"].as_str().filter(|s| !s.is_empty()) {
-            return Ok((key.into(), KeySource::StoredCredential));
+    match stored_kind(stored) {
+        StoredKind::Unusable => return Ok((String::new(), KeySource::Literal)),
+        StoredKind::ApiKey => {
+            if stored.has_key("key") && !stored["key"].is_string() {
+                return Err("Invalid stored API key".into());
+            }
+            if let Some(key) = stored["key"].as_str().filter(|s| !s.is_empty())
+                && let Ok(value) = resolve_value(key, &stored["env"], true)
+                && !value.is_empty()
+            {
+                return Ok((value, KeySource::Literal));
+            }
+            // A stored credential owns the provider, but its provider api-key
+            // resolver still falls back to the provider's ambient environment
+            // when the stored key is missing or cannot be resolved. models.json
+            // `apiKey` is only consulted when nothing is stored.
+            if (provider == "amazon-bedrock" || descriptor["api"] == "bedrock-converse-stream")
+                && let Some(token) = crate::bedrock::env_value(&stored["env"], "AWS_BEARER_TOKEN_BEDROCK")
+            {
+                return Ok((token, KeySource::Literal));
+            }
+            let ambient = ambient_key(provider, descriptor);
+            if !ambient.is_empty() {
+                return Ok((ambient, KeySource::Literal));
+            }
+            if crate::catalog::provider(provider).is_none()
+                && descriptor["api"] != "bedrock-converse-stream"
+                && descriptor["oauth"] != "radius"
+            {
+                return Err("Missing stored API key".into());
+            }
+            return Ok((String::new(), KeySource::Literal));
         }
-        if crate::catalog::provider(provider).is_none()
-            && descriptor["api"] != "bedrock-converse-stream"
-            && descriptor["oauth"] != "radius"
-        {
-            return Err("Missing stored API key".into());
-        }
-    } else if let Some(key) = descriptor["apiKey"].as_str() {
+        _ => {}
+    }
+    if let Some(key) = descriptor["apiKey"].as_str() {
         return Ok((key.into(), KeySource::ProviderConfig));
     }
     if (provider == "amazon-bedrock" || descriptor["api"] == "bedrock-converse-stream")
@@ -296,51 +367,44 @@ fn key_spec(
     {
         return Ok((token, KeySource::BearerHeader));
     }
-    Ok((
-        (if descriptor["oauth"] == "radius" {
-            Some("RADIUS_API_KEY".into())
-        } else {
-            crate::catalog::env_name(provider)
-        })
-        .and_then(|name| env::var(name).ok())
-        .unwrap_or_default(),
-        KeySource::Literal,
-    ))
+    Ok((ambient_key(provider, descriptor), KeySource::Literal))
 }
 
 pub(crate) fn stored_token(
     provider: &str,
     registry: &crate::catalog::ProviderRegistrations,
-    min_validity: Option<u64>,
+    min_validity: Option<crate::extensions::oauth::Validity>,
     cancel: &crate::provider::Cancellation,
 ) -> Result<Option<String>, Error> {
     if let Some(key) = registry.api_key(provider) {
         return Ok(Some(key.to_owned()));
     }
     let dir = crate::resources::agent_dir()?;
-    let auth = crate::resources::config(&dir, "auth.json")?;
+    let auth = crate::resources::auth_config(&dir)?;
     let stored = &auth[provider];
     let (mut descriptor, registered) = registry.describe_provider(&dir, provider)?;
     if provider == crate::llama::ID && registry.llama && !registered {
         descriptor["llamaRouter"] = true.into();
     }
-    if stored["type"] == "oauth" {
-        if let Some(validity) = min_validity {
-            if !crate::extensions::oauth::supported(provider, &descriptor) {
-                return Ok(None);
+    match stored_kind(stored) {
+        StoredKind::OAuth => {
+            if let Some(validity) = min_validity {
+                if !crate::extensions::oauth::supported(provider, &descriptor) {
+                    return Ok(None);
+                }
+                return crate::extensions::oauth::token_with_validity(
+                    provider, registry, &dir, cancel, validity,
+                );
             }
-            return Ok(Some(crate::extensions::oauth::token_with_validity(
-                provider, registry, &dir, cancel, validity,
-            )?));
+            Ok(crate::extensions::oauth::js_access(&stored["access"]))
         }
-        return Ok(stored["access"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned));
+        StoredKind::Unusable => Ok(None),
+        StoredKind::Absent | StoredKind::ApiKey => {
+            let (spec, source) = key_spec(provider, None, &descriptor, stored)?;
+            let token = source.resolve(&spec, &stored["env"])?;
+            Ok((!token.is_empty()).then_some(token))
+        }
     }
-    let (spec, source) = key_spec(provider, None, &descriptor, stored)?;
-    let token = source.resolve(&spec, &stored["env"])?;
-    Ok((!token.is_empty()).then_some(token))
 }
 
 pub(crate) fn anthropic_bearer(stored: &Value) -> Option<String> {
@@ -352,11 +416,10 @@ pub(crate) fn anthropic_bearer(stored: &Value) -> Option<String> {
 }
 
 impl KeySource {
-    fn resolve(self, key: &str, credential_env: &Value) -> Result<String, Error> {
+    fn resolve(self, key: &str, _credential_env: &Value) -> Result<String, Error> {
         match self {
             Self::Literal | Self::BearerHeader => Ok(key.to_owned()),
             Self::ProviderConfig => resolve_value(key, &Value::Null, false),
-            Self::StoredCredential => resolve_value(key, credential_env, true),
         }
     }
 }
@@ -372,9 +435,14 @@ pub(crate) fn provider_key(
     if crate::catalog::provider(provider).is_none() && !descriptor.is_object() {
         return Ok(None);
     }
-    let auth = crate::resources::config(&dir, "auth.json")?;
+    let auth = crate::resources::auth_config(&dir)?;
     let stored = &auth[provider];
-    if stored["type"] == "oauth" && crate::extensions::oauth::supported(provider, descriptor) {
+    if stored_kind(stored) == StoredKind::Unusable {
+        return Ok(None);
+    }
+    if stored_kind(stored) == StoredKind::OAuth
+        && crate::extensions::oauth::supported(provider, descriptor)
+    {
         return Ok(Some(crate::extensions::oauth::token(
             provider,
             registrations,
@@ -476,7 +544,7 @@ impl Connection {
                 models,
                 registrations,
                 crate::resources::runtime_settings(&dir),
-                crate::resources::config(&dir, "auth.json")?,
+                crate::resources::auth_config(&dir)?,
             )
         };
         let available = &models["providers"];

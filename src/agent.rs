@@ -1479,7 +1479,7 @@ impl Agent {
         stop: &str,
         sink: &Events,
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
-        if stop == "length" || calls.len() < 2 || sink.fullscreen() {
+        if stop == "length" || calls.len() < 2 {
             return Ok(None);
         }
         let mut jobs = Vec::new();
@@ -1570,6 +1570,16 @@ impl Agent {
         jobs.truncate(prepared.len());
         ordered.truncate(prepared.len());
         let context = self.tool_context(sink)?;
+        let contexts: Vec<_> = jobs
+            .iter()
+            .map(|(_, name, _, extension)| {
+                let mut context = context.clone();
+                if *extension && sink.fullscreen() && self.extension_commands().renders_tool(name) {
+                    context["toolDisplay"] = crate::interactive::tool_display(self);
+                }
+                context
+            })
+            .collect();
         let connection = self.selected()?;
         let shell = self.contextual_shell(connection);
         let model = connection.descriptor.clone();
@@ -1610,7 +1620,7 @@ impl Agent {
                 let actions = sender.clone();
                 let completion = sender.clone();
                 let extensions = self.extensions.clone();
-                let context = context.clone();
+                let context = contexts[index].clone();
                 let cancel = sink.cancel.clone();
                 let shell = shell.clone();
                 let model = if name == "read" {
@@ -1676,7 +1686,11 @@ impl Agent {
                     ParallelExtensionMessage::Update(index, mut event) => {
                         let (call, name, args, _) = &jobs[index];
                         if event.has_key("partialResult") {
+                            let rendered = event.remove("rendered");
                             event = object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name.as_str(),args:args.clone(),partialResult:event.remove("partialResult")};
+                            if sink.fullscreen() && rendered.is_object() {
+                                event["rendered"] = rendered;
+                            }
                         }
                         if let Err(error) = sink.emit(event) {
                             failure.get_or_insert_with(|| error.to_string());

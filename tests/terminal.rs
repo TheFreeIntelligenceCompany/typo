@@ -176,6 +176,19 @@ fn provider_login_rotates_credentials_and_logout_removes_them_live() {
 }
 
 #[test]
+fn concurrent_extension_tools_render_updates_in_fullscreen() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/parallel_render.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn extension_tool_renderers_update_live_and_replay_at_both_detail_levels() {
     let status = Command::new("python3")
         .args([

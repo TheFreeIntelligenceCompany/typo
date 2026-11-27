@@ -144,19 +144,19 @@ arm64), `ubuntu-24.04` (Linux x86-64), and `windows-2025`, with ripgrep
 on macOS and Linux and Node 24 for fixtures. It verifies each runner's
 architecture, builds and runs the release executable, and checks the Windows
 GNU target separately. The workflow runs on demand with
-`gh workflow run platform-matrix.yml --ref main`. Its first run is still
-pending, and the Windows cases requiring an interactive terminal need a
-separate run.
+`gh workflow run platform-matrix.yml --ref main`.
+
+At revision `59682c2`, all three Unix jobs passed 713 tests each, including
+43 terminal tests, and skipped the two opt-in live tests. Each job built the
+release executable and ran its version command. Native Windows passed the
+legacy credential consolidation test but failed the competing session import
+and config CLI diagnostics tests. Its release build was skipped. The separate
+Windows GNU compilation check passed. [Native workflow run](https://github.com/dennisonbertram/pi-port/actions/runs/46040323780)
 
 ## Remaining gaps
 
-- PTY-dependent macOS tests (43) need one run outside this sandbox or on
-  the `macos-15` CI runner before the macOS gate counts as green.
-- No fresh Linux run (either arch) this session; blockers and the exact
-  repeatable commands are recorded above.
-- No native Windows execution; checklist above is unexecuted. Windows-only
-  unit tests (`src/path_input.rs`, `src/session.rs`, shell/terminal
-  `cfg(windows)` paths) have compile coverage only via the CI cross-check
-  once it runs.
-- Live provider checks and release benchmarks are separate parity items
-  and were not part of this platform run.
+- Fix both Windows failures and rerun the native matrix on the integrated revision.
+- Run the Windows interactive checklist above, including Ctrl+C, paste, resize,
+  and terminal restoration. The Unix PTY tests exercise different operating systems.
+- Verify the final release artifacts and run the provider and performance checks
+  listed in the handoff.

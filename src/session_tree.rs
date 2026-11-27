@@ -14,24 +14,20 @@ pub fn forest(entries: &[Value]) -> Forest {
     let ids: HashMap<_, _> = entries
         .iter()
         .enumerate()
-        .filter_map(|(i, e)| Some((e["id"].as_str()?, i)))
+        .map(|(i, entry)| (entry.has_key("id").then(|| entry["id"].dump()), i))
         .collect();
     let mut children = vec![Vec::new(); entries.len()];
     let mut roots = Vec::new();
-    for (i, entry) in entries.iter().enumerate() {
-        let node = entry["id"]
-            .as_str()
-            .and_then(|id| ids.get(id))
-            .copied()
-            .unwrap_or(i);
-        match entry["parentId"]
-            .as_str()
-            .filter(|parent| Some(*parent) != entry["id"].as_str())
-            .and_then(|id| ids.get(id))
-            .copied()
-        {
-            Some(parent) => children[parent].push(node),
-            _ => roots.push(node),
+    for entry in entries {
+        let id = entry.has_key("id").then(|| entry["id"].dump());
+        let node = ids[&id];
+        let parent = entry.has_key("parentId").then(|| entry["parentId"].dump());
+        if entry["parentId"].is_null() || parent == id {
+            roots.push(node);
+        } else if let Some(&parent_index) = ids.get(&parent) {
+            children[parent_index].push(node);
+        } else {
+            roots.push(node);
         }
     }
     for siblings in children.iter_mut().filter(|c| c.len() > 1) {
@@ -103,6 +99,23 @@ mod tests {
             assert_eq!(node["entry"]["value"], "second");
             assert_eq!(node["children"][0]["entry"]["id"], "child");
         }
+    }
+
+    #[test]
+    fn numeric_parent_ids_are_distinct_from_string_ids() {
+        let entries = [
+            object! {id:42,parentId:Value::Null},
+            object! {id:"42",parentId:Value::Null},
+            object! {id:"numeric-child",parentId:42},
+            object! {id:"string-child",parentId:"42"},
+            object! {id:0,parentId:Value::Null},
+            object! {id:"zero-child",parentId:0},
+        ];
+        let forest = forest(&entries);
+        assert_eq!(forest.roots, vec![0, 1, 4]);
+        assert_eq!(forest.children[0], vec![2]);
+        assert_eq!(forest.children[1], vec![3]);
+        assert_eq!(forest.children[4], vec![5]);
     }
 
     #[test]

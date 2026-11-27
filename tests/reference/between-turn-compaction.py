@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare tool-result continuation compaction. Pass the Pi and Rust binary paths."""
+"""Compare automatic compaction and cancellation. Pass the Pi and Rust binary paths."""
 
 import http.server
 import json
@@ -13,6 +13,7 @@ import threading
 
 
 def run_rpc(command, root, env, action, tool_started, release_tool, summary_started, release_summary):
+    abort = action in ("abort", "overflow-abort")
     frames = queue.Queue()
     with subprocess.Popen(
         command, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -54,14 +55,14 @@ def run_rpc(command, root, env, action, tool_started, release_tool, summary_star
                 release_tool.set()
             await_frame(lambda frame: frame["type"] == "compaction_start")
             assert summary_started.wait(timeout=15)
-            if action == "abort":
+            if abort:
                 send_and_ack("abort", "abort-summary")
             else:
                 send_and_ack("steer", "second", message="steer during summary")
             release_summary.set()
             if not any(frame["type"] == "agent_settled" for frame in events):
                 await_frame(lambda frame: frame["type"] == "agent_settled")
-            if action == "abort":
+            if abort:
                 end = next(frame for frame in events if frame["type"] == "compaction_end")
                 assert end["aborted"] and not end.get("result") and not end.get("errorMessage"), end
                 entries = send_and_ack("get_entries", "entries")["data"]["entries"]
@@ -101,6 +102,18 @@ def run(binary, tool_response_tokens, action=None):
                 elif not requests:
                     phase = "seed"
                     delta = {"content": "seed answer"}
+                elif len(requests) == 1 and action == "overflow-abort":
+                    requests.append(("overflow", messages))
+                    frame = json.dumps({
+                        "error": {"message": "Your input exceeds the context window of this model"},
+                    })
+                    body = f"data: {frame}\n\ndata: [DONE]\n\n".encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 elif len(requests) == 1:
                     phase = "tool"
                     tokens = tool_response_tokens
@@ -121,7 +134,7 @@ def run(binary, tool_response_tokens, action=None):
                 if phase == "summary" and action:
                     summary_started.set()
                     assert release_summary.wait(timeout=15)
-                    if action == "abort":
+                    if action in ("abort", "overflow-abort"):
                         return
                 chunk = {
                     "choices": [{"index": 0, "delta": delta, "finish_reason": stop}],
@@ -197,23 +210,27 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     # With 19,990 reported tokens, the read result takes context over the threshold.
-    cases = ((20, None), (19990, None), (19990, "during"), (19990, "before-and-during"), (19990, "abort"))
+    cases = ((20, None), (19990, None), (19990, "during"), (19990, "before-and-during"),
+             (19990, "abort"), (20, "overflow-abort"))
     for tokens, action in cases:
         reference, candidate = (run(binary, tokens, action) for binary in sys.argv[1:])
         print(tokens, action, "Pi:", reference)
         print(tokens, action, "Rust:", candidate)
         phases, events, summarized, retained_tool_result, before, during = reference
-        aborted = action == "abort"
-        should_compact = tokens == 19990
+        overflow = action == "overflow-abort"
+        aborted = action == "abort" or overflow
+        should_compact = tokens == 19990 or overflow
+        reason = "overflow" if overflow else "threshold"
         summary_phases = ["summary", "summary"] if should_compact else []
         compaction_events = [
-            ("compaction_start", "threshold", None), ("compaction_end", "threshold", aborted),
+            ("compaction_start", reason, None), ("compaction_end", reason, aborted),
         ] if should_compact else []
         turn = [("turn_start", None, None), ("turn_end", None, None)]
         extra_turn = action == "before-and-during"
         continuation_phases = ["summary"] if aborted else [*summary_phases, *(["continue"] * (1 + extra_turn))]
-        assert phases == ["seed", "tool", *continuation_phases]
-        assert events == [*turn, *compaction_events, *(turn * (1 + extra_turn))]
+        assert phases == ["seed", "overflow" if overflow else "tool", *continuation_phases]
+        turns_after_summary = 0 if overflow else 1 + extra_turn
+        assert events == [*turn, *compaction_events, *(turn * turns_after_summary)]
         if aborted:
             assert not summarized and not retained_tool_result and not before and not during
         else:

@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 905 normalized keys
+- Rust tests indexed: 906 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4066,21 +4066,44 @@ Cases in `packages/tui/test/wheel-scroll.test.ts`:
 - L36 `resets acceleration on direction changes and pauses` → **UNVERIFIED** —
 - L43 `carries fractional lines between events` → **UNVERIFIED** —
 
-| `word-navigation.test.ts` | 19 | RUST | 0/0/0/0/19 |
+| `word-navigation.test.ts` | 19 | RUST | 19/0/0/0/0 |
+
+Cases in `packages/tui/test/word-navigation.test.ts`:
+
+- L6 `basic words: hello world` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L12 `dotted: foo.bar` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L19 `colon: foo:bar` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L26 `path: path/to/file` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L36 `CJK mixed` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L44 `whitespace at boundaries` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L50 `punctuation run: foo...bar` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L57 `cursor at 0 returns 0` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L63 `basic words: hello world` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L69 `dotted: foo.bar` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L76 `colon: foo:bar` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L83 `path: path/to/file` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L92 `CJK mixed` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L107 `whitespace at boundaries` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L113 `punctuation run: foo...bar` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L120 `cursor at end returns end` → **REVIEWED** src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace
+- L180 `backward skips word then stops before atomic marker` → **REVIEWED** src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments
+- L184 `backward skips whitespace then atomic marker as one unit` → **REVIEWED** src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments
+- L188 `forward skips atomic marker as one unit` → **REVIEWED** src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments
+
 | `wrap-ansi.test.ts` | 19 | PARTIAL | 0/0/0/0/19 |
 
 ## Inventory entries with no file in this tree
 
-- `packages/coding-agent/test/trace-pi-burst-local.test.ts` (inventory-only; absent from `/tmp/pi-v100-tag-current`)
+- None.
 
 ## Summary
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 40
+- REVIEWED: 59
 - RUST: 55
 - DIFF: 404
 - TS-ONLY: 37
-- UNVERIFIED: 4508
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (5004 entries)
+- UNVERIFIED: 4489
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4985 entries)
 

@@ -21,16 +21,27 @@ fn reconciliation_covers_every_indexed_package() {
     ] {
         assert!(doc.contains(pkg), "reconciliation missing section {pkg}");
     }
-    // The walk found 519 files in the v1.0.0 tag tree; the inventory indexes 520
-    // (one stale entry, trace-pi-burst-local.test.ts, recorded in the doc).
-    assert!(
-        doc.contains("Upstream test files walked: 519"),
-        "file count drifted; regenerate with tests/reference/reconcile_upstream_cases.py"
-    );
-    assert!(
-        doc.contains("trace-pi-burst-local.test.ts"),
-        "stale inventory entry not recorded"
-    );
+    // Compare qualified names so identically named tests in different packages
+    // cannot mask a missing file.
+    fn indexed_files(markdown: &str) -> BTreeSet<String> {
+        let mut files = BTreeSet::new();
+        let mut package = "";
+        for line in markdown.lines() {
+            if line.starts_with("##") {
+                let heading = line.trim_start_matches('#').trim().trim_start_matches('`');
+                package = heading.split_whitespace().next().unwrap_or("").trim_end_matches('`');
+            } else if package.starts_with("packages/") && package.ends_with("/test")
+                && let Some(name) = line.strip_prefix("| `").and_then(|row| row.split('`').next())
+                && name.ends_with(".test.ts")
+            {
+                files.insert(format!("{package}/{name}"));
+            }
+        }
+        files
+    }
+    let walked = indexed_files(&doc);
+    assert_eq!(walked.len(), 519, "unexpected number of pinned test files");
+    assert_eq!(walked, indexed_files(&read("docs/upstream-compatibility-inventory.md")));
 }
 
 #[test]

@@ -4964,25 +4964,6 @@ packages/tui/test/wheel-scroll.test.ts:23 :: scales auto mode with wheel velocit
 packages/tui/test/wheel-scroll.test.ts:31 :: does not accelerate bursts of events for a single notch
 packages/tui/test/wheel-scroll.test.ts:36 :: resets acceleration on direction changes and pauses
 packages/tui/test/wheel-scroll.test.ts:43 :: carries fractional lines between events
-packages/tui/test/word-navigation.test.ts:6 :: basic words: hello world
-packages/tui/test/word-navigation.test.ts:12 :: dotted: foo.bar
-packages/tui/test/word-navigation.test.ts:19 :: colon: foo:bar
-packages/tui/test/word-navigation.test.ts:26 :: path: path/to/file
-packages/tui/test/word-navigation.test.ts:36 :: CJK mixed
-packages/tui/test/word-navigation.test.ts:44 :: whitespace at boundaries
-packages/tui/test/word-navigation.test.ts:50 :: punctuation run: foo...bar
-packages/tui/test/word-navigation.test.ts:57 :: cursor at 0 returns 0
-packages/tui/test/word-navigation.test.ts:63 :: basic words: hello world
-packages/tui/test/word-navigation.test.ts:69 :: dotted: foo.bar
-packages/tui/test/word-navigation.test.ts:76 :: colon: foo:bar
-packages/tui/test/word-navigation.test.ts:83 :: path: path/to/file
-packages/tui/test/word-navigation.test.ts:92 :: CJK mixed
-packages/tui/test/word-navigation.test.ts:107 :: whitespace at boundaries
-packages/tui/test/word-navigation.test.ts:113 :: punctuation run: foo...bar
-packages/tui/test/word-navigation.test.ts:120 :: cursor at end returns end
-packages/tui/test/word-navigation.test.ts:180 :: backward skips word then stops before atomic marker
-packages/tui/test/word-navigation.test.ts:184 :: backward skips whitespace then atomic marker as one unit
-packages/tui/test/word-navigation.test.ts:188 :: forward skips atomic marker as one unit
 packages/tui/test/wrap-ansi.test.ts:7 :: should not apply underline style before the styled text
 packages/tui/test/wrap-ansi.test.ts:23 :: should not have whitespace before underline reset code
 packages/tui/test/wrap-ansi.test.ts:33 :: should not bleed underline to padding - each line should end with reset for underline only

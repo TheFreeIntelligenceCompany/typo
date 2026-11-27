@@ -90,6 +90,18 @@ REVIEWED.update({
     for title, field in PROMPT_CASES.items()
 })
 
+# The first seven titles occur in both directional suites. Each Rust table
+# row checks the complete forward and backward cursor sequences.
+WORD_FILE = "packages/tui/test/word-navigation.test.ts"
+for title in ("basic words: hello world", "dotted: foo.bar", "colon: foo:bar",
+              "path: path/to/file", "CJK mixed", "whitespace at boundaries",
+              "punctuation run: foo...bar", "cursor at 0 returns 0", "cursor at end returns end"):
+    REVIEWED[WORD_FILE, title] = "src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace"
+for title in ("backward skips word then stops before atomic marker",
+              "backward skips whitespace then atomic marker as one unit",
+              "forward skips atomic marker as one unit"):
+    REVIEWED[WORD_FILE, title] = "src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments"
+
 CASE_RE = re.compile(
     r"""\b(?:test|it)(?:\.(?:skip|only|todo|concurrent|sequential))?\s*\(\s*(['"`])((?:\\.|(?!\1).)*)\1"""
 )

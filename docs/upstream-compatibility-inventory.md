@@ -48,13 +48,13 @@ to run rather than asserting every upstream case in the file is duplicated.
 
 | Package | Upstream `*.test.ts` files | Approx. `test(`/`it(` cases | RUST | DIFF | PARTIAL | TS-ONLY / N-A | UNRESOLVED |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `packages/coding-agent/test` | 310 | 2475 | 140 | 1 | 106 | 1 | 62 |
+| `packages/coding-agent/test` | 309 | 2474 | 140 | 1 | 106 | 1 | 61 |
 | `packages/agent/test` | 4 | 76 | 0 | 1 | 3 | 0 | 0 |
 | `packages/ai/test` | 164 | 1553 | 70 | 0 | 90 | 4 | 0 |
 | `packages/tui/test` | 42 | 946 | 3 | 0 | 39 | 0 | 0 |
-| **Total** | **520** | **5050** | **213** | **2** | **238** | **5** | **62** |
+| **Total** | **519** | **5049** | **213** | **2** | **238** | **5** | **61** |
 
-Non-test fixtures/helpers also listed in the full tables: 64 files (`FIXTURE` / helper rows). Total files inventoried: 584.
+Non-test fixtures/helpers also listed in the full tables: 64 files (`FIXTURE` / helper rows). Total files inventoried: 583.
 
 ## Representative runs in this pass (exact evidence)
 
@@ -305,7 +305,6 @@ runtime row carries the Rust mapping and the TS-only row says so.
 - `packages/coding-agent/test/suite/regressions/7301-stalled-availability-refresh.test.ts` (~3 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/syntax-highlight.test.ts` (~8 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/thinking-selector.test.ts` (~2 cases) — no Rust/differential evidence identified in this pass.
-- `packages/coding-agent/test/trace-pi-burst-local.test.ts` (~1 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/tree-selector.test.ts` (~18 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/truncate-to-width.test.ts` (~6 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/version-check.test.ts` (~10 cases) — no Rust/differential evidence identified in this pass.
@@ -661,7 +660,6 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `tool-system-prompt-contributions.test.ts` | 0 | RUST | [tests/rpc.rs::context_with_system_can_remove_the_prompt_and_tools_for_one_request](../tests/rpc.rs) |
 | `tools-manager.test.ts` | 8 | PARTIAL | [tests/terminal.rs::mcp_manager_enables_servers_and_saves_tool_exposure](../tests/terminal.rs) |
 | `tools.test.ts` | 83 | PARTIAL | [tests/terminal.rs::concurrent_extension_tools_render_updates_in_fullscreen](../tests/terminal.rs) |
-| `trace-pi-burst-local.test.ts` | 1 | UNRESOLVED | [tests/rpc.rs::rpc_with_no_model_can_select_one_after_local_configuration_changes](../tests/rpc.rs) |
 | `tree-selector.test.ts` | 18 | UNRESOLVED | [tests/terminal.rs::navigates_session_tree_without_forking](../tests/terminal.rs) |
 | `trigger-compact-extension.test.ts` | 1 | RUST | [tests/rpc.rs::extension_custom_messages_trigger_and_queue_real_turns](../tests/rpc.rs) |
 | `truncate-to-width.test.ts` | 6 | UNRESOLVED | — |

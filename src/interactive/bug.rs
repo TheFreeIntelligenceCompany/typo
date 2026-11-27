@@ -91,6 +91,8 @@ fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<Strin
                 block_images: true,
                 cache_retention: Some("none"),
                 cache_session: session.header["id"].as_str(),
+                payload_hook: None,
+                request_metadata: None,
             };
             let mut attempt = 0;
             let mut events = Events::new(false);

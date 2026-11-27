@@ -329,7 +329,7 @@ fn hook_error(error: HookError) -> Error {
     }
 }
 
-fn hook_payload(
+pub(crate) fn hook_payload(
     hooks: &ModelHooks,
     payload: &Value,
     model: &Value,
@@ -470,6 +470,7 @@ pub(crate) fn chat(
     args: &Value,
     providers: &crate::catalog::ProviderRegistrations,
     events: &mut crate::events::Events,
+    hooks: Option<&ModelHooks>,
 ) -> Result<Value, Error> {
     let model = &args[0];
     let context = &args[1];
@@ -550,6 +551,10 @@ pub(crate) fn chat(
                 .as_str()
                 .filter(|value| !value.is_empty()),
             cache_session: options["sessionId"].as_str(),
+            payload_hook: hooks.filter(|hooks| hooks.has_payload()),
+            request_metadata: options["requestMetadata"]
+                .is_object()
+                .then_some(&options["requestMetadata"]),
         },
         &mut stream,
         events,

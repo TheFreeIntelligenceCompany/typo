@@ -87,6 +87,8 @@ fn request_options(output_limit: u64) -> RequestOptions<'static> {
         block_images: false,
         cache_retention: None,
         cache_session: None,
+        payload_hook: None,
+        request_metadata: None,
     }
 }
 
@@ -1204,6 +1206,8 @@ fn uses_ant_ling_compatibility_metadata() {
             block_images: false,
             cache_retention: Some("long"),
             cache_session: Some("ant-ling-session"),
+            payload_hook: None,
+            request_metadata: None,
         },
         &Default::default(),
     )

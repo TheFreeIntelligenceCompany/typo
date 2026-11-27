@@ -476,6 +476,10 @@ pub struct RequestOptions<'a> {
     pub cache_retention: Option<&'a str>,
     /// Session id used for prompt-cache keys and provider affinity headers.
     pub cache_session: Option<&'a str>,
+    /// JavaScript `onPayload` callback, when one was supplied by the caller.
+    pub payload_hook: Option<&'a crate::extensions::ModelHooks>,
+    /// Provider-specific request metadata forwarded to the wire payload.
+    pub request_metadata: Option<&'a json::JsonValue>,
 }
 
 impl RequestOptions<'_> {
@@ -1085,6 +1089,9 @@ fn complete_inner(
     }
     if model["api"] == "mistral-conversations" {
         crate::mistral::wire(&mut request);
+    }
+    if let Some(hooks) = options.payload_hook.filter(|hooks| hooks.has_payload()) {
+        request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
     }
     let response_hook = observer.filter(|h| h.listens("after_provider_response"));
     let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));

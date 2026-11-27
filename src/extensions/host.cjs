@@ -1262,7 +1262,7 @@ function registryChat(name, model, context, options) {
         ].includes(target.api);
         return registryOperation(name, target, transcript, settings, (event, args, toolCall) => {
             modelStreamApi.publishModelDelta(stream, state, event, args, signatureInPartial, toolCall);
-        });
+        }, true);
     };
     dispatch().then(message => {
         const reason = message.stopReason;

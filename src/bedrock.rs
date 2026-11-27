@@ -223,6 +223,9 @@ pub(super) fn request(
         }
         body["toolConfig"] = config;
     }
+    if let Some(metadata) = opts.request_metadata {
+        body["requestMetadata"] = metadata.clone();
+    }
     if claude && model["reasoning"] == true && conn.thinking != "off" {
         let level = conn.thinking;
         let native_xhigh = has(&["opus-4-7", "opus-4-8", "opus-5", "sonnet-5", "fable-5"]);

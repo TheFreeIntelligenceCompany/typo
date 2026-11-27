@@ -937,6 +937,7 @@ eval(source.toString('utf8'));"#,
                     Some("models.stream" | "models.streamSimple")
                 ) {
                     let (sender, updates) = mpsc::sync_channel(16);
+                    let hooks = ModelHooks::new(host.clone(), id, &operation["hooks"]);
                     let mut events = crate::events::Events::new(false);
                     events.channel = Some(sender);
                     events.cancel = cancel;
@@ -970,8 +971,12 @@ eval(source.toString('utf8'));"#,
                                 }
                             }
                         });
-                        let result =
-                            crate::model_call::chat(&operation["args"], &providers, &mut events);
+                        let result = crate::model_call::chat(
+                            &operation["args"],
+                            &providers,
+                            &mut events,
+                            Some(&hooks),
+                        );
                         events.channel.take();
                         result
                     });

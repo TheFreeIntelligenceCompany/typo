@@ -1,0 +1,1668 @@
+{
+  "suite": "packages/ai/test/stream.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "python3 tests/reference/stream-suite-loopback.py --upstream <built-pin> --pi <pi> --rust <pi-port> --oracle",
+  "seconds": 10.525,
+  "summary": {
+    "literal_cases": 189,
+    "generated_cases": 44,
+    "registered_cases": 233,
+    "oracle_without_credentials": {
+      "registered": 233,
+      "skipped": 233
+    },
+    "statuses": {
+      "verified": 207,
+      "blocked": 25,
+      "divergent": 1
+    }
+  },
+  "cases": [
+    {
+      "line": 354,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 358,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 362,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 366,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 370,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 374,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 432,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 436,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 440,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 444,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 452,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 456,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 460,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 464,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 468,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 476,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 480,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 484,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 488,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 492,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 496,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 504,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 508,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 512,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 516,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 526,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 530,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 534,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 538,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 546,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 550,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 554,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 558,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 562,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 570,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 574,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 578,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 582,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 586,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 594,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 598,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 602,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 606,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 610,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 620,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 624,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 628,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 632,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 636,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 647,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 651,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 655,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 659,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 663,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 680,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 684,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 688,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 692,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 696,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 713,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 717,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 721,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 725,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 729,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 738,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 742,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 746,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 750,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 754,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 762,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 766,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 770,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 774,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 778,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 782,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 791,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 795,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 799,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 803,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 807,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 815,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 819,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 823,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 827,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 831,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 839,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 843,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 847,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 851,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 855,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 859,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 869,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 873,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 877,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 881,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 885,
+      "title": "should handle multi-turn with tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 896,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 900,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 904,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 908,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 912,
+      "title": "should handle multi-turn with tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 923,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 927,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 931,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 935,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 939,
+      "title": "should handle multi-turn with tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 948,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 952,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 956,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 960,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 964,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 968,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 976,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 980,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 984,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 988,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 993,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1002,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1006,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1010,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1014,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1022,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1026,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1030,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1034,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1038,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1048,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1052,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1056,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1060,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1064,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1073,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1077,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1081,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1085,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1089,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1103,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1107,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1111,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1115,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1119,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1134,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1138,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1142,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1146,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1150,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1165,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1169,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1173,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1177,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1181,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1196,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1200,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1204,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1208,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1212,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1227,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1231,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1235,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1239,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1243,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1258,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1262,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1266,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1270,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1274,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1287,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1291,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1295,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1299,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1303,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1311,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1315,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1319,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1323,
+      "title": "should handle thinking mode",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1516,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1520,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1524,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1528,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1532,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1536,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1544,
+      "title": "should use adaptive thinking without anthropic_beta",
+      "status": "divergent",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Rust passes the pinned assertion but the official Pi 1.0.0 binary fails it on the same fixture: Error: expected {\"effort\":\"high\"} to equal {\"effort\":\"max\"}\n    at fail (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:38:35)\n    at toEqual (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:47:56)\n    at <anonymous> (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:1647:74)\n    at <anonymous> (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:1811:25)\n    at processTicksAndRejections (native)"
+    },
+    {
+      "line": 1587,
+      "title": "should pass requestMetadata to the SDK payload",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1615,
+      "title": "should omit requestMetadata from payload when not provided",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1721,
+      "title": "should complete basic text generation",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Ollama requires a local daemon and a pulled model; no live endpoint is available"
+    },
+    {
+      "line": 1725,
+      "title": "should handle tool calling",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Ollama requires a local daemon and a pulled model; no live endpoint is available"
+    },
+    {
+      "line": 1729,
+      "title": "should handle streaming",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Ollama requires a local daemon and a pulled model; no live endpoint is available"
+    },
+    {
+      "line": 1733,
+      "title": "should handle thinking mode",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Ollama requires a local daemon and a pulled model; no live endpoint is available"
+    },
+    {
+      "line": 1737,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Ollama requires a local daemon and a pulled model; no live endpoint is available"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 387,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 391,
+      "title": "should complete basic text generation with Vertex API key",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 395,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 399,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 407,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 411,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 419,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1337,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1341,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1345,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1349,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1353,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1357,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1365,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1369,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1373,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1377,
+      "title": "should handle adaptive thinking with effort high",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1381,
+      "title": "should handle adaptive thinking with effort medium",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1385,
+      "title": "should handle multi-turn with adaptive thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1393,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1401,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1405,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1409,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1413,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1418,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1423,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1431,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1435,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1439,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1443,
+      "title": "should handle thinking",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1447,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1451,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1459,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1463,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1467,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1471,
+      "title": "should handle thinking with reasoningEffort xhigh",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1475,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1479,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    },
+    {
+      "line": 1488,
+      "title": "should complete basic text generation",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1492,
+      "title": "should handle tool calling",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1496,
+      "title": "should handle streaming",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1500,
+      "title": "should handle thinking with reasoningEffort xhigh",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1504,
+      "title": "should handle multi-turn with thinking and tools",
+      "status": "verified",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 1508,
+      "title": "should handle image input",
+      "status": "blocked",
+      "evidence": "tests/reference/stream-suite-loopback.py::main",
+      "reason": "requires a real vision model's semantic judgement; the loopback can verify payload transport but not the answer"
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/stream-suite-loopback.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "{suite}",
+    "--oracle"
+  ]
+}

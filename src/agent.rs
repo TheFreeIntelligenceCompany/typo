@@ -5678,6 +5678,8 @@ impl Agent {
                                 .session
                                 .as_ref()
                                 .and_then(|s| s.header["id"].as_str()),
+                            payload_hook: None,
+                            request_metadata: None,
                         },
                         &mut stream,
                         sink,

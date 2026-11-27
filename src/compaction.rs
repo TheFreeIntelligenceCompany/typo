@@ -123,6 +123,8 @@ fn summarize_labeled(
             block_images: true,
             cache_retention: Some("none"),
             cache_session: None,
+            payload_hook: None,
+            request_metadata: None,
         },
         &mut stream,
         &mut events,

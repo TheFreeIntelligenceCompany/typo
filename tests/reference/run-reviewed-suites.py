@@ -91,6 +91,23 @@ def main():
                 with log.open("a") as output:
                     print(f"Rust test filter yielded {passed} passing tests, expected {expected or 'at least one'}", file=output)
                 code = 1
+        if code == 0 and "tests/reference/run-node-suite.mjs" in report["argv"]:
+            # Node can omit an entire conditional describe() without incrementing
+            # its skipped-test counter. Require the recorded source cases as well.
+            try:
+                registrations = json.loads(log.read_text())["registrations"]
+                seen = {(row["line"], row["title"]) for row in registrations}
+                names = {row["fullName"] for row in registrations}
+                missing = [row["title"] for row in report["cases"]
+                           if row["status"] == "verified" and (row["line"], row["title"]) not in seen]
+                missing.extend(row["fullName"] for row in report.get("generated_cases", [])
+                               if row["status"] == "verified" and row["fullName"] not in names)
+                if missing:
+                    raise ValueError(f"Missing reviewed cases: {missing}")
+            except (ValueError, KeyError, TypeError) as error:
+                with log.open("a") as output:
+                    print(f"Cannot confirm Node test registrations: {error}", file=output)
+                code = 1
         count = sum(c["status"] == "verified" for c in report["cases"]) if code == 0 else 0
         return {"id": label, "suite": report["suite"], "exit": code, count_key: count,
                 "seconds": round(time.monotonic() - began, 3), "log": log.name}

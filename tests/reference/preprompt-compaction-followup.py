@@ -1,5 +1,21 @@
 #!/usr/bin/env python3
-"""Verify the compaction follow-up race. Pass the Pi binary and optionally the Rust binary."""
+"""Verify the compaction follow-up race. Pass the Pi binary and optionally the Rust binary.
+
+Delayed JSON cases release the held hook when the first ``agent_settled``
+boundary appears on stdout, so request order is derived from observable
+process state rather than sleeps.
+
+Additional probes still to run against Pi (not yet asserted here):
+- Multiple follow-ups: queue two or more ``followUp`` messages from
+  ``session_compact`` with one held ``before_agent_start`` hook, and
+  record provider order, hook order, and settlements in RPC and JSON.
+- Input hooks: add an ``input`` handler that transforms or handles the
+  original or follow-up prompt (the Rust race currently falls back to
+  sequential handling when input interception is registered), with
+  synchronous and delayed ``before_agent_start`` hooks in both modes.
+- A delayed hook combined with ``agent_settled``/``session_shutdown``
+  listeners, to confirm no duplicate settlement boundaries in JSON.
+"""
 
 import http.server
 import json
@@ -36,6 +52,38 @@ export default function(pi) {
     }
 }
 '''
+
+
+def run_json_delayed(command, env, root, requests, recorded_hooks):
+    """Run one delayed JSON case.
+
+    The barrier is observable process state: the delayed hook is released
+    when the first ``agent_settled`` boundary appears on stdout. Providers
+    see the winning prompt's turn before that boundary, so request order is
+    deterministic without sleeps.
+    """
+    events = []
+    with subprocess.Popen([*command, ORIGINAL], env=env, cwd=root, text=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        released = False
+        try:
+            for line in proc.stdout:
+                frame = json.loads(line)
+                if frame["type"] in BOUNDARIES | {"compaction_start", "compaction_end", "extension_error"}:
+                    events.append(frame["type"])
+                if frame["type"] == "agent_settled" and not released:
+                    (root / "release-hook").touch()
+                    released = True
+            returncode = proc.wait(timeout=10)
+            stderr = proc.stderr.read()
+        finally:
+            (root / "release-hook").touch()
+            if proc.poll() is None:
+                proc.kill()
+    assert returncode == 0, (returncode, stderr, events)
+    assert not stderr, stderr
+    return requests, events, recorded_hooks()
 
 
 def run(binary, delayed, mode="rpc"):
@@ -110,6 +158,8 @@ def run(binary, delayed, mode="rpc"):
                     assert seed.returncode == 0, seed.stderr
                     settings["compaction"]["enabled"] = True
                     settings_path.write_text(json.dumps(settings))
+                    if delayed in (ORIGINAL, FOLLOWUP):
+                        return run_json_delayed(command, env, root, requests, recorded_hooks)
                     result = subprocess.run([*command, ORIGINAL], env=env, cwd=root, stdin=subprocess.DEVNULL,
                                             capture_output=True, text=True, timeout=20)
                     assert result.returncode == 1, result
@@ -201,6 +251,26 @@ def expected(delayed):
     return requests, events, hooks
 
 
+def expected_json(delayed):
+    requests, _, hooks = expected(delayed)
+    if delayed == ORIGINAL:
+        # The follow-up hook completes first, so its turn runs and settles
+        # before the released original runs a second turn.
+        boundaries = ["compaction_start", "compaction_end",
+                      "agent_start", "agent_end", "agent_settled",
+                      "agent_start", "agent_end", "agent_settled"]
+        return requests, boundaries, hooks
+    if delayed == FOLLOWUP:
+        # The original turn settles first and releases the follow-up hook.
+        # Single-shot disposal has already unsubscribed from the session,
+        # so the follow-up reaches the provider without new boundaries.
+        boundaries = ["compaction_start", "compaction_end",
+                      "agent_start", "agent_end", "agent_settled"]
+        return requests, boundaries, hooks
+    boundaries = ["compaction_start", "compaction_end", "agent_start", "agent_settled"]
+    return requests[:2], boundaries, hooks
+
+
 if __name__ == "__main__":
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
@@ -209,11 +279,9 @@ if __name__ == "__main__":
             result = run(binary, delayed)
             assert result == expected(delayed), (binary, delayed, result)
             print(f"{binary}: passed with delayed hook {delayed or '(neither)'}", flush=True)
-    for delayed in ("", "none"):
+    for delayed in ("", ORIGINAL, FOLLOWUP, "none"):
         for binary in sys.argv[1:]:
             result = run(binary, delayed, mode="json")
-            expected_requests, _, expected_hooks = expected(delayed)
-            boundaries = ["compaction_start", "compaction_end", "agent_start", "agent_settled"]
-            assert result == (expected_requests[:2], boundaries, expected_hooks), (binary, result)
-            print(f"{binary}: passed JSON compaction follow-up with "
-                  f"{'synchronous' if not delayed else 'no'} hooks", flush=True)
+            assert result == expected_json(delayed), (binary, delayed, result)
+            print(f"{binary}: passed JSON compaction follow-up with delayed hook "
+                  f"{delayed or '(synchronous)'}", flush=True)

@@ -30,6 +30,14 @@ enum PreparedToolCall {
     },
     Blocked(Value),
 }
+enum ParallelExtensionMessage {
+    Update(usize, Value),
+    Action(
+        crate::extensions::SessionAction,
+        std::sync::mpsc::SyncSender<Result<Value, String>>,
+    ),
+    Done(usize, Result<Value, String>),
+}
 fn failed_tool(message: impl ToString) -> Value {
     object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
 }
@@ -1555,6 +1563,140 @@ impl Agent {
                 .collect(),
         ))
     }
+
+    fn parallel_extension_batch(
+        &mut self,
+        calls: &Value,
+        stop: &str,
+        sink: &Events,
+    ) -> Result<Option<Vec<(Value, bool)>>, Error> {
+        if stop == "length"
+            || calls.len() < 2
+            || sink.fullscreen()
+            || [
+                "tool_call",
+                "tool_result",
+                "tool_execution_start",
+                "tool_execution_end",
+            ]
+            .iter()
+            .any(|name| self.extensions.listens(name))
+        {
+            return Ok(None);
+        }
+        let mut jobs = Vec::new();
+        for call in calls.members() {
+            let Some(name) = call["function"]["name"].as_str() else {
+                return Ok(None);
+            };
+            if !self.extensions.contains(name)
+                || self.extensions.model_only(name)
+                || self.extensions.requires_sequential_tool_execution(name)
+                || !self
+                    .definitions
+                    .members()
+                    .any(|tool| tool["function"]["name"] == name)
+            {
+                return Ok(None);
+            }
+            let args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+                .unwrap_or_else(|_| Value::new_object());
+            jobs.push((call.clone(), name.to_owned(), args));
+        }
+        self.sync_rpc_selection();
+        self.refresh_mcp_tools(sink)?;
+        let context = self.tool_context(sink)?;
+        for (call, name, args) in &jobs {
+            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
+        }
+        let mut ordered = vec![None; jobs.len()];
+        std::thread::scope(|scope| -> Result<(), Error> {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            for (index, (call, name, args)) in jobs.iter().enumerate() {
+                let updates = sender.clone();
+                let actions = sender.clone();
+                let completion = sender.clone();
+                let extensions = self.extensions.clone();
+                let context = context.clone();
+                let cancel = sink.cancel.clone();
+                scope.spawn(move || {
+                    let result = extensions
+                        .call(
+                            name,
+                            &call["id"],
+                            args.clone(),
+                            context,
+                            &cancel,
+                            |event| {
+                                updates
+                                    .send(ParallelExtensionMessage::Update(index, event))
+                                    .map_err(|error| error.to_string().into())
+                            },
+                            &mut |action| {
+                                let (reply, response) = std::sync::mpsc::sync_channel(1);
+                                actions
+                                    .send(ParallelExtensionMessage::Action(action, reply))
+                                    .map_err(|error| error.to_string())?;
+                                response
+                                    .recv()
+                                    .map_err(|error| error.to_string())?
+                                    .map_err(Into::into)
+                            },
+                        )
+                        .map_err(|error| error.to_string());
+                    let _ = completion.send(ParallelExtensionMessage::Done(index, result));
+                });
+            }
+            drop(sender);
+            let mut completed = 0;
+            let mut failure: Option<String> = None;
+            while completed < jobs.len() {
+                let message = receiver.recv().map_err(|error| error.to_string())?;
+                match message {
+                    ParallelExtensionMessage::Action(action, reply) => {
+                        let result = self
+                            .handle_extension_action(action, sink)
+                            .map_err(|error| error.to_string());
+                        let _ = reply.send(result);
+                    }
+                    ParallelExtensionMessage::Update(index, mut event) => {
+                        let (call, name, args) = &jobs[index];
+                        if event.has_key("partialResult") {
+                            event = object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name.as_str(),args:args.clone(),partialResult:event.remove("partialResult")};
+                        }
+                        if let Err(error) = sink.emit(event) {
+                            failure.get_or_insert_with(|| error.to_string());
+                        }
+                    }
+                    ParallelExtensionMessage::Done(index, result) => {
+                        let result = result.and_then(|mut value| {
+                            self.normalize_tool_payload(&mut value)
+                                .map(|()| value)
+                                .map_err(|error| error.to_string())
+                        });
+                        let is_error = result
+                            .as_ref()
+                            .map_or(true, |value| value["isError"] == true);
+                        let payload = result.unwrap_or_else(|error| object! {content:[{"type":"text",text:error.as_str()}],details:{}});
+                        let (call, name, _) = &jobs[index];
+                        if let Err(error) = self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error}, sink) { failure.get_or_insert_with(|| error.to_string()); }
+                        ordered[index] = Some((payload, is_error));
+                        completed += 1;
+                    }
+                }
+            }
+            if let Some(error) = failure {
+                return Err(error.into());
+            }
+            Ok(())
+        })?;
+        Ok(Some(
+            ordered
+                .into_iter()
+                .map(|result| result.expect("extension worker exited without a result"))
+                .collect(),
+        ))
+    }
     fn dispatch_nested(
         &mut self,
         nested: &str,
@@ -1695,6 +1837,11 @@ impl Agent {
         execute: impl FnOnce(&mut Self, Value) -> Result<Value, Error>,
     ) -> Result<Value, Error> {
         let mut result = self.run_tool_with_hooks(call, arguments, cancel, sink, execute)?;
+        self.normalize_tool_payload(&mut result)?;
+        Ok(result)
+    }
+
+    fn normalize_tool_payload(&self, result: &mut Value) -> Result<(), Error> {
         if result["content"]
             .members()
             .any(|block| block["type"] == "image")
@@ -1720,7 +1867,7 @@ impl Agent {
                 self.settings.resize_images,
             );
         }
-        Ok(result)
+        Ok(())
     }
 
     fn run_tool_with_hooks(
@@ -3668,7 +3815,10 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            let parallel = self.parallel_builtin_batch(&reply["tool_calls"], stop, sink)?;
+            let parallel = match self.parallel_builtin_batch(&reply["tool_calls"], stop, sink)? {
+                Some(results) => Some(results),
+                None => self.parallel_extension_batch(&reply["tool_calls"], stop, sink)?,
+            };
             for (index, call) in reply["tool_calls"].members().enumerate() {
                 self.sync_rpc_selection();
                 self.refresh_mcp_tools(sink)?;

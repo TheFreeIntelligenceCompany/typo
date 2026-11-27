@@ -3039,6 +3039,74 @@ esac
 }
 
 #[test]
+fn parallel_extension_tools_deliver_updates_and_session_actions() {
+    let f = Fixture::new(
+        "parallel-extension",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+    );
+    f.enable_node();
+    fs::create_dir(f.0.join("extensions")).unwrap();
+    fs::write(f.0.join("extensions/probe.js"), r#"
+let preparations = 0;
+export default pi => pi.registerTool({
+ name:"probe", description:"parallel test", parameters:{type:"object",properties:{delay:{type:"number"}},required:["delay"]},
+ prepareArguments(args) { if (++preparations > 2) throw Error("prepared more than once"); return args; },
+ async execute(id, args, signal, update) {
+   update({content:[{type:"text",text:id}]});
+   await new Promise(resolve => setTimeout(resolve,args.delay));
+   pi.appendEntry("parallel-test", {id});
+   return {content:[{type:"text",text:id}],details:{}};
+ }
+});
+"#).unwrap();
+    let calls = [("slow", 700), ("fast", 0)].into_iter().map(|(id, delay)|
+        json::object! {id:id,function:{name:"probe",arguments:json::object!{delay:delay}.dump()}}).collect();
+    fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+    let output = f.command().output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let ends: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_end")
+        .map(|event| event["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ends, ["fast", "slow"]);
+    assert!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_execution_end")
+            .all(|event| event["isError"] == false)
+    );
+    for id in ["slow", "fast"] {
+        assert!(
+            events
+                .iter()
+                .any(|event| event["type"] == "tool_execution_update" && event["toolCallId"] == id)
+        );
+        assert!(events.iter().any(|event| event["type"] == "entry_appended"
+            && event["entry"]["customType"] == "parallel-test"
+            && event["entry"]["data"]["id"] == id));
+    }
+}
+
+#[test]
 fn builtin_tool_batches_complete_concurrently_but_record_results_in_call_order() {
     for mixed in [false, true] {
         let f = Fixture::new(

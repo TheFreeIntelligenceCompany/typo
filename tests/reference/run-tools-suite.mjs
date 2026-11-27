@@ -231,7 +231,7 @@ function reasonFor(row, entries) {
 	if (title.includes("trailing newline")) {
 		return "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the Rust line-limit path is covered by src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output, but this test itself is TS-only.";
 	}
-	if (title.includes("split utf-8")) {
+	if (title.includes("utf-8")) {
 		return "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the Rust decoder is covered by src/shell.rs::decodes_character_and_escape_sequences_across_reads, but this test itself is TS-only.";
 	}
 	return "Uses an SDK-only seam; the call was served by Pi's TypeScript implementation and is not Rust parity evidence.";

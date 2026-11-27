@@ -11,7 +11,7 @@
     "--rust-tests",
     "{rust_tests}"
   ],
-  "seconds": 175.907,
+  "seconds": 12.742,
   "cases": [
     {
       "line": 81,
@@ -316,7 +316,7 @@
       "line": 786,
       "title": "should decode UTF-8 characters split across output chunks",
       "status": "ts-only",
-      "reason": "Uses an SDK-only seam; the call was served by Pi's TypeScript implementation and is not Rust parity evidence."
+      "reason": "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the Rust decoder is covered by src/shell.rs::decodes_character_and_escape_sequences_across_reads, but this test itself is TS-only."
     },
     {
       "line": 802,

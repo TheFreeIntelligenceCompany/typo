@@ -1044,8 +1044,12 @@ let builtinProviderIdsInitialized = false;
 let registryError;
 let registryTypes = new Map();
 function registryGroup(type,provider,create = false) {
-    const groups = registryTypes.get(type);
-    if (!groups) return undefined;
+    let groups = registryTypes.get(type);
+    if (!groups) {
+        if (!create) return undefined;
+        groups = new Map();
+        registryTypes.set(type, groups);
+    }
     let models = groups.get(provider);
     if (typeof models === "string") {
         const indexed = new Map();
@@ -1559,14 +1563,14 @@ function providerApi(path, changes) {
         invalidateProviderFacade(name);
         if (config === undefined) providers.delete(name);
         else providers.set(name,config);
-        if (config === undefined) removeLocalProvider(name);
-        else syncLocalProvider(name,config);
         const previous = changes.get(name);
         changes.set(name, config === undefined ? {replace:true} : {
             replace:replace || previous?.replace === true,
             config:replace ? config : {...previous?.config,...patch},
         });
         if (!loadingExtensions) {
+            if (config === undefined) removeLocalProvider(name);
+            else syncLocalProvider(name,config);
             if (config?.refreshModels) pendingProviderRefreshes.add(name);
             publishProviders();
         }

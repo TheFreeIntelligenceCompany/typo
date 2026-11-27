@@ -301,6 +301,27 @@ pub struct Settings {
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
+#[cfg(test)]
+pub(crate) fn test_settings(
+    cwd: PathBuf,
+    shell: Option<String>,
+    prefix: Option<String>,
+    session_env: Vec<(String, Option<String>)>,
+) -> Settings {
+    Settings {
+        cwd,
+        shell,
+        prefix,
+        session_env: session_env
+            .into_iter()
+            .map(|(key, value)| {
+                let key: &'static str = Box::leak(key.into_boxed_str());
+                (key, value)
+            })
+            .collect(),
+    }
+}
+
 impl Settings {
     pub fn prefixed<'a>(&self, script: &'a str) -> std::borrow::Cow<'a, str> {
         match &self.prefix {
@@ -449,6 +470,28 @@ pub fn run(
     on_chunk: impl FnMut(&str) + Send + 'static,
 ) -> Result<Value, Error> {
     run_command(settings, script, timeout, cancel, on_chunk, None, None)
+}
+
+/// Test-only entry point for the local BashOperations surface.  It uses the
+/// same raw-output capture path as the model-facing bash tool, so session
+/// environment overrides and exit codes match local operations.
+#[cfg(test)]
+pub(crate) fn run_local(
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
+    on_chunk: impl FnMut(&str) + Send + 'static,
+) -> Result<Value, Error> {
+    run_command(
+        settings,
+        script,
+        timeout,
+        cancel,
+        on_chunk,
+        Some("bash"),
+        None,
+    )
 }
 
 // Windows keeps the process ID reserved through the child's open handle.

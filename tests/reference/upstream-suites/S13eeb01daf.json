@@ -1,0 +1,639 @@
+{
+  "suite": "packages/coding-agent/test/tools.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-tools-suite.mjs",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--rust-tests",
+    "{rust_tests}"
+  ],
+  "seconds": 175.907,
+  "cases": [
+    {
+      "line": 81,
+      "title": "should read file contents that fit within limits",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 94,
+      "title": "should handle non-existent files",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 100,
+      "title": "should truncate files exceeding line limit",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 114,
+      "title": "should truncate when byte limit exceeded",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 128,
+      "title": "should handle offset parameter",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 143,
+      "title": "should handle limit parameter",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 157,
+      "title": "should handle offset + limit together",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 176,
+      "title": "should show error when offset is beyond file length",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 185,
+      "title": "should include truncation details when truncated",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 200,
+      "title": "should detect image MIME type from file magic (not extension)",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 222,
+      "title": "should read BMP files from disk as PNG image attachments",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 240,
+      "title": "should treat files with image extension but non-image content as text",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 253,
+      "title": "should write file contents",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 263,
+      "title": "should create parent directories",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 274,
+      "title": "should replace text in file",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 297,
+      "title": "should fail if text not found",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 310,
+      "title": "should include ENOENT when the edit target does not exist",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 321,
+      "title": "should fail if text appears multiple times",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 334,
+      "title": "should replace multiple disjoint regions in one call",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 352,
+      "title": "should collapse large unchanged gaps in multi-edit diffs",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 375,
+      "title": "should match edits against the original file, not incrementally",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 390,
+      "title": "should fail when edits is empty",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 402,
+      "title": "should fail when multi-edit regions overlap",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 417,
+      "title": "should not partially apply edits when one edit fails",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 435,
+      "title": "should include EACCES for read-only files",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 448,
+      "title": "should include the original error message for unknown edit access errors",
+      "status": "ts-only",
+      "reason": "Uses SDK-only custom EditOperations to throw an unknown access error; served by Pi's TypeScript implementation."
+    },
+    {
+      "line": 467,
+      "title": "should include ENOENT in diff preview for missing files",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 474,
+      "title": "should include EACCES in diff preview for unreadable files",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 486,
+      "title": "should execute simple commands",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 493,
+      "title": "should report non-zero exit codes as error results with structured content",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 3
+    },
+    {
+      "line": 513,
+      "title": "should return up to 1 MiB of output in structured content",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 2
+    },
+    {
+      "line": 571,
+      "title": "should reject a null exit code from custom operations",
+      "status": "ts-only",
+      "reason": "Uses SDK-only custom BashOperations that return a null exit code; served by Pi's TypeScript implementation."
+    },
+    {
+      "line": 585,
+      "title": "should respect timeout",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 590,
+      "title": "should include full output path for truncated timeout and abort errors",
+      "status": "ts-only",
+      "reason": "Uses SDK-only custom BashOperations that throw timeout/abort errors; the Rust production footer is covered by src/shell.rs::tool_truncated_timeout_and_abort_keep_the_full_output_footer, but this test itself is TS-only."
+    },
+    {
+      "line": 626,
+      "title": "should throw error when cwd does not exist",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 636,
+      "title": "should handle process spawn errors",
+      "status": "ts-only",
+      "reason": "Mocks getShellConfig to force a spawn ENOENT; Rust validates custom shell paths before spawning, so this seam is TS-only."
+    },
+    {
+      "line": 647,
+      "title": "should pass shellPath through to shell resolution",
+      "status": "ts-only",
+      "reason": "Mocks getShellConfig and asserts shellPath plumbing; the calls were served by Pi's TypeScript implementation, not the Rust adapter."
+    },
+    {
+      "line": 669,
+      "title": "should send commands over stdin when shell resolution requires it",
+      "status": "ts-only",
+      "reason": "Mocks getShellConfig to select stdin command transport; the local-operations call is served by Pi's TypeScript implementation, not the Rust adapter."
+    },
+    {
+      "line": 693,
+      "title": "should resolve legacy WSL bash.exe to stdin command transport",
+      "status": "ts-only",
+      "reason": "Pure TypeScript shell-resolution assertion: it calls getShellConfig directly and makes no tool call."
+    },
+    {
+      "line": 719,
+      "title": "should prepend command prefix when configured",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 728,
+      "title": "should include output from both prefix and command",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 737,
+      "title": "should work without command prefix",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 744,
+      "title": "should coalesce streaming updates for chatty output",
+      "status": "ts-only",
+      "reason": "Uses SDK-only custom BashOperations to emit 5000 synthetic chunks; served by Pi's TypeScript implementation."
+    },
+    {
+      "line": 764,
+      "title": "should not count a trailing newline as an extra truncated bash output line",
+      "status": "ts-only",
+      "reason": "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the Rust line-limit path is covered by src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output, but this test itself is TS-only."
+    },
+    {
+      "line": 786,
+      "title": "should decode UTF-8 characters split across output chunks",
+      "status": "ts-only",
+      "reason": "Uses an SDK-only seam; the call was served by Pi's TypeScript implementation and is not Rust parity evidence."
+    },
+    {
+      "line": 802,
+      "title": "should expose local bash operations for extension reuse",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 815,
+      "title": "should preserve executeBash sanitization when using local bash operations",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 826,
+      "title": "should persist full output when truncation happens by line count only",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 849,
+      "title": "executeBash should persist full output when truncation happens by line count only",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 869,
+      "title": "should include filename when searching a single file",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 882,
+      "title": "should respect global limit and include context lines",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 903,
+      "title": "should treat flag-like patterns as search text",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 922,
+      "title": "should include hidden files that are not gitignored",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 942,
+      "title": "should respect .gitignore",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 957,
+      "title": "should surface fd glob parse errors",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 966,
+      "title": "should treat flag-like patterns as search text",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 977,
+      "title": "should list dotfiles and directories",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1006,
+      "title": "read uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1021,
+      "title": "write uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1034,
+      "title": "edit uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1049,
+      "title": "grep uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1064,
+      "title": "find uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1078,
+      "title": "ls uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1086,
+      "title": "bash uses ctx.cwd when provided",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1112,
+      "title": "should match text with trailing whitespace stripped",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1128,
+      "title": "should match fullwidth punctuation in Chinese text",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1142,
+      "title": "should match compatibility-equivalent Unicode forms",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1156,
+      "title": "should match smart single quotes to ASCII quotes",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1172,
+      "title": "should match smart double quotes to ASCII quotes",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1188,
+      "title": "should match Unicode dashes to ASCII hyphen",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1204,
+      "title": "should match non-breaking space to regular space",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1220,
+      "title": "should prefer exact match over fuzzy match",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1235,
+      "title": "should still fail when text is not found even with fuzzy matching",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1247,
+      "title": "should detect duplicates after fuzzy normalization",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1260,
+      "title": "should support fuzzy matching in multi-edit mode",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1275,
+      "title": "should preserve the correct occurrence when fuzzy replacement equals a nearby line",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1290,
+      "title": "should preserve untouched lines and produce an applicable patch for fuzzy multi-edits",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1339,
+      "title": "should match LF oldText against CRLF file content",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1352,
+      "title": "should preserve CRLF line endings after edit",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1365,
+      "title": "should preserve LF line endings for LF files",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1378,
+      "title": "should detect duplicates across CRLF/LF variants",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1391,
+      "title": "should preserve UTF-8 BOM after edit",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    },
+    {
+      "line": 1404,
+      "title": "should preserve CRLF line endings and BOM in multi-edit mode",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 1
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 539,
+      "title": "should map signal-killed commands to 128 plus the signal number",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 2,
+      "fullName": "Coding Agent Tools bash tool should map signal-killed commands to 128 plus the signal number",
+      "kind": "skipIf"
+    },
+    {
+      "line": 553,
+      "title": "should report signal-killed commands as errors while preserving partial output",
+      "status": "verified",
+      "evidence": "src/tools.rs::upstream_suite_adapter",
+      "rust_backed_calls": 2,
+      "fullName": "Coding Agent Tools bash tool should report signal-killed commands as errors while preserving partial output",
+      "kind": "skipIf"
+    }
+  ],
+  "summary": {
+    "literal": {
+      "verified": 73,
+      "divergent": 0,
+      "blocked": 0,
+      "ts-only": 10
+    },
+    "generated": {
+      "verified": 2,
+      "divergent": 0,
+      "blocked": 0,
+      "ts-only": 0
+    },
+    "adapter_calls": 91,
+    "oracle": {
+      "total": 85,
+      "passed": 85,
+      "failed": 0,
+      "pending": 0,
+      "todo": 0,
+      "success": true
+    },
+    "rust": {
+      "total": 85,
+      "passed": 85,
+      "failed": 0,
+      "pending": 0,
+      "todo": 0,
+      "success": true
+    }
+  }
+}

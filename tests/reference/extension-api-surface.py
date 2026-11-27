@@ -65,8 +65,7 @@ MR_METHODS = [
 # transport only emits for cache-capable endpoints. This is a provider
 # transport difference, not an extension-event mutation difference.
 TRANSPORT_PAYLOAD_KEYS = {"prompt_cache_key", "prompt_cache_retention"}
-MR_GAPS = {"getProvider", "getRegisteredNativeProvider", "registerProvider",
-           "registerVirtualModel", "unregisterProvider", "unregisterVirtualModel"}
+MR_GAPS = set()
 BASE_CTX_GAPS = {"compact"}
 COMMAND_CTX_GAPS = set(COMMAND_CTX_ONLY) | BASE_CTX_GAPS
 
@@ -402,6 +401,125 @@ export default function (pi) {
 '''
 
 
+REG_EXT = r"""
+import * as fs from "node:fs";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+export default function (pi) {
+  const log = process.env.PI_FIXTURE_LOG;
+  const rec = (o) => { if (log) fs.appendFileSync(log, JSON.stringify(o) + "\n"); };
+  const keys = (value) => value && typeof value === "object" ? Object.keys(value).sort() : null;
+  const ids = (registry) => registry.getRegisteredProviderIds().filter((id) => id !== "llama.cpp").sort();
+  const port = %PORT%;
+  const baseUrl = `http://127.0.0.1:${port}/v1`;
+  const nativeModel = {id: "native-loop", name: "Native loop", api: "openai-completions",
+    provider: "native-loop", baseUrl, reasoning: false, input: ["text"],
+    cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0},
+    contextWindow: 10000, maxTokens: 1000};
+  const assistant = (text) => ({role: "assistant", content: [{type: "text", text}],
+    api: "openai-completions", provider: "native-loop", model: "native-loop",
+    timestamp: 0, stopReason: "stop",
+    usage: {input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+            cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}}});
+  const streamSimple = (model, context, options) => {
+    const stream = createAssistantMessageEventStream();
+    queueMicrotask(async () => {
+      try {
+        const response = await fetch(baseUrl + "/chat/completions", {
+          method: "POST",
+          headers: {"content-type": "application/json", authorization: `Bearer ${options?.apiKey ?? ""}`},
+          body: JSON.stringify({model: model.id, messages: context.messages, stream: true}),
+        });
+        const body = await response.text();
+        const text = [...body.matchAll(/"content":"([^"]*)"/g)].map((m) => m[1]).join("") || "native-ok";
+        const partial = {...assistant(""), content: [], stopReason: "pending"};
+        stream.push({type: "start", partial: {...partial}});
+        stream.push({type: "text_start", contentIndex: 0,
+                     partial: {...partial, content: [{type: "text", text: ""}]}});
+        stream.push({type: "text_delta", contentIndex: 0, delta: text,
+                     partial: {...partial, content: [{type: "text", text}]}});
+        stream.push({type: "text_end", contentIndex: 0, content: text,
+                     partial: {...partial, content: [{type: "text", text}]}});
+        const done = assistant(text);
+        stream.push({type: "done", reason: "stop", message: done});
+        stream.end(done);
+      } catch (error) {
+        const failed = {...assistant(""), stopReason: "error",
+                        errorMessage: String(error?.message ?? error)};
+        stream.push({type: "error", reason: "error", error: failed});
+        stream.end(failed);
+      }
+    });
+    return stream;
+  };
+  const native = {id: "native-loop", name: "Native loop", baseUrl,
+    auth: {apiKey: {name: "fixture", resolve: async () => ({auth: {apiKey: "loop-key"}, source: "test"})}},
+    getModels: () => [nativeModel], stream: streamSimple, streamSimple};
+
+  pi.on("session_start", async (_event, ctx) => {
+    const registry = ctx.modelRegistry;
+
+    const namedConfig = {name: "Named probe", api: "openai-completions", apiKey: "named-key",
+      baseUrl, models: [{id: "nm", name: "NM"}]};
+    rec({op: "registry.named.register", result: registry.registerProvider("named-probe", structuredClone(namedConfig))});
+    const namedConfigAfter = registry.getRegisteredProviderConfig("named-probe");
+    rec({op: "registry.named.config", keys: keys(namedConfigAfter),
+         name: namedConfigAfter?.name, api: namedConfigAfter?.api,
+         apiKey: namedConfigAfter?.apiKey, baseUrl: namedConfigAfter?.baseUrl,
+         models: namedConfigAfter?.models?.map((model) => model.id)});
+    const namedProvider = registry.getProvider("named-probe");
+    rec({op: "registry.named.facade", keys: keys(namedProvider), id: namedProvider?.id,
+         name: namedProvider?.name, models: namedProvider?.getModels().map((model) => model.id),
+         allModels: namedProvider?.getAllModels().map((model) => model.id)});
+    const namedModel = registry.find("named-probe", "nm");
+    rec({op: "registry.named.find", keys: keys(namedModel), id: namedModel?.id,
+         name: namedModel?.name, provider: namedModel?.provider, api: namedModel?.api,
+         baseUrl: namedModel?.baseUrl});
+    rec({op: "registry.named.unregister", result: registry.unregisterProvider("named-probe"),
+         after: {ids: ids(registry), config: registry.getRegisteredProviderConfig("named-probe"),
+                 provider: registry.getProvider("named-probe")}});
+
+    rec({op: "registry.virtual.register",
+         result: registry.registerVirtualModel({provider: "virtual-probe", id: "vm", name: "VM"})});
+    const virtualProvider = registry.getProvider("virtual-probe");
+    const virtualModel = registry.find("virtual-probe", "vm");
+    rec({op: "registry.virtual.state", keys: keys(virtualProvider),
+         id: virtualProvider?.id, name: virtualProvider?.name,
+         models: virtualProvider?.getModels().map((model) => model.id),
+         findKeys: keys(virtualModel), find: virtualModel?.id,
+         findProvider: virtualModel?.provider, findApi: virtualModel?.api});
+    rec({op: "registry.virtual.unregister", result: registry.unregisterVirtualModel("virtual-probe", "vm"),
+         after: {ids: ids(registry), provider: registry.getProvider("virtual-probe"),
+                 find: registry.find("virtual-probe", "vm")}});
+
+    rec({op: "registry.native.register", result: registry.registerProvider(native)});
+    rec({op: "registry.native.state",
+         provider: registry.getProvider("native-loop") === native,
+         native: registry.getRegisteredNativeProvider("native-loop") === native,
+         config: registry.getRegisteredProviderConfig("native-loop"),
+         ids: ids(registry), model: registry.find("native-loop", "native-loop")?.id,
+         display: registry.getProviderDisplayName("native-loop"),
+         key: await registry.getApiKeyForProvider("native-loop")});
+    const stream = registry.streamSimple(nativeModel,
+      {messages: [{role: "user", content: [{type: "text", text: "hello"}], timestamp: 0}]},
+      {apiKey: "loop-key"});
+    const events = [];
+    for await (const event of stream) {
+      events.push(event.type === "text_delta" ? `${event.type}:${event.delta}` : event.type);
+    }
+    const final = await stream.result();
+    rec({op: "registry.native.stream", events,
+         text: final.content.map((block) => block.text ?? "").join(""),
+         stopReason: final.stopReason});
+    rec({op: "registry.native.unregister", result: registry.unregisterProvider("native-loop"),
+         after: {ids: ids(registry), provider: registry.getProvider("native-loop"),
+                 native: registry.getRegisteredNativeProvider("native-loop"),
+                 config: registry.getRegisteredProviderConfig("native-loop"),
+                 find: registry.find("native-loop", "native-loop")}});
+  });
+}
+"""
+
+
 class Loopback:
     def __init__(self):
         self.requests = []
@@ -696,6 +814,28 @@ def turn_scenario(binary, root, loopback):
     }
 
 
+def registry_scenario(binary, root, loopback):
+    extension = REG_EXT.replace("%PORT%", str(loopback.server.server_address[1]))
+    stage(root, extension)
+    loopback.requests.clear()
+    rpc = Rpc([binary, "--mode", "rpc", "--offline", "--no-session", "-e", "./ext.ts"],
+              root / "work", base_env(root))
+    rpc.send({"type": "get_commands", "id": "d1"})
+    try:
+        rpc.wait_id("d1")
+    except TimeoutError:
+        pass
+    log_path = root / "fixture.log"
+    end = time.time() + 30
+    while time.time() < end:
+        if log_path.exists() and "registry.native.unregister" in log_path.read_text():
+            break
+        time.sleep(0.05)
+    code, err = rpc.close()
+    return {"exit": code, "stderr": norm(err, root), "requests": len(loopback.requests),
+            "log": norm(read_log(root), root)}
+
+
 def diag_scenario(binary, root):
     stage(root, DIAG_EXT)
     rpc = Rpc([binary, "--mode", "rpc", "--offline", "--no-session", "-e", "./ext.ts"],
@@ -737,6 +877,7 @@ def main():
                 print(f"--- {label} ---")
                 results[label] = {
                     "surface": surface_scenario(binary, root / "surface"),
+                    "registry": registry_scenario(binary, root / "registry", loopback),
                     "turn": turn_scenario(binary, root / "turn", loopback),
                     "diag": diag_scenario(binary, root / "diag"),
                 }
@@ -815,8 +956,17 @@ def main():
     known_gap("base_ctx.compact", "compact" in pi_base, "compact" in rust_base, True)
     pi_mr = next((x for x in pi_log if x.get("op") == "model_registry"), {})
     rust_mr = next((x for x in rust_log if x.get("op") == "model_registry"), {})
-    known_gap("model_registry", pi_mr.get("missing"), rust_mr.get("missing"), sorted(MR_GAPS))
+    compare("model_registry.missing", pi_mr.get("missing"), rust_mr.get("missing"))
     known_gap("builtin_provider", pi_builtin, rust_builtin, [])
+
+    # --- registry ---
+    for key in ["exit", "stderr", "requests"]:
+        compare(f"registry.{key}", results["pi"]["registry"][key], results["rust"]["registry"][key])
+    pi_registry = results["pi"]["registry"]["log"]
+    rust_registry = results["rust"]["registry"]["log"]
+    compare("registry.log.length", len(pi_registry), len(rust_registry))
+    for index, (pi_item, rust_item) in enumerate(zip(pi_registry, rust_registry)):
+        compare(f"registry.{pi_item.get('op', index)}", pi_item, rust_item)
 
     # --- turn ---
     for key in ["command", "prompt", "agent_end", "exit", "stderr", "requests", "session", "rpc_events"]:
@@ -888,7 +1038,7 @@ def main():
         if op == "provider-object":
             continue
         compare(f"diag.{op}", pi_diag[op], rust_diag[op])
-    known_gap("provider_object", pi_diag["provider-object"]["ok"], rust_diag["provider-object"]["ok"], False)
+    compare("diag.provider-object", pi_diag["provider-object"], rust_diag["provider-object"])
 
     print("RESULT:", "FAIL " + ",".join(FAIL) if FAIL else f"PASS with {len(KNOWN)} known differences")
     sys.exit(1 if FAIL or ("--strict" in sys.argv[3:] and KNOWN) else 0)

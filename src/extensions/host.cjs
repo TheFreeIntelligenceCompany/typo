@@ -812,6 +812,10 @@ let modulesInstalled = false;
 
 const mcpServers = new Map();
 const providers = new Map();
+const nativeProviders = new Map();
+const providerFacades = new Map();
+const registryProviderChanges = new Map();
+const registryVirtualChanges = new Map();
 const refreshedProviderModels = new Map();
 const providerRefreshes = new Map();
 const providerPublications = new Map();
@@ -821,6 +825,8 @@ let physicalModelIds = new Map();
 const virtualModels = new Map();
 const virtualKey = (provider, id) => JSON.stringify([provider, id]);
 let registryProviders = Object.create(null);
+const builtinProviderIds = new Set();
+let builtinProviderIdsInitialized = false;
 let registryError;
 let registryTypes = new Map();
 function registryGroup(type,provider,create = false) {
@@ -840,6 +846,11 @@ function registryGroup(type,provider,create = false) {
     return models;
 }
 function updateModelRegistry(snapshot) {
+    providerFacades.clear();
+    if (!builtinProviderIdsInitialized) {
+        for (const name of Object.keys(snapshot.providers)) builtinProviderIds.add(name);
+        builtinProviderIdsInitialized = true;
+    }
     registryProviders = Object.assign(Object.create(null), snapshot.providers);
     for (const provider of Object.values(registryProviders)) {
         if (provider.availableModelIds) provider.availableModelIds = new Set(provider.availableModelIds);
@@ -936,6 +947,62 @@ function registryChat(name, model, context, options) {
     }).finally(() => stream.end());
     return stream;
 }
+function agentProviderModels(name) {
+    const configured = refreshedProviderModels.get(name) ?? providers.get(name)?.models;
+    if (Array.isArray(configured)) return configured;
+    const result = [];
+    for (const type of registryTypes.keys()) {
+        const group = registryGroup(type,name);
+        if (group) result.push(...group.values());
+    }
+    return result;
+}
+function providerFacade(name) {
+    const native = nativeProviders.get(name);
+    if (native) return native;
+    if (providerFacades.has(name)) return providerFacades.get(name);
+    const config = providers.get(name);
+    const status = registryProviders[name];
+    const virtual = [...virtualModels.values()].some(({model}) => model.provider === name);
+    if (!config && !status && !virtual) return undefined;
+    const models = agentProviderModels(name);
+    const stream = config?.streamSimple && ((model,context,options) =>
+        config.streamSimple(model,context,options));
+    const facade = virtual
+        ? {
+            id:name,
+            name:config?.name ?? status?.name ?? name,
+            auth:{},
+            getModels:() => models,
+            stream:stream ?? ((model,context,options) => registryChat("models.stream",model,context,options)),
+            streamSimple:stream ?? ((model,context,options) => registryChat("models.streamSimple",model,context,options)),
+        }
+        : {
+            id:name,
+            name:config?.name ?? status?.name ?? name,
+            ...(config?.baseUrl !== undefined && {baseUrl:config.baseUrl}),
+            ...(config && {headers:{...config.headers}, refreshModels:config.refreshModels}),
+            auth:{},
+            getModels:() => models,
+            getAllModels:() => models,
+            filterModels:models => models,
+            filterAllModels:models => models,
+            stream:stream ?? ((model,context,options) => registryChat("models.stream",model,context,options)),
+            streamSimple:stream ?? ((model,context,options) => registryChat("models.streamSimple",model,context,options)),
+        };
+    providerFacades.set(name,facade);
+    return facade;
+}
+async function resolveNativeAuth(name) {
+    const native = nativeProviders.get(name);
+    if (!native?.auth) return undefined;
+    try {
+        if (typeof native.auth.apiKey?.resolve === "function") {
+            return await native.auth.apiKey.resolve({});
+        }
+    } catch {}
+    return undefined;
+}
 function modelRegistry() {
     const ofType = (type,provider,available = false) => {
         const result = [];
@@ -950,7 +1017,12 @@ function modelRegistry() {
         }
         return result;
     };
-    const find = (type,provider,id) => registryGroup(type,provider)?.get(id);
+    const find = (type,provider,id) => {
+        const model = registryGroup(type,provider)?.get(id);
+        const config = providers.get(provider);
+        if (!model || !config || nativeProviders.has(provider) || "headers" in model) return model;
+        return {...model, headers:config.headers};
+    };
     return {
         getAll:() => ofType("chat"),
         find:(provider,id) => find("chat",provider,id),
@@ -976,12 +1048,43 @@ function modelRegistry() {
                 errors:new Map([...errors.map(([provider,message]) => [provider,Error(message)]), ...callbackErrors]),
             };
         },
-        getRegisteredProviderConfig:provider => providers.get(provider),
+        getProvider:provider => providerFacade(provider),
+        getRegisteredNativeProvider:provider => nativeProviders.get(provider),
+        getRegisteredProviderConfig(provider) {
+            if (nativeProviders.has(provider)) return undefined;
+            const config = providers.get(provider);
+            if (!config) return undefined;
+            const {streamSimple,oauth,refreshModels,...rest} = config;
+            return {
+                ...rest,
+                ...(streamSimple !== undefined && {streamSimple}),
+                ...(oauth !== undefined && {oauth}),
+                ...(refreshModels !== undefined && {refreshModels}),
+            };
+        },
         getRegisteredProviderIds:() => [...providers.keys()],
+        registerProvider(providerOrName,config) {
+            registryProviderApi().registerProvider(providerOrName,config);
+        },
+        unregisterProvider(name) {
+            registryProviderApi().unregisterProvider(name);
+        },
+        registerVirtualModel(definition) {
+            registryVirtualModelApi().registerVirtualModel(definition);
+        },
+        unregisterVirtualModel(provider,id) {
+            registryVirtualModelApi().unregisterVirtualModel(provider,id);
+        },
         async getProviderAuth(provider) {
+            const native = await resolveNativeAuth(provider);
+            if (native !== undefined) return native;
+            if (nativeProviders.has(provider)) return undefined;
             return (await registryOperation("models.getProviderAuth",provider)) ?? undefined;
         },
         async getApiKeyForProvider(provider) {
+            const native = await resolveNativeAuth(provider);
+            if (native !== undefined) return native.auth?.apiKey;
+            if (nativeProviders.has(provider)) return undefined;
             try {
                 return (await registryOperation("models.getProviderAuth",provider))?.auth.apiKey;
             } catch {
@@ -1051,10 +1154,11 @@ function applyVirtualModel({provider, id, definition}, runtime = false) {
 }
 function virtualModelApi(path, changes) {
     function apply(change) {
-        if (!activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
+        if (path !== null && !activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
         if (!loadingExtensions) {
             applyVirtualModel(change,true);
             const {provider,id} = change;
+            invalidateProviderFacade(provider);
             const key = virtualKey(provider,id);
             const chat = registryGroup("chat",provider,!!change.definition);
             if (change.definition) {
@@ -1168,17 +1272,83 @@ async function refreshRegisteredProviders(options = {}) {
     }));
     return errors;
 }
+function invalidateProviderFacade(name) {
+    providerFacades.delete(name);
+}
+function nativeProviderConfig(provider) {
+    const models = typeof provider.getModels === "function" ? provider.getModels() : [];
+    validateProviderModels(models);
+    const normalized = models.map(model => ({
+        ...model,
+        provider: model.provider ?? provider.id,
+        ...(model.baseUrl === undefined && provider.baseUrl !== undefined && {baseUrl:provider.baseUrl}),
+    }));
+    const api = normalized.find(model => typeof model.api === "string" && model.api)?.api;
+    const stream = provider.streamSimple ?? provider.stream;
+    if (typeof stream !== "function") throw Error(`Native provider ${provider.id} must define stream() or streamSimple().`);
+    return {
+        name:provider.name ?? provider.id,
+        ...(provider.baseUrl !== undefined && {baseUrl:provider.baseUrl}),
+        ...(provider.headers !== undefined && {headers:provider.headers}),
+        ...(normalized.length > 0 && {models:normalized}),
+        ...(api && {api}),
+        native:true,
+        streamSimple(model, context, options) {
+            return (provider.streamSimple ?? provider.stream)(model, context, options);
+        },
+    };
+}
+function syncLocalProvider(name, config) {
+    const previous = registryProviders[name] ?? {};
+    const oauth = config.oauth !== undefined ? true : previous.oauth === true;
+    const configured = config.apiKey !== undefined || config.oauth !== undefined
+        ? true : previous.configured === true;
+    const status = config.apiKey !== undefined || config.oauth !== undefined
+        ? {configured:true,source:config.oauth !== undefined ? "oauth" : "models_json_key"}
+        : previous.status ?? {configured:false};
+    registryProviders[name] = {
+        name:config.name ?? previous.name ?? name,
+        configured,
+        oauth,
+        status,
+        ...(previous.availableModelIds && {availableModelIds:previous.availableModelIds}),
+    };
+    if (Array.isArray(config.models)) {
+        for (const groups of registryTypes.values()) {
+            if (groups.has(name)) groups.set(name,new Map());
+        }
+        for (const model of config.models) {
+            if (!model || typeof model.id !== "string") continue;
+            const type = model.type ?? "chat";
+            const entry = {...model,provider:model.provider ?? name};
+            if (entry.api === undefined && config.api !== undefined) entry.api = config.api;
+            if (entry.baseUrl === undefined && config.baseUrl !== undefined) entry.baseUrl = config.baseUrl;
+            registryGroup(type,name,true).set(entry.id,entry);
+        }
+    }
+    invalidateProviderFacade(name);
+}
+function removeLocalProvider(name) {
+    if (!builtinProviderIds.has(name)) {
+        delete registryProviders[name];
+        for (const groups of registryTypes.values()) groups.delete(name);
+    }
+    invalidateProviderFacade(name);
+}
 function providerApi(path, changes) {
-    function apply(name, config, patch) {
-        if (!activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
-        if (typeof name !== "string" || !name.trim()) throw Error("Expected a provider name");
+    function apply(name, config, patch, replace = false) {
+        if (path !== null && !activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
+        if (typeof name !== "string") throw Error("Expected a provider name");
         invalidateProviderRefresh(name);
+        invalidateProviderFacade(name);
         if (config === undefined) providers.delete(name);
         else providers.set(name,config);
+        if (config === undefined) removeLocalProvider(name);
+        else syncLocalProvider(name,config);
         const previous = changes.get(name);
         changes.set(name, config === undefined ? {replace:true} : {
-            replace:previous?.replace === true,
-            config:{...previous?.config,...patch},
+            replace:replace || previous?.replace === true,
+            config:replace ? config : {...previous?.config,...patch},
         });
         if (!loadingExtensions) {
             if (config?.refreshModels) pendingProviderRefreshes.add(name);
@@ -1186,29 +1356,61 @@ function providerApi(path, changes) {
         }
     }
     return {
-        registerProvider(name, config) {
-            if (typeof name === "string" && config === undefined) throw Error("Provider config is required when registering by name");
-            if (typeof name !== "string" || !config || typeof config !== "object") throw Error("Expected registerProvider(name, config) with a native provider API");
-            if (config.refreshModels !== undefined && typeof config.refreshModels !== "function") throw Error("Provider refreshModels must be a function");
-            if (config.streamSimple !== undefined && (typeof config.streamSimple !== "function" || !config.api)) {
-                throw Error(`Provider ${name}: "api" and a function are required when registering streamSimple.`);
+        registerProvider(providerOrName, config) {
+            if (typeof providerOrName === "string") {
+                if (!config) throw Error("Provider config is required when registering by name");
+                if (typeof config !== "object") throw Error("Expected registerProvider(name, config) with a native provider API");
+                if (config.refreshModels !== undefined && typeof config.refreshModels !== "function") throw Error("Provider refreshModels must be a function");
+                if (config.streamSimple !== undefined && (typeof config.streamSimple !== "function" || !config.api)) {
+                    throw Error(`Provider ${providerOrName}: "api" and a function are required when registering streamSimple.`);
+                }
+                validateProviderModels(config.models);
+                const id = providerOrName;
+                const hadNative = nativeProviders.delete(id);
+                invalidateProviderFacade(id);
+                const defined = Object.fromEntries(Object.entries(config).filter(([,value]) => value !== undefined));
+                const patch = {...defined};
+                const {streamSimple,oauth,refreshModels,...rest} = {...(hadNative ? {} : providers.get(id)), ...patch};
+                if (streamSimple !== undefined && (typeof streamSimple !== "function" || !rest.api)) throw Error('Provider ' + id + ': "api" and a function are required when registering streamSimple.');
+                if (oauth && (!rest.baseUrl || ["login","getApiKey","refreshToken"].some(k=>typeof oauth[k]!=="function"))) throw Error("OAuth provider requires baseUrl, login, getApiKey, and refreshToken");
+                const {streamSimple:patchStream,oauth:patchOAuth,refreshModels:patchRefresh,...patchData} = patch;
+                apply(id,{
+                    ...structuredClone(rest),
+                    ...(streamSimple !== undefined && {streamSimple}),
+                    ...(oauth !== undefined && {oauth}),
+                    ...(refreshModels !== undefined && {refreshModels}),
+                },{
+                    ...structuredClone(patchData),
+                    ...(Object.hasOwn(patch,"streamSimple") && {streamSimple:patchStream}),
+                    ...(Object.hasOwn(patch,"oauth") && {oauth:patchOAuth}),
+                    ...(Object.hasOwn(patch,"refreshModels") && {refreshModels:patchRefresh}),
+                },hadNative);
+                return;
             }
-            validateProviderModels(config.models);
-            const defined = Object.fromEntries(Object.entries(config).filter(([,value]) => value !== undefined));
-            const patch = {...defined};
-            const {streamSimple,oauth,refreshModels,...rest} = {...providers.get(name), ...patch};
-            if (streamSimple !== undefined && (typeof streamSimple !== "function" || !rest.api)) throw Error('Provider ' + name + ': "api" and a function are required when registering streamSimple.');
-            if (oauth && (!rest.baseUrl || ["login","getApiKey","refreshToken"].some(k=>typeof oauth[k]!=="function"))) throw Error("OAuth provider requires baseUrl, login, getApiKey, and refreshToken");
-            const {streamSimple:patchStream,oauth:patchOAuth,refreshModels:patchRefresh,...patchData} = patch;
-            apply(name,{...structuredClone(rest),streamSimple,oauth,refreshModels},{
-                ...structuredClone(patchData),
-                ...(Object.hasOwn(patch,"streamSimple") && {streamSimple:patchStream}),
-                ...(Object.hasOwn(patch,"oauth") && {oauth:patchOAuth}),
-                ...(Object.hasOwn(patch,"refreshModels") && {refreshModels:patchRefresh}),
-            });
+            if (providerOrName === null || providerOrName === undefined) {
+                throw TypeError(`${providerOrName} is not an object (evaluating 'provider.id')`);
+            }
+            if (typeof providerOrName !== "object" || typeof providerOrName.id !== "string") {
+                throw TypeError("undefined is not an object (evaluating 'provider.id.trim')");
+            }
+            const id = providerOrName.id.trim();
+            if (!id) throw Error("Provider id must not be empty.");
+            const native = nativeProviderConfig(providerOrName);
+            nativeProviders.set(id, providerOrName);
+            apply(id,native,native,true);
         },
-        unregisterProvider(name) { apply(name,undefined); },
+        unregisterProvider(name) {
+            nativeProviders.delete(name);
+            invalidateProviderFacade(name);
+            apply(name,undefined);
+        },
     };
+}
+function registryProviderApi() {
+    return providerApi(null,registryProviderChanges);
+}
+function registryVirtualModelApi() {
+    return virtualModelApi(null,registryVirtualChanges);
 }
 const extensionContext = new (require("node:async_hooks").AsyncLocalStorage)();
 let loadingExtensions = false;

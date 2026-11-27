@@ -302,6 +302,7 @@ pub struct Connection {
     pub(crate) fallback_template: Option<String>,
     copilot_oauth: bool,
     copilot_enterprise: Option<String>,
+    native: bool,
     oauth: Option<crate::catalog::ProviderRegistrations>,
     pub provider: String,
     pub model: String,
@@ -399,6 +400,7 @@ impl Connection {
             } else {
                 None
             };
+        let native = registrations[provider]["native"] == true;
         let scripted = registrations[provider]["streamSimple"] == true
             && registrations[provider]["api"] == api;
         let url = if api == "pi-virtual" {
@@ -497,6 +499,7 @@ impl Connection {
                 && stored["type"] == "oauth"
                 && !extensions.has_extension_oauth(provider),
             copilot_enterprise: stored["enterpriseUrl"].as_str().map(str::to_owned),
+            native,
             oauth: (key.is_none()
                 && stored["type"] == "oauth"
                 && crate::extensions::oauth::supported(provider, descriptor))
@@ -569,7 +572,8 @@ impl Connection {
         d
     }
     pub fn preflight(&self) -> Result<(), Error> {
-        if self.key.is_empty()
+        if !self.native
+            && self.key.is_empty()
             && self.descriptor["api"] != "pi-virtual"
             && self.descriptor["api"] != "llama-cpp-classify"
             && self.oauth.is_none()
@@ -677,7 +681,7 @@ impl Connection {
         {
             options["Authorization"] = format!("Bearer {key}").into();
         }
-        if self.auth_header {
+        if self.auth_header && !self.native {
             if self.provider == "cloudflare-ai-gateway" {
                 return Err("authHeader requires a resolved API key".into());
             }

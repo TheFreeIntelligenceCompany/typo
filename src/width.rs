@@ -35,13 +35,14 @@ fn is_terminal_spacing(c: char) -> bool {
         return true;
     }
     use icu_properties::{CodePointMapData, props::GeneralCategory};
-    static MAP: std::sync::LazyLock<CodePointMapData<GeneralCategory>> =
-        std::sync::LazyLock::new(CodePointMapData::new);
-    MAP.get(c) == GeneralCategory::SpacingMark
+    CodePointMapData::<GeneralCategory>::new().get(c) == GeneralCategory::SpacingMark
 }
 
 /// Width of one grapheme cluster in terminal cells, as Pi measures it.
 pub(crate) fn grapheme_width(segment: &str) -> usize {
+    if matches!(segment.as_bytes(), [0x20..=0x7e]) {
+        return 1;
+    }
     if segment == "\t" {
         return 3;
     }

@@ -40,6 +40,10 @@ def main():
         parser.error("--jobs must be positive")
     start = time.monotonic()
     repo = args.repo.resolve(strict=True)
+    def rust_revision():
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+    initial_revision = rust_revision()
     report_dir = repo / "tests/reference/upstream-suites"
     approved = [] if args.candidate else (report_dir / "reviewed.txt").read_text().splitlines()
     ids = args.suites or approved
@@ -93,18 +97,21 @@ def main():
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(run, ids))
-    summary = {"pi_revision": revision, "rust_revision": subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(), "setup_seconds": round(setup, 3),
+    final_revision = rust_revision()
+    stable_revision = initial_revision == final_revision
+    summary = {"pi_revision": revision, "rust_revision": initial_revision, "setup_seconds": round(setup, 3),
         "wall_seconds": round(time.monotonic() - start, 3), "suites": results,
         "review_state": "candidate" if args.candidate else "reviewed",
-        count_key: sum(r[count_key] for r in results)}
+        count_key: sum(r[count_key] for r in results) if stable_revision else 0}
+    if not stable_revision:
+        summary["error"] = f"Rust checkout moved to {final_revision} during the run. Rerun on a stable revision."
     body = json.dumps(summary, indent=2) + "\n"
     report_path = args.output / "summary.json"
     temporary = report_path.with_suffix(f".{os.getpid()}.tmp")
     temporary.write_text(body)
     temporary.replace(report_path)
     print(body, end="")
-    return int(any(r["exit"] for r in results))
+    return int(not stable_revision or any(r["exit"] for r in results))
 
 
 if __name__ == "__main__":

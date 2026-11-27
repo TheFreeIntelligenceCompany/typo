@@ -28,6 +28,17 @@ static QUEUES: LazyLock<Mutex<HashMap<PathBuf, Arc<FileQueue>>>> =
 pub fn queue_key(path: &Path) -> Result<PathBuf, Error> {
     let key = match std::fs::canonicalize(path) {
         Ok(key) => key,
+        // Win32 accepts NUL through any directory, but its device handle has
+        // no filesystem name for GetFinalPathNameByHandleW to return.
+        #[cfg(windows)]
+        Err(error)
+            if error.kind() == std::io::ErrorKind::InvalidInput
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("NUL")) =>
+        {
+            return Ok(PathBuf::from(r"\\.\NUL"));
+        }
         Err(error)
             if matches!(
                 error.kind(),

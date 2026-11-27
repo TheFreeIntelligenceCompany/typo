@@ -53,6 +53,11 @@ def main():
     revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
     if any(r["pin"] != revision for r in reports.values()):
         parser.error("upstream revision differs from the reviewed pin")
+    suite_paths = sorted({report["suite"] for report in reports.values()})
+    subprocess.run(["git", "-C", upstream, "ls-files", "--error-unmatch", "--", *suite_paths],
+                   stdout=subprocess.DEVNULL, check=True)
+    if subprocess.run(["git", "-C", upstream, "diff", "--quiet", revision, "--", *suite_paths]).returncode:
+        parser.error("upstream suite files differ from their pinned sources")
     args.output.mkdir(exist_ok=True, parents=True)
     values = {"upstream": str(upstream), "pi": str(args.pi.resolve(strict=True)), "python": sys.executable}
     commands = [arg for r in reports.values() for arg in r["argv"]]

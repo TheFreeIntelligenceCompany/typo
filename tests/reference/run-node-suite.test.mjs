@@ -33,7 +33,9 @@ test("replays chained calls with a previously unseen valid intermediate value", 
     const result = replay(t, 'it("positive", () => assert.ok(plus(value()) > 0));',
         'inputs.map(({op, args}) => op === "value" ? 2 : args[0] + 1)');
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).cases, [["positive", 2]]);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.cases, [["positive", 2]]);
+    assert.deepEqual(report.registrations, [{ title: "positive", fullName: "positive", line: 5 }]);
 });
 
 test("a failing Rust assertion cannot pass via the Pi implementation", t => {

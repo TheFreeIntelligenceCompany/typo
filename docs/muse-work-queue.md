@@ -22,6 +22,19 @@ node tests/reference/run-node-suite.mjs "$PI_UPSTREAM/packages/tui/test/visible-
   width::tests::upstream_suite_adapter -- --ignored --exact
 ```
 
+For suites that use this adapter, generate the candidate report directly
+from the original test registrations. This command records the exact title
+and source line for each passing test. It lists generated registrations
+separately and leaves any unmatched literal pending.
+
+```sh
+python3 tests/reference/record-node-suite.py --upstream "$PI_UPSTREAM" \
+  --suite packages/tui/test/visible-width.test.ts --module ../src/utils.ts \
+  --exports visibleWidth --test width::tests::upstream_suite_adapter \
+  --evidence src/width.rs::upstream_suite_adapter \
+  --output tests/reference/upstream-suites/Sfc695046b8.json
+```
+
 A worker can run its own report before reconciliation by passing
 `--candidate ASSIGNMENT_ID` to the bulk runner in its worktree. Supply
 `argv` as an array of arguments. The runner substitutes `{upstream}`,

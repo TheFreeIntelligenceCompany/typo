@@ -15,6 +15,8 @@ function install(config) {
     const cases = new AsyncLocalStorage();
     const calls = [];
     const counts = new Map();
+    const registrations = [];
+    const suiteUrl = pathToFileURL(config.suite).href;
     const table = new Map();
     const missing = new Map();
     if (config.phase === "rust") {
@@ -32,9 +34,12 @@ function install(config) {
             return function (name, ...args) {
                 const body = args.at(-1);
                 if (typeof body !== "function") return fn(name, ...args);
+                const frame = new Error().stack?.split("\n").find(line => line.includes(suiteUrl + ":"));
+                const line = frame?.slice(frame.lastIndexOf(suiteUrl) + suiteUrl.length + 1).match(/^(\d+):/);
                 return fn(name, ...args.slice(0, -1), function (ctx) {
                     assert.ok(!counts.has(ctx.fullName), "test names must be unique within a suite");
                     counts.set(ctx.fullName, 0);
+                    registrations.push({ title: ctx.name, fullName: ctx.fullName, line: line ? Number(line[1]) : null });
                     return cases.run(ctx.fullName, () => body.call(this, ctx));
                 });
             };
@@ -59,7 +64,6 @@ function install(config) {
             return result;
         },
     };
-    const suiteUrl = pathToFileURL(config.suite).href;
     const targetUrl = new URL(config.specifier, suiteUrl).href;
     registerHooks({
         resolve(specifier, context, next) {
@@ -89,7 +93,7 @@ function install(config) {
     process.on("exit", () => {
         if (config.phase === "pi") fs.writeFileSync(config.inputs, JSON.stringify(calls));
         else fs.writeFileSync(config.missing, JSON.stringify([...missing.values()]));
-        fs.writeFileSync(config.caseFile, JSON.stringify([...counts]));
+        fs.writeFileSync(config.caseFile, JSON.stringify({ counts: [...counts], registrations }));
     });
 }
 
@@ -134,8 +138,8 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
             const count = Number(tap.match(/^# pass (\d+)$/m)?.[1]);
             assert.ok(count > 0 && /^# skipped 0$/m.test(tap) && /^# todo 0$/m.test(tap), "suite skipped or empty\n" + tap);
             const cases = JSON.parse(fs.readFileSync(config.caseFile, "utf8"));
-            assert.equal(cases.length, count, "each passing case must go through the adapter");
-            assert.ok(cases.every(([, calls]) => calls > 0), "case did not exercise the adapter");
+            assert.equal(cases.counts.length, count, "each passing case must go through the adapter");
+            assert.ok(cases.counts.every(([, calls]) => calls > 0), "case did not exercise the adapter");
             return cases;
         };
         const expectedCases = run("pi");
@@ -151,7 +155,7 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
             }
             assert.ok(round < 32, "suite needs more than 32 dependent adapter batches");
         }
-        console.log(JSON.stringify({ suite: config.suite, cases: expectedCases, milliseconds: times }, null, 2));
+        console.log(JSON.stringify({ suite: config.suite, cases: expectedCases.counts, registrations: expectedCases.registrations, milliseconds: times }, null, 2));
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }

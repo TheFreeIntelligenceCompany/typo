@@ -47,6 +47,24 @@ fn string<'a>(args: &'a JsonValue, k: &str) -> Result<&'a str, Error> {
 
 fn fs_error_parts(error: &io::Error) -> Option<(&'static str, &'static str)> {
     use io::ErrorKind::*;
+    // Match Node/libuv wording for errnos whose ErrorKind is unstable or
+    // lossy. Values are the platform errno numbers.
+    #[cfg(target_os = "macos")]
+    const LOOP_ERRNO: i32 = 62;
+    #[cfg(not(target_os = "macos"))]
+    const LOOP_ERRNO: i32 = 40;
+    #[cfg(target_os = "macos")]
+    const NAME_ERRNO: i32 = 63;
+    #[cfg(not(target_os = "macos"))]
+    const NAME_ERRNO: i32 = 36;
+    if let Some(errno) = error.raw_os_error() {
+        match errno {
+            e if e == LOOP_ERRNO => return Some(("ELOOP", "too many symbolic links encountered")),
+            e if e == NAME_ERRNO => return Some(("ENAMETOOLONG", "name too long")),
+            26 => return Some(("ETXTBSY", "text file is busy")),
+            _ => {}
+        }
+    }
     Some(match error.kind() {
         NotFound => ("ENOENT", "no such file or directory"),
         PermissionDenied => ("EACCES", "permission denied"),
@@ -346,6 +364,49 @@ mod tests {
                 "EISDIR: illegal operation on a directory, open '{}'",
                 dir.join("folder").display()
             )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loop_and_long_names_report_node_error_codes() {
+        let dir = std::env::temp_dir().join(format!("pi-loop-errors-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink("loop.txt", dir.join("loop.txt")).unwrap();
+        let mut settings = crate::shell::Settings::default();
+        settings.cwd.clone_from(&dir);
+        let cancel = crate::provider::Cancellation::default();
+        let read = execute(
+            "read",
+            object! {path:"loop.txt"},
+            &cancel,
+            &JsonValue::Null,
+            false,
+            &settings,
+        )
+        .unwrap_err()
+        .to_string();
+        let long = execute(
+            "read",
+            object! {path:"x".repeat(300)},
+            &cancel,
+            &JsonValue::Null,
+            false,
+            &settings,
+        )
+        .unwrap_err()
+        .to_string();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            read,
+            format!(
+                "ELOOP: too many symbolic links encountered, access '{}'",
+                dir.join("loop.txt").display()
+            )
+        );
+        assert!(
+            long.starts_with("ENAMETOOLONG: name too long, access '"),
+            "{long}"
         );
     }
 

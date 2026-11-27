@@ -29,15 +29,15 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 import threading
 import zlib
+from collections import Counter
+from reconcile_upstream_cases import extract_cases
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
 REPORT = HERE / "upstream-suites/S3a041b9ce4.json"
 PIN = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
 SUITE = "packages/ai/test/stream.test.ts"
@@ -100,18 +100,23 @@ def _sse(lines):
     )
 
 
-def _has_tool_result(text: str) -> bool:
-    return any(
-        key in text
-        for key in (
-            '"tool_result"',
-            '"toolResult"',
-            '"functionResponse"',
-            '"function_call_output"',
-            '"role": "tool"',
-            '"role":"tool"',
-        )
-    )
+def tool_outputs(value):
+    """Read only tool results that actually made it onto a provider request."""
+    if isinstance(value, list):
+        for item in value:
+            yield from tool_outputs(item)
+    elif isinstance(value, dict):
+        if value.get("role") == "tool" or value.get("type") == "tool_result":
+            yield value.get("content")
+        elif value.get("type") == "function_call_output":
+            yield value.get("output")
+        elif "functionResponse" in value:
+            yield value["functionResponse"].get("response")
+        elif "toolResult" in value:
+            yield value["toolResult"].get("content")
+        else:
+            for item in value.values():
+                yield from tool_outputs(item)
 
 
 def scenario_for(body: dict):
@@ -130,8 +135,9 @@ def scenario_for(body: dict):
             "tools": [("math_operation", {"a": 15, "b": 27, "operation": "add"})],
         }
     if "42 * 17 and 453 + 434" in text:
-        if _has_tool_result(text):
-            return {"thinking": "The tools returned the answers.", "text": "714 and 887"}
+        results = list(tool_outputs(body))
+        if results:
+            return {"thinking": "The tools returned the answers.", "text": json.dumps(results)}
         return {
             "thinking": "I should use the calculator twice.",
             "tools": [
@@ -669,7 +675,7 @@ function describe(name, suite) {
 describe.skipIf = () => describe;
 function it(line, title, options, body) {
   if (typeof options === "function") { body = options; options = {}; }
-  cases.push({line, group: describeStack.join(" > "), title, body, retries: options?.retry ?? 1});
+  cases.push({line, group: describeStack.join(" > "), title, body, retries: options?.retry ?? 0});
 }
 it.skipIf = (line) => (...args) => it(line, ...args);
 const beforeAll = () => {};
@@ -680,9 +686,15 @@ EXECUTE = r"""
 const results = [];
 for (const item of cases) {
   let outcome = {passed: false, error: "not run"};
-  for (let attempt = 0; attempt < item.retries; attempt++) {
-    try { await item.body(); outcome = {passed: true}; break; }
-    catch (error) { outcome = {passed: false, error: String(error?.stack ?? error)}; }
+  for (let attempt = 0; attempt <= item.retries; attempt++) {
+    try {
+      const before = expect.getState().assertionCalls;
+      await item.body();
+      if (expect.getState().assertionCalls === before) throw Error("Case returned without assertions");
+      outcome = {passed: true};
+      break;
+    }
+    catch (error) { outcome = {passed: false, error: String(error?.message ?? error)}; }
   }
   results.push({line: item.line, group: item.group, title: item.title, ...outcome});
 }
@@ -824,7 +836,6 @@ def run_vitest_oracle(upstream: Path, suite: Path, out: Path):
 
 
 def main():
-    started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--pi", required=True, type=Path)
@@ -890,42 +901,32 @@ def main():
                     f"  pi: {pi_row.get('error')}\n  rust: {rust_row.get('error')}",
                     flush=True,
                 )
+            report = build_report(suite_path, observations)
             if args.oracle:
-                out = root / "vitest.json"
-                result, cases = run_vitest_oracle(upstream, Path(args.suite), out)
+                result, cases = run_vitest_oracle(upstream, Path(args.suite), root / "vitest.json")
                 result.check_returncode()
-                statuses = {}
-                for case in cases:
-                    statuses.setdefault(case["status"], 0)
-                    statuses[case["status"]] += 1
-                print(f"vitest oracle rc={result.returncode} statuses={statuses}", flush=True)
+                expected = Counter(row["title"] for row in report["cases"] + report["generated_cases"])
+                if Counter(case["title"] for case in cases) != expected:
+                    raise RuntimeError("Vitest discovered different test registrations")
+                statuses = dict(Counter(case["status"] for case in cases))
+                report["summary"]["credential_free_vitest"] = statuses
+                print(f"credential-free Vitest: {statuses}", flush=True)
             if args.write_report:
-                write_report(upstream, upstream / args.suite, observations, time.monotonic() - started)
-            elif REPORT.exists():
-                report = json.loads(REPORT.read_text())
-                expected = {(row["line"], row["title"]) for row in report["cases"] + report["generated_cases"]
-                            if row["status"] == "verified"}
-                for label, rows in observations.items():
-                    passed = {(row["line"], row["title"]) for row in rows if row["passed"]}
-                    missing = sorted(expected - passed)
-                    if missing:
-                        raise RuntimeError(f"{label} did not pass {len(missing)} recorded cases: {missing}")
+                REPORT.write_text(json.dumps(report, indent=2) + "\n")
+            else:
+                recorded = json.loads(REPORT.read_text())
+                def verdicts(data):
+                    return [(row["line"], row["title"], row["status"], row.get("reason"))
+                            for row in data["cases"] + data["generated_cases"]]
+                if verdicts(report) != verdicts(recorded):
+                    raise RuntimeError("Provider case verdicts changed. Review the observed results.")
             return 0
     finally:
         server.shutdown()
 
 
-def write_report(upstream: Path, suite: Path, observations, seconds: float):
-    # The inventory supplies the 189 literal `it` rows; anything else that the
-    # source registers (the `it.skipIf` rows omitted by reconcile_upstream_cases)
-    # is a generated row.
-    inventory = []
-    for line in (ROOT / "docs/unverified-upstream-cases.txt").read_text().splitlines():
-        prefix = f"packages/ai/test/stream.test.ts:"
-        if line.startswith(prefix):
-            rest = line[len(prefix):]
-            number, _, title = rest.partition(" :: ")
-            inventory.append((int(number), title))
+def build_report(suite: Path, observations):
+    inventory = [(line, title) for title, line in extract_cases(suite)]
     inventory_set = set(inventory)
     source = suite.read_text()
     registered = []
@@ -969,7 +970,7 @@ def write_report(upstream: Path, suite: Path, observations, seconds: float):
                 "Rust passes the pinned assertion but the official Pi 1.0.0 binary fails it on the "
                 f"same fixture: {pi[line].get('error')}"
             )
-        return "blocked", f"neither implementation passes the fixture: Pi: {pi[line].get('error')}; Rust: {rust[line].get('error')}"
+        return "blocked", f"Both implementations failed the assertion. Pi: {pi[line].get('error')} / Rust: {rust[line].get('error')}"
 
     cases = []
     for line, title in inventory:
@@ -991,13 +992,11 @@ def write_report(upstream: Path, suite: Path, observations, seconds: float):
     report = {
         "suite": SUITE,
         "pin": PIN,
-        "command": "python3 tests/reference/stream-suite-loopback.py --upstream <built-pin> --pi <pi> --rust <pi-port> --oracle",
-        "seconds": round(seconds, 3),
         "summary": {
             "literal_cases": len(cases),
             "generated_cases": len(generated_cases),
             "registered_cases": len(registered),
-            "oracle_without_credentials": {"registered": len(registered), "skipped": len(registered)},
+            "scope": "SDK streaming over local provider fixtures. Direct provider calls require a separate live run.",
             "statuses": counts,
         },
         "cases": cases,
@@ -1017,9 +1016,7 @@ def write_report(upstream: Path, suite: Path, observations, seconds: float):
         "--oracle",
     ]
     report["argv"] = argv
-    REPORT.parent.mkdir(exist_ok=True)
-    REPORT.write_text(json.dumps(report, indent=2) + "\n")
-    print(f"wrote {REPORT} ({len(cases)} literal, {len(generated_cases)} generated)", flush=True)
+    return report
 
 
 if __name__ == "__main__":

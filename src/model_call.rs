@@ -509,7 +509,10 @@ pub(crate) fn chat(
     if let Some(level) = options["reasoning"].as_str() {
         connection.thinking = if descriptor["api"] == "bedrock-converse-stream" {
             // The Bedrock SDK maps the caller's effort using the physical model.
-            crate::thinking::LEVELS.into_iter().find(|&value| value == level).unwrap_or("off")
+            crate::thinking::LEVELS
+                .into_iter()
+                .find(|&value| value == level)
+                .unwrap_or("off")
         } else {
             crate::thinking::clamp(&descriptor, level)
         };
@@ -556,7 +559,7 @@ pub(crate) fn chat(
                 .as_str()
                 .filter(|value| !value.is_empty()),
             cache_session: options["sessionId"].as_str(),
-            payload_hook: hooks.filter(|hooks| hooks.has_payload()),
+            payload_hook: hooks,
             request_metadata: options["requestMetadata"]
                 .is_object()
                 .then_some(&options["requestMetadata"]),

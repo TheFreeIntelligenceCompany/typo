@@ -1,20 +1,17 @@
 {
   "suite": "packages/ai/test/stream.test.ts",
   "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
-  "command": "python3 tests/reference/stream-suite-loopback.py --upstream <built-pin> --pi <pi> --rust <pi-port> --oracle",
-  "seconds": 10.525,
   "summary": {
     "literal_cases": 189,
     "generated_cases": 44,
     "registered_cases": 233,
-    "oracle_without_credentials": {
-      "registered": 233,
-      "skipped": 233
-    },
+    "scope": "SDK streaming over local provider fixtures. Direct provider calls require a separate live run.",
     "statuses": {
       "verified": 207,
-      "blocked": 25,
-      "divergent": 1
+      "blocked": 26
+    },
+    "credential_free_vitest": {
+      "skipped": 233
     }
   },
   "cases": [
@@ -1288,9 +1285,9 @@
     {
       "line": 1544,
       "title": "should use adaptive thinking without anthropic_beta",
-      "status": "divergent",
+      "status": "blocked",
       "evidence": "tests/reference/stream-suite-loopback.py::main",
-      "reason": "Rust passes the pinned assertion but the official Pi 1.0.0 binary fails it on the same fixture: Error: expected {\"effort\":\"high\"} to equal {\"effort\":\"max\"}\n    at fail (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:38:35)\n    at toEqual (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:47:56)\n    at <anonymous> (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:1647:74)\n    at <anonymous> (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-stream-suite-lvw3ssof/suite.mjs:1811:25)\n    at processTicksAndRejections (native)"
+      "reason": "Both implementations failed the assertion. Pi: expected { effort: 'high' } to deeply equal { effort: 'max' } / Rust: expected { effort: 'high' } to deeply equal { effort: 'max' }"
     },
     {
       "line": 1587,

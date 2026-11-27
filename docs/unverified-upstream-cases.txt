@@ -3198,190 +3198,20 @@ packages/ai/test/sampling-options.test.ts:79 :: omits sampling params when neith
 packages/ai/test/sampling-options.test.ts:99 :: passes request sampling params through streamSimple
 packages/ai/test/sampling-options.test.ts:112 :: overrides named request fields
 packages/ai/test/sampling-options.test.ts:121 :: is ignored by non-OpenAI-compatible APIs
-packages/ai/test/stream.test.ts:354 :: should complete basic text generation
-packages/ai/test/stream.test.ts:358 :: should handle tool calling
-packages/ai/test/stream.test.ts:362 :: should handle streaming
-packages/ai/test/stream.test.ts:366 :: should handle thinking
-packages/ai/test/stream.test.ts:370 :: should handle multi-turn with thinking and tools
 packages/ai/test/stream.test.ts:374 :: should handle image input
-packages/ai/test/stream.test.ts:432 :: should complete basic text generation
-packages/ai/test/stream.test.ts:436 :: should handle tool calling
-packages/ai/test/stream.test.ts:440 :: should handle streaming
 packages/ai/test/stream.test.ts:444 :: should handle image input
-packages/ai/test/stream.test.ts:452 :: should complete basic text generation
-packages/ai/test/stream.test.ts:456 :: should handle tool calling
-packages/ai/test/stream.test.ts:460 :: should handle streaming
-packages/ai/test/stream.test.ts:464 :: should handle thinking mode
-packages/ai/test/stream.test.ts:468 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:476 :: should complete basic text generation
-packages/ai/test/stream.test.ts:480 :: should handle tool calling
-packages/ai/test/stream.test.ts:484 :: should handle streaming
-packages/ai/test/stream.test.ts:488 :: should handle thinking
-packages/ai/test/stream.test.ts:492 :: should handle multi-turn with thinking and tools
 packages/ai/test/stream.test.ts:496 :: should handle image input
-packages/ai/test/stream.test.ts:504 :: should complete basic text generation
-packages/ai/test/stream.test.ts:508 :: should handle tool calling
-packages/ai/test/stream.test.ts:512 :: should handle streaming
 packages/ai/test/stream.test.ts:516 :: should handle image input
-packages/ai/test/stream.test.ts:526 :: should complete basic text generation
-packages/ai/test/stream.test.ts:530 :: should handle tool calling
-packages/ai/test/stream.test.ts:534 :: should handle streaming
 packages/ai/test/stream.test.ts:538 :: should handle image input
-packages/ai/test/stream.test.ts:546 :: should complete basic text generation
-packages/ai/test/stream.test.ts:550 :: should handle tool calling
-packages/ai/test/stream.test.ts:554 :: should handle streaming
-packages/ai/test/stream.test.ts:558 :: should handle thinking mode
-packages/ai/test/stream.test.ts:562 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:570 :: should complete basic text generation
-packages/ai/test/stream.test.ts:574 :: should handle tool calling
-packages/ai/test/stream.test.ts:578 :: should handle streaming
-packages/ai/test/stream.test.ts:582 :: should handle thinking mode
-packages/ai/test/stream.test.ts:586 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:594 :: should complete basic text generation
-packages/ai/test/stream.test.ts:598 :: should handle tool calling
-packages/ai/test/stream.test.ts:602 :: should handle streaming
-packages/ai/test/stream.test.ts:606 :: should handle thinking mode
-packages/ai/test/stream.test.ts:610 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:620 :: should complete basic text generation
-packages/ai/test/stream.test.ts:624 :: should handle tool calling
-packages/ai/test/stream.test.ts:628 :: should handle streaming
-packages/ai/test/stream.test.ts:632 :: should handle thinking mode
-packages/ai/test/stream.test.ts:636 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:647 :: should complete basic text generation
-packages/ai/test/stream.test.ts:651 :: should handle tool calling
-packages/ai/test/stream.test.ts:655 :: should handle streaming
-packages/ai/test/stream.test.ts:659 :: should handle thinking mode
-packages/ai/test/stream.test.ts:663 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:680 :: should complete basic text generation
-packages/ai/test/stream.test.ts:684 :: should handle tool calling
-packages/ai/test/stream.test.ts:688 :: should handle streaming
-packages/ai/test/stream.test.ts:692 :: should handle thinking mode
-packages/ai/test/stream.test.ts:696 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:713 :: should complete basic text generation
-packages/ai/test/stream.test.ts:717 :: should handle tool calling
-packages/ai/test/stream.test.ts:721 :: should handle streaming
-packages/ai/test/stream.test.ts:725 :: should handle thinking mode
-packages/ai/test/stream.test.ts:729 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:738 :: should complete basic text generation
-packages/ai/test/stream.test.ts:742 :: should handle tool calling
-packages/ai/test/stream.test.ts:746 :: should handle streaming
-packages/ai/test/stream.test.ts:750 :: should handle thinking mode
-packages/ai/test/stream.test.ts:754 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:762 :: should complete basic text generation
-packages/ai/test/stream.test.ts:766 :: should handle tool calling
-packages/ai/test/stream.test.ts:770 :: should handle streaming
-packages/ai/test/stream.test.ts:774 :: should handle thinking mode
-packages/ai/test/stream.test.ts:778 :: should handle multi-turn with thinking and tools
 packages/ai/test/stream.test.ts:782 :: should handle image input
-packages/ai/test/stream.test.ts:791 :: should complete basic text generation
-packages/ai/test/stream.test.ts:795 :: should handle tool calling
-packages/ai/test/stream.test.ts:799 :: should handle streaming
-packages/ai/test/stream.test.ts:803 :: should handle thinking mode
-packages/ai/test/stream.test.ts:807 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:815 :: should complete basic text generation
-packages/ai/test/stream.test.ts:819 :: should handle tool calling
-packages/ai/test/stream.test.ts:823 :: should handle streaming
-packages/ai/test/stream.test.ts:827 :: should handle thinking mode
-packages/ai/test/stream.test.ts:831 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:839 :: should complete basic text generation
-packages/ai/test/stream.test.ts:843 :: should handle tool calling
-packages/ai/test/stream.test.ts:847 :: should handle streaming
-packages/ai/test/stream.test.ts:851 :: should handle thinking mode
-packages/ai/test/stream.test.ts:855 :: should handle multi-turn with thinking and tools
 packages/ai/test/stream.test.ts:859 :: should handle image input
-packages/ai/test/stream.test.ts:869 :: should complete basic text generation
-packages/ai/test/stream.test.ts:873 :: should handle tool calling
-packages/ai/test/stream.test.ts:877 :: should handle streaming
 packages/ai/test/stream.test.ts:881 :: should handle image input
-packages/ai/test/stream.test.ts:885 :: should handle multi-turn with tools
-packages/ai/test/stream.test.ts:896 :: should complete basic text generation
-packages/ai/test/stream.test.ts:900 :: should handle tool calling
-packages/ai/test/stream.test.ts:904 :: should handle streaming
 packages/ai/test/stream.test.ts:908 :: should handle image input
-packages/ai/test/stream.test.ts:912 :: should handle multi-turn with tools
-packages/ai/test/stream.test.ts:923 :: should complete basic text generation
-packages/ai/test/stream.test.ts:927 :: should handle tool calling
-packages/ai/test/stream.test.ts:931 :: should handle streaming
 packages/ai/test/stream.test.ts:935 :: should handle image input
-packages/ai/test/stream.test.ts:939 :: should handle multi-turn with tools
-packages/ai/test/stream.test.ts:948 :: should complete basic text generation
-packages/ai/test/stream.test.ts:952 :: should handle tool calling
-packages/ai/test/stream.test.ts:956 :: should handle streaming
-packages/ai/test/stream.test.ts:960 :: should handle thinking mode
-packages/ai/test/stream.test.ts:964 :: should handle multi-turn with thinking and tools
 packages/ai/test/stream.test.ts:968 :: should handle image input
-packages/ai/test/stream.test.ts:976 :: should complete basic text generation
-packages/ai/test/stream.test.ts:980 :: should handle tool calling
-packages/ai/test/stream.test.ts:984 :: should handle streaming
-packages/ai/test/stream.test.ts:988 :: should handle thinking mode
-packages/ai/test/stream.test.ts:993 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1002 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1006 :: should handle tool calling
-packages/ai/test/stream.test.ts:1010 :: should handle streaming
 packages/ai/test/stream.test.ts:1014 :: should handle image input
-packages/ai/test/stream.test.ts:1022 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1026 :: should handle tool calling
-packages/ai/test/stream.test.ts:1030 :: should handle streaming
-packages/ai/test/stream.test.ts:1034 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1038 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1048 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1052 :: should handle tool calling
-packages/ai/test/stream.test.ts:1056 :: should handle streaming
-packages/ai/test/stream.test.ts:1060 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1064 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1073 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1077 :: should handle tool calling
-packages/ai/test/stream.test.ts:1081 :: should handle streaming
-packages/ai/test/stream.test.ts:1085 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1089 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1103 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1107 :: should handle tool calling
-packages/ai/test/stream.test.ts:1111 :: should handle streaming
-packages/ai/test/stream.test.ts:1115 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1119 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1134 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1138 :: should handle tool calling
-packages/ai/test/stream.test.ts:1142 :: should handle streaming
-packages/ai/test/stream.test.ts:1146 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1150 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1165 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1169 :: should handle tool calling
-packages/ai/test/stream.test.ts:1173 :: should handle streaming
-packages/ai/test/stream.test.ts:1177 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1181 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1196 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1200 :: should handle tool calling
-packages/ai/test/stream.test.ts:1204 :: should handle streaming
-packages/ai/test/stream.test.ts:1208 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1212 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1227 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1231 :: should handle tool calling
-packages/ai/test/stream.test.ts:1235 :: should handle streaming
-packages/ai/test/stream.test.ts:1239 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1243 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1258 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1262 :: should handle tool calling
-packages/ai/test/stream.test.ts:1266 :: should handle streaming
-packages/ai/test/stream.test.ts:1270 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1274 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1287 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1291 :: should handle tool calling
-packages/ai/test/stream.test.ts:1295 :: should handle streaming
-packages/ai/test/stream.test.ts:1299 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1303 :: should handle multi-turn with thinking and tools
-packages/ai/test/stream.test.ts:1311 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1315 :: should handle tool calling
-packages/ai/test/stream.test.ts:1319 :: should handle streaming
-packages/ai/test/stream.test.ts:1323 :: should handle thinking mode
-packages/ai/test/stream.test.ts:1516 :: should complete basic text generation
-packages/ai/test/stream.test.ts:1520 :: should handle tool calling
-packages/ai/test/stream.test.ts:1524 :: should handle streaming
-packages/ai/test/stream.test.ts:1528 :: should handle thinking
-packages/ai/test/stream.test.ts:1532 :: should handle multi-turn with thinking and tools
 packages/ai/test/stream.test.ts:1536 :: should handle image input
 packages/ai/test/stream.test.ts:1544 :: should use adaptive thinking without anthropic_beta
-packages/ai/test/stream.test.ts:1587 :: should pass requestMetadata to the SDK payload
-packages/ai/test/stream.test.ts:1615 :: should omit requestMetadata from payload when not provided
 packages/ai/test/stream.test.ts:1721 :: should complete basic text generation
 packages/ai/test/stream.test.ts:1725 :: should handle tool calling
 packages/ai/test/stream.test.ts:1729 :: should handle streaming

@@ -4111,7 +4111,200 @@ Cases in `packages/ai/test/sampling-options.test.ts`:
 - L112 `overrides named request fields` → **UNVERIFIED** —
 - L121 `is ignored by non-OpenAI-compatible APIs` → **UNVERIFIED** —
 
-| `stream.test.ts` | 189 | PARTIAL | 0/0/0/0/189 |
+| `stream.test.ts` | 189 | PARTIAL | 170/0/0/0/19 |
+
+Cases in `packages/ai/test/stream.test.ts`:
+
+- L354 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L358 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L362 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L366 `should handle thinking` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L370 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L374 `should handle image input` → **UNVERIFIED** —
+- L432 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L436 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L440 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L444 `should handle image input` → **UNVERIFIED** —
+- L452 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L456 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L460 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L464 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L468 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L476 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L480 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L484 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L488 `should handle thinking` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L492 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L496 `should handle image input` → **UNVERIFIED** —
+- L504 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L508 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L512 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L516 `should handle image input` → **UNVERIFIED** —
+- L526 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L530 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L534 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L538 `should handle image input` → **UNVERIFIED** —
+- L546 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L550 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L554 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L558 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L562 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L570 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L574 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L578 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L582 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L586 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L594 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L598 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L602 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L606 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L610 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L620 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L624 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L628 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L632 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L636 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L647 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L651 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L655 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L659 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L663 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L680 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L684 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L688 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L692 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L696 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L713 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L717 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L721 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L725 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L729 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L738 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L742 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L746 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L750 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L754 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L762 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L766 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L770 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L774 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L778 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L782 `should handle image input` → **UNVERIFIED** —
+- L791 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L795 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L799 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L803 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L807 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L815 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L819 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L823 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L827 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L831 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L839 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L843 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L847 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L851 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L855 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L859 `should handle image input` → **UNVERIFIED** —
+- L869 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L873 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L877 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L881 `should handle image input` → **UNVERIFIED** —
+- L885 `should handle multi-turn with tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L896 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L900 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L904 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L908 `should handle image input` → **UNVERIFIED** —
+- L912 `should handle multi-turn with tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L923 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L927 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L931 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L935 `should handle image input` → **UNVERIFIED** —
+- L939 `should handle multi-turn with tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L948 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L952 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L956 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L960 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L964 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L968 `should handle image input` → **UNVERIFIED** —
+- L976 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L980 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L984 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L988 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L993 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1002 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1006 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1010 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1014 `should handle image input` → **UNVERIFIED** —
+- L1022 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1026 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1030 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1034 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1038 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1048 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1052 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1056 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1060 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1064 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1073 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1077 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1081 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1085 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1089 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1103 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1107 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1111 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1115 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1119 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1134 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1138 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1142 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1146 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1150 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1165 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1169 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1173 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1177 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1181 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1196 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1200 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1204 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1208 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1212 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1227 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1231 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1235 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1239 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1243 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1258 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1262 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1266 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1270 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1274 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1287 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1291 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1295 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1299 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1303 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1311 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1315 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1319 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1323 `should handle thinking mode` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1516 `should complete basic text generation` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1520 `should handle tool calling` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1524 `should handle streaming` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1528 `should handle thinking` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1532 `should handle multi-turn with thinking and tools` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1536 `should handle image input` → **UNVERIFIED** —
+- L1544 `should use adaptive thinking without anthropic_beta` → **UNVERIFIED** —
+- L1587 `should pass requestMetadata to the SDK payload` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1615 `should omit requestMetadata from payload when not provided` → **REVIEWED** tests/reference/stream-suite-loopback.py::main
+- L1721 `should complete basic text generation` → **UNVERIFIED** —
+- L1725 `should handle tool calling` → **UNVERIFIED** —
+- L1729 `should handle streaming` → **UNVERIFIED** —
+- L1733 `should handle thinking mode` → **UNVERIFIED** —
+- L1737 `should handle multi-turn with thinking and tools` → **UNVERIFIED** —
+
 | `supports-xhigh.test.ts` | 24 | PARTIAL | 0/0/0/0/24 |
 | `system-message-replay.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
 
@@ -4739,10 +4932,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 631
+- REVIEWED: 801
 - RUST: 0
 - DIFF: 272
 - TS-ONLY: 37
-- UNVERIFIED: 4104
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4413 entries)
+- UNVERIFIED: 3934
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4243 entries)
 

@@ -202,7 +202,7 @@ sys.exit(int(text == "retain"))
                 resized = until(b"\r\x1b[5C")
                 assert b"  ABCDEFGHIJ" in resized and b"  klmno" in resized, resized
                 os.write(master, b"\x1b[A!\r")
-                until(b"fixture \r\n answer", timeout=30)
+                until(b"fixture\r\n answer", timeout=30)
                 line = (root / "request").read_text().splitlines()[-1]
                 messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
                 assert messages[-1]["content"][0]["text"] == "1234567890ABC!DEFGHIJklmno"

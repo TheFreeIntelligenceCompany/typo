@@ -170,7 +170,7 @@ def case_notice_streams(binary, root, label):
 def main():
     pi, rust = (str(Path(arg).resolve(strict=True)) for arg in sys.argv[1:])
     for label, binary in [("pi", pi), ("rust", rust)]:
-        root = Path(tempfile.mkdtemp(prefix=f"session-storage-{label}-"))
+        root = Path(tempfile.mkdtemp(prefix=f"session-storage-{label}-")).resolve()
         try:
             # v1 migration: ids minted, linked, hookMessage -> custom, version 3.
             header = dict(HEADER, id="sess-1", cwd=str(root), timestamp="2025-01-01T00:00:00Z")

@@ -197,8 +197,9 @@ impl Options {
                 command.map(str::to_owned)
             } else if self.refresh
                 && record["type"] == "oauth"
-                && !record.has_key("expires")
                 && record["access"].is_string()
+                && !valid_read_only_oauth(record)
+                && oauth_expiry_is_not_due(record, self.validity)
             {
                 record["access"].as_str().map(str::to_owned)
             } else {
@@ -321,6 +322,55 @@ impl Options {
             .into()),
         }
     }
+}
+
+fn valid_read_only_oauth(record: &Value) -> bool {
+    record["access"].is_string()
+        && record["refresh"].is_string()
+        && record["expires"].as_f64().is_some_and(f64::is_finite)
+}
+
+// JavaScript's comparison converts malformed stored expiry values to numbers.
+// Non-numeric values become NaN, which does not trigger a refresh.
+fn oauth_expiry_is_not_due(record: &Value, minimum_validity: u64) -> bool {
+    let expiry = &record["expires"];
+    let number = if !record.has_key("expires") || expiry.is_object() {
+        f64::NAN
+    } else if expiry.is_array() {
+        let parts: Vec<_> = expiry
+            .members()
+            .map(|value| {
+                if value.is_null() {
+                    String::new()
+                } else if let Some(text) = value.as_str() {
+                    text.to_owned()
+                } else {
+                    value.to_string()
+                }
+            })
+            .collect();
+        let text = parts.join(",");
+        if text.trim().is_empty() {
+            0.0
+        } else {
+            text.trim().parse().unwrap_or(f64::NAN)
+        }
+    } else if expiry.is_null() || expiry == false {
+        0.0
+    } else if expiry == true {
+        1.0
+    } else if let Some(text) = expiry.as_str() {
+        let text = text.trim();
+        if text.is_empty() {
+            0.0
+        } else {
+            text.parse().unwrap_or(f64::NAN)
+        }
+    } else {
+        expiry.as_f64().unwrap_or(f64::NAN)
+    };
+    number.is_nan()
+        || number > crate::session::millis().saturating_add(minimum_validity.max(300_000)) as f64
 }
 
 fn valid_read_only_auth(auth: &Value) -> bool {

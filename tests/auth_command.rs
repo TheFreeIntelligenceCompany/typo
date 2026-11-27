@@ -369,3 +369,27 @@ fn refresh_checks_match_legacy_partial_credential_records() {
         object! {status:"ready",provider:"openai",authType:"oauth",credentials:"fixture"}
     );
 }
+
+#[test]
+fn refresh_checks_handle_partial_oauth_expiry_values_like_pi() {
+    let p = Profile::new("partial-expiry");
+    for (expiry, code, status) in [
+        ("null", 2, "invalid"),
+        (r#""bad""#, 0, "ready"),
+        (r#""""#, 2, "invalid"),
+        (r#""9999999999999""#, 0, "ready"),
+        ("[]", 2, "invalid"),
+        ("{}", 0, "ready"),
+        ("true", 2, "invalid"),
+        ("9999999999999", 0, "ready"),
+    ] {
+        p.write(
+            "auth.json",
+            &format!(r#"{{"openai":{{"type":"oauth","access":"fixture","expires":{expiry}}}}}"#),
+        );
+        assert_eq!(
+            p.check(&["--provider", "openai", "--credentials"], code)["status"],
+            status
+        );
+    }
+}

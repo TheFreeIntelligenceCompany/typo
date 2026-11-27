@@ -1,16 +1,11 @@
 //! Pi prompt-template discovery and single-pass parameter substitution.
-use crate::resources::{Resources, read_text};
+use crate::resources::{Resources, read_frontmatter};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
-
-// ECMAScript includes BOM among whitespace characters and excludes NEL.
-fn command_whitespace(c: char) -> bool {
-    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
-}
 
 pub fn parse_args(input: &str) -> Vec<String> {
     let mut result = Vec::new();
@@ -21,7 +16,7 @@ pub fn parse_args(input: &str) -> Vec<String> {
             if c == q { quote = None } else { token.push(c) }
         } else if matches!(c, '\'' | '"') {
             quote = Some(c)
-        } else if command_whitespace(c) {
+        } else if pi_port::ecmascript_whitespace(c) {
             if !token.is_empty() {
                 result.push(std::mem::take(&mut token))
             }
@@ -163,6 +158,8 @@ fn collect_directory(
 #[derive(Default)]
 pub struct Templates {
     bodies: BTreeMap<String, String>,
+    pub(crate) argument_hints: BTreeMap<String, String>,
+    pub(crate) diagnostics: Vec<(PathBuf, String)>,
     pub commands: Vec<json::JsonValue>,
 }
 impl Templates {
@@ -194,33 +191,34 @@ impl Templates {
                 let Some(name) = file.file_stem().and_then(|s| s.to_str()) else {
                     continue;
                 };
-                if let Some(text) = read_text(&file) {
-                    match crate::resources::frontmatter(&text) {
-                        Ok((fields, body)) => {
-                            if templates.bodies.contains_key(name) {
-                                continue;
-                            }
-                            let description = fields["description"]
-                                .as_str()
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| {
-                                    let line = body
-                                        .lines()
-                                        .find(|line| !line.trim().is_empty())
-                                        .unwrap_or("");
-                                    let units: Vec<_> = line.encode_utf16().take(61).collect();
-                                    if units.len() > 60 {
-                                        format!("{}...", String::from_utf16_lossy(&units[..60]))
-                                    } else {
-                                        line.to_owned()
-                                    }
-                                });
-                            templates.commands.push(json::object!{name:name,description:description,source:"prompt",sourceInfo:root.info(&file)});
-                            templates.bodies.insert(name.to_owned(), body);
+                match read_frontmatter(&file) {
+                    Ok((fields, body)) => {
+                        if templates.bodies.contains_key(name) {
+                            continue;
                         }
-                        Err(e) => eprintln!("Warning: {}: {e}", file.display()),
+                        let description = fields["description"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                let line = body
+                                    .lines()
+                                    .find(|line| !line.trim_matches(pi_port::ecmascript_whitespace).is_empty())
+                                    .unwrap_or("");
+                                let units: Vec<_> = line.encode_utf16().take(61).collect();
+                                if units.len() > 60 {
+                                    format!("{}...", String::from_utf16_lossy(&units[..60]))
+                                } else {
+                                    line.to_owned()
+                                }
+                            });
+                        templates.commands.push(json::object!{name:name,description:description,source:"prompt",sourceInfo:root.info(&file)});
+                        if let Some(hint) = fields["argument-hint"].as_str().filter(|h| !h.is_empty()) {
+                            templates.argument_hints.insert(name.to_owned(), hint.to_owned());
+                        }
+                        templates.bodies.insert(name.to_owned(), body);
                     }
+                    Err(e) => templates.diagnostics.push((file, e.to_string())),
                 }
             }
         }
@@ -229,7 +227,7 @@ impl Templates {
     pub fn expand(&self, text: String) -> String {
         if let Some(command) = text.strip_prefix('/') {
             let (name, args) = command
-                .split_once(command_whitespace)
+                .split_once(pi_port::ecmascript_whitespace)
                 .unwrap_or((command, ""));
             if let Some(template) = self.bodies.get(name) {
                 return substitute(template, &parse_args(args));

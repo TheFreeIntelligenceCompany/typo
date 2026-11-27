@@ -700,26 +700,202 @@ pub fn read_text(path: &Path) -> Option<String> {
     }
 }
 
-pub fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
+pub(crate) fn read_frontmatter(path: &Path) -> Result<(yaml_rust::Yaml, String), Error> {
+    frontmatter(&String::from_utf8_lossy(&fs::read(path)?))
+}
+
+fn frontmatter_parse_error(yaml: &str, error: yaml_rust::ScanError) -> Error {
+    use yaml_rust::scanner::{Scanner, Token, TokenType};
+    let cause = error.to_string();
+    let (message, index) = if cause.starts_with("mapping values are not allowed in this context") {
+        // The scanner reports the second colon. Pi points to the value
+        // that was parsed as a second mapping on the same line.
+        match Scanner::new(yaml.chars()).last() {
+            Some(Token(mark, TokenType::Scalar(_, _))) if mark.line() == error.marker().line() => (
+                "Nested mappings are not allowed in compact mappings",
+                mark.index(),
+            ),
+            _ => return error.into(),
+        }
+    } else if error.marker().index() >= yaml.chars().count() {
+        let message = if cause.starts_with("while parsing a flow sequence") {
+            "Flow sequence in block collection must be sufficiently indented and end with a ]"
+        } else if cause.starts_with("while parsing a flow mapping") {
+            "Flow map in block collection must be sufficiently indented and end with a }"
+        } else {
+            return error.into();
+        };
+        (message, error.marker().index())
+    } else {
+        return error.into();
+    };
+    let byte = yaml
+        .char_indices()
+        .nth(index)
+        .map_or(yaml.len(), |(offset, _)| offset);
+    let prefix = &yaml[..byte];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let preceding = prefix.rsplit('\n').next().unwrap_or("");
+    let column = preceding.encode_utf16().count();
+    let text = &yaml[byte - preceding.len()..];
+    let mut excerpt: Vec<_> = text
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .encode_utf16()
+        .collect();
+    let mut pointer = column;
+    if column >= 60 && excerpt.len() > 80 {
+        let start = (column - 39).min(excerpt.len() - 79);
+        excerpt.drain(..start - 1);
+        excerpt[0] = '…' as u16;
+        pointer -= start - 1;
+    }
+    if excerpt.len() > 80 {
+        excerpt.truncate(80);
+        excerpt[79] = '…' as u16;
+    }
+    let mut snippet = String::new();
+    if line > 1
+        && excerpt[..pointer]
+            .iter()
+            .all(|&unit| unit == u16::from(b' '))
+    {
+        let previous = prefix[..prefix.len() - preceding.len() - 1]
+            .rsplit('\n')
+            .next()
+            .unwrap_or("");
+        let previous: Vec<_> = previous.encode_utf16().take(80).collect();
+        if previous.len() == 80 {
+            snippet.push_str(&String::from_utf16_lossy(&previous[..79]));
+            snippet.push('…');
+        } else {
+            snippet.push_str(&String::from_utf16_lossy(&previous));
+        }
+        snippet.push('\n');
+    }
+    snippet.push_str(&String::from_utf16_lossy(&excerpt));
+    let mut result = format!("{message} at line {line}, column {}", column + 1);
+    if snippet.chars().any(|c| c != ' ') {
+        result.push_str(&format!(":\n\n{snippet}\n{}^\n", " ".repeat(pointer)));
+    }
+    result.into()
+}
+
+fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
     use yaml_rust::{Yaml, YamlLoader};
     let text = text
-        .trim_start_matches('\u{feff}')
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
         .replace("\r\n", "\n")
         .replace('\r', "\n");
     if let Some((yaml, body)) = text.strip_prefix("---").and_then(|s| s.split_once("\n---")) {
-        let fields = YamlLoader::load_from_str(yaml)?
+        let yaml = yaml
+            .chars()
+            .next()
+            .map_or("", |first| &yaml[first.len_utf8()..]);
+        // yaml-rust needs a final line break to apply the normal clipping
+        // rule to a block scalar at EOF, including a final |+ or >+ value.
+        let terminated;
+        let source = if yaml.ends_with('\n') || yaml.is_empty() {
+            yaml
+        } else {
+            terminated = format!("{yaml}\n");
+            &terminated
+        };
+        let fields = YamlLoader::load_from_str(source)
+            .map_err(|error| frontmatter_parse_error(yaml, error))?
             .into_iter()
             .next()
-            .unwrap_or(Yaml::Null);
-        return Ok((fields, body.trim().to_owned()));
+            .filter(|v| *v != Yaml::Null)
+            .unwrap_or_else(|| Yaml::Hash(Default::default()));
+        return Ok((
+            fields,
+            body.trim_matches(pi_port::ecmascript_whitespace).to_owned(),
+        ));
     }
-    Ok((Yaml::Null, text))
+    Ok((Yaml::Hash(Default::default()), text))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn frontmatter_matches_upstream_fields_newlines_and_body_boundaries() {
+        let (fields, body) = frontmatter(
+            "---\nname: \"skill-name\"\ndescription: 'A desc'\nfoo-bar: value\n---\n\nBody text",
+        )
+        .unwrap();
+        assert_eq!(fields["name"].as_str(), Some("skill-name"));
+        assert_eq!(fields["description"].as_str(), Some("A desc"));
+        assert_eq!(fields["foo-bar"].as_str(), Some("value"));
+        assert_eq!(body, "Body text");
+        let (fields, body) =
+            frontmatter("---\ndescription: |\n  Line one\n  Line two\n---\n\nBody").unwrap();
+        assert_eq!(fields["description"].as_str(), Some("Line one\nLine two\n"));
+        assert_eq!(body, "Body");
+        for (input, expected) in [
+            (
+                "---\r\nname: test\r\n---\r\nLine one\r\nLine two",
+                "Line one\nLine two",
+            ),
+            ("Just text\nsecond line", "Just text\nsecond line"),
+            (
+                "---\nname: test\nBody without terminator",
+                "---\nname: test\nBody without terminator",
+            ),
+            ("---\nkey: value\n---\n\nBody\n", "Body"),
+            ("\n  No frontmatter body  \n", "\n  No frontmatter body  \n"),
+            ("\u{feff}\u{feff}literal BOM", "\u{feff}literal BOM"),
+            (
+                "---\n---\n\u{feff}\u{85}body\u{85}\u{feff}",
+                "\u{85}body\u{85}",
+            ),
+        ] {
+            assert_eq!(frontmatter(input).unwrap().1, expected);
+        }
+        for yaml in ["", "# just a comment", "null"] {
+            let (fields, _) = frontmatter(&format!("---\n{yaml}\n---\nBody")).unwrap();
+            assert_eq!(fields.as_hash().unwrap().len(), 0);
+        }
+        assert!(
+            frontmatter("---\nfoo: [bar\n---\nBody")
+                .unwrap_err()
+                .to_string()
+                .contains("at line 1, column 10")
+        );
+    }
+
+    #[test]
+    fn frontmatter_errors_match_pi_carets_and_clipped_context() {
+        let message = |yaml: &str| {
+            frontmatter(&format!("---\n{yaml}\n---\nBody"))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            message("foo: [bar"),
+            "Flow sequence in block collection must be sufficiently indented and end with a ] at line 1, column 10:\n\nfoo: [bar\n         ^\n"
+        );
+        assert_eq!(
+            message("foo: {x: 1"),
+            "Flow map in block collection must be sufficiently indented and end with a } at line 1, column 11:\n\nfoo: {x: 1\n          ^\n"
+        );
+        assert_eq!(
+            message("f: [\n  aa\n"),
+            "Flow sequence in block collection must be sufficiently indented and end with a ] at line 3, column 1:\n\n  aa\n\n^\n"
+        );
+        let input = format!("{}: Broken: {}", "x".repeat(63), "a".repeat(75));
+        let expected = format!(
+            "Nested mappings are not allowed in compact mappings at line 1, column 66:\n\n…{}: Broken: {}…\n{}^\n",
+            "x".repeat(37),
+            "a".repeat(31),
+            " ".repeat(40)
+        );
+        assert_eq!(message(&input), expected);
+    }
 
     #[test]
     fn migrating_settings_keeps_explicit_modern_fields_and_skill_directories() {

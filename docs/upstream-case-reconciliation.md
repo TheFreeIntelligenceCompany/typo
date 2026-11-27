@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 912 normalized keys
+- Rust tests indexed: 915 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -129,7 +129,7 @@ Cases in `packages/coding-agent/test/ansi-utils.test.ts`:
 - L97 `strips single-byte ESC sequences without leaking final bytes` → **UNVERIFIED** —
 - L106 `strips common ANSI sequences used in tool output` → **UNVERIFIED** —
 
-| `args.test.ts` | 80 | DIFF | 25/55/0/0/0 |
+| `args.test.ts` | 80 | RUST | 80/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/args.test.ts`:
 
@@ -158,61 +158,61 @@ Cases in `packages/coding-agent/test/args.test.ts`:
 - L134 `parses --export` → **REVIEWED** tests/arguments.rs::parses_export_23
 - L139 `parses --thinking` → **REVIEWED** tests/arguments.rs::parses_thinking_24
 - L144 `parses --models as comma-separated list` → **REVIEWED** tests/arguments.rs::parses_models_as_comma_separated_list_25
-- L169 `reports a missing --mode value` → **RUST** tests/arguments.rs::reports_a_missing_mode_value_31
-- L176 `does not consume another option as a --mode value` → **RUST** tests/arguments.rs::does_not_consume_another_option_as_a_mode_value_32
-- L184 `reports an invalid --mode value after a valid one` → **RUST** tests/arguments.rs::reports_an_invalid_mode_value_after_a_valid_one_33
-- L193 `parses --name flag with value` → **RUST** tests/arguments.rs::parses_name_flag_with_value_34
-- L198 `parses -n shorthand` → **RUST** tests/arguments.rs::parses_n_shorthand_35
-- L203 `preserves empty values for main validation` → **RUST** tests/arguments.rs::preserves_empty_values_for_main_validation_36
-- L208 `normalizes display names and rejects whitespace-only values` → **RUST** tests/arguments.rs::normalizes_display_names_and_rejects_whitespace_only_values_37
-- L213 `reports missing value` → **RUST** tests/arguments.rs::reports_missing_value_38
-- L218 `works alongside other flags` → **RUST** tests/arguments.rs::works_alongside_other_flags_39
-- L228 `parses --no-session flag` → **RUST** tests/arguments.rs::parses_no_session_flag_40
-- L233 `preserves custom session IDs for non-persisting commands` → **RUST** tests/arguments.rs::preserves_custom_session_ids_for_non_persisting_commands_41
-- L250 `parses single --extension` → **RUST** tests/arguments.rs::parses_single_extension_42
-- L255 `parses -e shorthand` → **RUST** tests/arguments.rs::parses_e_shorthand_43
-- L260 `parses multiple --extension flags` → **RUST** tests/arguments.rs::parses_multiple_extension_flags_44
-- L267 `parses --no-extensions flag` → **RUST** tests/arguments.rs::parses_no_extensions_flag_45
-- L272 `parses --no-extensions with explicit -e flags` → **RUST** tests/arguments.rs::parses_no_extensions_with_explicit_e_flags_46
-- L280 `parses single --skill` → **RUST** tests/arguments.rs::parses_single_skill_47
-- L285 `parses multiple --skill flags` → **RUST** tests/arguments.rs::parses_multiple_skill_flags_48
-- L292 `parses single --prompt-template` → **RUST** tests/arguments.rs::parses_single_prompt_template_49
-- L297 `parses multiple --prompt-template flags` → **RUST** tests/arguments.rs::parses_multiple_prompt_template_flags_50
-- L304 `parses single --theme` → **RUST** tests/arguments.rs::parses_single_theme_51
-- L309 `parses multiple --theme flags` → **RUST** tests/arguments.rs::parses_multiple_theme_flags_52
-- L316 `parses --use-theme` → **RUST** tests/arguments.rs::parses_use_theme_53
-- L321 `reports when the theme name value is missing` → **RUST** tests/arguments.rs::reports_when_the_theme_name_value_is_missing_54
-- L330 `parses --no-skills flag` → **RUST** tests/arguments.rs::parses_no_skills_flag_55
-- L337 `parses --no-prompt-templates flag` → **RUST** tests/arguments.rs::parses_no_prompt_templates_flag_56
-- L344 `parses --no-themes flag` → **RUST** tests/arguments.rs::parses_no_themes_flag_57
-- L351 `parses --no-context-files flag` → **RUST** tests/arguments.rs::parses_no_context_files_flag_58
-- L356 `parses -nc shorthand` → **RUST** tests/arguments.rs::parses_nc_shorthand_59
-- L363 `parses --approve` → **RUST** tests/arguments.rs::parses_approve_60
-- L368 `parses -a shorthand` → **RUST** tests/arguments.rs::parses_a_shorthand_61
-- L373 `parses --no-approve` → **RUST** tests/arguments.rs::parses_no_approve_62
-- L378 `parses -na shorthand` → **RUST** tests/arguments.rs::parses_na_shorthand_63
-- L385 `parses --verbose flag` → **RUST** tests/arguments.rs::parses_verbose_flag_64
-- L392 `parses --offline flag` → **RUST** tests/arguments.rs::parses_offline_flag_65
-- L404 `rejects invalid modes` → **RUST** tests/arguments.rs::rejects_invalid_modes_68
-- L411 `requires a mode` → **RUST** tests/arguments.rs::requires_a_mode_69
-- L416 `does not recognize the old --ui-mode flag` → **RUST** tests/arguments.rs::does_not_recognize_the_old_ui_mode_flag_70
-- L424 `parses --no-tools flag` → **RUST** tests/arguments.rs::parses_no_tools_flag_71
-- L429 `parses -nt shorthand` → **RUST** tests/arguments.rs::parses_nt_shorthand_72
-- L434 `parses --no-builtin-tools flag` → **RUST** tests/arguments.rs::parses_no_builtin_tools_flag_73
-- L439 `parses -nbt shorthand` → **RUST** tests/arguments.rs::parses_nbt_shorthand_74
-- L444 `parses --tools flag` → **RUST** tests/arguments.rs::parses_tools_flag_75
-- L449 `parses -t shorthand` → **RUST** tests/arguments.rs::parses_t_shorthand_76
-- L454 `parses --exclude-tools flag` → **RUST** tests/arguments.rs::parses_exclude_tools_flag_77
-- L459 `parses -xt shorthand` → **RUST** tests/arguments.rs::parses_xt_shorthand_78
-- L464 `parses --no-tools with explicit --tools flags` → **RUST** tests/arguments.rs::parses_no_tools_with_explicit_tools_flags_79
-- L470 `parses --no-builtin-tools with explicit --tools flags` → **RUST** tests/arguments.rs::parses_no_builtin_tools_with_explicit_tools_flags_80
-- L478 `parses plain text messages` → **RUST** tests/arguments.rs::parses_plain_text_messages_81
-- L483 `parses @file arguments` → **RUST** tests/arguments.rs::parses_file_arguments_82
-- L488 `parses mixed messages and file args` → **RUST** tests/arguments.rs::parses_mixed_messages_and_file_args_83
-- L494 `captures unknown long flags with string values` → **RUST** tests/arguments.rs::captures_unknown_long_flags_with_string_values_84
-- L500 `captures unknown boolean long flags` → **RUST** tests/arguments.rs::captures_unknown_boolean_long_flags_85
-- L505 `captures unknown long flags with equals syntax` → **RUST** tests/arguments.rs::captures_unknown_long_flags_with_equals_syntax_86
-- L512 `parses multiple flags together` → **RUST** tests/arguments.rs::parses_multiple_flags_together_87
+- L169 `reports a missing --mode value` → **REVIEWED** tests/arguments.rs::reports_a_missing_mode_value_31
+- L176 `does not consume another option as a --mode value` → **REVIEWED** tests/arguments.rs::does_not_consume_another_option_as_a_mode_value_32
+- L184 `reports an invalid --mode value after a valid one` → **REVIEWED** tests/arguments.rs::reports_an_invalid_mode_value_after_a_valid_one_33
+- L193 `parses --name flag with value` → **REVIEWED** tests/arguments.rs::parses_name_flag_with_value_34
+- L198 `parses -n shorthand` → **REVIEWED** tests/arguments.rs::parses_n_shorthand_35
+- L203 `preserves empty values for main validation` → **REVIEWED** tests/arguments.rs::preserves_empty_values_for_main_validation_36
+- L208 `normalizes display names and rejects whitespace-only values` → **REVIEWED** tests/arguments.rs::normalizes_display_names_and_rejects_whitespace_only_values_37
+- L213 `reports missing value` → **REVIEWED** tests/arguments.rs::reports_missing_value_38
+- L218 `works alongside other flags` → **REVIEWED** tests/arguments.rs::works_alongside_other_flags_39
+- L228 `parses --no-session flag` → **REVIEWED** tests/arguments.rs::parses_no_session_flag_40
+- L233 `preserves custom session IDs for non-persisting commands` → **REVIEWED** tests/arguments.rs::preserves_custom_session_ids_for_non_persisting_commands_41
+- L250 `parses single --extension` → **REVIEWED** tests/arguments.rs::parses_single_extension_42
+- L255 `parses -e shorthand` → **REVIEWED** tests/arguments.rs::parses_e_shorthand_43
+- L260 `parses multiple --extension flags` → **REVIEWED** tests/arguments.rs::parses_multiple_extension_flags_44
+- L267 `parses --no-extensions flag` → **REVIEWED** tests/arguments.rs::parses_no_extensions_flag_45
+- L272 `parses --no-extensions with explicit -e flags` → **REVIEWED** tests/arguments.rs::parses_no_extensions_with_explicit_e_flags_46
+- L280 `parses single --skill` → **REVIEWED** tests/arguments.rs::parses_single_skill_47
+- L285 `parses multiple --skill flags` → **REVIEWED** tests/arguments.rs::parses_multiple_skill_flags_48
+- L292 `parses single --prompt-template` → **REVIEWED** tests/arguments.rs::parses_single_prompt_template_49
+- L297 `parses multiple --prompt-template flags` → **REVIEWED** tests/arguments.rs::parses_multiple_prompt_template_flags_50
+- L304 `parses single --theme` → **REVIEWED** tests/arguments.rs::parses_single_theme_51
+- L309 `parses multiple --theme flags` → **REVIEWED** tests/arguments.rs::parses_multiple_theme_flags_52
+- L316 `parses --use-theme` → **REVIEWED** tests/arguments.rs::parses_use_theme_53
+- L321 `reports when the theme name value is missing` → **REVIEWED** tests/arguments.rs::reports_when_the_theme_name_value_is_missing_54
+- L330 `parses --no-skills flag` → **REVIEWED** tests/arguments.rs::parses_no_skills_flag_55
+- L337 `parses --no-prompt-templates flag` → **REVIEWED** tests/arguments.rs::parses_no_prompt_templates_flag_56
+- L344 `parses --no-themes flag` → **REVIEWED** tests/arguments.rs::parses_no_themes_flag_57
+- L351 `parses --no-context-files flag` → **REVIEWED** tests/arguments.rs::parses_no_context_files_flag_58
+- L356 `parses -nc shorthand` → **REVIEWED** tests/arguments.rs::parses_nc_shorthand_59
+- L363 `parses --approve` → **REVIEWED** tests/arguments.rs::parses_approve_60
+- L368 `parses -a shorthand` → **REVIEWED** tests/arguments.rs::parses_a_shorthand_61
+- L373 `parses --no-approve` → **REVIEWED** tests/arguments.rs::parses_no_approve_62
+- L378 `parses -na shorthand` → **REVIEWED** tests/arguments.rs::parses_na_shorthand_63
+- L385 `parses --verbose flag` → **REVIEWED** tests/arguments.rs::parses_verbose_flag_64
+- L392 `parses --offline flag` → **REVIEWED** tests/arguments.rs::parses_offline_flag_65
+- L404 `rejects invalid modes` → **REVIEWED** tests/arguments.rs::rejects_invalid_modes_68
+- L411 `requires a mode` → **REVIEWED** tests/arguments.rs::requires_a_mode_69
+- L416 `does not recognize the old --ui-mode flag` → **REVIEWED** tests/arguments.rs::does_not_recognize_the_old_ui_mode_flag_70
+- L424 `parses --no-tools flag` → **REVIEWED** tests/arguments.rs::parses_no_tools_flag_71
+- L429 `parses -nt shorthand` → **REVIEWED** tests/arguments.rs::parses_nt_shorthand_72
+- L434 `parses --no-builtin-tools flag` → **REVIEWED** tests/arguments.rs::parses_no_builtin_tools_flag_73
+- L439 `parses -nbt shorthand` → **REVIEWED** tests/arguments.rs::parses_nbt_shorthand_74
+- L444 `parses --tools flag` → **REVIEWED** tests/arguments.rs::parses_tools_flag_75
+- L449 `parses -t shorthand` → **REVIEWED** tests/arguments.rs::parses_t_shorthand_76
+- L454 `parses --exclude-tools flag` → **REVIEWED** tests/arguments.rs::parses_exclude_tools_flag_77
+- L459 `parses -xt shorthand` → **REVIEWED** tests/arguments.rs::parses_xt_shorthand_78
+- L464 `parses --no-tools with explicit --tools flags` → **REVIEWED** tests/arguments.rs::parses_no_tools_with_explicit_tools_flags_79
+- L470 `parses --no-builtin-tools with explicit --tools flags` → **REVIEWED** tests/arguments.rs::parses_no_builtin_tools_with_explicit_tools_flags_80
+- L478 `parses plain text messages` → **REVIEWED** tests/arguments.rs::parses_plain_text_messages_81
+- L483 `parses @file arguments` → **REVIEWED** tests/arguments.rs::parses_file_arguments_82
+- L488 `parses mixed messages and file args` → **REVIEWED** tests/arguments.rs::parses_mixed_messages_and_file_args_83
+- L494 `captures unknown long flags with string values` → **REVIEWED** tests/arguments.rs::captures_unknown_long_flags_with_string_values_84
+- L500 `captures unknown boolean long flags` → **REVIEWED** tests/arguments.rs::captures_unknown_boolean_long_flags_85
+- L505 `captures unknown long flags with equals syntax` → **REVIEWED** tests/arguments.rs::captures_unknown_long_flags_with_equals_syntax_86
+- L512 `parses multiple flags together` → **REVIEWED** tests/arguments.rs::parses_multiple_flags_together_87
 
 | `assistant-message.test.ts` | 12 | UNRESOLVED | 0/0/0/0/12 |
 
@@ -818,18 +818,18 @@ Cases in `packages/coding-agent/test/format-resume-command.test.ts`:
 - L122 `returns undefined when the session file is missing` → **UNVERIFIED** —
 - L129 `returns undefined when the session file is not set` → **UNVERIFIED** —
 
-| `frontmatter.test.ts` | 8 | UNRESOLVED | 0/0/0/0/8 |
+| `frontmatter.test.ts` | 8 | RUST | 8/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/frontmatter.test.ts`:
 
-- L5 `parses keys, strips quotes, and returns body` → **UNVERIFIED** —
-- L14 `normalizes newlines and handles CRLF` → **UNVERIFIED** —
-- L20 `throws on invalid YAML frontmatter` → **UNVERIFIED** —
-- L25 `parses | multiline yaml syntax` → **UNVERIFIED** —
-- L32 `returns original content when frontmatter is missing or unterminated` → **UNVERIFIED** —
-- L43 `returns empty object for empty or comment-only frontmatter` → **UNVERIFIED** —
-- L51 `removes frontmatter and trims body` → **UNVERIFIED** —
-- L56 `returns body when no frontmatter present` → **UNVERIFIED** —
+- L5 `parses keys, strips quotes, and returns body` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L14 `normalizes newlines and handles CRLF` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L20 `throws on invalid YAML frontmatter` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L25 `parses | multiline yaml syntax` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L32 `returns original content when frontmatter is missing or unterminated` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L43 `returns empty object for empty or comment-only frontmatter` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L51 `removes frontmatter and trims body` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
+- L56 `returns body when no frontmatter present` → **REVIEWED** src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries
 
 | `git-merge-and-resolve-extension.test.ts` | 9 | RUST | 0/0/0/0/9 |
 
@@ -1289,7 +1289,104 @@ Cases in `packages/coding-agent/test/print-mode.test.ts`:
 - L111 `emits session_shutdown in json mode` → **UNVERIFIED** —
 - L126 `emits session_shutdown and returns non-zero on assistant error` → **UNVERIFIED** —
 
-| `prompt-templates.test.ts` | 93 | RUST | 0/0/93/0/0 |
+| `prompt-templates.test.ts` | 93 | RUST | 93/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/prompt-templates.test.ts`:
+
+- L28 `should replace $ARGUMENTS with all args joined` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L32 `should replace $@ with all args joined` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L36 `should replace $@ and $ARGUMENTS identically` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L42 `should NOT recursively substitute patterns in argument values` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L48 `should support mixed $1, $2, and $ARGUMENTS` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L52 `should support mixed $1, $2, and $@` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L56 `should handle empty arguments array with $ARGUMENTS` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L60 `should handle empty arguments array with $@` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L64 `should handle empty arguments array with $1` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L68 `should handle multiple occurrences of $ARGUMENTS` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L72 `should handle multiple occurrences of $@` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L76 `should handle mixed occurrences of $@ and $ARGUMENTS` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L80 `should handle special characters in arguments` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L85 `should handle out-of-range numbered placeholders` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L90 `should handle unicode characters` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L94 `should preserve newlines and tabs in argument values` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L98 `should handle consecutive dollar patterns` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L102 `should handle quoted arguments with spaces` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L106 `should handle single argument with $ARGUMENTS` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L110 `should handle single argument with $@` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L114 `should handle $0 (zero index)` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L118 `should handle decimal number in pattern (only integer part matches)` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L122 `should handle $ARGUMENTS as part of word` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L126 `should handle $@ as part of word` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L130 `should handle empty arguments in middle of list` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L134 `should handle trailing and leading spaces in arguments` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L138 `should handle argument containing pattern partially` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L142 `should handle non-matching patterns` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L146 `should handle case variations (case-sensitive)` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L150 `should handle both syntaxes in same command with same result` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L158 `should handle very long argument lists` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L164 `should handle numbered placeholders with single digit` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L168 `should handle numbered placeholders with multiple digits` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L173 `should handle escaped dollar signs (literal backslash preserved)` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L178 `should handle mixed numbered and wildcard placeholders` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L184 `should handle command with no placeholders` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L188 `should handle command with only placeholders` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L198 `should use default when positional arg is missing` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L202 `should support defaults for all arguments` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L211 `should use positional arg when present` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L215 `should use default when positional arg is empty` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L219 `should support multiple positional defaults` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L225 `should not recursively substitute patterns in arg values` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L230 `should not recursively substitute patterns in default values` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L235 `should support defaults with spaces` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L239 `should support out-of-range positional defaults` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L243 `should mix positional defaults with existing placeholders` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L253 `should slice from index (\${@:N})` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L259 `should slice with length (\${@:N:L})` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L266 `should handle out of range slices` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L272 `should handle zero-length slices` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L277 `should handle length exceeding array` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L282 `should process slice before simple $@` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L287 `should not recursively substitute slice patterns in args` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L292 `should handle mixed usage with positional args` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L297 `should treat \${@:0} as all args` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L301 `should handle empty args array` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L306 `should handle single arg array` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L311 `should handle slice in middle of text` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L317 `should handle multiple slices in one template` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L322 `should handle quoted arguments in slices` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L326 `should handle special characters in sliced args` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L330 `should handle unicode in sliced args` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L334 `should combine positional, slice, and wildcard placeholders` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L342 `should handle slice with no spacing` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L346 `should handle large slice lengths gracefully` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L357 `should parse simple space-separated arguments` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L361 `should parse quoted arguments with spaces` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L365 `should parse single-quoted arguments` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L369 `should parse mixed quote styles` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L373 `should handle empty string` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L377 `should handle extra spaces` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L381 `should handle tabs as separators` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L385 `should handle quoted empty string` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L390 `should handle arguments with special characters` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L394 `should handle unicode characters` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L398 `should handle newlines in quoted arguments` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L402 `should treat unquoted newlines as separators` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L413 `should collapse mixed unquoted whitespace` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L417 `should handle escaped quotes inside quoted strings` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L422 `should handle trailing spaces` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L426 `should handle leading spaces` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L436 `should split template arguments on unquoted newlines` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L450 `should support template command separated from args by newline` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L470 `should parse and substitute together correctly` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L478 `should handle the example from README` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L488 `should produce same result with $@ and $ARGUMENTS` → **REVIEWED** src/templates.rs::upstream_template_examples
+- L508 `should parse required argument-hint from frontmatter` → **REVIEWED** tests/reference/prompt-template-hints.py::check
+- L531 `should parse optional argument-hint from frontmatter` → **REVIEWED** tests/reference/prompt-template-hints.py::check
+- L554 `should leave argumentHint undefined when not specified` → **REVIEWED** tests/reference/prompt-template-hints.py::check
+- L575 `should ignore empty argument-hint` → **REVIEWED** tests/reference/prompt-template-hints.py::check
+- L597 `should preserve argument-hint with special characters` → **REVIEWED** tests/reference/prompt-template-hints.py::check
+- L628 `reports invalid YAML frontmatter and keeps valid siblings` → **REVIEWED** tests/reference/prompt-template-hints.py::check
+
 | `radius.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
 
 Cases in `packages/coding-agent/test/radius.test.ts`:
@@ -4213,10 +4310,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 92
-- RUST: 55
-- DIFF: 404
+- REVIEWED: 248
+- RUST: 0
+- DIFF: 311
 - TS-ONLY: 37
-- UNVERIFIED: 4456
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4952 entries)
+- UNVERIFIED: 4448
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4796 entries)
 

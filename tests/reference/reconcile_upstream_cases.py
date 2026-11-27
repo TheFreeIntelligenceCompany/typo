@@ -13,6 +13,7 @@ Usage:
 
 """
 import argparse
+import json
 import pathlib
 import re
 import sys
@@ -63,6 +64,61 @@ ARGUMENT_CASES = {
     "parses --export": "parses_export_23",
     "parses --thinking": "parses_thinking_24",
     "parses --models as comma-separated list": "parses_models_as_comma_separated_list_25",
+    "reports a missing --mode value": "reports_a_missing_mode_value_31",
+    "does not consume another option as a --mode value": "does_not_consume_another_option_as_a_mode_value_32",
+    "reports an invalid --mode value after a valid one": "reports_an_invalid_mode_value_after_a_valid_one_33",
+    "parses --name flag with value": "parses_name_flag_with_value_34",
+    "parses -n shorthand": "parses_n_shorthand_35",
+    "preserves empty values for main validation": "preserves_empty_values_for_main_validation_36",
+    "normalizes display names and rejects whitespace-only values": "normalizes_display_names_and_rejects_whitespace_only_values_37",
+    "reports missing value": "reports_missing_value_38",
+    "works alongside other flags": "works_alongside_other_flags_39",
+    "parses --no-session flag": "parses_no_session_flag_40",
+    "preserves custom session IDs for non-persisting commands": "preserves_custom_session_ids_for_non_persisting_commands_41",
+    "parses single --extension": "parses_single_extension_42",
+    "parses -e shorthand": "parses_e_shorthand_43",
+    "parses multiple --extension flags": "parses_multiple_extension_flags_44",
+    "parses --no-extensions flag": "parses_no_extensions_flag_45",
+    "parses --no-extensions with explicit -e flags": "parses_no_extensions_with_explicit_e_flags_46",
+    "parses single --skill": "parses_single_skill_47",
+    "parses multiple --skill flags": "parses_multiple_skill_flags_48",
+    "parses single --prompt-template": "parses_single_prompt_template_49",
+    "parses multiple --prompt-template flags": "parses_multiple_prompt_template_flags_50",
+    "parses single --theme": "parses_single_theme_51",
+    "parses multiple --theme flags": "parses_multiple_theme_flags_52",
+    "parses --use-theme": "parses_use_theme_53",
+    "reports when the theme name value is missing": "reports_when_the_theme_name_value_is_missing_54",
+    "parses --no-skills flag": "parses_no_skills_flag_55",
+    "parses --no-prompt-templates flag": "parses_no_prompt_templates_flag_56",
+    "parses --no-themes flag": "parses_no_themes_flag_57",
+    "parses --no-context-files flag": "parses_no_context_files_flag_58",
+    "parses -nc shorthand": "parses_nc_shorthand_59",
+    "parses --approve": "parses_approve_60",
+    "parses -a shorthand": "parses_a_shorthand_61",
+    "parses --no-approve": "parses_no_approve_62",
+    "parses -na shorthand": "parses_na_shorthand_63",
+    "parses --verbose flag": "parses_verbose_flag_64",
+    "parses --offline flag": "parses_offline_flag_65",
+    "rejects invalid modes": "rejects_invalid_modes_68",
+    "requires a mode": "requires_a_mode_69",
+    "does not recognize the old --ui-mode flag": "does_not_recognize_the_old_ui_mode_flag_70",
+    "parses --no-tools flag": "parses_no_tools_flag_71",
+    "parses -nt shorthand": "parses_nt_shorthand_72",
+    "parses --no-builtin-tools flag": "parses_no_builtin_tools_flag_73",
+    "parses -nbt shorthand": "parses_nbt_shorthand_74",
+    "parses --tools flag": "parses_tools_flag_75",
+    "parses -t shorthand": "parses_t_shorthand_76",
+    "parses --exclude-tools flag": "parses_exclude_tools_flag_77",
+    "parses -xt shorthand": "parses_xt_shorthand_78",
+    "parses --no-tools with explicit --tools flags": "parses_no_tools_with_explicit_tools_flags_79",
+    "parses --no-builtin-tools with explicit --tools flags": "parses_no_builtin_tools_with_explicit_tools_flags_80",
+    "parses plain text messages": "parses_plain_text_messages_81",
+    "parses @file arguments": "parses_file_arguments_82",
+    "parses mixed messages and file args": "parses_mixed_messages_and_file_args_83",
+    "captures unknown long flags with string values": "captures_unknown_long_flags_with_string_values_84",
+    "captures unknown boolean long flags": "captures_unknown_boolean_long_flags_85",
+    "captures unknown long flags with equals syntax": "captures_unknown_long_flags_with_equals_syntax_86",
+    "parses multiple flags together": "parses_multiple_flags_together_87",
 }
 REVIEWED.update({
     ("packages/coding-agent/test/args.test.ts", title): f"tests/arguments.rs::{symbol}"
@@ -103,6 +159,26 @@ for title in ("backward skips word then stops before atomic marker",
     REVIEWED[WORD_FILE, title] = "src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments"
 
 TREE_FILE = "packages/coding-agent/test/session-manager/tree-traversal.test.ts"
+TEMPLATE_FILE = "packages/coding-agent/test/prompt-templates.test.ts"
+# The Rust test replays all 110 assertion operands from the pinned parsing,
+# expansion and substitution suites. CASE_RE retains the backslash in a
+# TypeScript template literal containing a literal dollar and opening brace.
+for row in pathlib.Path(__file__).with_name("template-cases.jsonl").read_text().splitlines():
+    title = json.loads(row)["name"].replace("${", "\\${")
+    REVIEWED[TEMPLATE_FILE, title] = "src/templates.rs::upstream_template_examples"
+for title in ("should parse required argument-hint from frontmatter",
+              "should parse optional argument-hint from frontmatter",
+              "should leave argumentHint undefined when not specified", "should ignore empty argument-hint",
+              "should preserve argument-hint with special characters",
+              "reports invalid YAML frontmatter and keeps valid siblings"):
+    REVIEWED[TEMPLATE_FILE, title] = "tests/reference/prompt-template-hints.py::check"
+for title in ("parses keys, strips quotes, and returns body", "normalizes newlines and handles CRLF",
+              "throws on invalid YAML frontmatter", "parses | multiline yaml syntax",
+              "returns original content when frontmatter is missing or unterminated",
+              "returns empty object for empty or comment-only frontmatter",
+              "removes frontmatter and trims body", "returns body when no frontmatter present"):
+    REVIEWED["packages/coding-agent/test/frontmatter.test.ts", title] = (
+        "src/resources.rs::frontmatter_matches_upstream_fields_newlines_and_body_boundaries")
 for title in ("keeps chat reads independent from the all-model catalog",
               "swallows provider source failures for both all-provider and single-provider listing"):
     REVIEWED["packages/ai/test/models-runtime.test.ts", title] = "tests/reference/package-sdk-surface.py (mutableCatalog)"

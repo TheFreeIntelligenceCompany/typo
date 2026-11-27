@@ -89,7 +89,17 @@ impl Catalog {
                     } else {
                         String::new()
                     };
-                    description = format!("[{scope}{origin}] {description}");
+                    let tag = format!("[{scope}{origin}]");
+                    description = if description.is_empty() { tag } else { format!("{tag} {description}") };
+                }
+                if source == "prompt"
+                    && let Some(hint) = agent.prompt_resources.templates.argument_hints.get(name)
+                {
+                    description = if description.is_empty() {
+                        hint.clone()
+                    } else {
+                        format!("{hint} — {description}")
+                    };
                 }
                 entries.push((name.into(), description));
             }

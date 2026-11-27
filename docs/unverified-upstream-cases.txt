@@ -62,61 +62,6 @@ packages/coding-agent/test/ansi-utils.test.ts:83 :: throws the same TypeError as
 packages/coding-agent/test/ansi-utils.test.ts:93 :: strips RIS without leaking the final byte
 packages/coding-agent/test/ansi-utils.test.ts:97 :: strips single-byte ESC sequences without leaking final bytes
 packages/coding-agent/test/ansi-utils.test.ts:106 :: strips common ANSI sequences used in tool output
-packages/coding-agent/test/args.test.ts:169 :: reports a missing --mode value
-packages/coding-agent/test/args.test.ts:176 :: does not consume another option as a --mode value
-packages/coding-agent/test/args.test.ts:184 :: reports an invalid --mode value after a valid one
-packages/coding-agent/test/args.test.ts:193 :: parses --name flag with value
-packages/coding-agent/test/args.test.ts:198 :: parses -n shorthand
-packages/coding-agent/test/args.test.ts:203 :: preserves empty values for main validation
-packages/coding-agent/test/args.test.ts:208 :: normalizes display names and rejects whitespace-only values
-packages/coding-agent/test/args.test.ts:213 :: reports missing value
-packages/coding-agent/test/args.test.ts:218 :: works alongside other flags
-packages/coding-agent/test/args.test.ts:228 :: parses --no-session flag
-packages/coding-agent/test/args.test.ts:233 :: preserves custom session IDs for non-persisting commands
-packages/coding-agent/test/args.test.ts:250 :: parses single --extension
-packages/coding-agent/test/args.test.ts:255 :: parses -e shorthand
-packages/coding-agent/test/args.test.ts:260 :: parses multiple --extension flags
-packages/coding-agent/test/args.test.ts:267 :: parses --no-extensions flag
-packages/coding-agent/test/args.test.ts:272 :: parses --no-extensions with explicit -e flags
-packages/coding-agent/test/args.test.ts:280 :: parses single --skill
-packages/coding-agent/test/args.test.ts:285 :: parses multiple --skill flags
-packages/coding-agent/test/args.test.ts:292 :: parses single --prompt-template
-packages/coding-agent/test/args.test.ts:297 :: parses multiple --prompt-template flags
-packages/coding-agent/test/args.test.ts:304 :: parses single --theme
-packages/coding-agent/test/args.test.ts:309 :: parses multiple --theme flags
-packages/coding-agent/test/args.test.ts:316 :: parses --use-theme
-packages/coding-agent/test/args.test.ts:321 :: reports when the theme name value is missing
-packages/coding-agent/test/args.test.ts:330 :: parses --no-skills flag
-packages/coding-agent/test/args.test.ts:337 :: parses --no-prompt-templates flag
-packages/coding-agent/test/args.test.ts:344 :: parses --no-themes flag
-packages/coding-agent/test/args.test.ts:351 :: parses --no-context-files flag
-packages/coding-agent/test/args.test.ts:356 :: parses -nc shorthand
-packages/coding-agent/test/args.test.ts:363 :: parses --approve
-packages/coding-agent/test/args.test.ts:368 :: parses -a shorthand
-packages/coding-agent/test/args.test.ts:373 :: parses --no-approve
-packages/coding-agent/test/args.test.ts:378 :: parses -na shorthand
-packages/coding-agent/test/args.test.ts:385 :: parses --verbose flag
-packages/coding-agent/test/args.test.ts:392 :: parses --offline flag
-packages/coding-agent/test/args.test.ts:404 :: rejects invalid modes
-packages/coding-agent/test/args.test.ts:411 :: requires a mode
-packages/coding-agent/test/args.test.ts:416 :: does not recognize the old --ui-mode flag
-packages/coding-agent/test/args.test.ts:424 :: parses --no-tools flag
-packages/coding-agent/test/args.test.ts:429 :: parses -nt shorthand
-packages/coding-agent/test/args.test.ts:434 :: parses --no-builtin-tools flag
-packages/coding-agent/test/args.test.ts:439 :: parses -nbt shorthand
-packages/coding-agent/test/args.test.ts:444 :: parses --tools flag
-packages/coding-agent/test/args.test.ts:449 :: parses -t shorthand
-packages/coding-agent/test/args.test.ts:454 :: parses --exclude-tools flag
-packages/coding-agent/test/args.test.ts:459 :: parses -xt shorthand
-packages/coding-agent/test/args.test.ts:464 :: parses --no-tools with explicit --tools flags
-packages/coding-agent/test/args.test.ts:470 :: parses --no-builtin-tools with explicit --tools flags
-packages/coding-agent/test/args.test.ts:478 :: parses plain text messages
-packages/coding-agent/test/args.test.ts:483 :: parses @file arguments
-packages/coding-agent/test/args.test.ts:488 :: parses mixed messages and file args
-packages/coding-agent/test/args.test.ts:494 :: captures unknown long flags with string values
-packages/coding-agent/test/args.test.ts:500 :: captures unknown boolean long flags
-packages/coding-agent/test/args.test.ts:505 :: captures unknown long flags with equals syntax
-packages/coding-agent/test/args.test.ts:512 :: parses multiple flags together
 packages/coding-agent/test/assistant-message.test.ts:37 :: adds OSC 133 zone markers to assistant messages without tool calls
 packages/coding-agent/test/assistant-message.test.ts:48 :: does not add OSC 133 zone markers when assistant message contains tool calls
 packages/coding-agent/test/assistant-message.test.ts:64 :: renders length stops with neutral truncation wording
@@ -605,14 +550,6 @@ packages/coding-agent/test/format-resume-command.test.ts:106 :: returns undefine
 packages/coding-agent/test/format-resume-command.test.ts:114 :: returns undefined for in-memory sessions
 packages/coding-agent/test/format-resume-command.test.ts:122 :: returns undefined when the session file is missing
 packages/coding-agent/test/format-resume-command.test.ts:129 :: returns undefined when the session file is not set
-packages/coding-agent/test/frontmatter.test.ts:5 :: parses keys, strips quotes, and returns body
-packages/coding-agent/test/frontmatter.test.ts:14 :: normalizes newlines and handles CRLF
-packages/coding-agent/test/frontmatter.test.ts:20 :: throws on invalid YAML frontmatter
-packages/coding-agent/test/frontmatter.test.ts:25 :: parses | multiline yaml syntax
-packages/coding-agent/test/frontmatter.test.ts:32 :: returns original content when frontmatter is missing or unterminated
-packages/coding-agent/test/frontmatter.test.ts:43 :: returns empty object for empty or comment-only frontmatter
-packages/coding-agent/test/frontmatter.test.ts:51 :: removes frontmatter and trims body
-packages/coding-agent/test/frontmatter.test.ts:56 :: returns body when no frontmatter present
 packages/coding-agent/test/git-merge-and-resolve-extension.test.ts:63 :: skips when not a git repository
 packages/coding-agent/test/git-merge-and-resolve-extension.test.ts:75 :: skips when no upstream is configured
 packages/coding-agent/test/git-merge-and-resolve-extension.test.ts:87 :: re-sends conflicts when in an unfinished merge
@@ -1267,99 +1204,6 @@ packages/coding-agent/test/powershell-tool.test.ts:13 :: uses process-local exec
 packages/coding-agent/test/print-mode.test.ts:94 :: emits session_shutdown in text mode
 packages/coding-agent/test/print-mode.test.ts:111 :: emits session_shutdown in json mode
 packages/coding-agent/test/print-mode.test.ts:126 :: emits session_shutdown and returns non-zero on assistant error
-packages/coding-agent/test/prompt-templates.test.ts:28 :: should replace $ARGUMENTS with all args joined
-packages/coding-agent/test/prompt-templates.test.ts:32 :: should replace $@ with all args joined
-packages/coding-agent/test/prompt-templates.test.ts:36 :: should replace $@ and $ARGUMENTS identically
-packages/coding-agent/test/prompt-templates.test.ts:42 :: should NOT recursively substitute patterns in argument values
-packages/coding-agent/test/prompt-templates.test.ts:48 :: should support mixed $1, $2, and $ARGUMENTS
-packages/coding-agent/test/prompt-templates.test.ts:52 :: should support mixed $1, $2, and $@
-packages/coding-agent/test/prompt-templates.test.ts:56 :: should handle empty arguments array with $ARGUMENTS
-packages/coding-agent/test/prompt-templates.test.ts:60 :: should handle empty arguments array with $@
-packages/coding-agent/test/prompt-templates.test.ts:64 :: should handle empty arguments array with $1
-packages/coding-agent/test/prompt-templates.test.ts:68 :: should handle multiple occurrences of $ARGUMENTS
-packages/coding-agent/test/prompt-templates.test.ts:72 :: should handle multiple occurrences of $@
-packages/coding-agent/test/prompt-templates.test.ts:76 :: should handle mixed occurrences of $@ and $ARGUMENTS
-packages/coding-agent/test/prompt-templates.test.ts:80 :: should handle special characters in arguments
-packages/coding-agent/test/prompt-templates.test.ts:85 :: should handle out-of-range numbered placeholders
-packages/coding-agent/test/prompt-templates.test.ts:90 :: should handle unicode characters
-packages/coding-agent/test/prompt-templates.test.ts:94 :: should preserve newlines and tabs in argument values
-packages/coding-agent/test/prompt-templates.test.ts:98 :: should handle consecutive dollar patterns
-packages/coding-agent/test/prompt-templates.test.ts:102 :: should handle quoted arguments with spaces
-packages/coding-agent/test/prompt-templates.test.ts:106 :: should handle single argument with $ARGUMENTS
-packages/coding-agent/test/prompt-templates.test.ts:110 :: should handle single argument with $@
-packages/coding-agent/test/prompt-templates.test.ts:114 :: should handle $0 (zero index)
-packages/coding-agent/test/prompt-templates.test.ts:118 :: should handle decimal number in pattern (only integer part matches)
-packages/coding-agent/test/prompt-templates.test.ts:122 :: should handle $ARGUMENTS as part of word
-packages/coding-agent/test/prompt-templates.test.ts:126 :: should handle $@ as part of word
-packages/coding-agent/test/prompt-templates.test.ts:130 :: should handle empty arguments in middle of list
-packages/coding-agent/test/prompt-templates.test.ts:134 :: should handle trailing and leading spaces in arguments
-packages/coding-agent/test/prompt-templates.test.ts:138 :: should handle argument containing pattern partially
-packages/coding-agent/test/prompt-templates.test.ts:142 :: should handle non-matching patterns
-packages/coding-agent/test/prompt-templates.test.ts:146 :: should handle case variations (case-sensitive)
-packages/coding-agent/test/prompt-templates.test.ts:150 :: should handle both syntaxes in same command with same result
-packages/coding-agent/test/prompt-templates.test.ts:158 :: should handle very long argument lists
-packages/coding-agent/test/prompt-templates.test.ts:164 :: should handle numbered placeholders with single digit
-packages/coding-agent/test/prompt-templates.test.ts:168 :: should handle numbered placeholders with multiple digits
-packages/coding-agent/test/prompt-templates.test.ts:173 :: should handle escaped dollar signs (literal backslash preserved)
-packages/coding-agent/test/prompt-templates.test.ts:178 :: should handle mixed numbered and wildcard placeholders
-packages/coding-agent/test/prompt-templates.test.ts:184 :: should handle command with no placeholders
-packages/coding-agent/test/prompt-templates.test.ts:188 :: should handle command with only placeholders
-packages/coding-agent/test/prompt-templates.test.ts:198 :: should use default when positional arg is missing
-packages/coding-agent/test/prompt-templates.test.ts:202 :: should support defaults for all arguments
-packages/coding-agent/test/prompt-templates.test.ts:211 :: should use positional arg when present
-packages/coding-agent/test/prompt-templates.test.ts:215 :: should use default when positional arg is empty
-packages/coding-agent/test/prompt-templates.test.ts:219 :: should support multiple positional defaults
-packages/coding-agent/test/prompt-templates.test.ts:225 :: should not recursively substitute patterns in arg values
-packages/coding-agent/test/prompt-templates.test.ts:230 :: should not recursively substitute patterns in default values
-packages/coding-agent/test/prompt-templates.test.ts:235 :: should support defaults with spaces
-packages/coding-agent/test/prompt-templates.test.ts:239 :: should support out-of-range positional defaults
-packages/coding-agent/test/prompt-templates.test.ts:243 :: should mix positional defaults with existing placeholders
-packages/coding-agent/test/prompt-templates.test.ts:253 :: should slice from index (\${@:N})
-packages/coding-agent/test/prompt-templates.test.ts:259 :: should slice with length (\${@:N:L})
-packages/coding-agent/test/prompt-templates.test.ts:266 :: should handle out of range slices
-packages/coding-agent/test/prompt-templates.test.ts:272 :: should handle zero-length slices
-packages/coding-agent/test/prompt-templates.test.ts:277 :: should handle length exceeding array
-packages/coding-agent/test/prompt-templates.test.ts:282 :: should process slice before simple $@
-packages/coding-agent/test/prompt-templates.test.ts:287 :: should not recursively substitute slice patterns in args
-packages/coding-agent/test/prompt-templates.test.ts:292 :: should handle mixed usage with positional args
-packages/coding-agent/test/prompt-templates.test.ts:297 :: should treat \${@:0} as all args
-packages/coding-agent/test/prompt-templates.test.ts:301 :: should handle empty args array
-packages/coding-agent/test/prompt-templates.test.ts:306 :: should handle single arg array
-packages/coding-agent/test/prompt-templates.test.ts:311 :: should handle slice in middle of text
-packages/coding-agent/test/prompt-templates.test.ts:317 :: should handle multiple slices in one template
-packages/coding-agent/test/prompt-templates.test.ts:322 :: should handle quoted arguments in slices
-packages/coding-agent/test/prompt-templates.test.ts:326 :: should handle special characters in sliced args
-packages/coding-agent/test/prompt-templates.test.ts:330 :: should handle unicode in sliced args
-packages/coding-agent/test/prompt-templates.test.ts:334 :: should combine positional, slice, and wildcard placeholders
-packages/coding-agent/test/prompt-templates.test.ts:342 :: should handle slice with no spacing
-packages/coding-agent/test/prompt-templates.test.ts:346 :: should handle large slice lengths gracefully
-packages/coding-agent/test/prompt-templates.test.ts:357 :: should parse simple space-separated arguments
-packages/coding-agent/test/prompt-templates.test.ts:361 :: should parse quoted arguments with spaces
-packages/coding-agent/test/prompt-templates.test.ts:365 :: should parse single-quoted arguments
-packages/coding-agent/test/prompt-templates.test.ts:369 :: should parse mixed quote styles
-packages/coding-agent/test/prompt-templates.test.ts:373 :: should handle empty string
-packages/coding-agent/test/prompt-templates.test.ts:377 :: should handle extra spaces
-packages/coding-agent/test/prompt-templates.test.ts:381 :: should handle tabs as separators
-packages/coding-agent/test/prompt-templates.test.ts:385 :: should handle quoted empty string
-packages/coding-agent/test/prompt-templates.test.ts:390 :: should handle arguments with special characters
-packages/coding-agent/test/prompt-templates.test.ts:394 :: should handle unicode characters
-packages/coding-agent/test/prompt-templates.test.ts:398 :: should handle newlines in quoted arguments
-packages/coding-agent/test/prompt-templates.test.ts:402 :: should treat unquoted newlines as separators
-packages/coding-agent/test/prompt-templates.test.ts:413 :: should collapse mixed unquoted whitespace
-packages/coding-agent/test/prompt-templates.test.ts:417 :: should handle escaped quotes inside quoted strings
-packages/coding-agent/test/prompt-templates.test.ts:422 :: should handle trailing spaces
-packages/coding-agent/test/prompt-templates.test.ts:426 :: should handle leading spaces
-packages/coding-agent/test/prompt-templates.test.ts:436 :: should split template arguments on unquoted newlines
-packages/coding-agent/test/prompt-templates.test.ts:450 :: should support template command separated from args by newline
-packages/coding-agent/test/prompt-templates.test.ts:470 :: should parse and substitute together correctly
-packages/coding-agent/test/prompt-templates.test.ts:478 :: should handle the example from README
-packages/coding-agent/test/prompt-templates.test.ts:488 :: should produce same result with $@ and $ARGUMENTS
-packages/coding-agent/test/prompt-templates.test.ts:508 :: should parse required argument-hint from frontmatter
-packages/coding-agent/test/prompt-templates.test.ts:531 :: should parse optional argument-hint from frontmatter
-packages/coding-agent/test/prompt-templates.test.ts:554 :: should leave argumentHint undefined when not specified
-packages/coding-agent/test/prompt-templates.test.ts:575 :: should ignore empty argument-hint
-packages/coding-agent/test/prompt-templates.test.ts:597 :: should preserve argument-hint with special characters
-packages/coding-agent/test/prompt-templates.test.ts:628 :: reports invalid YAML frontmatter and keeps valid siblings
 packages/coding-agent/test/radius.test.ts:52 :: restores the legacy credential catalog without network access
 packages/coding-agent/test/radius.test.ts:68 :: fetches and stores the catalog for configured Radius auth
 packages/coding-agent/test/radius.test.ts:100 :: does not refresh catalogs over the network by default

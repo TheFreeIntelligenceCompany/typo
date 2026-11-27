@@ -48,11 +48,11 @@ to run rather than asserting every upstream case in the file is duplicated.
 
 | Package | Upstream `*.test.ts` files | Approx. `test(`/`it(` cases | RUST | DIFF | PARTIAL | TS-ONLY / N-A | UNRESOLVED |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `packages/coding-agent/test` | 309 | 2474 | 140 | 1 | 106 | 1 | 61 |
+| `packages/coding-agent/test` | 309 | 2476 | 144 | 1 | 106 | 1 | 57 |
 | `packages/agent/test` | 4 | 76 | 0 | 1 | 3 | 0 | 0 |
 | `packages/ai/test` | 164 | 1553 | 70 | 0 | 90 | 4 | 0 |
 | `packages/tui/test` | 42 | 946 | 3 | 0 | 39 | 0 | 0 |
-| **Total** | **519** | **5049** | **213** | **2** | **238** | **5** | **61** |
+| **Total** | **519** | **5051** | **217** | **2** | **238** | **5** | **57** |
 
 Non-test fixtures/helpers also listed in the full tables: 64 files (`FIXTURE` / helper rows). Total files inventoried: 583.
 
@@ -270,7 +270,6 @@ runtime row carries the Rust mapping and the TS-only row says so.
 - `packages/coding-agent/test/first-time-setup-fork.test.ts` (~1 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/first-time-setup.test.ts` (~8 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/format-resume-command.test.ts` (~8 cases) — no Rust/differential evidence identified in this pass.
-- `packages/coding-agent/test/frontmatter.test.ts` (~8 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/git-ssh-url.test.ts` (~10 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/http-dispatcher.test.ts` (~5 cases) — no Rust/differential evidence identified in this pass.
 - `packages/coding-agent/test/input-transform-streaming-example.test.ts` (~6 cases) — no Rust/differential evidence identified in this pass.
@@ -329,7 +328,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `agent-session-stats.test.ts` | 9 | RUST | [tests/rpc.rs::exporting_active_rpc_session_includes_live_agent_context](../tests/rpc.rs) |
 | `agent-session-tree-navigation.test.ts` | 10 | RUST | [tests/terminal.rs::navigates_session_tree_without_forking](../tests/terminal.rs) |
 | `ansi-utils.test.ts` | 5 | UNRESOLVED | — |
-| `args.test.ts` | 80 | DIFF | DIFF: repo copy [args.test.ts](../tests/reference/args.test.ts) run against upstream parser (oracle) + Rust [arguments.rs](../tests/arguments.rs) |
+| `args.test.ts` | 80 | RUST | All 80 literal cases map to [Rust argument tests](../tests/arguments.rs). The [parser verification](args-remaining-case-mapping.md) also covers parameterized mode values. |
 | `assistant-message.test.ts` | 12 | UNRESOLVED | [tests/terminal.rs::saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities](../tests/terminal.rs) |
 | `auth-check.test.ts` | 10 | PARTIAL | [tests/rpc.rs::extension_context_reads_the_current_typed_model_catalog_and_auth_status](../tests/rpc.rs) |
 | `auth-storage.test.ts` | 24 | RUST | [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) |
@@ -428,7 +427,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `footer-data-provider.test.ts` | 8 | RUST | [src/model_config.rs::validates_nested_overrides_without_coercing_provider_data](../src/model_config.rs) |
 | `footer-width.test.ts` | 11 | PARTIAL | [src/editor_layout.rs::extension_footer_truncates_one_line_at_grapheme_boundaries](../src/editor_layout.rs) |
 | `format-resume-command.test.ts` | 8 | UNRESOLVED | [tests/terminal.rs::native_path_attachments_and_command_arguments_complete_without_extensions](../tests/terminal.rs) |
-| `frontmatter.test.ts` | 8 | UNRESOLVED | [tests/resources.rs::broken_template_frontmatter_leaves_the_command_unexpanded](../tests/resources.rs) |
+| `frontmatter.test.ts` | 8 | RUST | All eight pinned assertions run in [the frontmatter regression](../src/resources.rs). |
 | `git-merge-and-resolve-extension.test.ts` | 9 | RUST | [tests/resources.rs::extension_transcript_helpers_resolve_prompt_sections_and_tool_changes](../tests/resources.rs) |
 | `git-ssh-url.test.ts` | 10 | UNRESOLVED | [tests/rpc.rs::rpc_bash_accepts_a_custom_shell_file_url](../tests/rpc.rs) |
 | `git-update.test.ts` | 5 | RUST | [tests/packages.rs::real_git_clone_change_pin_update_and_remove_use_local_remote](../tests/packages.rs) |
@@ -490,7 +489,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `plan-mode-utils.test.ts` | 33 | UNRESOLVED | [tests/sessions.rs::json_mode_keeps_stdout_empty_when_an_attachment_cannot_be_loaded](../tests/sessions.rs) |
 | `powershell-tool.test.ts` | 1 | PARTIAL | [tests/terminal.rs::renders_streaming_and_saved_tool_and_assistant_messages](../tests/terminal.rs) |
 | `print-mode.test.ts` | 3 | UNRESOLVED | [tests/sessions.rs::json_mode_keeps_stdout_empty_when_an_attachment_cannot_be_loaded](../tests/sessions.rs) |
-| `prompt-templates.test.ts` | 93 | RUST | [tests/resources.rs::project_trust_controls_prompt_discovery_and_templates](../tests/resources.rs) + DIFF: [template-cases.jsonl](../tests/reference/template-cases.jsonl) (110 assertions, README Verify) + Rust templates |
+| `prompt-templates.test.ts` | 93 | RUST | [Rust template evaluation](../src/templates.rs) executes all [110 argument assertions](../tests/reference/template-cases.jsonl). The [terminal and RPC comparison](../tests/reference/prompt-template-hints.py) covers all five hint cases and malformed YAML beside valid templates. |
 | `radius.test.ts` | 6 | PARTIAL | [tests/terminal.rs::shares_session_via_gist_or_radius_and_can_cancel](../tests/terminal.rs) |
 | `remote-catalog-provider.test.ts` | 8 | RUST | [tests/resources.rs::extension_refresh_revalidates_the_public_catalog_without_provider_credentials](../tests/resources.rs) |
 | `resolve-config-value.test.ts` | 7 | PARTIAL | [tests/sessions.rs::session_paths_expand_home_and_resolve_file_urls_before_opening](../tests/sessions.rs) |

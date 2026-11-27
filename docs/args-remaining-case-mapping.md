@@ -131,5 +131,4 @@ semantics:
 - Rust carries `flag_order`, `tool_allowlist`, and `relative_session_dir`
   metadata that the reference `Args` shape does not contain.
 
-`docs/upstream-case-reconciliation.md` was intentionally left unchanged for the
-coordinator to update from this mapping.
+The [upstream case ledger](upstream-case-reconciliation.md) includes these 55 cases and the 25 previously reviewed literal cases.

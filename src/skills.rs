@@ -1,5 +1,5 @@
 //! Discover skill metadata and expand explicit /skill:name invocations.
-use crate::resources::{Resources, frontmatter, read_text};
+use crate::resources::{Resources, read_frontmatter};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -128,8 +128,7 @@ impl Discovery {
             return;
         }
         let declared = path.file_name().is_some_and(|name| name == "SKILL.md");
-        let Some(text) = read_text(path) else { return };
-        let (fields, _) = match frontmatter(&text) {
+        let (fields, _) = match read_frontmatter(path) {
             Ok(f) => f,
             Err(e) => {
                 if declared {
@@ -248,9 +247,7 @@ impl Skills {
             return Ok(prompt);
         };
         let skill = &self.items[index];
-        let body = fs::read(&skill.path)
-            .map_err(crate::Error::from)
-            .and_then(|text| frontmatter(&String::from_utf8_lossy(&text)).map(|(_, body)| body));
+        let body = read_frontmatter(&skill.path).map(|(_, body)| body);
         let body = match body {
             Ok(body) => body,
             Err(error) => {

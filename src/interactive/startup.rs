@@ -132,8 +132,17 @@ fn listed_section<'a>(
 }
 
 pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
+    let diagnostics = &agent.prompt_resources.templates.diagnostics;
+    let prompt_warnings = || {
+        let mut lines = vec!["[Prompt conflicts]".to_owned()];
+        for (path, message) in diagnostics {
+            lines.push(format!("  {}", display_path(path)));
+            lines.push(format!("    {}", printable(message)));
+        }
+        (false, lines.join("\n"))
+    };
     if !agent.settings.show_startup_details {
-        return Vec::new();
+        return (!diagnostics.is_empty()).then(prompt_warnings).into_iter().collect();
     }
     let expanded =
         agent.settings.verbose || agent.settings.transcript_display.lock().unwrap().expanded;
@@ -178,6 +187,9 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
         expanded,
     ) {
         rows.push((false, text));
+    }
+    if !diagnostics.is_empty() {
+        rows.push(prompt_warnings());
     }
     rows
 }

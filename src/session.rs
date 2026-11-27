@@ -1195,7 +1195,14 @@ impl Session {
             file.sync_data()?;
             return Self::from_raw(path, header.as_bytes());
         }
-        let Some(upgraded) = migrate(&raw)? else {
+        let upgraded = migrate(&raw).map_err(|error| {
+            if error.is::<InvalidSessionHeader>() {
+                format!("Session file is not a valid pi session: {}", path.display()).into()
+            } else {
+                error
+            }
+        })?;
+        let Some(upgraded) = upgraded else {
             let mut session = Self::from_raw(path, &raw)?;
             if !session.pending.is_empty() {
                 session.flush()?;

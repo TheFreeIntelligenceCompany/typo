@@ -547,6 +547,85 @@ fn migrates_legacy_session_and_preserves_compaction_boundary() {
 }
 
 #[test]
+fn migrates_v2_session_preserving_ids_and_renaming_hook_messages() {
+    // Upstream: session-manager/migration.test.ts "should be idempotent (skip already migrated)".
+    let p = Project::new("session-legacy-v2");
+    let file = p.0.join("old2.jsonl");
+    fs::write(
+        &file,
+        concat!(
+            "{\"type\":\"session\",\"version\":2,\"id\":\"sess-1\",\"timestamp\":\"2025-01-01T00:00:00Z\",\"cwd\":\"/tmp\"}\n",
+            "{\"type\":\"message\",\"id\":\"abc12345\",\"parentId\":null,\"timestamp\":\"2025-01-01T00:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1}}\n",
+            "{\"type\":\"message\",\"id\":\"def67890\",\"parentId\":\"abc12345\",\"timestamp\":\"2025-01-01T00:00:02Z\",\"message\":{\"role\":\"hookMessage\",\"content\":\"hook\",\"timestamp\":2}}\n",
+        ),
+    )
+    .unwrap();
+    p.ok(&["--session", "old2.jsonl", "next"]);
+    let entries = transcript(&file);
+    assert_eq!(entries[0]["version"], 3);
+    assert_eq!(entries[1]["id"], "abc12345");
+    assert_eq!(entries[2]["id"], "def67890");
+    assert_eq!(entries[2]["parentId"], "abc12345");
+    assert_eq!(entries[2]["message"]["role"], "custom");
+    // Reopening the migrated file must not mint new entry IDs.
+    p.ok(&["--session", "old2.jsonl", "again"]);
+    let reopened = transcript(&file);
+    assert_eq!(reopened[1]["id"], "abc12345");
+    assert_eq!(reopened[2]["id"], "def67890");
+}
+
+#[test]
+fn invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes() {
+    // Upstream: session-manager/file-operations.test.ts
+    // "throws and preserves non-empty file without valid header" and
+    // "throws and preserves non-session JSONL files" (SessionManager.open).
+    let p = Project::new("invalid-explicit");
+    let file = p.0.join("selected.jsonl");
+    for invalid in [
+        "{\"type\":\"message\",\"id\":\"abc\",\"parentId\":\"orphaned\",\"message\":{\"role\":\"assistant\",\"content\":\"test\"}}\n",
+        "{\"type\":\"event\",\"data\":\"not a session\"}\n",
+    ] {
+        fs::write(&file, invalid).unwrap();
+        let out = p.run(&["--session", "selected.jsonl"]);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "Session file is not a valid pi session: {}",
+                file.canonicalize().unwrap().display()
+            )),
+            "{stderr}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn unterminated_session_file_gains_newline_before_replay_appends() {
+    // Upstream: session-manager/file-operations.test.ts loadEntriesFromFile
+    // "adds a newline after an unterminated valid record".
+    let p = Project::new("unterminated-session");
+    let file = p.0.join("open.jsonl");
+    let header = json::object! {"type":"session",version:3,id:"open",cwd:p.0.to_string_lossy().as_ref()};
+    let user = json::object! {"type":"message",id:"u",parentId:JsonValue::Null,message:json::object!{role:"user",content:"original question"}};
+    let answer = json::object! {"type":"message",id:"a",parentId:"u",message:json::object!{role:"assistant",content:[{"type":"text",text:"original answer"}],stopReason:"stop"}};
+    let raw = format!("{}\n{}\n{}", header.dump(), user.dump(), answer.dump());
+    fs::write(&file, &raw).unwrap();
+    let replay = p.run(&["--session", "open.jsonl"]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert_eq!(replay.stdout, b"original answer\n");
+    let repaired = fs::read_to_string(&file).unwrap();
+    assert!(
+        repaired.starts_with(&format!("{raw}\n")),
+        "unterminated record must be terminated before any append: {repaired:?}"
+    );
+}
+
+#[test]
 fn restores_reasoning_and_uses_per_model_defaults_for_new_sessions() {
     let p = Project::new("thinking");
     fs::create_dir(p.0.join("agent")).unwrap();

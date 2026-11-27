@@ -385,7 +385,7 @@ pub(crate) fn branch_jsonl(
         fs::create_dir_all(parent)?;
     }
     publish(&output, &session.path, |out| {
-        let header = object! {"type":"session",version:3,id:session.header["id"].clone(),cwd:session.header["cwd"].clone(),timestamp:crate::session::timestamp(crate::session::millis())};
+        let header = object! {"type":"session",version:3,id:session.header["id"].clone(),timestamp:crate::session::timestamp(crate::session::millis()),cwd:session.header["cwd"].clone()};
         header.write(out)?;
         out.write_all(b"\n")?;
         let mut branch: Vec<_> = session.branch_entries().collect();

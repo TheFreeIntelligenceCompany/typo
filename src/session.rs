@@ -1175,14 +1175,13 @@ impl Session {
         let mut transcript = Vec::new();
         let mut leaf = Value::Null;
         for e in records {
-            let id = e["id"]
-                .as_str()
-                .ok_or("Missing session entry id")?
-                .to_owned();
-            leaf = id.clone().into();
+            let id = e["id"].as_str().map(str::to_owned);
+            leaf = e["id"].clone();
             let index = transcript.len();
             transcript.push(e);
-            entries.insert(id, index);
+            if let Some(id) = id {
+                entries.insert(id, index);
+            }
         }
         let mut cursor = leaf.as_str();
         let mut visited = HashSet::new();

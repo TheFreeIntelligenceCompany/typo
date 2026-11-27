@@ -836,6 +836,31 @@ export default pi=>{
 }
 
 #[test]
+fn rpc_loads_sessions_with_idless_entries() {
+    let mut c = Client::configured("idless-session", ANSWER, |dir| {
+        let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};
+        let malformed = object! {"type":"custom",customType:"legacy"};
+        let message = object! {"type":"message",id:"message",parentId:Value::Null,
+        message:{role:"user",content:"retained"}};
+        fs::write(
+            dir.join("fixture-sessions/source.jsonl"),
+            format!("{header}\n{malformed}\n{message}\n"),
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"open"});
+    assert_eq!(c.until("id", "open")["success"], true);
+    assert_eq!(
+        c.cmd("get_messages")["data"]["messages"][0]["content"],
+        "retained"
+    );
+    assert_eq!(
+        c.cmd("get_entries")["data"]["entries"][0]["customType"],
+        "legacy"
+    );
+}
+
+#[test]
 fn rpc_loads_duplicate_session_entry_ids_using_the_last_record() {
     let mut c = Client::configured("duplicate-ids", ANSWER, |dir| {
         let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};

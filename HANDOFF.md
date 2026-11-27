@@ -28,6 +28,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 - Pi and the Rust CLI now open sessions with duplicate entry IDs and use the last record in the active branch. RPC and session integration tests passed, including an out-of-order ancestry regression. The tree serializer and fork selection also match Pi’s latest-entry resolution in direct RPC comparisons. Three upstream session-manager suites passed 77 tests. Branch traversal now builds an ID index. On macOS, a 20,000-message RPC resume and get_messages workload had a five-run median of 332 ms for Pi 1.0.0 and 61 ms for the current release. An earlier Rust release measured 59 ms versus 65 ms for the new release in a separate five-run comparison. These samples include startup, session loading, and RPC serialization.
 
+- Sessions with ID-less entries now open and retain the original records. Direct RPC comparisons matched Pi when an ID-less entry appeared before or after a valid message, and when a numeric-ID entry preceded a valid string-ID message. Numeric IDs used as active leaves or parent links still need parity work.
+
 ## Remaining verification
 
 1. **Finish the startup migrations.** The session regression covers repeat startup, filename collisions, malformed first lines, and unrelated JSONL files. Confirm session and prompt migration on native Windows. Verify legacy credential migration on native Windows. Verify the interactive legacy extension-directory acknowledgment on native Windows.

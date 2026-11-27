@@ -14,7 +14,7 @@ estimate (Pi heuristic: ceil(UTF-16 units/4)) and login help. When
 --reference is given the docs section and full prompt must match Pi after
 normalizing only install path and product name. Loopback only; no network.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 from pathlib import Path
 
 ONLINE = "https://github.com/earendil-works/pi/tree/v1.0.0/packages/coding-agent/docs"
@@ -41,32 +41,30 @@ def run(binary, root, models=MODELS, env_extra=None, require_system=True, work=N
     agent.mkdir(parents=True, exist_ok=True); work.mkdir(parents=True, exist_ok=True)
     (agent / "models.json").write_text(json.dumps(models))
     (agent / "settings.json").write_text(json.dumps({"retry": {"enabled": False}}))
-    session = work / "session.jsonl"
+    session = root / "session.jsonl"
     env = dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(agent),
                PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
     env.pop("PI_PACKAGE_DIR", None)
     if env_extra: env.update(env_extra)
-    proc = subprocess.Popen([str(binary), "--provider", "local", "--model", "small",
-        "--tools", "read,bash,edit,write", "--no-context-files",
-        "--session", str(session), "--mode", "json", "hello"],
-        cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
-    system, deadline = None, time.time() + 30
-    while time.time() < deadline:
-        if session.exists():
-            try:
-                for line in session.read_text(encoding="utf-8").splitlines():
-                    m = (json.loads(line).get("message") or {})
-                    if m.get("role") == "system": system = m; break
-            except (OSError, json.JSONDecodeError): pass
-        if system or proc.poll() is not None: break
-        time.sleep(0.05)
-    if proc.poll() is None:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
-    out, err = proc.communicate()
-    if require_system: assert system is not None, f"no system message: {out} {err}"
-    return system, out + err
+    proc = subprocess.run(
+        [str(binary), "--provider", "local", "--model", "small",
+         "--tools", "read,bash,edit,write", "--no-context-files",
+         "--session", str(session), "--mode", "json", "hello"],
+        cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+        text=True, encoding="utf-8", timeout=30,
+    )
+    system = None
+    for line in proc.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        event = json.loads(line)
+        message = event.get("message") or {}
+        if event.get("type") == "message_start" and message.get("role") == "system":
+            system = message
+            break
+    if require_system:
+        assert system is not None, f"no system event: {proc.stdout} {proc.stderr}"
+    return system, proc.stdout + proc.stderr
 
 def rendered(s): return "\n\n".join(v for v in s["sections"].values() if isinstance(v, str))
 def docs_body(s):

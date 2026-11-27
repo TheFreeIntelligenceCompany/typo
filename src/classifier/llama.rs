@@ -299,7 +299,9 @@ mod tests {
     fn plain_labels_are_used_when_newline_changes_token_boundaries() {
         let labels = vec!["A".to_owned(), "B".to_owned()];
         let mut calls = Vec::new();
-        let mut post = |_: &str, body: &Value| {
+        let mut post = |path: &str, body: &Value, use_payload_hook: bool| {
+            assert_eq!(path, "tokenize");
+            assert!(!use_payload_hook);
             let text = body["content"].as_str().unwrap();
             calls.push(text.to_owned());
             let tokens = match text {

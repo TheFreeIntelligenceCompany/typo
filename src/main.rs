@@ -371,6 +371,16 @@ fn run(mut args: Args) -> Result<(), Error> {
         return Err("Error: --name requires a non-empty value".into());
     }
     session::migrate_agent_root_sessions();
+    let metadata_command =
+        !args.print && args.mode.is_none() && (args.help || args.list_models.is_some());
+    let interactive = args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal());
+    resources::migrate_legacy_prompt_directories(|message| {
+        if metadata_command || interactive {
+            println!("{message}");
+        } else {
+            eprintln!("{message}");
+        }
+    });
     if args.help {
         let flags = std::env::current_dir()
             .map_err(Error::from)
@@ -407,7 +417,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         &file_text,
         std::mem::take(&mut args.messages),
     );
-    if args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal()) {
+    if interactive {
         return interactive::run(agent, &args, prompts, images);
     }
     if json_mode {

@@ -118,6 +118,41 @@ pub fn agent_dir() -> Result<PathBuf, Error> {
         .ok_or_else(|| "Missing agent directory".into())
 }
 
+pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
+    let locations = [
+        ("Global", agent_dir().ok()),
+        (
+            "Project",
+            env::current_dir().ok().map(|cwd| cwd.join(".pi")),
+        ),
+    ];
+    for (label, directory) in locations {
+        let Some(directory) = directory else { continue };
+        let commands = directory.join("commands");
+        let prompts = directory.join("prompts");
+        if !commands.exists() || prompts.exists() {
+            continue;
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let result = rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &commands,
+            rustix::fs::CWD,
+            &prompts,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .map_err(std::io::Error::from);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let result = fs::rename(&commands, &prompts);
+        match result {
+            Ok(()) => report(&format!("Migrated {label} commands/ → prompts/")),
+            Err(error) => report(&format!(
+                "Warning: Could not migrate {label} commands/ to prompts/: {error}"
+            )),
+        }
+    }
+}
+
 /// Serialize read-modify-write operations across harnesses and publish complete JSON atomically.
 pub fn update_global_settings(
     update: impl FnOnce(&mut Value) -> Result<(), Error>,

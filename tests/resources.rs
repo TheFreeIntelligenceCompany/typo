@@ -1215,6 +1215,44 @@ fn tool_selection_and_context_opt_out() {
     assert!(!system.contains("Use bash for file operations"));
 }
 #[test]
+fn legacy_commands_move_to_prompts_before_discovery() {
+    let p = Project::new("legacy-commands");
+    let shared = p.dir.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::write(shared.join("global.md"), "Global prompt").unwrap();
+    std::os::unix::fs::symlink(&shared, p.agent.join("commands")).unwrap();
+    let project = p.cwd.join(".pi");
+    fs::remove_dir(project.join("prompts")).unwrap();
+    fs::create_dir(project.join("commands")).unwrap();
+    fs::write(project.join("commands/local.md"), "Project prompt").unwrap();
+
+    let output = p.run(&["--approve", "/local"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Migrated Global commands/ → prompts/"));
+    assert!(stderr.contains("Migrated Project commands/ → prompts/"));
+    assert_eq!(
+        p.request_payload()["messages"][1]["content"][0]["text"],
+        "Project prompt"
+    );
+    assert!(p.agent.join("prompts").is_symlink());
+    assert!(!p.agent.join("commands").exists());
+    assert!(!project.join("commands").exists());
+
+    fs::create_dir(p.agent.join("commands")).unwrap();
+    fs::write(p.agent.join("commands/global.md"), "Keep this copy").unwrap();
+    let output = p.run(&["/global"]);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("Migrated"));
+    assert_eq!(
+        p.request_payload()["messages"][1]["content"][0]["text"],
+        "Global prompt"
+    );
+    assert_eq!(
+        fs::read_to_string(p.agent.join("commands/global.md")).unwrap(),
+        "Keep this copy"
+    );
+}
+
+#[test]
 fn project_trust_controls_prompt_discovery_and_templates() {
     let p = Project::new("trust");
     fs::write(p.agent.join("SYSTEM.md"), "global-system").unwrap();

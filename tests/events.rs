@@ -3129,6 +3129,316 @@ fi
 }
 
 #[test]
+fn parallel_file_mutations_serialize_nested_calls_across_symlinks() {
+    let fixture = Fixture::new(
+        "parallel-file-queue-nested",
+        r#"#!/usr/bin/env python3
+import json, sys
+config = sys.stdin.read()
+req = json.loads(json.loads(next(l[14:] for l in config.splitlines() if l.startswith("data-binary = "))))
+message = {"role": "assistant", "content": "done"}
+if req["messages"][-1]["role"] == "user":
+    code = 'await Promise.all([tools.write({path:"target",content:"first"}), tools.edit({path:"alias",edits:[{oldText:"first",newText:"second"}]})]); text("done");'
+    message.update(content=None, tool_calls=[{"type":"function", "id":"script", "function":{"name":"codemode","arguments":json.dumps({"code":code})}}])
+for index, call in enumerate(message.get("tool_calls", [])):
+    call["index"] = index
+print("data: " + json.dumps({"choices":[{"delta": message, "finish_reason": "tool_calls" if message.get("tool_calls") else "stop"}]}) + "\n")
+"#,
+    );
+    fixture.enable_node();
+    fs::write(fixture.0.join("target"), "original").unwrap();
+    std::os::unix::fs::symlink("target", fixture.0.join("alias")).unwrap();
+    let out = fixture
+        .command()
+        .args(["--tools", "codemode,write,edit"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("target")).unwrap(),
+        "second"
+    );
+    let events: Vec<_> = std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let nested: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "tool_execution_end" && e["parentToolCallId"] == "script")
+        .map(|e| {
+            (
+                e["toolName"].as_str().unwrap(),
+                e["isError"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(nested, [("write", false), ("edit", false)]);
+    let script = events
+        .iter()
+        .find(|e| e["type"] == "tool_execution_end" && e["toolCallId"] == "script")
+        .unwrap();
+    assert_eq!(script["isError"], false);
+}
+
+#[test]
+fn parallel_file_mutations_serialize_top_level_and_nested_calls_across_symlinks() {
+    let fixture = Fixture::new(
+        "parallel-file-queue-cross",
+        r#"#!/usr/bin/env python3
+import json, sys
+config = sys.stdin.read()
+req = json.loads(json.loads(next(l[14:] for l in config.splitlines() if l.startswith("data-binary = "))))
+message = {"role": "assistant", "content": "done"}
+if req["messages"][-1]["role"] == "user":
+    code = 'await tools.edit({path:"alias",edits:[{oldText:"first",newText:"second"}]}); text("edited");'
+    message.update(content=None, tool_calls=[
+        {"type":"function", "id":"one", "function":{"name":"write","arguments":json.dumps({"path":"target","content":"first"})}},
+        {"type":"function", "id":"script", "function":{"name":"codemode","arguments":json.dumps({"code":code})}},
+    ])
+for index, call in enumerate(message.get("tool_calls", [])):
+    call["index"] = index
+print("data: " + json.dumps({"choices":[{"delta": message, "finish_reason": "tool_calls" if message.get("tool_calls") else "stop"}]}) + "\n")
+"#,
+    );
+    fixture.enable_node();
+    fs::write(fixture.0.join("target"), "original").unwrap();
+    std::os::unix::fs::symlink("target", fixture.0.join("alias")).unwrap();
+    let out = fixture
+        .command()
+        .args(["--tools", "write,edit,codemode"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("target")).unwrap(),
+        "second"
+    );
+    let events: Vec<_> = std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let nested: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "tool_execution_end" && e["parentToolCallId"] == "script")
+        .map(|e| {
+            (
+                e["toolName"].as_str().unwrap(),
+                e["isError"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(nested, [("edit", false)]);
+    let results: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "message_end" && e["message"]["role"] == "toolResult")
+        .map(|e| e["message"]["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(results, ["one", "script"]);
+}
+
+#[test]
+fn file_mutations_across_separate_batches_keep_transcript_order() {
+    let f = Fixture::new(
+        "file-queue-separate-batches",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent2 ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+elif [ -e sent ]; then
+    touch sent2
+    cat calls2
+else
+    touch sent
+    cat calls
+fi
+"#,
+    );
+    fs::write(f.0.join("target"), "original").unwrap();
+    std::os::unix::fs::symlink("target", f.0.join("alias")).unwrap();
+    fs::write(
+        f.0.join("calls"),
+        chat_sse::tool_calls(vec![
+            json::object! {id:"one",function:{name:"write",arguments:json::object!{path:"alias",content:"first"}.dump()}},
+        ]),
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("calls2"),
+        chat_sse::tool_calls(vec![
+            json::object! {id:"two",function:{name:"edit",arguments:json::object!{path:"./target",edits:[{oldText:"first",newText:"second"}]}.dump()}},
+            json::object! {id:"three",function:{name:"write",arguments:json::object!{path:"target",content:"third"}.dump()}},
+        ]),
+    )
+    .unwrap();
+    let output = f.command().output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read_to_string(f.0.join("target")).unwrap(), "third");
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let results: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "message_end" && e["message"]["role"] == "toolResult")
+        .map(|e| {
+            (
+                e["message"]["toolCallId"].as_str().unwrap(),
+                e["message"]["isError"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(results, [("one", false), ("two", false), ("three", false)]);
+}
+
+#[test]
+fn parallel_file_mutations_serialize_symlinked_directories_and_new_files() {
+    for label in ["symlinked-dir", "new-file"] {
+        let f = Fixture::new(
+            &format!("parallel-file-queue-{label}"),
+            r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+        );
+        let (write_path, edit_path) = if label == "symlinked-dir" {
+            fs::create_dir(f.0.join("real")).unwrap();
+            fs::write(f.0.join("real/target"), "original").unwrap();
+            std::os::unix::fs::symlink("real", f.0.join("linked")).unwrap();
+            ("real/target", "linked/target")
+        } else {
+            ("new.txt", "./new.txt")
+        };
+        let calls = vec![
+            json::object! {id:"one",function:{name:"write",arguments:json::object!{path:write_path,content:"first"}.dump()}},
+            json::object! {id:"two",function:{name:"edit",arguments:json::object!{path:edit_path,edits:[{oldText:"first",newText:"second"}]}.dump()}},
+        ];
+        fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+        let output = f.command().output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let target = if label == "symlinked-dir" {
+            f.0.join("real/target")
+        } else {
+            f.0.join("new.txt")
+        };
+        assert_eq!(fs::read_to_string(target).unwrap(), "second", "{label}");
+        let events: Vec<_> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| json::parse(line).unwrap())
+            .collect();
+        let results: Vec<_> = events
+            .iter()
+            .filter(|e| e["type"] == "message_end" && e["message"]["role"] == "toolResult")
+            .map(|e| {
+                (
+                    e["message"]["toolCallId"].as_str().unwrap(),
+                    e["message"]["isError"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(results, [("one", false), ("two", false)], "{label}");
+    }
+}
+
+#[test]
+fn parallel_mutation_path_errors_do_not_block_siblings() {
+    let f = Fixture::new(
+        "parallel-mutation-errors",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+    );
+    fs::create_dir(f.0.join("folder")).unwrap();
+    let calls = vec![
+        json::object! {id:"write-dir",function:{name:"write",arguments:json::object!{path:"folder",content:"x"}.dump()}},
+        json::object! {id:"edit-missing",function:{name:"edit",arguments:json::object!{path:"missing.txt",edits:[{oldText:"first",newText:"second"}]}.dump()}},
+        json::object! {id:"shell",function:{name:"bash",arguments:json::object!{command:"printf fast"}.dump()}},
+    ];
+    fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+    let output = f
+        .command()
+        .args(["--tools", "write,edit,bash"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(f.0.join("folder").is_dir());
+    assert!(!f.0.join("missing.txt").exists());
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let results: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "message_end" && e["message"]["role"] == "toolResult")
+        .map(|e| {
+            (
+                e["message"]["toolCallId"].as_str().unwrap(),
+                e["message"]["isError"].as_bool().unwrap(),
+                e["message"]["content"][0]["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            (
+                "write-dir",
+                true,
+                format!(
+                    "EISDIR: illegal operation on a directory, open '{}'",
+                    fs::canonicalize(f.0.join("folder")).unwrap().display()
+                )
+                .as_str(),
+            ),
+            (
+                "edit-missing",
+                true,
+                "Could not edit file: missing.txt. Error code: ENOENT.",
+            ),
+            ("shell", false, "fast"),
+        ]
+    );
+}
+
+#[test]
 fn parallel_extension_tools_deliver_updates_and_session_actions() {
     let f = Fixture::new(
         "parallel-extension",

@@ -4394,6 +4394,79 @@ export default pi => pi.on("tool_call", async event => {
 }
 
 #[test]
+fn abort_during_mixed_batch_preparation_skips_unprepared_calls() {
+    let mut c = Client::configured(
+        "parallel-mixed-prepare-abort",
+        r#"
+printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"first","function":{"name":"probe","arguments":"{}"}},{"index":1,"id":"second","function":{"name":"bash","arguments":"{\"command\":\"touch second-done\"}"}}]},"finish_reason":"tool_calls"}]}'
+"#,
+        |dir| {
+            command_test_node(dir);
+            fs::write(
+                dir.join("extensions/delay.js"),
+                r#"
+import {appendFileSync} from "node:fs";
+export default pi => {
+  pi.on("tool_call", async event => {
+    if (event.toolCallId === "first") await new Promise(resolve => setTimeout(resolve, 700));
+  });
+  pi.registerTool({
+    name: "probe", label: "Probe", description: "Mixed preparation fixture",
+    parameters: {type: "object"},
+    async execute() {
+      appendFileSync("first-done", "");
+      return {content: [{type: "text", text: "probe"}], details: {}};
+    }
+  });
+};
+"#,
+            )
+            .unwrap();
+        },
+    );
+    c.send(object! {"type":"prompt",message:"run"});
+    assert_eq!(
+        c.until("type", "tool_execution_start")["toolCallId"],
+        "first"
+    );
+    c.send(object! {"type":"abort",id:"cancel"});
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    let mut acknowledged = false;
+    let mut ended = false;
+    let mut started_second = false;
+    let mut results = Vec::new();
+    while !acknowledged || !ended {
+        let event = c.read_before(deadline, "mixed preparation cancellation");
+        started_second |=
+            event["type"] == "tool_execution_start" && event["toolCallId"] == "second";
+        if event["type"] == "message_end" && event["message"]["role"] == "toolResult" {
+            results.push((
+                event["message"]["toolCallId"].as_str().unwrap().to_owned(),
+                event["message"]["isError"].as_bool().unwrap(),
+                event["message"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_lowercase(),
+            ));
+        }
+        if event["id"] == "cancel" {
+            acknowledged = true;
+            assert_eq!(event["success"], true);
+        }
+        if event["type"] == "agent_end" {
+            ended = true;
+        }
+    }
+    assert!(!started_second);
+    assert!(!c.dir.join("first-done").exists());
+    assert!(!c.dir.join("second-done").exists());
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, "first");
+    assert!(results[0].1);
+    assert!(results[0].2.contains("aborted"), "{}", results[0].2);
+}
+
+#[test]
 fn abort_cancels_all_parallel_shell_calls() {
     let mut c = Client::configured(
         "parallel-shell-abort",

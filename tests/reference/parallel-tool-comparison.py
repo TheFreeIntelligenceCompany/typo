@@ -87,6 +87,35 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
+                    if scenario == "mutations-symlink":
+                        calls = [
+                            {"index": 0, "id": "one", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "first"})}},
+                            {"index": 1, "id": "two", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "alias.txt", "edits": [{"oldText": "first", "newText": "second"}]})}},
+                            {"index": 2, "id": "three", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "./target.txt", "edits": [{"oldText": "second", "newText": "third"}]})}},
+                        ]
+                    if scenario == "mutations-symlinked-dir":
+                        calls = [
+                            {"index": 0, "id": "one", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "real/target.txt", "content": "first"})}},
+                            {"index": 1, "id": "two", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "linked/target.txt", "edits": [{"oldText": "first", "newText": "second"}]})}},
+                        ]
+                    if scenario == "mutations-nested":
+                        source = ('await Promise.all([tools.write({path:"target.txt",content:"first"}), '
+                                  'tools.edit({path:"alias.txt",edits:[{oldText:"first",newText:"second"}]})]); text("done");')
+                        calls = [{"index": 0, "id": "script", "type": "function", "function": {
+                            "name": "codemode", "arguments": json.dumps({"code": source}),
+                        }}]
+                    if scenario == "mutations-cross":
+                        source = 'await tools.edit({path:"alias.txt",edits:[{oldText:"first",newText:"second"}]}); text("edited");'
+                        calls = [
+                            {"index": 0, "id": "one", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "first"})}},
+                            {"index": 1, "id": "script", "type": "function", "function": {"name": "codemode", "arguments": json.dumps({"code": source})}},
+                        ]
+                    if scenario == "mutations-errors":
+                        calls = [
+                            {"index": 0, "id": "write-dir", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "folder", "content": "x"})}},
+                            {"index": 1, "id": "edit-missing", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "missing.txt", "edits": [{"oldText": "first", "newText": "second"}]})}},
+                            {"index": 2, "id": "shell", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
+                        ]
                     if scenario == "cross-unknown":
                         calls = [
                             {"index": index, "id": call_id, "type": "function", "function": {
@@ -396,9 +425,23 @@ def run(binary, scenario):
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
+            if scenario in ("mutations-symlink", "mutations-nested", "mutations-cross"):
+                (root / "alias.txt").symlink_to("target.txt")
+            if scenario == "mutations-symlinked-dir":
+                (root / "real").mkdir()
+                (root / "real" / "target.txt").write_text("original")
+                (root / "linked").symlink_to("real", target_is_directory=True)
+            if scenario == "mutations-errors":
+                (root / "folder").mkdir()
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
+            elif scenario in ("mutations-symlink", "mutations-symlinked-dir"):
+                extension_args = ["--tools", "write,edit"]
+            elif scenario in ("mutations-nested", "mutations-cross"):
+                extension_args = ["--tools", "codemode,write,edit"]
+            elif scenario == "mutations-errors":
+                extension_args = ["--tools", "write,edit,bash"]
             elif resource_script or direct_resource:
                 resource = "list_mcp_resources" if resource_pages else "read_mcp_resource"
                 names = [resource, "mcp__docs__probe"]
@@ -572,6 +615,22 @@ export default pi => { %s pi.registerTool({
                                 for block in e["message"]["content"]]
                     return results, "fast survived nested cancellation" in contents
                 return execution, results
+            if scenario in ("mutations-nested", "mutations-cross"):
+                nested = [(e["toolName"], e["isError"]) for e in events
+                          if e["type"] == "tool_execution_end" and e.get("parentToolCallId")]
+                results = [(e["message"]["toolCallId"], e["message"]["isError"])
+                           for e in events if e["type"] == "message_end"
+                           and e["message"].get("role") == "toolResult"]
+                return nested, results, (root / "target.txt").read_text()
+            if scenario == "mutations-errors":
+                execution = sorted((event["type"], event["toolCallId"]) for event in events
+                                     if event["type"] in ("tool_execution_start", "tool_execution_end"))
+                physical = str(root.resolve())
+                results = [(e["message"]["toolCallId"], e["message"]["isError"],
+                            e["message"]["content"][0]["text"].replace(physical, "<root>").replace(str(root), "<root>"))
+                           for e in events if e["type"] == "message_end"
+                           and e["message"].get("role") == "toolResult"]
+                return execution, results
             execution = [(event["type"], event["toolCallId"]) for event in events
                          if event["type"] in ("tool_execution_start", "tool_execution_end")]
             results = [event["message"]["toolCallId"] for event in events
@@ -631,7 +690,8 @@ export default pi => { %s pi.registerTool({
                 ], results
                 return results
             log = root / "lifecycle"
-            return execution, results, updates, log.read_text().splitlines() if log.exists() else [], (root / "target.txt").read_text() if scenario in ("mutations", "write-parallel") else None
+            mutation_file = {"mutations-symlinked-dir": root / "real" / "target.txt"}.get(scenario, root / "target.txt")
+            return execution, results, updates, log.read_text().splitlines() if log.exists() else [], mutation_file.read_text() if scenario in ("mutations", "write-parallel", "mutations-symlink", "mutations-symlinked-dir") else None
         finally:
             server.shutdown()
             server.server_close()
@@ -643,7 +703,9 @@ if __name__ == "__main__":
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
     scenarios = sys.argv[3:] or (
-        "builtin", "mixed", "read", "mutations", "write-parallel", "extension",
+        "builtin", "mixed", "read", "mutations", "write-parallel",
+        "mutations-symlink", "mutations-symlinked-dir", "mutations-nested",
+        "mutations-cross", "mutations-errors", "extension",
         "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle",
         "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks",
         "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers",

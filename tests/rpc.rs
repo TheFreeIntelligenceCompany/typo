@@ -841,11 +841,12 @@ fn rpc_replays_numeric_session_parents() {
         let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};
         let parent = object! {"type":"message",id:42,parentId:Value::Null,
         message:{role:"user",content:"numeric parent"}};
-        let child = object! {"type":"message",id:"child",parentId:42,
+        let label = object! {"type":"label",id:"label",parentId:42,targetId:42,label:"numeric label",timestamp:"2026-01-01T00:00:00.000Z"};
+        let child = object! {"type":"message",id:"child",parentId:"label",
         message:{role:"user",content:"child"}};
         fs::write(
             dir.join("fixture-sessions/source.jsonl"),
-            format!("{header}\n{parent}\n{child}\n"),
+            format!("{header}\n{parent}\n{label}\n{child}\n"),
         )
         .unwrap();
     });
@@ -860,6 +861,14 @@ fn rpc_replays_numeric_session_parents() {
     assert_eq!(fork["data"]["text"], "child");
     let messages = c.cmd("get_messages");
     assert_eq!(messages["data"]["messages"][0]["content"], "numeric parent");
+    let entries = c.cmd("get_entries");
+    assert!(
+        entries["data"]["entries"]
+            .members()
+            .any(|entry| entry["type"] == "label"
+                && entry["targetId"] == 42
+                && entry["label"] == "numeric label")
+    );
     c.send(
         object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"reopen"},
     );

@@ -483,30 +483,26 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
     let mut ids = HashSet::new();
     let mut parent = Value::Null;
     let mut skipped = Vec::new();
-    let mut replacements = HashMap::new();
+    let mut replacements: HashMap<String, Value> = HashMap::new();
     for entry in path.into_iter().rev() {
         let id = &entry["id"];
         if !entry.has_key("id") {
             return Err("Missing session entry id".into());
         }
         if entry["type"] == "label" {
-            if let Some(id) = id.as_str() {
-                skipped.push(id);
-            }
+            skipped.push(id.dump());
             continue;
         }
         for old in skipped.drain(..) {
-            if let Some(id) = id.as_str() {
-                replacements.insert(old, id);
-            }
+            replacements.insert(old, id.clone());
         }
         let mut copy = entry.clone();
         copy["parentId"] = parent;
         if entry["type"] == "compaction"
-            && let Some(boundary) = entry["firstKeptEntryId"].as_str()
-            && let Some(&replacement) = replacements.get(boundary)
+            && entry["firstKeptEntryId"] != *id
+            && let Some(replacement) = replacements.get(&entry["firstKeptEntryId"].dump())
         {
-            copy["firstKeptEntryId"] = replacement.into();
+            copy["firstKeptEntryId"] = replacement.clone();
         }
         if let Some(id) = id.as_str() {
             ids.insert(id.to_owned());
@@ -515,14 +511,30 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
         result.push(copy);
     }
 
-    let labels = resolved_labels(transcript);
-    for (target, label) in labels
-        .entries()
-        .filter(|(target, _)| ids.contains(*target))
-        .collect::<Vec<_>>()
+    let path_ids: HashSet<_> = result.iter().map(|entry| entry["id"].dump()).collect();
+    let mut labels: Vec<&Value> = Vec::new();
+    for label in transcript.iter().filter(|entry| entry["type"] == "label") {
+        let target = &label["targetId"];
+        let previous = labels.iter().position(|entry| entry["targetId"] == *target);
+        let value = &label["label"];
+        let active =
+            !value.is_null() && *value != false && *value != "" && value.as_f64() != Some(0.0);
+        if let Some(index) = previous {
+            if active {
+                labels[index] = label;
+            } else {
+                labels.remove(index);
+            }
+        } else if active {
+            labels.push(label);
+        }
+    }
+    for label in labels
+        .into_iter()
+        .filter(|label| path_ids.contains(&label["targetId"].dump()))
     {
         let id = unique_entry_id(&mut ids)?;
-        result.push(object! {"type":"label",id:id.as_str(),parentId:parent,targetId:target,label:label["label"].clone(),timestamp:label["timestamp"].clone()});
+        result.push(object! {"type":"label",id:id.as_str(),parentId:parent,targetId:label["targetId"].clone(),label:label["label"].clone(),timestamp:label["timestamp"].clone()});
         parent = id.into();
     }
     Ok(result)

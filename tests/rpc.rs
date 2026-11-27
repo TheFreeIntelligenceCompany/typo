@@ -3332,6 +3332,147 @@ fi"#,
     assert!(!next.contains("first task with history"));
 }
 
+fn preprompt_compaction_followup(delayed: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let extension = format!(
+        r#"
+import {{ appendFileSync, existsSync }} from "node:fs";
+export default function(pi) {{
+    pi.on("session_compact", () => {{
+        pi.sendUserMessage("hook queued followup", {{ deliverAs: "followUp" }});
+    }});
+    if ({delayed:?} !== "none") {{
+        pi.on("before_agent_start", async event => {{
+            appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
+            if (event.prompt === {delayed:?}) {{
+                while (!existsSync("release-hook")) {{
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                }}
+            }}
+        }});
+    }}
+}}
+"#
+    );
+    let label = match delayed {
+        "original RPC prompt" => "preprompt-followup-delayed-original",
+        "hook queued followup" => "preprompt-followup-delayed-followup",
+        "none" => "preprompt-followup-none",
+        _ => "preprompt-followup-sync",
+    };
+    let mut c = Client::with_args(
+        label,
+        r#"
+if grep -q 'context summarization assistant' request; then
+    echo SUMMARY >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture checkpoint summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+elif grep -q 'original RPC prompt' request || grep -q 'hook queued followup' request; then
+    o=0; f=0; s=0
+    grep -q 'original RPC prompt' request && o=1
+    grep -q 'hook queued followup' request && f=1
+    grep -q 'fixture checkpoint summary' request && s=1
+    printf 'TURN o=%s f=%s s=%s\n' "$o" "$f" "$s" >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"turn answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+else
+    echo SEED >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"seed answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19994,"completion_tokens":1,"total_tokens":19995}}'
+fi"#,
+        |dir| {
+            command_test_node(dir);
+            fs::write(dir.join("followup.mjs"), extension).unwrap();
+            fs::write(dir.join("models.json"),r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
+            fs::write(dir.join("settings.json"),r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+        },
+        &["-e", "./followup.mjs"],
+    );
+    c.send(object! {"type":"prompt",id:"seed",message:"seed fixture history"});
+    c.until("type", "agent_settled");
+    c.send(object! {"type":"set_auto_compaction","id":"enable",enabled:true});
+    assert_eq!(c.until("id", "enable")["success"], true);
+    c.send(object! {"type":"prompt",id:"original",message:"original RPC prompt"});
+    let expected_events: Vec<&str> = match delayed {
+        "original RPC prompt" => vec![
+            "compaction_start", "compaction_end", "agent_start", "agent_end", "agent_settled",
+            "ack", "agent_start", "agent_end", "agent_settled",
+        ],
+        "hook queued followup" => vec![
+            "compaction_start", "compaction_end", "ack", "agent_start", "agent_end",
+            "agent_settled", "agent_start", "agent_end", "agent_settled",
+        ],
+        _ => vec![
+            "compaction_start", "compaction_end", "agent_start", "ack", "agent_settled",
+            "agent_end", "agent_settled",
+        ],
+    };
+    let mut events = Vec::new();
+    while events.len() < expected_events.len() {
+        let frame = c.next();
+        match frame["type"].as_str() {
+            Some("response") if frame["id"] == "original" => {
+                assert_eq!(frame["data"]["disposition"], "started", "{frame}");
+                events.push("ack".to_owned());
+            }
+            Some(kind @ ("agent_start" | "agent_end" | "agent_settled" | "compaction_start" | "compaction_end")) => {
+                events.push(kind.to_owned());
+                if kind == "agent_settled" {
+                    fs::write(c.dir.join("release-hook"), "").unwrap();
+                }
+            }
+            Some("extension_error") => panic!("{frame}"),
+            _ => {}
+        }
+    }
+    let requests: Vec<String> = fs::read_to_string(c.dir.join("reqlog"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let hooks_path = c.dir.join("hook-prompts.jsonl");
+    let hooks: Vec<String> = if hooks_path.exists() {
+        fs::read_to_string(hooks_path)
+            .unwrap()
+            .lines()
+            .map(|line| json::parse(line).unwrap().as_str().unwrap().to_owned())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    assert_eq!(
+        events, expected_events,
+        "delayed hook: {delayed}; requests: {requests:?}; hooks: {hooks:?}"
+    );
+    (requests, events, hooks)
+}
+
+#[test]
+fn preprompt_compaction_followup_sync_hooks() {
+    // Pi sends only the follow-up after the checkpoint; the original prompt
+    // is acknowledged as started but never reaches the provider.
+    let (requests, _, hooks) = preprompt_compaction_followup("");
+    assert_eq!(requests, ["SEED", "SUMMARY", "TURN o=0 f=1 s=1"]);
+    assert_eq!(hooks, ["seed fixture history", "hook queued followup", "original RPC prompt"]);
+}
+
+#[test]
+fn preprompt_compaction_followup_no_listener() {
+    let (requests, _, hooks) = preprompt_compaction_followup("none");
+    assert_eq!(requests, ["SEED", "SUMMARY", "TURN o=0 f=1 s=1"]);
+    assert!(hooks.is_empty(), "{hooks:?}");
+}
+
+#[test]
+fn preprompt_compaction_followup_delayed_original() {
+    let (requests, _, hooks) = preprompt_compaction_followup("original RPC prompt");
+    assert_eq!(requests, ["SEED", "SUMMARY", "TURN o=0 f=1 s=1", "TURN o=1 f=1 s=1"]);
+    assert_eq!(hooks, ["seed fixture history", "hook queued followup", "original RPC prompt"]);
+}
+
+#[test]
+fn preprompt_compaction_followup_delayed_followup() {
+    let (requests, _, hooks) = preprompt_compaction_followup("hook queued followup");
+    assert_eq!(requests, ["SEED", "SUMMARY", "TURN o=1 f=0 s=1", "TURN o=1 f=1 s=1"]);
+    assert_eq!(hooks, ["seed fixture history", "hook queued followup", "original RPC prompt"]);
+}
+
 #[test]
 fn compact_reports_empty_history_without_a_selected_model() {
     let mut c = Client::launch("compact-no-model", ANSWER, |_| {}, &["--offline"], false);

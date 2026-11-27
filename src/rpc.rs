@@ -43,6 +43,8 @@ pub enum Input {
     ),
     PromptStarted(SyncSender<bool>, bool, Option<Value>),
     PreflightHookCompleted(PreflightCompletion),
+    ArmPreflightDiscard(PreflightCompletion),
+    FlushSettled,
     PreflightOperation(Value, Arc<crate::extensions::ModelOperations>),
     InterruptedPreflightSettled(u64, bool),
     PreflightTurnFinished(Option<PreflightFailure>, SyncSender<()>),
@@ -82,6 +84,10 @@ pub struct PreflightCompletion {
     pub(crate) nested: bool,
     pub(crate) request: Option<Value>,
     pub(crate) discarded: Arc<AtomicBool>,
+    /// Set when a concurrent hook arbitration decided the loser: the server
+    /// acknowledges the prompt but, once the competing turn has settled,
+    /// later hook completion only acknowledges without discarding.
+    pub(crate) arbitrated: bool,
 }
 pub(crate) enum TurnInput {
     User(Prompt),
@@ -243,6 +249,9 @@ struct Server {
     tools: Value,
     settling: bool,
     preflight_inference: bool,
+    preflight_streamed: bool,
+    preflight_agent_started: bool,
+    armed_discard: Option<PreflightCompletion>,
     interrupted_settlements: usize,
     settled_prompts: VecDeque<SettledPrompt>,
     settled_command: Option<u64>,
@@ -1524,6 +1533,21 @@ impl Server {
     }
 
     fn interrupt_preflight(&mut self, completion: PreflightCompletion) -> Result<(), Error> {
+        if completion.arbitrated && !self.preflight_inference {
+            // The competing turn already settled: acknowledge the prompt so
+            // it can still start its own inference, without discarding it.
+            if self.preflight_streamed {
+                let cmd = if completion.nested {
+                    completion.request.clone()
+                } else {
+                    self.pending_prompt.take()
+                };
+                if let Some(cmd) = cmd {
+                    write(response(&cmd, Ok(Some(object! {disposition:"started"}))))?;
+                }
+            }
+            return Ok(());
+        }
         if !self.preflight_inference {
             return Ok(());
         }
@@ -1741,6 +1765,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         tools: Value::Null,
         settling: false,
         preflight_inference: false,
+        preflight_streamed: false,
+        preflight_agent_started: false,
+        armed_discard: None,
         interrupted_settlements: 0,
         settled_prompts: VecDeque::new(),
         settled_command: None,
@@ -1885,7 +1912,14 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if e["type"] == "agent_end" && !e.has_key("willRetry") {
                     e["willRetry"] = false.into();
                 }
+                let is_agent_start = e["type"] == "agent_start";
                 write(e)?;
+                if is_agent_start && s.preflight_inference {
+                    s.preflight_agent_started = true;
+                    if let Some(completion) = s.armed_discard.take() {
+                        s.interrupt_preflight(completion)?;
+                    }
+                }
             }
             Input::Entry(entry, context) => {
                 if let Some((prompt, tools, emitted)) = context {
@@ -1984,6 +2018,15 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             Input::PromptStarted(ready, preflight_turn, cmd) => {
                 s.state["isStreaming"] = true.into();
                 s.preflight_inference = preflight_turn;
+                if preflight_turn {
+                    s.preflight_streamed = true;
+                    s.preflight_agent_started = false;
+                } else {
+                    s.preflight_streamed = false;
+                    // This prompt started on its own, so a held arbitrated
+                    // completion must not acknowledge it a second time.
+                    s.armed_discard = None;
+                }
                 let cmd = if preflight_turn {
                     cmd
                 } else {
@@ -1994,7 +2037,33 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 }
                 let _ = ready.send(std::mem::take(&mut s.idle_history_recorded));
             }
-            Input::PreflightHookCompleted(completion) => s.interrupt_preflight(completion)?,
+            Input::PreflightHookCompleted(completion) => {
+                if completion.arbitrated && !s.preflight_inference && !s.preflight_streamed {
+                    // The hook finished before the competing turn started;
+                    // hold the completion until its first boundary event.
+                    s.armed_discard = Some(completion);
+                } else if completion.arbitrated
+                    && s.preflight_inference
+                    && !s.preflight_agent_started
+                    && s.armed_discard.is_none()
+                {
+                    // The competing turn has started but its first boundary
+                    // event has not been written yet; acknowledge only once
+                    // it has, so the order stays agent_start before ack.
+                    s.armed_discard = Some(completion);
+                } else {
+                    s.interrupt_preflight(completion)?;
+                }
+            }
+            Input::ArmPreflightDiscard(completion) => {
+                s.armed_discard = Some(completion);
+            }
+            Input::FlushSettled => {
+                if s.state["isStreaming"] == true || s.settling {
+                    s.settling = false;
+                    write(object! {"type":"agent_settled"})?;
+                }
+            }
             Input::PreflightOperation(mut frame, operations) => {
                 if let Some(id) = frame["cancelModelOperation"].as_u64() {
                     operations.cancel(id);
@@ -2086,6 +2155,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.sync_entries();
                 agent.finish_rpc_run();
                 s.active = None;
+                s.preflight_streamed = false;
+                s.armed_discard = None;
                 if std::mem::take(&mut s.idle_history_recorded) {
                     agent.rebuild_session_history()?;
                 }

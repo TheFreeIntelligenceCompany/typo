@@ -38,7 +38,7 @@ export default function(pi) {
 '''
 
 
-def run(binary, delayed):
+def run(binary, delayed, mode="rpc"):
     requests = []
     original_ack = threading.Event()
 
@@ -53,7 +53,7 @@ def run(binary, delayed):
             elif prompts:
                 requests.append(("turn", prompts, SUMMARY in messages))
                 tokens, answer = 20, "turn answer"
-                if delayed in ("", "none") and prompts == (FOLLOWUP,):
+                if mode == "rpc" and delayed in ("", "none") and prompts == (FOLLOWUP,):
                     assert original_ack.wait(timeout=10), "Original prompt did not acknowledge during follow-up"
             else:
                 assert SEED in messages
@@ -88,15 +88,38 @@ def run(binary, delayed):
                     "api": "openai-completions", "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
                     "apiKey": "fixture", "models": [{"id": "small", "contextWindow": 20000, "maxTokens": 1024}],
                 }}}))
-                (agent / "settings.json").write_text(json.dumps({
+                settings = {
                     "compaction": {"enabled": False, "keepRecentTokens": 3, "reserveTokens": 10},
                     "retry": {"enabled": False},
-                }))
+                }
+                settings_path = agent / "settings.json"
+                settings_path.write_text(json.dumps(settings))
                 env = dict(os.environ, HOME=directory, PI_CODING_AGENT_DIR=str(agent),
                            PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
-                command = [str(Path(binary).resolve()), "--mode", "rpc", "--provider", "local",
+                command = [str(Path(binary).resolve()), "--mode", mode, "--provider", "local",
                            "--model", "small", "--session", str(root / "session.jsonl"),
                            "--extension", str(extension)]
+
+                def recorded_hooks():
+                    hooks = root / "hook-prompts.jsonl"
+                    return [json.loads(line) for line in hooks.read_text().splitlines()] if hooks.exists() else []
+
+                if mode == "json":
+                    seed = subprocess.run([*command, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                          capture_output=True, text=True, timeout=20)
+                    assert seed.returncode == 0, seed.stderr
+                    settings["compaction"]["enabled"] = True
+                    settings_path.write_text(json.dumps(settings))
+                    result = subprocess.run([*command, ORIGINAL], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                            capture_output=True, text=True, timeout=20)
+                    assert result.returncode == 1, result
+                    error = "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."
+                    assert error in result.stderr, result.stderr
+                    frames = [json.loads(line) for line in result.stdout.splitlines()]
+                    events = [frame["type"] for frame in frames if frame["type"] in
+                              BOUNDARIES | {"compaction_start", "compaction_end", "extension_error"}]
+                    return requests, events, recorded_hooks()
+
                 with subprocess.Popen(command, env=env, cwd=root, text=True, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rpc:
                     frames = queue.Queue()
@@ -149,9 +172,7 @@ def run(binary, delayed):
                         rpc.stdin.close()
                         assert rpc.wait(timeout=10) == 0
                         assert not rpc.stderr.read()
-                        hooks = root / "hook-prompts.jsonl"
-                        prompts = [json.loads(line) for line in hooks.read_text().splitlines()] if hooks.exists() else []
-                        return requests, events, prompts
+                        return requests, events, recorded_hooks()
                     finally:
                         (root / "release-hook").touch()
                         if rpc.poll() is None:
@@ -188,3 +209,11 @@ if __name__ == "__main__":
             result = run(binary, delayed)
             assert result == expected(delayed), (binary, delayed, result)
             print(f"{binary}: passed with delayed hook {delayed or '(neither)'}", flush=True)
+    for delayed in ("", "none"):
+        for binary in sys.argv[1:]:
+            result = run(binary, delayed, mode="json")
+            expected_requests, _, expected_hooks = expected(delayed)
+            boundaries = ["compaction_start", "compaction_end", "agent_start", "agent_settled"]
+            assert result == (expected_requests[:2], boundaries, expected_hooks), (binary, result)
+            print(f"{binary}: passed JSON compaction follow-up with "
+                  f"{'synchronous' if not delayed else 'no'} hooks", flush=True)

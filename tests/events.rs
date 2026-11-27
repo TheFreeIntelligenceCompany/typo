@@ -8380,3 +8380,103 @@ export default pi => {
     assert!(snippets.contains("beta snippet"), "{snippets}");
     assert!(!snippets.contains("alpha snippet"), "{snippets}");
 }
+
+#[test]
+fn json_mode_preprompt_compaction_followup_rejects_original_prompt() {
+    // In JSON mode Pi starts the compaction follow-up turn while the
+    // original prompt is still in preflight; the original then fails with
+    // the concurrent-prompt error before either reaches the provider.
+    let f = Fixture::new(
+        "preprompt-json",
+        r#"#!/bin/sh
+set -eu
+cat > request
+if grep -q 'context summarization assistant' request; then
+    echo SUMMARY >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture checkpoint summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+elif grep -q 'original RPC prompt' request || grep -q 'hook queued followup' request; then
+    o=0; s=0
+    grep -q 'original RPC prompt' request && o=1
+    grep -q 'fixture checkpoint summary' request && s=1
+    printf 'TURN o=%s f=1 s=%s\n' "$o" "$s" >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"turn answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+else
+    echo SEED >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"seed answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19994,"completion_tokens":1,"total_tokens":19995}}'
+fi
+"#,
+    );
+    f.enable_node();
+    fs::write(
+        f.0.join("followup.mjs"),
+        r#"
+import { appendFileSync } from "node:fs";
+export default function(pi) {
+    pi.on("session_compact", () => {
+        pi.sendUserMessage("hook queued followup", { deliverAs: "followUp" });
+    });
+    pi.on("before_agent_start", async event => {
+        appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
+    });
+}
+"#,
+    )
+    .unwrap();
+    fs::write(f.0.join("models.json"),r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
+    fs::create_dir(f.0.join("work")).unwrap();
+    let run = |message: &str| {
+        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .env_clear()
+            .env("HOME", &f.0)
+            .env("PI_CODING_AGENT_DIR", &f.0)
+            .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+            .env("PI_OFFLINE", "1")
+            .env("PI_SKIP_VERSION_CHECK", "1")
+            .current_dir(&f.0)
+            .args(["--mode", "json", "--provider", "local", "--model", "small"])
+            .arg("--session")
+            .arg(f.0.join("work/session.jsonl"))
+            .args(["-e", "./followup.mjs", message])
+            .output()
+            .unwrap()
+    };
+    fs::write(f.0.join("settings.json"),r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let seed = run("seed fixture history");
+    assert!(
+        seed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&seed.stderr)
+    );
+    fs::remove_file(f.0.join("reqlog")).unwrap();
+    fs::write(f.0.join("settings.json"),r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let out = run("original RPC prompt");
+    assert!(!out.status.success(), "original prompt should be rejected");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let boundaries: Vec<_> = stdout.lines().map(|line| json::parse(line).unwrap())
+        .filter_map(|event| match event["type"].as_str() {
+            Some(kind @ ("compaction_start" | "compaction_end" | "agent_start" | "agent_end" | "agent_settled")) => Some(kind.to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled"]);
+    assert_eq!(
+        fs::read_to_string(f.0.join("reqlog")).unwrap(),
+        "SUMMARY\n"
+    );
+    let hooks: Vec<String> = fs::read_to_string(f.0.join("hook-prompts.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| {
+            json::parse(line).unwrap().as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        hooks,
+        ["seed fixture history", "hook queued followup", "original RPC prompt"]
+    );
+}

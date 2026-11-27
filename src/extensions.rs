@@ -1529,6 +1529,21 @@ impl Commands {
         select_session: &mut HandleSessionAction<'_>,
         preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
     ) -> Result<Value, Error> {
+        self.lifecycle_with_preflight_sent(
+            event, context, cancel, update, select_session, preflight, None,
+        )
+    }
+
+    pub(crate) fn lifecycle_with_preflight_sent(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+        preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
+        sent: Option<mpsc::Sender<()>>,
+    ) -> Result<Value, Error> {
         self.host
             .as_ref()
             .ok_or("Missing extension host")?
@@ -1538,7 +1553,7 @@ impl Commands {
                 update,
                 Some(select_session),
                 preflight,
-                None,
+                sent,
             )
     }
     pub fn notify(

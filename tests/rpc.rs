@@ -4659,6 +4659,80 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","
 }
 
 #[test]
+fn abort_mixed_parallel_batch_ends_nested_calls_before_their_codemode_parent() {
+    let mut c = Client::with_args(
+        "parallel-mixed-abort",
+        r#"
+printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"printf ready; sleep 10; touch a-done\"}"}},{"index":1,"id":"b","function":{"name":"probe","arguments":"{}"}},{"index":2,"id":"script","function":{"name":"codemode","arguments":"{\"code\":\"text(await tools.bash({command:\\\"printf nestedready; sleep 10\\\"}));\"}"}}]},"finish_reason":"tool_calls"}]}'
+"#,
+        |dir| {
+            command_test_node(dir);
+            fs::write(
+                dir.join("extensions/probe.js"),
+                r#"
+export default pi => {
+  pi.registerTool({
+    name: "probe", label: "Probe", description: "Mixed abort fixture",
+    parameters: {type: "object"},
+    async execute(id, args, signal, update) {
+      update({content: [{type: "text", text: "waiting"}]});
+      await new Promise(resolve => signal.addEventListener("abort", resolve, {once: true}));
+      throw Error("probe aborted seen");
+    }
+  });
+};
+"#,
+            )
+            .unwrap();
+        },
+        &["--tools", "bash,probe,codemode"],
+    );
+    c.send(object! {"type":"prompt",message:"run"});
+    let mut ready = Vec::new();
+    while ready.len() < 3 {
+        let event = c.next();
+        if event["type"] == "tool_execution_update" {
+            let text = event["partialResult"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            if matches!(text.as_str(), "ready" | "waiting" | "nestedready")
+                && !ready.contains(&text)
+            {
+                ready.push(text);
+            }
+        }
+    }
+    c.send(object! {"type":"abort",id:"cancel"});
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    let mut ends = Vec::new();
+    let mut results = Vec::new();
+    let mut acknowledged = false;
+    while ends.len() < 4 || results.len() < 3 || !acknowledged {
+        let event = c.read_before(deadline, "mixed parallel cancellation");
+        if event["type"] == "tool_execution_end" {
+            assert_eq!(event["isError"], true);
+            ends.push(event["toolCallId"].as_str().unwrap().to_owned());
+        }
+        if event["type"] == "message_end" && event["message"]["role"] == "toolResult" {
+            results.push((
+                event["message"]["toolCallId"].as_str().unwrap().to_owned(),
+                event["message"]["isError"].as_bool().unwrap(),
+            ));
+        }
+        if event["id"] == "cancel" {
+            assert_eq!(event["success"], true);
+            acknowledged = true;
+        }
+    }
+    let nested_end = ends.iter().position(|id| id == "script/1").unwrap();
+    let parent_end = ends.iter().position(|id| id == "script").unwrap();
+    assert!(nested_end < parent_end, "ends: {ends:?}");
+    assert_eq!(results, [("a".into(), true), ("b".into(), true), ("script".into(), true)]);
+    assert!(!c.dir.join("a-done").exists());
+}
+
+#[test]
 fn rpc_abort_reaches_an_extension_tool_and_preserves_its_module_state() {
     let mut c = Client::configured(
         "extension-abort",

@@ -1792,6 +1792,8 @@ impl Agent {
             let mut next_nested_index = jobs.len();
             let mut sequential_nested = None;
             let mut deferred_sequential = std::collections::VecDeque::new();
+            let mut deferred_done =
+                std::collections::HashMap::<usize, (Result<Value, String>, bool)>::new();
             for (index, ((call, name, original_args, kind), wait)) in
                 jobs.iter().zip(mutation_waits.into_iter()).enumerate()
             {
@@ -1937,8 +1939,25 @@ impl Agent {
             }
             let mut completed = ordered.iter().filter(|result| result.is_some()).count();
             let mut failure: Option<String> = None;
-            while completed < jobs.len() || !nested.is_empty() || !deferred_sequential.is_empty() {
-                let message = if sequential_nested.is_none()
+            while completed < jobs.len()
+                || !nested.is_empty()
+                || !deferred_sequential.is_empty()
+                || !deferred_done.is_empty()
+            {
+                let drained_parent = deferred_done
+                    .keys()
+                    .filter(|parent| {
+                        !nested.values().any(|child| child.parent_index == **parent)
+                            && !deferred_sequential
+                                .iter()
+                                .any(|request| request.parent_index == **parent)
+                    })
+                    .min()
+                    .copied();
+                let message = if let Some(parent) = drained_parent {
+                    let (result, ran) = deferred_done.remove(&parent).unwrap();
+                    ParallelExtensionMessage::Done(parent, result, ran)
+                } else if sequential_nested.is_none()
                     && let Some(request) = deferred_sequential.pop_front()
                 {
                     ParallelExtensionMessage::RunNested(request)
@@ -2189,6 +2208,15 @@ impl Agent {
                         }
                     }
                     ParallelExtensionMessage::Done(index, result, ran) => {
+                        if !nested.contains_key(&index)
+                            && (nested.values().any(|child| child.parent_index == index)
+                                || deferred_sequential
+                                    .iter()
+                                    .any(|request| request.parent_index == index))
+                        {
+                            deferred_done.insert(index, (result, ran));
+                            continue;
+                        }
                         let (result_event, cancel) = if let Some(child) = nested.get_mut(&index) {
                             (child.result_event.take(), &child.cancel)
                         } else {

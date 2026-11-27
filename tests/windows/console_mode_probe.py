@@ -81,18 +81,21 @@ def _console_handles():
     import msvcrt
 
     flags = os.O_RDWR | os.O_BINARY
-    input_file = os.fdopen(os.open("CONIN$", flags), "r+b", buffering=0)
+    # GetConsoleMode needs read access and WriteConsoleInputW needs write
+    # access. Hand the descriptors directly to Popen. Python's console I/O
+    # wrapper rejects a read/write stream for the output screen buffer.
+    input_fd = os.open("CONIN$", flags)
     try:
-        output_file = os.fdopen(os.open("CONOUT$", flags), "r+b", buffering=0)
+        output_fd = os.open("CONOUT$", flags)
     except BaseException:
-        input_file.close()
+        os.close(input_fd)
         raise
     handles = {
-        "input": msvcrt.get_osfhandle(input_file.fileno()),
-        "output": msvcrt.get_osfhandle(output_file.fileno()),
+        "input": msvcrt.get_osfhandle(input_fd),
+        "output": msvcrt.get_osfhandle(output_fd),
     }
     handles["error"] = handles["output"]
-    return input_file, output_file, handles
+    return input_fd, output_fd, handles
 
 
 def _mode(kernel32, handle):
@@ -214,7 +217,7 @@ def main(argv):
         return 2
 
     kernel32 = _kernel32()
-    input_file, output_file, handles = _console_handles()
+    input_fd, output_fd, handles = _console_handles()
     result = {
         "probe_pid": os.getpid(),
         "probe_python": sys.executable,
@@ -239,8 +242,8 @@ def main(argv):
     try:
         child = subprocess.Popen(
             child_argv,
-            stdin=input_file,
-            stdout=output_file,
+            stdin=input_fd,
+            stdout=output_fd,
             stderr=subprocess.STDOUT,
         )
         result["child_pid"] = child.pid
@@ -302,8 +305,8 @@ def main(argv):
         result["ready_written"] = ready_written
         result["ready_error"] = ready_error
         write_result(result_path, result)
-        input_file.close()
-        output_file.close()
+        os.close(input_fd)
+        os.close(output_fd)
     return 0
 
 

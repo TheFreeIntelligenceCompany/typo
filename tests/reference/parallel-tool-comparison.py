@@ -58,8 +58,8 @@ def run(binary, scenario):
                                 "name": "mcp__docs__probe", "arguments": json.dumps({"label": call_id})}}
                             for index, call_id in enumerate(("slow", "fast"))
                         ]
-                    if scenario in ("bash-updates", "bash-throttle"):
-                        command = "printf one; sleep 0.3; printf two" if scenario == "bash-updates" else "printf a; sleep 0.02; printf b; sleep 0.02; printf c; sleep 0.2; printf d"
+                    if scenario in ("bash-updates", "bash-throttle", "bash-truncation", "bash-byte-truncation"):
+                        command = {"bash-updates":"printf one; sleep 0.3; printf two", "bash-throttle":"printf a; sleep 0.02; printf b; sleep 0.02; printf c; sleep 0.2; printf d", "bash-truncation":"i=0; while [ $i -lt 2100 ]; do printf 'line%04d\\n' $i; i=$((i+1)); done; sleep 0.3; printf end", "bash-byte-truncation":"printf '%060000d' 0; sleep 0.3; printf end"}[scenario]
                         calls = [
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": command})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
@@ -97,7 +97,7 @@ def run(binary, scenario):
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario not in ("builtin", "mcp", "bash-updates", "bash-throttle"):
+            elif scenario not in ("builtin", "mcp", "bash-updates", "bash-throttle", "bash-truncation", "bash-byte-truncation"):
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
                 hooks = '''pi.on("tool_call", event => { if (event.toolCallId === "fast") event.input.delay = 20; });
@@ -128,6 +128,15 @@ export default pi => { %s pi.registerTool({
                        if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
             updates = [(event["toolCallId"], (event.get("partialResult", {}).get("content") or [{}])[0].get("text"))
                        for event in events if event["type"] == "tool_execution_update" and (not scenario.startswith("bash-") or event["toolCallId"] == "slow")] if scenario in ("mcp", "bash-updates", "bash-throttle") else []
+            if scenario in ("bash-truncation", "bash-byte-truncation"):
+                updates = []
+                for event in events:
+                    partial = event.get("partialResult", {})
+                    details = partial.get("details") or {}
+                    truncation = details.get("truncation") or {}
+                    if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
+                        text = partial["content"][0]["text"]
+                        updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
             if len(requests) != 2:
                 raise RuntimeError(f"expected two provider requests, got {len(requests)}")
             log = root / "lifecycle"

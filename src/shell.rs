@@ -100,7 +100,16 @@ impl AnsiState {
 pub(crate) fn capture(
     pipe: &mut impl Read,
     tool_name: Option<&'static str>,
+    callback: impl FnMut(&str),
+) -> io::Result<Value> {
+    capture_with_snapshots(pipe, tool_name, callback, None)
+}
+
+fn capture_with_snapshots(
+    pipe: &mut impl Read,
+    tool_name: Option<&'static str>,
     mut callback: impl FnMut(&str),
+    snapshots: Option<std::sync::mpsc::SyncSender<Value>>,
 ) -> io::Result<Value> {
     let tool = tool_name.is_some();
     let mut buffer = [0; 8192];
@@ -200,17 +209,54 @@ pub(crate) fn capture(
                 tail.drain(..tail.len() - MAX_BYTES - 2);
             }
         }
+        if !text.is_empty()
+            && let Some(sender) = &snapshots
+        {
+            let _ = sender.send(capture_snapshot(
+                &tail,
+                total_bytes,
+                newlines,
+                ended_with_newline,
+                last_line_bytes,
+                log.as_ref().map(|(path, _)| path.as_path()),
+                tool,
+            ));
+        }
         if len == 0 {
             break;
         }
     }
+    if let Some((_, file)) = &mut log {
+        file.flush()?;
+    }
+    Ok(capture_snapshot(
+        &tail,
+        total_bytes,
+        newlines,
+        ended_with_newline,
+        last_line_bytes,
+        log.as_ref().map(|(path, _)| path.as_path()),
+        tool,
+    ))
+}
+
+fn capture_snapshot(
+    tail: &[u8],
+    total_bytes: usize,
+    newlines: usize,
+    ended_with_newline: bool,
+    last_line_bytes: usize,
+    log: Option<&Path>,
+    tool: bool,
+) -> Value {
     let truncated =
         total_bytes > MAX_BYTES || newlines + usize::from(!ended_with_newline) > MAX_LINES;
     let mut partial = false;
     let mut start = 0;
+    let mut tail = tail;
     if truncated {
         if tail.last() == Some(&b'\n') {
-            tail.pop();
+            tail = &tail[..tail.len() - 1];
         }
         start = tail.len().saturating_sub(MAX_BYTES);
         if start > 0 && tail[start - 1] != b'\n' {
@@ -235,8 +281,7 @@ pub(crate) fn capture(
     }
     let mut result =
         object! {output:String::from_utf8_lossy(&tail[start..]).as_ref(),truncated:truncated};
-    if let Some((path, mut file)) = log {
-        file.flush()?;
+    if let Some(path) = log {
         result["fullOutputPath"] = path.to_string_lossy().as_ref().into();
     }
     if tool && truncated {
@@ -246,7 +291,7 @@ pub(crate) fn capture(
         result["truncation"] = object! {content:content,truncated:true,truncatedBy:if output_lines==MAX_LINES || (output_lines==total_lines && !partial) {"lines"} else {"bytes"},totalLines:total_lines,totalBytes:total_bytes,outputLines:output_lines,outputBytes:content.len(),lastLinePartial:partial,firstLineExceedsLimit:false,maxLines:MAX_LINES,maxBytes:MAX_BYTES};
         result["lastLineBytes"] = last_line_bytes.into();
     }
-    Ok(result)
+    result
 }
 #[derive(Clone, Default)]
 pub struct Settings {
@@ -392,7 +437,7 @@ pub fn run(
     cancel: &crate::provider::Cancellation,
     on_chunk: impl FnMut(&str) + Send + 'static,
 ) -> Result<Value, Error> {
-    run_command(settings, script, timeout, cancel, on_chunk, None)
+    run_command(settings, script, timeout, cancel, on_chunk, None, None)
 }
 
 // Windows keeps the process ID reserved through the child's open handle.
@@ -454,6 +499,7 @@ fn run_command(
     cancel: &crate::provider::Cancellation,
     on_chunk: impl FnMut(&str) + Send + 'static,
     tool_name: Option<&'static str>,
+    snapshots: Option<std::sync::mpsc::SyncSender<Value>>,
 ) -> Result<Value, Error> {
     use std::{
         thread,
@@ -573,7 +619,8 @@ fn run_command(
         drop(cmd);
         child
     };
-    let reader = thread::spawn(move || capture(&mut pipe, tool_name, on_chunk));
+    let reader =
+        thread::spawn(move || capture_with_snapshots(&mut pipe, tool_name, on_chunk, snapshots));
     #[cfg(windows)]
     if let Some(script) = stdin_script
         && let Some(mut stdin) = child.stdin.take()
@@ -758,13 +805,13 @@ pub(crate) fn tool_with_updates(
     mut update: impl FnMut(Value) + Send + 'static,
 ) -> Result<Value, Error> {
     let started = std::time::Instant::now();
-    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<Value>(16);
     let reporter = std::thread::spawn(move || {
         use std::sync::mpsc::RecvTimeoutError;
         use std::time::{Duration, Instant};
         const THROTTLE: Duration = Duration::from_millis(100);
         update(object! {content:[]});
-        let mut accumulated = String::new();
+        let mut snapshot = Value::Null;
         let mut last_update: Option<Instant> = None;
         let mut dirty = false;
         loop {
@@ -777,15 +824,8 @@ pub(crate) fn tool_with_updates(
             };
             let received = receiver.recv_timeout(wait);
             match &received {
-                Ok(chunk) => {
-                    accumulated.push_str(chunk);
-                    if accumulated.len() > MAX_BYTES {
-                        let mut start = accumulated.len() - MAX_BYTES;
-                        while !accumulated.is_char_boundary(start) {
-                            start += 1;
-                        }
-                        accumulated.drain(..start);
-                    }
+                Ok(value) => {
+                    snapshot = value.clone();
                     dirty = true;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -795,8 +835,16 @@ pub(crate) fn tool_with_updates(
                 && (last_update.is_none_or(|last| last.elapsed() >= THROTTLE)
                     || matches!(received, Err(RecvTimeoutError::Disconnected)))
             {
-                let text = accumulated.as_str();
-                update(object! {content:[{"type":"text",text:text}]});
+                let mut details = Value::new_object();
+                if snapshot["truncation"].is_object() {
+                    details["truncation"] = snapshot["truncation"].clone();
+                }
+                if snapshot["fullOutputPath"].is_string() {
+                    details["fullOutputPath"] = snapshot["fullOutputPath"].clone();
+                }
+                update(
+                    object! {content:[{"type":"text",text:snapshot["output"].clone()}],details:details},
+                );
                 last_update = Some(Instant::now());
                 dirty = false;
             }
@@ -810,10 +858,9 @@ pub(crate) fn tool_with_updates(
         script,
         timeout,
         cancel,
-        move |chunk| {
-            let _ = sender.send(chunk.to_owned());
-        },
+        |_| {},
         Some(if powershell { "powershell" } else { "bash" }),
+        Some(sender),
     );
     let _ = reporter.join();
     let result = result?;
@@ -1153,6 +1200,23 @@ mod tests {
         assert_eq!(result["output"], exact.trim_end());
         let path = result["fullOutputPath"].as_str().unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), overflow);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn streamed_snapshots_share_final_truncation_and_output_file() {
+        let input = "entry\n".repeat(MAX_LINES + 100);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+        let result =
+            capture_with_snapshots(&mut input.as_bytes(), Some("bash"), |_| {}, Some(sender))
+                .unwrap();
+        let snapshots: Vec<_> = receiver.into_iter().collect();
+        let last = snapshots.last().unwrap();
+        assert_eq!(last["truncation"], result["truncation"]);
+        assert_eq!(last["output"], result["output"]);
+        assert_eq!(last["fullOutputPath"], result["fullOutputPath"]);
+        let path = result["fullOutputPath"].as_str().unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), input);
         std::fs::remove_file(path).unwrap();
     }
 

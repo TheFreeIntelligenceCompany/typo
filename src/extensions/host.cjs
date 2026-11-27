@@ -1623,6 +1623,27 @@ async function initialize(request) {
     return {transformsMarkdown:markdownTransformers.length > 0, messageRenderers:[...messageRenderers.keys()], entryRenderers:[...entryRenderers.keys()], loadedExtensions:reportExtensions,mcpServers:[...mcpServers.values()], mcpReplacement, llamaCommand, renderers, functions, commands:listed, shortcuts:[...shortcuts].map(([key,s]) => ({key, description:s.description ?? s.path})), events:[...hooks.keys()], flags, errors};
 }
 
+function promptSkillList(skills, selected) {
+    const tool = selected.includes("read") ? "the read tool" : selected.includes("bash") ? "bash" : undefined;
+    const visible = skills.filter(skill => !skill.disableModelInvocation);
+    if (!tool || !visible.length) return "";
+    const entities = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;"};
+    const escape = text => text.replace(/[&<>"']/g, c => entities[c]);
+    const entries = visible.map(skill => [
+        "  <skill>",
+        "    <name>" + escape(skill.name) + "</name>",
+        "    <description>" + escape(skill.description) + "</description>",
+        "    <location>" + escape(skill.filePath) + "</location>",
+        "  </skill>",
+    ].join("\n"));
+    return [
+        "The following skills provide specialized instructions for specific tasks.",
+        "Use " + tool + " to load a skill's file when the task matches its description.",
+        "When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+        "", "<available_skills>", ...entries, "</available_skills>",
+    ].join("\n");
+}
+
 async function emit(event, ctx) {
     // Pi's event objects have these optional fields present with an undefined
     // value even when the runtime has nothing to report. Keep the key shape so
@@ -2404,9 +2425,10 @@ async function handle(request) {
                     const normalize = names => [...new Set(names)].filter(name => allowed.has(name));
                     const tag = (name, text) => `<${name}>\n${text}\n</${name}>`;
                     const renderSections = () => {
-                        const sections = {...event.baseSections};
+                        const {customPrompt, appendSystemPrompt, contextFiles, skills, cwd} = systemPromptOptions;
+                        const sections = {preamble:customPrompt || event.baseSections.preamble};
                         const selected = normalize(systemPromptOptions.selectedTools);
-                        if (sections.tools) {
+                        if (!customPrompt) {
                             const tools = selected.filter(name => systemPromptOptions.toolSnippets[name])
                                 .map(name => `- ${name}: ${systemPromptOptions.toolSnippets[name]}`);
                             sections.tools = tag("tools", (tools.join("\n") || "(none)") +
@@ -2423,7 +2445,19 @@ async function handle(request) {
                             for (const name of selected) rules.push(...(systemPromptOptions.toolGuidelines[name] ?? []));
                             rules.push(...systemPromptOptions.promptGuidelines, "Be concise in your responses", "Show file paths clearly when working with files");
                             sections.rules = tag("rules", [...new Set(rules.map(rule => rule.trim()).filter(Boolean))].map(rule => "- " + rule).join("\n"));
+                            sections.docs = event.baseSections.docs;
                         }
+                        if (appendSystemPrompt) sections.addendum = tag("addendum", appendSystemPrompt);
+                        if (contextFiles.length) {
+                            const files = contextFiles.map(file =>
+                                `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`);
+                            sections.project_context = tag("project_context",
+                                ["Project-specific instructions and guidelines:", ...files].join("\n\n"));
+                        }
+                        const skillList = promptSkillList(skills, selected);
+                        if (skillList) sections.skills = tag("skills", skillList);
+                        sections.cwd = tag("cwd", cwd.replaceAll("\\", "/"));
+                        if (event.baseSections.mcp_servers) sections.mcp_servers = event.baseSections.mcp_servers;
                         for (const [name,text] of Object.entries(systemPromptOptions.sections)) {
                             if (name === "preamble" || !/^[a-z][a-z0-9_-]*$/.test(name))
                                 throw Error("Invalid system prompt section name: " + name);

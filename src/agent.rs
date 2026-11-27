@@ -248,7 +248,7 @@ pub struct PromptResources {
     system_message: Value,
     custom_prompt: Option<String>,
     append_system_prompt: String,
-    context_files: Vec<std::path::PathBuf>,
+    context_files: Value,
     enabled: Vec<&'static str>,
     available_builtins: Vec<&'static str>,
     prompt_builtins: Vec<&'static str>,
@@ -4142,7 +4142,11 @@ impl Agent {
     }
 
     fn before_agent_start_event(&mut self, prompt: &str, images: &[Value]) -> Result<Value, Error> {
-        let mut base = self.prompt_resources.system_message["sections"].clone();
+        let installed = &self.prompt_resources.system_message["sections"];
+        let docs = installed["docs"].as_str().map(str::to_owned).unwrap_or_else(|| {
+            format!("<docs>\n{}\n</docs>", crate::package_docs::docs_section_body())
+        });
+        let mut base = object! {preamble:system_prompt::DEFAULT_PREAMBLE, docs:docs};
         self.mcp.append_servers_section(&mut base);
         let mut available: Vec<_> = self
             .definitions
@@ -4206,7 +4210,7 @@ impl Agent {
             cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
             selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
             appendSystemPrompt:self.prompt_resources.append_system_prompt.as_str(),
-            contextFiles:self.prompt_resources.context_files.iter().filter_map(|path| crate::resources::read_text(path).map(|content| object!{path:path.to_string_lossy().as_ref(),content:content})).collect::<Vec<_>>(),
+            contextFiles:self.prompt_resources.context_files.clone(),
             skills:self.prompt_resources.skills.metadata(),
         };
         if let Some(custom) = &self.prompt_resources.custom_prompt {

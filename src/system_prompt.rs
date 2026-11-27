@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) const DEFAULT_PREAMBLE: &str = "You are an expert coding assistant operating inside pi-port, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.";
+
 fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
@@ -58,7 +60,7 @@ fn shadowed(cwd: &Path) -> Option<PathBuf> {
     }
     Some(main.join(context_path(root)?.file_name()?))
 }
-fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, Vec<PathBuf>) {
+fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, json::JsonValue) {
     let skip = shadowed(&r.cwd);
     let mut paths = HashSet::new();
     let mut files = Vec::new();
@@ -71,11 +73,11 @@ fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, Vec<PathBuf>) {
             && let Some(content) = read_text(&path)
         {
             loaded.push(path.clone());
-            loaded_files.push(path.clone());
             files.push(format!(
                 "<project_instructions path=\"{}\">\n{content}\n</project_instructions>",
                 path.display()
-            ))
+            ));
+            loaded_files.push(json::object! {path:path.to_string_lossy().as_ref(), content:content});
         }
     }
     let body = if files.is_empty() {
@@ -86,7 +88,7 @@ fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, Vec<PathBuf>) {
             files.join("\n\n")
         )
     };
-    (body, loaded_files)
+    (body, loaded_files.into())
 }
 
 fn resolve(input: &str, cwd: &Path, loaded: &mut Vec<PathBuf>) -> String {
@@ -247,7 +249,7 @@ pub(crate) struct Built {
     pub loaded: Vec<PathBuf>,
     pub custom_prompt: Option<String>,
     pub append_system_prompt: String,
-    pub context_files: Vec<PathBuf>,
+    pub context_files: json::JsonValue,
 }
 
 pub fn build(
@@ -270,7 +272,7 @@ pub fn build(
     if let Some(custom) = custom.as_deref().filter(|s| !s.is_empty()) {
         sections["preamble"] = custom.into()
     } else {
-        sections["preamble"]="You are an expert coding assistant operating inside pi-port, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.".into();
+        sections["preamble"] = DEFAULT_PREAMBLE.into();
         tool_sections(&mut sections, tools, extension_prompts);
         section(
             &mut sections,
@@ -292,7 +294,7 @@ pub fn build(
     };
     section(&mut sections, "addendum", &addendum);
     let (project_context, context_files) = if no_context {
-        (String::new(), Vec::new())
+        (String::new(), json::JsonValue::new_array())
     } else {
         context(r, &mut loaded)
     };

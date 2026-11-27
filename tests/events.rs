@@ -8581,8 +8581,20 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
         r#"
 import {writeFileSync} from "node:fs";
 export default pi => {
+    pi.on("session_start", () => writeFileSync("AGENTS.md", "Updated during session_start."));
     pi.on("before_agent_start", event => {
-        writeFileSync("options.json", JSON.stringify(event.systemPromptOptions));
+        const options = event.systemPromptOptions;
+        writeFileSync("options.json", JSON.stringify(options));
+        options.customPrompt = "Temporary prefix.";
+        options.appendSystemPrompt = "Temporary addendum.";
+        options.cwd = "test/cwd";
+        options.contextFiles[0].content = "Changed by extension.";
+        options.skills[0].description = "New <description>.";
+        writeFileSync("rendered.txt", event.systemPrompt);
+        options.customPrompt = undefined;
+        options.contextFiles = [];
+        options.selectedTools = ["edit"];
+        writeFileSync("default.txt", event.systemPrompt);
     });
 }
 "#,
@@ -8625,6 +8637,14 @@ export default pi => {
     assert_eq!(skill["sourceInfo"]["scope"], "user");
     assert_eq!(skill["sourceInfo"]["origin"], "top-level");
     assert_eq!(skill["disableModelInvocation"], false);
+    let rendered = fs::read_to_string(work.join("rendered.txt")).unwrap();
+    assert!(rendered.starts_with("Temporary prefix.\n\n<addendum>\nTemporary addendum."));
+    assert!(rendered.contains("Changed by extension."));
+    assert!(rendered.contains("New &lt;description&gt;."));
+    assert!(rendered.ends_with("<cwd>\ntest/cwd\n</cwd>"));
+    let default = fs::read_to_string(work.join("default.txt")).unwrap();
+    assert!(default.contains("<tools>") && default.contains("<docs>"));
+    assert!(!default.contains("<project_context>") && !default.contains("<skills>"));
 }
 
 #[test]

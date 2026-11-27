@@ -405,38 +405,17 @@ fn restore_backslash_escapes(source: &str) -> String {
 fn protect_single_tildes(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
-    let mut fence: Option<(char, usize)> = None;
-    let mut line_start = true;
     while let Some(c) = chars.next() {
-        if line_start {
-            let mut run = 0;
-            let mut probe = chars.clone();
-            while probe.peek() == Some(&c) && (c == '`' || c == '~') {
-                probe.next();
-                run += 1;
-            }
-            if matches!(c, '`' | '~') && run >= 3 {
-                match fence {
-                    Some((open, len)) if open == c && run >= len => fence = None,
-                    None => fence = Some((c, run)),
-                    _ => {}
-                }
-            }
-            line_start = false;
-        }
-        if c == '~' && fence.is_none() {
-            if chars.peek() != Some(&'~') {
-                out.push(TILDE_SENTINEL);
-                continue;
-            }
+        if c != '~' {
             out.push(c);
-            out.push(chars.next().unwrap());
-            continue;
+        } else if chars.peek() == Some(&'~') {
+            out.push(c);
+            while chars.next_if_eq(&'~').is_some() {
+                out.push('~');
+            }
+        } else {
+            out.push(TILDE_SENTINEL);
         }
-        if c == '\n' || c == '\r' {
-            line_start = true;
-        }
-        out.push(c);
     }
     out
 }

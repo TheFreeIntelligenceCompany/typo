@@ -1382,6 +1382,75 @@ impl Registry {
             .get(name)
             .is_some_and(|tool| matches!(tool.target, Target::Server { .. }))
     }
+    pub(crate) fn supports_server_batch(&self, names: &[&str]) -> bool {
+        let mut server_name = None;
+        for name in names {
+            let Some(tool) = self.tools.get(*name).filter(|tool| tool.active) else {
+                return false;
+            };
+            let Target::Server { server, .. } = &tool.target else {
+                return false;
+            };
+            if server_name.is_some_and(|previous| previous != server) {
+                return false;
+            }
+            server_name = Some(server);
+        }
+        server_name.is_some_and(|name| {
+            self.connections.iter().any(|connection| {
+                &connection.server.name == name && connection.client.supports_batch()
+            })
+        })
+    }
+
+    pub(crate) fn call_server_batch(
+        &mut self,
+        calls: Vec<(String, Value)>,
+        cancel: &Cancellation,
+        mut progress: impl FnMut(usize, Value) -> Result<(), Error>,
+        mut completed: impl FnMut(usize, Result<Value, String>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut requests = Vec::with_capacity(calls.len());
+        let mut originals = Vec::with_capacity(calls.len());
+        let mut server_name = None;
+        for (name, args) in calls {
+            let args = self.validate_arguments(&name, args)?;
+            let Target::Server { server, original } = &self.tools[&name].target else {
+                return Err("MCP batch requires server tools".into());
+            };
+            if server_name
+                .as_ref()
+                .is_some_and(|previous| previous != server)
+            {
+                return Err("MCP batch spans servers".into());
+            }
+            server_name = Some(server.clone());
+            originals.push(original.clone());
+            requests.push(object! {name:original.as_str(),arguments:args});
+        }
+        let server = server_name.ok_or("Empty MCP batch")?;
+        let connection = self
+            .connections
+            .iter_mut()
+            .find(|connection| connection.server.name == server)
+            .ok_or("Missing MCP connection")?;
+        let resources = connection.resources;
+        connection.client.request_batch_with_progress("tools/call", requests, cancel,
+            |index, params| {
+                let text = params["message"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                    let mut text = format!("Progress {}", params["progress"]);
+                    if params.has_key("total") { text.push_str(&format!("/{}", params["total"])); }
+                    text
+                });
+                progress(index, object! {content:[{"type":"text",text:text.as_str()}],details:{server:server.as_str(),tool:originals[index].as_str()}})
+            },
+            |index, result| {
+                let converted = result.as_ref().map_err(Clone::clone).and_then(|value|
+                    super::result::convert(&server, &originals[index], value.clone(), resources).map_err(|error| error.to_string()));
+                completed(index, converted)
+            })?;
+        Ok(())
+    }
     pub fn validate_arguments(&self, name: &str, arguments: Value) -> Result<Value, Error> {
         let tool = self.tools.get(name).ok_or("Unknown MCP tool")?;
         let schema = &tool.definition["function"]["parameters"];

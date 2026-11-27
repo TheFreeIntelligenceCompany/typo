@@ -34,6 +34,7 @@ mod batch_tests {
                     progress.push((index, params["message"].to_string()));
                     Ok(())
                 },
+                |_, _| Ok(()),
             )
             .unwrap();
         assert_eq!(progress, [(1, "second".into()), (0, "first".into())]);
@@ -57,6 +58,7 @@ mod batch_tests {
                 "tools/call",
                 vec![object! {name:"waiting",arguments:{}}],
                 &cancellation,
+                |_, _| Ok(()),
                 |_, _| Ok(()),
             )
             .unwrap();
@@ -102,22 +104,25 @@ fn workspace_root(cwd: &Path) -> Value {
 impl Client {
     /// Send a group of requests on one connection and route responses by ID.
     /// Results retain request order even when the server answers out of order.
-    #[allow(dead_code)] // The parallel MCP scheduler will call this after registry integration.
     pub(super) fn request_batch_with_progress(
         &mut self,
         method: &str,
         requests: Vec<Value>,
         cancel: &crate::provider::Cancellation,
         mut progress: impl FnMut(usize, &Value) -> Result<(), Error>,
+        mut completed: impl FnMut(usize, &Result<Value, String>) -> Result<(), Error>,
     ) -> Result<Vec<Result<Value, String>>, Error> {
         if matches!(self.transport, Transport::Http(_)) {
             return Err("Concurrent MCP HTTP requests are not supported yet".into());
         }
         if cancel.aborted() {
-            return Ok(requests
-                .into_iter()
-                .map(|_| Err("MCP request aborted".into()))
-                .collect());
+            let mut results = Vec::with_capacity(requests.len());
+            for index in 0..requests.len() {
+                let result = Err("MCP request aborted".into());
+                completed(index, &result)?;
+                results.push(result);
+            }
+            return Ok(results);
         }
         let mut pending = std::collections::HashMap::new();
         let mut results = vec![None; requests.len()];
@@ -145,14 +150,16 @@ impl Client {
                     "Request timed out"
                 };
                 let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}});
-                results[index] = Some(Err(if aborted {
+                let result = Err(if aborted {
                     "MCP request aborted".into()
                 } else {
                     format!(
                         "MCP request timed out after {}ms",
                         self.timeout.as_secs_f64() * 1000.0
                     )
-                }));
+                });
+                completed(index, &result)?;
+                results[index] = Some(result);
             }
             if pending.is_empty() {
                 break;
@@ -204,12 +211,17 @@ impl Client {
             } else {
                 validated_result(method, msg["result"].clone()).map_err(|error| error.to_string())
             };
+            completed(index, &result)?;
             results[index] = Some(result);
         }
         Ok(results
             .into_iter()
             .map(|result| result.expect("completed MCP request"))
             .collect())
+    }
+
+    pub(super) fn supports_batch(&self) -> bool {
+        matches!(self.transport, Transport::Stdio(_))
     }
 
     fn send(&mut self, msg: Value) -> Result<(), Error> {

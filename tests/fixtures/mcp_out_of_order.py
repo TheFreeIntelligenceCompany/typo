@@ -1,5 +1,6 @@
 """MCP stdio peer that completes the second call before the first."""
 import json
+import os
 import sys
 
 
@@ -12,15 +13,19 @@ for line in sys.stdin:
     method = request.get("method")
     if method == "initialize":
         send({"jsonrpc":"2.0", "id":request["id"], "result":{
-            "protocolVersion":"2025-11-25", "capabilities":{}, "serverInfo":{"name":"fixture", "version":"1"}}})
+            "protocolVersion":"2025-11-25", "capabilities":{"tools":{}}, "serverInfo":{"name":"fixture", "version":"1"}}})
+    elif method == "tools/list":
+        send({"jsonrpc":"2.0", "id":request["id"], "result":{"tools":[{
+            "name":"probe", "description":"out of order", "inputSchema":{"type":"object", "properties":{"label":{"type":"string"}}, "required":["label"]}}]}})
     elif method == "tools/call":
         pending.append(request)
-        if len(pending) == 2:
+        if len(pending) == 2 and not os.environ.get("MCP_BATCH_HOLD"):
             for call in reversed(pending):
+                label = call["params"].get("arguments", {}).get("label", call["params"]["name"])
                 send({"jsonrpc":"2.0", "method":"notifications/progress", "params":{
                     "progressToken":call["params"]["_meta"]["progressToken"], "progress":1,
-                    "message":call["params"]["name"]}})
+                    "message":label}})
                 send({"jsonrpc":"2.0", "id":call["id"], "result":{
-                    "content":[{"type":"text", "text":call["params"]["name"]}]}})
+                    "content":[{"type":"text", "text":label}]}})
     elif method == "ping":
         send({"jsonrpc":"2.0", "id":request["id"], "result":{}})

@@ -613,6 +613,116 @@ fn builtin_mcp_command_is_discoverable_and_reports_configured_status() {
 }
 
 #[test]
+fn abort_cancels_all_inflight_stdio_mcp_tools() {
+    let mut c = Client::configured(
+        "mcp-batch-abort",
+        r#"
+cat calls
+"#,
+        |dir| {
+            let peer = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/mcp_out_of_order.py"
+            );
+            fs::write(dir.join("mcp.json"), object! {mcpServers:{docs:{command:"python3",args:[peer],env:{MCP_BATCH_HOLD:"1"},exposure:"direct"}}}.dump()).unwrap();
+            let calls = [("first", "one"), ("second", "two")].into_iter().map(|(id,label)|
+            object! {id:id,function:{name:"mcp__docs__probe",arguments:object! {label:label}.dump()}}).collect();
+            fs::write(dir.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+        },
+    );
+    c.send(object! {"type":"prompt",message:"call tools"});
+    assert_eq!(
+        c.until("type", "tool_execution_start")["toolCallId"],
+        "first"
+    );
+    assert_eq!(
+        c.until("type", "tool_execution_start")["toolCallId"],
+        "second"
+    );
+    c.send(object! {"type":"abort",id:"cancel"});
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    let mut ends = Vec::new();
+    let mut acknowledged = false;
+    while ends.len() < 2 || !acknowledged {
+        let event = c.read_before(deadline, "MCP batch cancellation");
+        if event["type"] == "tool_execution_end" {
+            assert_eq!(event["isError"], true);
+            ends.push(event["toolCallId"].as_str().unwrap().to_owned());
+        }
+        if event["id"] == "cancel" {
+            assert_eq!(event["success"], true);
+            acknowledged = true;
+        }
+    }
+    ends.sort();
+    assert_eq!(ends, ["first", "second"]);
+}
+
+#[test]
+fn mcp_stdio_batch_routes_out_of_order_results_and_progress() {
+    let mut c = Client::configured(
+        "mcp-batch",
+        r#"
+if [ -e sent ]; then
+  printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+  touch sent
+  cat calls
+fi
+"#,
+        |dir| {
+            let peer = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/mcp_out_of_order.py"
+            );
+            fs::write(
+                dir.join("mcp.json"),
+                object! {mcpServers:{docs:{command:"python3",args:[peer],exposure:"direct"}}}
+                    .dump(),
+            )
+            .unwrap();
+            let calls = [("first", "one"), ("second", "two")].into_iter().map(|(id,label)|
+            object! {id:id,function:{name:"mcp__docs__probe",arguments:object! {label:label}.dump()}}).collect();
+            fs::write(dir.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+        },
+    );
+    c.send(object! {"type":"prompt",message:"call tools"});
+    let mut events = Vec::new();
+    loop {
+        let event = c.next();
+        let done = event["type"] == "agent_settled";
+        events.push(event);
+        if done {
+            break;
+        }
+    }
+    let ends: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_end")
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0]["toolCallId"], "second");
+    assert_eq!(ends[0]["result"]["content"][0]["text"], "two");
+    assert_eq!(ends[1]["toolCallId"], "first");
+    assert_eq!(ends[1]["result"]["content"][0]["text"], "one");
+    for (id, text) in [("first", "one"), ("second", "two")] {
+        assert!(
+            events
+                .iter()
+                .any(|event| event["type"] == "tool_execution_update"
+                    && event["toolCallId"] == id
+                    && event["partialResult"]["content"][0]["text"] == text)
+        );
+    }
+    let results: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .map(|event| event["message"]["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(results, ["first", "second"]);
+}
+
+#[test]
 fn custom_mcp_command_replaces_builtin_before_servers_connect() {
     let mut c = Client::configured("replace-builtin-mcp", ANSWER, |dir| {
         command_test_node(dir);

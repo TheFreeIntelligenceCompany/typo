@@ -1473,6 +1473,115 @@ impl Agent {
         contextual
     }
 
+    fn parallel_mcp_batch(
+        &mut self,
+        calls: &Value,
+        stop: &str,
+        sink: &Events,
+    ) -> Result<Option<Vec<(Value, bool)>>, Error> {
+        if stop == "length"
+            || calls.len() < 2
+            || [
+                "tool_call",
+                "tool_result",
+                "tool_execution_start",
+                "tool_execution_end",
+            ]
+            .iter()
+            .any(|name| self.extensions.listens(name))
+        {
+            return Ok(None);
+        }
+        self.sync_rpc_selection();
+        self.refresh_mcp_tools(sink)?;
+        let mut jobs = Vec::new();
+        for call in calls.members() {
+            let Some(name) = call["function"]["name"].as_str() else {
+                return Ok(None);
+            };
+            if !self.mcp.contains(name)
+                || self.extensions.registered.contains(name)
+                || !self
+                    .definitions
+                    .members()
+                    .any(|tool| tool["function"]["name"] == name)
+            {
+                return Ok(None);
+            }
+            let args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+                .unwrap_or_else(|_| Value::new_object());
+            if self.mcp.validate_arguments(name, args.clone()).is_err() {
+                return Ok(None);
+            }
+            jobs.push((call.clone(), name.to_owned(), args));
+        }
+        if !self.mcp.supports_server_batch(
+            &jobs
+                .iter()
+                .map(|(_, name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+        ) {
+            return Ok(None);
+        }
+        let selected = self
+            .connection
+            .as_ref()
+            .map(|connection| &connection.descriptor);
+        let routed = selected.and_then(|descriptor| {
+            crate::context::routed_model(
+                descriptor,
+                self.session
+                    .iter()
+                    .flat_map(session::Session::branch_entries),
+                &self.prompt_resources.providers,
+            )
+        });
+        let limits = routed.as_ref().or(selected).unwrap_or(&Value::Null)["inputLimits"]["images"]
+            ["resize"]
+            .clone();
+        let resize = self.settings.resize_images;
+        for (call, name, args) in &jobs {
+            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
+        }
+        let mut results = vec![None; jobs.len()];
+        let input = jobs
+            .iter()
+            .map(|(_, name, args)| (name.clone(), args.clone()))
+            .collect();
+        let outcome = self.mcp.call_server_batch(input, &sink.cancel,
+            |index, partial| {
+                let (call, name, args) = &jobs[index];
+                sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})
+            },
+            |index, result| {
+                let is_error = result.as_ref().map_or(true, |payload| payload["isError"] == true);
+                let mut payload = result.unwrap_or_else(|error| object! {content:[{"type":"text",text:error.as_str()}],details:{}});
+                crate::image::normalize_tool_result_images(&mut payload["content"], &limits, resize);
+                let (call, name, _) = &jobs[index];
+                sink.emit(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error})?;
+                results[index] = Some((payload, is_error));
+                Ok(())
+            });
+        if let Err(error) = outcome {
+            let error = error.to_string();
+            for (index, result) in results.iter_mut().enumerate() {
+                if result.is_none() {
+                    let payload =
+                        object! {content:[{"type":"text",text:error.as_str()}],details:{}};
+                    let (call, name, _) = &jobs[index];
+                    sink.emit(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true})?;
+                    *result = Some((payload, true));
+                }
+            }
+        }
+        Ok(Some(
+            results
+                .into_iter()
+                .map(|result| result.expect("completed MCP tool"))
+                .collect(),
+        ))
+    }
+
     fn parallel_mixed_batch(
         &mut self,
         calls: &Value,
@@ -3855,7 +3964,10 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            let parallel = self.parallel_mixed_batch(&reply["tool_calls"], stop, sink)?;
+            let parallel = match self.parallel_mcp_batch(&reply["tool_calls"], stop, sink)? {
+                Some(results) => Some(results),
+                None => self.parallel_mixed_batch(&reply["tool_calls"], stop, sink)?,
+            };
             for (index, call) in reply["tool_calls"]
                 .members()
                 .take(parallel.as_ref().map_or(usize::MAX, Vec::len))

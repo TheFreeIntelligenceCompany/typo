@@ -2,6 +2,8 @@
 
 An independent Rust coding-agent CLI project owned by dennisonbertram. The behavior and argument compatibility tests come from Pi by Mario Zechner and the Pi contributors. The compatibility target is the [Pi 1.0.0 release](https://github.com/earendil-works/pi/tree/v1.0.0).
 
+See the [parity handoff](HANDOFF.md) for verification results and remaining work.
+
 ## Run
 
 Build with Rust 1.89 or newer and install curl for HTTPS transport. Set `OPENROUTER_API_KEY` in the environment, then run this command from the project you want the agent to work on.

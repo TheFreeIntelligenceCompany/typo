@@ -2489,7 +2489,9 @@ fn rpc_bash_records_history_while_manual_compaction_waits() {
         )
         .unwrap();
     });
-    c.send(object! {"type":"switch_session",sessionPath:"source.jsonl",id:"switch"});
+    c.send(
+        object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"switch"},
+    );
     assert_eq!(c.until("id", "switch")["success"], true);
     c.send(object! {"type":"compact",id:"compact"});
     let dialog = c.until("method", "confirm");
@@ -2500,7 +2502,7 @@ fn rpc_bash_records_history_while_manual_compaction_waits() {
     let shell = history["data"]["messages"].members().last().unwrap();
     assert_eq!(shell["role"], "bashExecution");
     assert_eq!(shell["output"], "shell-output-during-compaction");
-    let on_disk = fs::read_to_string(c.dir.join("source.jsonl")).unwrap();
+    let on_disk = fs::read_to_string(c.dir.join("fixture-sessions/source.jsonl")).unwrap();
     assert_eq!(
         json::parse(on_disk.lines().last().unwrap()).unwrap()["message"],
         *shell
@@ -2544,7 +2546,9 @@ fn second_rpc_compaction_cancels_and_replaces_running_compaction() {
         )
         .unwrap();
     });
-    c.send(object! {"type":"switch_session",sessionPath:"source.jsonl",id:"switch"});
+    c.send(
+        object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"switch"},
+    );
     assert_eq!(c.until("id", "switch")["success"], true);
     c.send(object! {"type":"compact",customInstructions:"first",id:"first"});
     assert_eq!(c.until("method", "confirm")["title"], "first");
@@ -2613,7 +2617,9 @@ export default pi=>{
  pi.on("session_compact_failed",e=>appendFileSync("failed",JSON.stringify(e)+"\n"));
 };"#).unwrap();
     });
-    c.send(object! {"type":"switch_session",sessionPath:"source.jsonl",id:"switch"});
+    c.send(
+        object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"switch"},
+    );
     assert_eq!(c.until("id", "switch")["success"], true);
     let initial = c.cmd("get_entries")["data"]["entries"].clone();
     for confirm in [false, true] {
@@ -2656,7 +2662,7 @@ export default pi=>{
     }
     assert!(!c.dir.join("request").exists());
     assert!(
-        fs::read_to_string(c.dir.join("source.jsonl"))
+        fs::read_to_string(c.dir.join("fixture-sessions/source.jsonl"))
             .unwrap()
             .contains("extension checkpoint")
     );
@@ -4613,7 +4619,7 @@ export default pi=>{
  }
 };"#).unwrap();
         fs::write(
-            dir.join("saved.jsonl"),
+            dir.join("fixture-sessions/saved.jsonl"),
             r#"{"type":"session","version":3,"id":"saved","cwd":"."}
 {"type":"session_info","id":"n","parentId":null,"name":"  Saved title  "}
 "#,
@@ -4622,7 +4628,9 @@ export default pi=>{
     });
     let startup = c.until("method", "input");
     assert_eq!(startup["title"], "startup");
-    c.send(object! {"type":"switch_session",id:"switch",sessionPath:"saved.jsonl"});
+    c.send(
+        object! {"type":"switch_session",id:"switch",sessionPath:"fixture-sessions/saved.jsonl"},
+    );
     c.send(object! {"type":"extension_ui_response",id:startup["id"].clone(),value:"started"});
     for answer in ["outgoing", "incoming"] {
         let dialog = c.until("method", "input");
@@ -4638,7 +4646,9 @@ export default pi=>{
     }
     assert_eq!(c.until("id", "switch")["success"], true);
     assert_eq!(c.cmd("get_state")["data"]["sessionId"], "saved");
-    c.send(object! {"type":"switch_session",id:"missing",sessionPath:"missing.jsonl"});
+    c.send(
+        object! {"type":"switch_session",id:"missing",sessionPath:"fixture-sessions/missing.jsonl"},
+    );
     assert_eq!(c.until("id", "missing")["data"], object! {cancelled:true});
     assert_eq!(c.cmd("new_session")["data"]["cancelled"], true);
     assert_eq!(c.cmd("get_state")["data"]["sessionId"], "saved");
@@ -4672,7 +4682,7 @@ export default pi=>{
     assert_eq!(
         records[1]["event"]["targetSessionFile"],
         c.dir
-            .join("saved.jsonl")
+            .join("fixture-sessions/saved.jsonl")
             .canonicalize()
             .unwrap()
             .to_str()

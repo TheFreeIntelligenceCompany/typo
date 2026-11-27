@@ -647,11 +647,9 @@ const getModel = (provider, id) => {
   return model ? {...model, baseUrl: `${LOOPBACK}/${provider}`} : model;
 };
 
-const Type = {
-  Object: (properties) => ({type: "object", properties}),
-  Number: (options = {}) => ({type: "number", ...options}),
-};
-const StringEnum = (values, options = {}) => ({type: "string", enum: values, ...options});
+const {Type} = await import(__TYPEBOX__);
+const {StringEnum} = await import(__STRING_ENUM__);
+const {expect} = await import(__VITEST__);
 const hasAzureOpenAICredentials = () => true;
 const resolveAzureDeploymentName = () => "deployment";
 const hasBedrockCredentials = () => true;
@@ -660,40 +658,6 @@ const hasCloudflareWorkersAICredentials = () => true;
 const resolveApiKey = async (provider) => provider === "openai-codex" ? "__CODEX_KEY__" : "fixture-oauth-token";
 const execSync = () => { throw new Error("local processes are disabled"); };
 const spawn = () => { throw new Error("local processes are disabled"); };
-
-function deepEqual(a, b) {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (typeof a !== "object") return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const ak = Object.keys(a), bk = Object.keys(b);
-  if (ak.length !== bk.length) return false;
-  return ak.every((key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]));
-}
-function expect(actual, message) {
-  const fail = (detail) => { throw new Error((message ? message + ": " : "") + detail); };
-  const membership = (container, value) =>
-    typeof container === "string" ? container.includes(value) : Array.isArray(container) && container.includes(value);
-  return {
-    toBe(value) { if (!Object.is(actual, value)) fail(`expected ${JSON.stringify(actual)} to be ${JSON.stringify(value)}`); },
-    toBeTruthy() { if (!actual) fail(`expected ${JSON.stringify(actual)} to be truthy`); },
-    toBeFalsy() { if (actual) fail(`expected ${JSON.stringify(actual)} to be falsy`); },
-    toBeGreaterThan(value) { if (!(typeof actual === "number" && actual > value)) fail(`expected ${actual} > ${value}`); },
-    toContain(value) { if (!membership(actual, value)) fail(`expected ${JSON.stringify(actual)} to contain ${JSON.stringify(value)}`); },
-    toEqual(value) { if (!deepEqual(actual, value)) fail(`expected ${JSON.stringify(actual)} to equal ${JSON.stringify(value)}`); },
-    toBeDefined() { if (actual === undefined) fail("expected a defined value"); },
-    toBeUndefined() { if (actual !== undefined) fail(`expected undefined, got ${JSON.stringify(actual)}`); },
-    toBeNull() { if (actual !== null) fail(`expected null, got ${JSON.stringify(actual)}`); },
-    oneOf(values) { if (!values.some((value) => deepEqual(actual, value))) fail(`expected ${JSON.stringify(actual)} to be one of ${JSON.stringify(values)}`); },
-    not: {
-      toBe(value) { if (Object.is(actual, value)) fail(`expected ${JSON.stringify(actual)} not to be ${JSON.stringify(value)}`); },
-      toBeDefined() { if (actual !== undefined) fail(`expected undefined, got ${JSON.stringify(actual)}`); },
-      toBeUndefined() { if (actual === undefined) fail("expected a value, got undefined"); },
-      toBeNull() { if (actual === null) fail("expected a value, got null"); },
-      toContain(value) { if (membership(actual, value)) fail(`expected ${JSON.stringify(actual)} not to contain ${JSON.stringify(value)}`); },
-    },
-  };
-}
 
 const cases = [];
 const describeStack = [];
@@ -735,10 +699,7 @@ def transform_suite(source: str, upstream: Path) -> str:
             indent, skip = match.group(1), match.group(2) or ""
             lines[i] = line.replace(f"it{skip}(", f"it{skip}({i + 1}, ", 1)
     source = "\n".join(lines)
-    source = source.replace(
-        'const { ThinkingLevel } = await import("@google/genai");',
-        'const { ThinkingLevel } = { ThinkingLevel: { LOW: "LOW", MEDIUM: "MEDIUM" } };',
-    )
+    source = source.replace('import("@google/genai")', 'import(__GENAI__)')
     # Drop static imports; the prelude supplies every binding.
     kept = []
     skipping = False
@@ -838,19 +799,9 @@ def run_harness(binary: Path, root: Path, agent: Path, harness: Path, source: st
 
 
 def run_vitest_oracle(upstream: Path, suite: Path, out: Path):
-    source = (upstream / suite).read_text()
-    credentials = env_names(source) | {
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AWS_PROFILE",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "AZURE_OPENAI_API_KEY",
-        "CLOUDFLARE_API_KEY",
-        "CLOUDFLARE_API_TOKEN",
-    }
-    env = {k: v for k, v in os.environ.items() if k not in credentials}
-    env.update({"PI_OFFLINE": "1", "PI_NO_LOCAL_LLM": "1"})
+    env = {"PATH": os.environ["PATH"], "HOME": str(out.parent),
+           "PI_CODING_AGENT_DIR": str(out.parent / "oracle-agent"),
+           "PI_OFFLINE": "1", "PI_NO_LOCAL_LLM": "1"}
     result = subprocess.run(
         [
             "node",
@@ -898,13 +849,22 @@ def main():
             if data.is_dir():
                 shutil.copytree(data, root / "data")
             harness = root / "suite.mjs"
-            harness.write_text(
+            module_source = (
                 PRELUDE.replace("__LOOPBACK__", f"http://127.0.0.1:{port}").replace("__CODEX_KEY__", CODEX_KEY)
                 + "\n"
                 + transform_suite(source, upstream)
                 + "\n"
                 + EXECUTE
             )
+            modules = ["typebox", "vitest", "@google/genai"]
+            resolved = json.loads(subprocess.check_output(
+                ["node", "--input-type=module", "-e",
+                 "console.log(JSON.stringify(process.argv.slice(1).map(s => import.meta.resolve(s))))",
+                 *modules], cwd=upstream / "packages/ai", text=True))
+            for marker, url in zip(("__TYPEBOX__", "__VITEST__", "__GENAI__"), resolved):
+                module_source = module_source.replace(marker, json.dumps(url))
+            helper = upstream / "packages/ai/dist/utils/typebox-helpers.js"
+            harness.write_text(module_source.replace("__STRING_ENUM__", json.dumps(helper.resolve(strict=True).as_uri())))
             observations = {}
             for label, binary in (("pi", args.pi), ("rust", args.rust)):
                 rows, result = run_harness(binary.resolve(strict=True), root, agent, harness, source)
@@ -912,7 +872,7 @@ def main():
                 passed = sum(row["passed"] for row in rows)
                 print(f"{label}: {passed}/{len(rows)} passed", flush=True)
                 if result.returncode:
-                    print(f"{label} rc={result.returncode}", flush=True)
+                    raise RuntimeError(f"{label} exited with {result.returncode}")
             pi_rows = observations["pi"]
             rust_rows = observations["rust"]
             if [r["line"] for r in pi_rows] != [r["line"] for r in rust_rows]:
@@ -932,6 +892,7 @@ def main():
             if args.oracle:
                 out = root / "vitest.json"
                 result, cases = run_vitest_oracle(upstream, Path(args.suite), out)
+                result.check_returncode()
                 statuses = {}
                 for case in cases:
                     statuses.setdefault(case["status"], 0)
@@ -941,20 +902,13 @@ def main():
                 write_report(upstream, upstream / args.suite, observations, time.monotonic() - started)
             elif REPORT.exists():
                 report = json.loads(REPORT.read_text())
-                verified = {
-                    row["line"]
-                    for row in report["cases"] + report.get("generated_cases", [])
-                    if row["status"] == "verified"
-                }
-                failures = [
-                    row
-                    for row in pi_rows + rust_rows
-                    if row["line"] in verified and not row["passed"]
-                ]
-                if failures:
-                    for row in failures:
-                        print(f"VERIFIED CASE FAILED line {row['line']}: {row.get('error')}", flush=True)
-                    return 1
+                expected = {(row["line"], row["title"]) for row in report["cases"] + report["generated_cases"]
+                            if row["status"] == "verified"}
+                for label, rows in observations.items():
+                    passed = {(row["line"], row["title"]) for row in rows if row["passed"]}
+                    missing = sorted(expected - passed)
+                    if missing:
+                        raise RuntimeError(f"{label} did not pass {len(missing)} recorded cases: {missing}")
             return 0
     finally:
         server.shutdown()

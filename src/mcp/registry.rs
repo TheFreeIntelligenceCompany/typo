@@ -1402,15 +1402,13 @@ impl Registry {
             .get(name)
             .is_some_and(|tool| matches!(tool.target, Target::Server { .. }))
     }
-    pub(crate) fn supports_server_batch(&self, names: &[&str]) -> bool {
-        names.iter().all(|name| {
-            self.tools.get(*name).is_some_and(|tool| {
-                tool.active
-                    && matches!(&tool.target, Target::Server { server, .. } if self
-                        .connections
-                        .iter()
-                        .any(|connection| &connection.server.name == server && connection.client.supports_batch()))
-            })
+    pub(crate) fn supports_parallel_call(&self, name: &str) -> bool {
+        self.tools.get(name).is_some_and(|tool| {
+            tool.active
+                && matches!(&tool.target, Target::Server { server, .. } if self
+                    .connections
+                    .iter()
+                    .any(|connection| &connection.server.name == server && connection.client.supports_batch()))
         })
     }
 

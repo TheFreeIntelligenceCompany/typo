@@ -24,6 +24,7 @@ def run(binary, scenario):
         agent.mkdir()
         requests = []
         multi_peer = scenario.startswith("mcp-peers")
+        mixed_mcp = scenario.startswith("mcp-cross-")
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -67,6 +68,17 @@ def run(binary, scenario):
                                 "arguments": json.dumps(args)}}
                             for index, (call_id, args) in enumerate(tool_inputs)
                         ]
+                        if mixed_mcp:
+                            if scenario == "mcp-cross-builtin":
+                                name = "bash"
+                                arguments = {"command": (
+                                    "i=0; while [ \"$i\" -lt 40 ]; do "
+                                    "if [ -f fast-called ]; then sleep 0.15; printf slow; exit; fi; "
+                                    "sleep 0.05; i=$((i+1)); done; printf sibling-missing"
+                                )}
+                            else:
+                                name, arguments = "probe", {}
+                            calls[0]["function"] = {"name": name, "arguments": json.dumps(arguments)}
                     if scenario in ("bash-updates", "bash-throttle", "bash-truncation", "bash-byte-truncation"):
                         command = {"bash-updates":"printf one; sleep 0.3; printf two", "bash-throttle":"printf a; sleep 0.02; printf b; sleep 0.02; printf c; sleep 0.2; printf d", "bash-truncation":"i=0; while [ $i -lt 2100 ]; do printf 'line%04d\\n' $i; i=$((i+1)); done; sleep 0.3; printf end", "bash-byte-truncation":"printf '%060000d' 0; sleep 0.3; printf end"}[scenario]
                         calls = [
@@ -118,12 +130,47 @@ def run(binary, scenario):
                                       "env": {"MCP_BATCH_PEER": name}} for name in ("slow", "fast")}
                     if scenario == "mcp-peers-disconnect":
                         servers["fast"]["env"]["MCP_BATCH_PEER_DISCONNECT"] = "1"
+                elif mixed_mcp:
+                    servers["docs"]["env"]["MCP_BATCH_PEER"] = "fast"
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
+            elif scenario in ("mcp-cross-extension", "mcp-cross-sequential"):
+                sequential = str(scenario == "mcp-cross-sequential").lower()
+                extension = root / "mixed.mjs"
+                extension.write_text(r'''import {appendFileSync, existsSync} from "node:fs";
+export default pi => {
+  const sequential = SEQUENTIAL;
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let slowStarted;
+  const slowHook = new Promise(resolve => { slowStarted = resolve; });
+  pi.registerTool({
+    name: "probe", label: "Probe", description: "Wait for the MCP sibling",
+    parameters: {type: "object"},
+    executionMode: sequential ? "sequential" : undefined,
+    async execute() {
+      if (!sequential) {
+        for (let i = 0; i < 40 && !existsSync("fast-called"); i++) await wait(50);
+        await wait(150);
+      }
+      const text = existsSync("fast-called") === !sequential ? "slow" : "unexpected sibling state";
+      return {content: [{type: "text", text}], details: {}};
+    },
+  });
+  pi.on("tool_result", async event => {
+    appendFileSync("lifecycle", event.toolCallId + "\n");
+    if (event.toolCallId === "fast") await slowHook;
+    else {
+      slowStarted();
+      await wait(100);
+    }
+    return {content: [{type: "text", text: "hooked:" + event.content[0].text}]};
+  });
+};'''.replace("SEQUENTIAL", sequential))
+                extension_args = ["--extension", str(extension)]
             elif scenario == "mcp-hooks" or scenario.startswith("mcp-result-hooks"):
                 extension = root / "mcp-hooks.mjs"
                 extension.write_text(r'''import {appendFileSync} from "node:fs";
@@ -195,7 +242,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
+            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
@@ -222,7 +269,14 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers", "mcp-peers-disconnect")
+    scenarios = sys.argv[3:] or (
+        "builtin", "mixed", "read", "mutations", "write-parallel", "extension",
+        "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle",
+        "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks",
+        "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers",
+        "mcp-peers-disconnect", "mcp-cross-builtin", "mcp-cross-extension",
+        "mcp-cross-sequential",
+    )
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

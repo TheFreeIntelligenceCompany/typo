@@ -793,10 +793,10 @@ pub fn tool(
     timeout: Option<f64>,
     cancel: &crate::provider::Cancellation,
 ) -> Result<Value, Error> {
-    tool_with_updates(powershell, settings, script, timeout, cancel, |_| {})
+    tool_with_output_updates(powershell, settings, script, timeout, cancel, |_| {})
 }
 
-pub(crate) fn tool_with_updates(
+pub(crate) fn tool_with_output_updates(
     powershell: bool,
     settings: &Settings,
     script: &str,
@@ -810,7 +810,6 @@ pub(crate) fn tool_with_updates(
         use std::sync::mpsc::RecvTimeoutError;
         use std::time::{Duration, Instant};
         const THROTTLE: Duration = Duration::from_millis(100);
-        update(object! {content:[]});
         let mut snapshot = Value::Null;
         let mut last_update: Option<Instant> = None;
         let mut dirty = false;

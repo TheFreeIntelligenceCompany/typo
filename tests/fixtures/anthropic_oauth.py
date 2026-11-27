@@ -1,4 +1,6 @@
 """Claude subscription browser and copy-code grants with synthetic Messages traffic."""
+from pty_helpers import drain_wait
+
 import base64
 import hashlib
 import json
@@ -73,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
         i=buf.index(m)+len(m);v=bytes(buf[:i]);del buf[:i];return v
     def send(s):os.write(master,s.encode()+b"\r")
     try:
-        expect("> ")
+        expect("\x1b[7m \x1b[0m")
         for mode in ("invalid","browser","copy"):
             send("/login anthropic\t");expect("Sign in with an account");send("");expect("Select Anthropic login method")
             if mode=="copy":os.write(master,b"\x1b[B")
@@ -93,8 +95,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect("Logged in to Anthropic")
                 rec=json.loads((root/"auth.json").read_text())["anthropic"]
                 assert rec["refresh"]=="fixture-refresh-login" and abs(rec["expires"]/1000-time.time()-3300)<45
-            expect("> ")
-        send("/quit");assert proc.wait(timeout=30)==0
+            expect("\x1b[7m \x1b[0m")
+        send("/quit");assert drain_wait(proc, 30, master) == 0
     finally:proc.kill();proc.wait();os.close(master)
     def run(args):return subprocess.run([sys.argv[1],*args],cwd=root,env=env,capture_output=True,timeout=120)
     records=json.loads((root/"auth.json").read_text())

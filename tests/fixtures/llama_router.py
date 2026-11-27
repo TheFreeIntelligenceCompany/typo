@@ -1,4 +1,6 @@
 """Drive the native llama.cpp router through a PTY and verify fresh-process RPC."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -62,11 +64,11 @@ print(json.dumps(response));print("200",end="")
         del buf[:buf.index(marker)+len(marker)]
     def send(keys):os.write(master,keys)
     try:
-        expect("> ")
+        expect("\x1b[7m \x1b[0m")
         send(b"/llama\r")
         expect("Configure llama.cpp with /login llama.cpp")
         send(b"/login llama.cpp")
-        expect("> /login llama.cpp")
+        expect("/login llama.cpp")
         send(b"\t\r")
         expect("llama.cpp server URL")
         send(b"https://router.fixture/prefix/v1/?old=1#fragment\r")
@@ -107,8 +109,8 @@ print(json.dumps(response));print("200",end="")
         expect("Unloaded target")
         expect("llama.cpp models")
         send(b"\x1b")
-        expect("> ")
-        send(b"/quit\r");assert proc.wait(timeout=10)==0
+        expect("\x1b[7m \x1b[0m")
+        send(b"/quit\r");assert drain_wait(proc, 10, master) == 0
     finally:
         proc.kill();proc.wait();os.close(master)
     def rpc(flags,commands):

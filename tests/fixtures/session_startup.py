@@ -1,4 +1,6 @@
 """Resume from another workspace without resolving explicit launcher files against the saved cwd."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -151,12 +153,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 elif scenario == "fallback":
                     expect(b"pi-port - workspace-missing - launch\x07")
                 expect(b"Palette startup-palette")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
                 if scenario == "normalized":
                     os.write(m, b"/clone\r")
                     expect(b"Cloned to new session")
                 os.write(m,b"/quit\r")
-            assert p.wait(20)==0
+            assert drain_wait(p, 20, m) == 0
             if scenario=="resume":assert (root/"audit").read_text().splitlines()[-1]=="session "+str(target)
             if scenario=="fallback":
                 assert (root/"audit").read_text().splitlines()[-1]=="session "+str(launch)

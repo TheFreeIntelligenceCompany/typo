@@ -79,7 +79,7 @@ for mode in ("regular","fullscreen"):
             return bytes(data)
         try:
             output=read(b"example.org/guide")
-            if b"> " not in output.split(b"example.org/guide",1)[1]: output+=read(b"> ")
+            if b"\x1b[7m \x1b[0m" not in output.split(b"example.org/guide",1)[1]: output+=read(b"\x1b[7m \x1b[0m")
             assert b"\x1b[38;2;205;154;34m" in output and b"\x1b[4mTitle" in output,output
             assert b"\x1b[1mbold" in output and b"\x1b[3mitalic" in output,output
             plain=re.sub(rb"\x1b\]8;;[^\x1b]*\x1b\\|\x1b\[[0-9;:]*m",b"",output).replace(b"\r",b"")

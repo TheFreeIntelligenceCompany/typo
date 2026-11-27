@@ -130,6 +130,8 @@ pub struct AgentSettings {
     pub skill_commands: bool,
     #[cfg(any(unix, windows))]
     pub autocomplete_max_visible: usize,
+    #[cfg(any(unix, windows))]
+    pub editor_padding_x: usize,
     pub hide_thinking: bool,
     pub output_pad: usize,
     pub show_images: bool,
@@ -199,6 +201,13 @@ impl AgentSettings {
                 .as_usize()
                 .unwrap_or(5)
                 .clamp(3, 20),
+            #[cfg(any(unix, windows))]
+            editor_padding_x: resources
+                .setting("editorPaddingX")
+                .as_u64()
+                .unwrap_or(0)
+                .try_into()
+                .unwrap_or(usize::MAX),
             fullscreen: *resources.setting("tuiMode") != "regular",
             fullscreen_scrollbar: crate::editor_viewport::Scrollbar::from_setting(
                 resources

@@ -1,4 +1,6 @@
 """Fork an off-branch message in a real terminal and edit it before submission."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -77,11 +79,11 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
         try:
             until(b"active question", timeout=30)
             os.write(master, b"\x1b[A")
-            until(b"> active question\r")
+            until(b"\x1b[7ma\x1b[0mctive question")
             os.write(master, b"\x1b[A")
-            until(b"> first question\r")
+            until(b"\x1b[7mf\x1b[0mirst question")
             os.write(master, b"\x03")
-            until(b"> \r")
+            until(b"\x1b[7m \x1b[0m")
             os.write(master, b"/session\r")
             stats = until(b"Cache Re-billed:").replace(b"\r", b"")
             assert b"Total: 5\nUser: 3\nAssistant: 2\nTools: 0 calls, 0 results" in stats
@@ -99,7 +101,7 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
                 os.write(master, b"\x03\r")
                 assert b"Message 3 of 3" in until(hint)
             os.write(master, b"q" if custom else b"\x1b")
-            until(b"> draft\r" if custom else b"> ")
+            until(b"draft\x1b[7m \x1b[0m" if custom else b"\x1b[7m \x1b[0m")
             os.write(master, b"\x1bOR" if custom else b"/fork\r")
             until(hint)
             os.write(master, b"\x1b[17~" if custom else b"\r")
@@ -126,7 +128,7 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             # The custom selector binds q to cancel, including in the slash menu.
             os.write(master, b"\x04" if custom else b"/quit\r")
             until(b"To resume this session:")
-            assert proc.wait(timeout=5) == 0
+            assert drain_wait(proc, 5, master) == 0
             assert source.read_bytes() == before_fork
             assert [json.loads(line) for line in (root / "fork-events").read_text().splitlines()] == [
                 dict(type="session_before_fork", entryId=entry, position="before") for entry in ("u3","u2")

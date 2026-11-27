@@ -1,4 +1,6 @@
 """A custom header is the first document component in both terminal modes."""
+from pty_helpers import drain_wait
+
 import os
 import json
 import struct
@@ -65,18 +67,18 @@ export default pi=>{
             expect(b"first header 80 0 false")
             expect(b"restored history here")
             expect(b"Guide above editor")
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             os.write(m,b"draft")
             expect(b"draft")
             (root/"update").touch()
             expect(b"first header 80 1 false")
-            expect(b"> draft")
+            expect(b"draft\x1b[7m \x1b[0m")
             size(64)
             expect(b"first header 64 1 false")
-            expect(b"> draft")
+            expect(b"draft\x1b[7m \x1b[0m")
             os.write(m,b"\x0f")
             expect(b"first header 64 1 true")
-            expect(b"> draft")
+            expect(b"draft\x1b[7m \x1b[0m")
             os.write(m,b"\x03")
             send("/replace")
             expect(b"second header 64")
@@ -100,7 +102,7 @@ export default pi=>{
                 frame=expect(b"restored history here")
                 assert b"long header 64" not in frame and b"header section 40" in frame,frame
                 expect(b"Guide above editor")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
             send("/quit")
             ending=bytearray()
             deadline=time.monotonic()+30

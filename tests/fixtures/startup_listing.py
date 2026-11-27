@@ -1,4 +1,6 @@
 """Exercise the interactive startup listing with files loaded from three source types."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -33,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
         try:
             output = bytearray()
             deadline = time.monotonic() + 40
-            while b"> " not in output:
+            while b"\x1b[7m \x1b[0m" not in output:
                 assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], output
                 output.extend(os.read(master, 32768))
             assert b"pi-port " in output, output
@@ -49,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 else:
                     assert b"~/work/" not in output, output
             os.write(master, b"/quit\r")
-            assert proc.wait(timeout=30) == 0
+            assert drain_wait(proc, 30, master) == 0
         finally:
             os.close(master)
             if proc.poll() is None:

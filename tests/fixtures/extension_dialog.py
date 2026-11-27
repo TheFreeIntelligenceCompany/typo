@@ -1,4 +1,6 @@
 """Drive extension selectors through both terminal modes, including asynchronous dismissal."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -87,7 +89,7 @@ module.exports = pi => {
         try:
             expect(b"Load this workspace?", timeout=30)
             os.write(master,b"\r")
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             assert json.loads((root / "trust-answer").read_text()) == ["tui", True, True]
             os.write(master,b"/decide\r")
             expect(b"Use this session")
@@ -125,13 +127,13 @@ module.exports = pi => {
             assert not (root / "submitted").exists()
             # Undo the paste, put the cursor between the words, then switch models.
             os.write(master,b"\x1f"+b"\x1b[D"*5+b"\x10")
-            expect(b"left /fileRIGHT")
+            expect(b"left /file\x1b[7mR\x1b[0mIGHT")
             assert json.loads((root / "cursor").read_text()) == ["leftRIGHT","left /fileRIGHT"]
             os.write(master,b"*\r")
             expect(b"Draft submitted")
             assert (root / "submitted").read_text() == "left /file*RIGHT"
             os.write(master,b"/quit\r")
-            assert proc.wait(timeout=5) == 0
+            assert drain_wait(proc, 5, master) == 0
         finally:
             proc.kill()
             proc.wait()

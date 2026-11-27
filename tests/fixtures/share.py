@@ -1,4 +1,6 @@
 """Exercise /share against local stand-ins for both upload transports."""
+from pty_helpers import drain_wait
+
 import json
 import os
 import pathlib
@@ -69,7 +71,7 @@ else: print('{"artifact":{"canonical_url":"https://radius.invalid/s"}}\\n201')
     def submit(text):
         os.write(master,text.encode()+b"\r")
     try:
-        read_until(b"> ")
+        read_until(b"\x1b[7m \x1b[0m")
         submit("/share")
         read_until(b"Gist: https://gist.github.com/fixture/id123")
         assert not pathlib.Path((root/"gist-path").read_text()).exists()
@@ -86,7 +88,7 @@ else: print('{"artifact":{"canonical_url":"https://radius.invalid/s"}}\\n201')
         read_until(b"Failed to upload Radius artifact: denied")
         assert not pathlib.Path((root/"radius-path").read_text()).exists()
         submit("/quit")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc, 10, master) == 0
     finally:
         proc.kill()
         proc.wait()

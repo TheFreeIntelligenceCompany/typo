@@ -58,7 +58,8 @@ impl Widgets {
             && self.below.is_empty()
     }
     fn visible(&self, height: usize) -> (&[String], &[String]) {
-        let budget = height.saturating_sub(3);
+        // Two editor borders, at least one content row, and one spare row.
+        let budget = height.saturating_sub(4);
         let above = self.above.len().min(budget);
         (
             &self.above[..above],
@@ -75,8 +76,52 @@ impl Widgets {
             + self
                 .suggestions
                 .len()
-                .min(height.saturating_sub(3 + above.len()))
+                .min(height.saturating_sub(4 + above.len()))
     }
+}
+
+/// Pi editor geometry: effective horizontal padding, content cells and the
+/// wrapping width. With padding the cursor may occupy the first right-padding
+/// cell; without padding one column is reserved for the cursor.
+pub(crate) fn metrics(width: usize, padding_x: usize) -> (usize, usize, usize) {
+    let max_padding = width.saturating_sub(1) / 2;
+    let padding = padding_x.min(max_padding);
+    let content = width.saturating_sub(padding * 2).max(1);
+    let layout = content.saturating_sub(usize::from(padding == 0)).max(1);
+    (padding, content, layout)
+}
+
+fn scroll_border(direction: char, hidden: usize, width: usize) -> String {
+    let label = format!(" {direction} {hidden} more ");
+    let label_width = crate::width::visible_width(&label);
+    if label_width + 2 <= width {
+        let left = (width - label_width) / 2;
+        return format!(
+            "{}{}{}",
+            "─".repeat(left),
+            label,
+            "─".repeat(width - left - label_width)
+        );
+    }
+    let indicator = format!("─── {direction} {hidden} more ");
+    let indicator_width = crate::width::visible_width(&indicator);
+    if indicator_width <= width {
+        return format!("{indicator}{}", "─".repeat(width - indicator_width));
+    }
+    let ellipsis = &"..."[..width.min(3)];
+    let prefix_width = width.saturating_sub(ellipsis.len());
+    let mut prefix = String::new();
+    let mut cells = 0;
+    for grapheme in indicator.graphemes(true) {
+        let next = cells + crate::width::grapheme_width(grapheme);
+        if next > prefix_width {
+            break;
+        }
+        prefix.push_str(grapheme);
+        cells = next;
+    }
+    prefix.push_str(ellipsis);
+    prefix
 }
 
 pub(crate) fn status_line(text: &str, width: usize) -> String {
@@ -223,8 +268,10 @@ impl Layout {
         &self,
         text: &str,
         cursor: usize,
+        width: usize,
         height: usize,
         widgets: &Widgets,
+        padding_x: usize,
         frame: &mut Frame,
         out: &mut impl Write,
     ) -> io::Result<()> {
@@ -268,8 +315,9 @@ impl Layout {
             frame.cursor_row = above.len() + cursor_row;
             return Ok(());
         }
+        // Reserve the two border rows plus one spare row for the terminal.
         let count = height
-            .saturating_sub(1 + above.len() + below.len() + suggestions.len())
+            .saturating_sub(3 + above.len() + below.len() + suggestions.len())
             .max(1)
             .min(self.rows.len());
         let first = self
@@ -277,28 +325,96 @@ impl Layout {
             .saturating_sub(count - 1)
             .min(self.rows.len() - count);
         let local = self.cursor_row - first;
+        let (padding, content_width, _) = metrics(width, padding_x);
         frame.clear(out)?;
         for line in above {
             write!(out, "{line}\r\n")?;
         }
+        let top = if first > 0 {
+            scroll_border('↑', first, width)
+        } else {
+            "─".repeat(width)
+        };
+        write!(out, "{top}\r\n")?;
         for (i, row) in self.rows[first..first + count].iter().enumerate() {
             if i > 0 {
                 write!(out, "\r\n")?;
             }
-            let prefix = if first + i == 0 { "> " } else { "  " };
-            write!(out, "{prefix}{}", &text[row.clone()])?;
+            let row_text = &text[row.clone()];
+            let (display, line_width, cursor_in_padding) = if first + i == self.cursor_row {
+                let before = &row_text[..cursor - row.start];
+                let after = &row_text[cursor - row.start..];
+                if after.is_empty() {
+                    let width = crate::width::visible_width(row_text) + 1;
+                    (
+                        format!("{before}\x1b[7m \x1b[0m"),
+                        width,
+                        width > content_width && padding > 0,
+                    )
+                } else {
+                    let grapheme = after.graphemes(true).next().unwrap_or(after);
+                    (
+                        format!(
+                            "{before}\x1b[7m{grapheme}\x1b[0m{}",
+                            &after[grapheme.len()..]
+                        ),
+                        crate::width::visible_width(row_text),
+                        false,
+                    )
+                }
+            } else {
+                (
+                    row_text.to_owned(),
+                    crate::width::visible_width(row_text),
+                    false,
+                )
+            };
+            let fill = " ".repeat(content_width.saturating_sub(line_width));
+            let right = " ".repeat(padding.saturating_sub(usize::from(cursor_in_padding)));
+            write!(out, "{}{display}{fill}{right}", " ".repeat(padding))?;
         }
-        for line in suggestions.iter().chain(below) {
+        let below_rows = self.rows.len() - (first + count);
+        let bottom = if below_rows > 0 {
+            scroll_border('↓', below_rows, width)
+        } else {
+            "─".repeat(width)
+        };
+        write!(out, "\r\n{bottom}")?;
+        for line in suggestions {
+            let text = line.graphemes(true).collect::<String>();
+            let mut clipped = String::new();
+            let mut cells = 0;
+            for grapheme in text.graphemes(true) {
+                let next = cells + crate::width::grapheme_width(grapheme);
+                if next > content_width {
+                    break;
+                }
+                clipped.push_str(grapheme);
+                cells = next;
+            }
+            let fill = " ".repeat(content_width.saturating_sub(cells));
+            write!(
+                out,
+                "\r\n{}{clipped}{fill}{}",
+                " ".repeat(padding),
+                " ".repeat(padding)
+            )?;
+        }
+        for line in below {
             write!(out, "\r\n{line}")?;
         }
-        let up = count - local - 1 + below.len() + suggestions.len();
+        let up = count - local + below.len() + suggestions.len();
         if up > 0 {
             write!(out, "\x1b[{up}A")?;
         }
-        let col = 2 + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);
-        write!(out, "\r\x1b[{col}C")?;
-        frame.cursor_row = local + above.len();
-        frame.rows = count + above.len() + below.len() + suggestions.len();
+        let col =
+            padding + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);
+        write!(out, "\r")?;
+        if col > 0 {
+            write!(out, "\x1b[{col}C")?;
+        }
+        frame.cursor_row = 1 + local + above.len();
+        frame.rows = 2 + count + above.len() + below.len() + suggestions.len();
         Ok(())
     }
 }

@@ -1,4 +1,6 @@
 """Exercise extension component input, overlay layout, resize and disposal."""
+from pty_helpers import drain_wait
+
 import fcntl
 import json
 import os
@@ -68,7 +70,7 @@ for mode in ["regular", "fullscreen"]:
                     screen.extend(os.read(master,65536))
         try:
             wait(lambda:(root / "ready").exists())
-            wait(lambda:b"> " in screen)
+            wait(lambda:b"\x1b[7m \x1b[0m" in screen)
             for style in ["editor", "overlay"]:
                 resize(100)
                 screen.clear()
@@ -87,7 +89,7 @@ for mode in ["regular", "fullscreen"]:
                 if style=="overlay":
                     assert reply["result"]["bounds"]==dict(row=27,col=48,width=48,height=1),reply
                 marker=("component-finished-"+style).encode()
-                wait(lambda:marker in screen and b"> " in screen[screen.index(marker)+len(marker):])
+                wait(lambda:marker in screen and b"\x1b[7m \x1b[0m" in screen[screen.index(marker)+len(marker):])
             screen.clear()
             os.write(master,b"/pass\r")
             wait(lambda:b"pass-through-active" in screen)
@@ -97,7 +99,7 @@ for mode in ["regular", "fullscreen"]:
             assert (root / "capture").read_text()=="queued"
             assert (root / "pass-result").read_text()=="42"
             os.write(master,b"/quit\r")
-            assert proc.wait(timeout=30)==0
+            assert drain_wait(proc, 30, master) == 0
         finally:
             proc.kill()
             proc.wait()

@@ -1,4 +1,6 @@
 """Cycle Pi's transport selector and inspect the next streamSimple call."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -33,11 +35,11 @@ with tempfile.TemporaryDirectory() as folder:
         def send(text):
             os.write(master,text.encode()+b"\r")
         try:
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             if not fresh:
                 send("which transport")
                 expect(b"request transport = sse")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
                 send("/settings")
                 expect(b"Transport    sse")
                 os.write(master,b"trans\r")
@@ -51,7 +53,7 @@ with tempfile.TemporaryDirectory() as folder:
                 send("")
                 expect(b"Transport    websocket")
                 os.write(master,b"\x1b")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
                 assert json.loads(settings.read_text()) == {"transport":"websocket","customSetting":"preserved","images":{"extra":"keep"}}
                 for query, before, after in [
                     ("HTTP idle timeout", "5 min", "disabled"),
@@ -62,6 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
                     ("Steering mode", "one-at-a-time", "all"),
                     ("Follow-up mode", "one-at-a-time", "all"),
                     ("Terminal progress", "false", "true"),
+                    ("Editor padding", "0", "1"),
                 ]:
                     send("/settings")
                     expect(b"Search:")
@@ -70,8 +73,11 @@ with tempfile.TemporaryDirectory() as folder:
                     send("")
                     expect(("> "+query+"    "+after).encode())
                     os.write(master,b"\x1b")
-                    expect(b"> ")
+                    expect(b"\x1b[7m \x1b[0m")
+                # The regular editor places its hardware cursor one cell into the new row.
+                expect(b"\x1b[1A\r\x1b[1C")
                 saved=json.loads(settings.read_text())
+                assert saved["editorPaddingX"] == 1
                 assert saved["httpIdleTimeoutMs"] == 0
                 assert saved["compaction"]["enabled"] is False
                 assert saved["images"] == {"extra":"keep","autoResize":False,"blockImages":True}
@@ -81,24 +87,24 @@ with tempfile.TemporaryDirectory() as folder:
             expect(b"\x1b]9;4;3\x07")
             expect(b"request transport = websocket")
             expect(b"\x1b]9;4;0\x07")
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             if fresh:
                 send("show reasoning")
                 hidden = expect(b"partial")
                 assert b"Thinking..." in hidden and b"fixture reasoning" not in hidden, hidden
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
                 send("/settings")
                 expect(b"Search:")
                 os.write(master,b"Hide thinking\r")
                 expect(b"> Hide thinking    false")
                 os.write(master,b"\x1b")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
                 send("show reasoning")
                 expect(b"fixture reasoning")
                 expect(b"partial")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
             send("/quit")
-            assert proc.wait(timeout=10)==0
+            assert drain_wait(proc, 10, master) == 0
         finally:
             if proc.poll() is None:proc.kill();proc.wait()
             os.close(master)

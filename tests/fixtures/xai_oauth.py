@@ -1,4 +1,6 @@
 """Drive xAI subscription login and a refreshed Responses API request locally."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -81,28 +83,28 @@ with tempfile.TemporaryDirectory() as d:
         expect(b"Sign in with SuperGrok or X Premium")
         os.write(master,b"\r")
     try:
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (root/"untrusted").touch()
         login()
         expect(b"Untrusted verification URI")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (root/"untrusted").unlink()
         login()
         expect(b"https://example.invalid/login?code=TEST-123")
         os.write(master,b"\x1b")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert not (root/"polls").exists()
         (root/"deny").touch()
         login()
         expect(b"xAI device authorization was denied")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
         (root/"deny").unlink()
         (root/"polls").unlink()
         before=time.time()
         login()
         expect(b"Logged in to")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         record=json.loads((root/"auth.json").read_text())["xai"]
         assert record["access"]=="synthetic-access" and record["refresh"]=="synthetic-refresh"
         assert before+3299 < record["expires"]/1000 < time.time()+3301
@@ -117,9 +119,9 @@ with tempfile.TemporaryDirectory() as d:
         while not (root/"inferred").exists():
             assert time.monotonic()<end,(root/"errors").read_text()
             if select.select([master],[],[],0.05)[0]:buffer.extend(os.read(master,32768))
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         os.write(master,b"/quit\r")
-        assert proc.wait(timeout=20)==0
+        assert drain_wait(proc, 20, master) == 0
     finally:
         proc.kill()
         proc.wait()

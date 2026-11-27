@@ -1,4 +1,6 @@
 """Real terminal browser/device login and token rotation using a local curl fixture."""
+from pty_helpers import drain_wait
+
 import base64
 import hashlib
 import json
@@ -66,8 +68,7 @@ with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     (root/"settings.json").write_text(json.dumps({"transport":"sse"}))
     # Write the fake curl as a separate invocation of this fixture.
-    script = root / "fixture.py"
-    script.write_text(Path(__file__).read_text())
+    script = Path(__file__).resolve()
     curl = root/"curl"
     curl.write_text("#!/bin/sh\nexec \""+sys.executable+"\" \""+str(script)+"\" curl \"$@\" 2>>fixture-error\n")
     curl.chmod(0o700)
@@ -92,14 +93,14 @@ with tempfile.TemporaryDirectory() as folder:
     def send(text):
         os.write(master,text.encode()+b"\r")
     try:
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/login openai-codex\t")
         expect(b"Browser login (default)")
         send("")
         expect(b"paste the authorization code")
         send("bad#wrong-state")
         expect(b"State mismatch")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
         send("/login openai-codex\t")
         expect(b"Browser login (default)")
@@ -110,7 +111,7 @@ with tempfile.TemporaryDirectory() as folder:
         state=parse_qs(urlsplit(url).query)["state"][0]
         send("http://localhost:1455/auth/callback?code=browser-grant-code&state="+state)
         expect(b"Logged in to OpenAI Codex")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         auth=root/"auth.json"
         record=json.loads(auth.read_text())["openai-codex"]
         assert record["type"]=="oauth" and record["accountId"]=="account-browser"
@@ -120,7 +121,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("device")
         expect(b"ABCD-TEST")
         os.write(master,b"\x1b")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert json.loads(auth.read_text())["openai-codex"] == record
         (root/"block-device").unlink()
         send("/login openai-codex\t")
@@ -128,14 +129,14 @@ with tempfile.TemporaryDirectory() as folder:
         send("device")
         expect(b"ABCD-TEST")
         expect(b"Logged in to OpenAI Codex")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         doc=json.loads(auth.read_text())
         assert doc["openai-codex"]["accountId"]=="account-device"
         assert doc["openai-codex"]["expires"]>time.time()*1000
         doc["openai-codex"]["expires"]=0
         auth.write_text(json.dumps(doc))
         send("test refresh")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         for _ in range(300):
             if (root/"model-request").exists():break
             time.sleep(.05)
@@ -143,7 +144,7 @@ with tempfile.TemporaryDirectory() as folder:
         record=json.loads(auth.read_text())["openai-codex"]
         assert record["accountId"]=="account-refreshed" and record["refresh"]=="refresh-fixture-refreshed"
         send("/quit")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc, 10, master) == 0
     finally:
         if proc.poll() is None:
             proc.kill()

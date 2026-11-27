@@ -5,6 +5,7 @@ use json::JsonValue as Value;
 
 const BOOLEANS: &[&str] = &["true", "false"];
 const QUEUE: &[&str] = &["one-at-a-time", "all"];
+const EDITOR_PADDING: &[&str] = &["0", "1", "2", "3"];
 
 struct Setting {
     path: &'static [&'static str],
@@ -74,6 +75,12 @@ const SETTINGS: &[Setting] = &[
         description: "Hide thinking blocks in assistant responses",
         choices: BOOLEANS,
     },
+    Setting {
+        path: &["editorPaddingX"],
+        label: "Editor padding",
+        description: "Horizontal padding for input editor (0-3)",
+        choices: EDITOR_PADDING,
+    },
 ];
 
 fn value(agent: &Agent, path: &[&str]) -> String {
@@ -89,6 +96,7 @@ fn value(agent: &Agent, path: &[&str]) -> String {
         ["transport"] => settings.transport.clone(),
         ["httpIdleTimeoutMs"] => crate::provider::http_idle::label(settings.http_timeouts.idle),
         ["hideThinkingBlock"] => settings.hide_thinking.to_string(),
+        ["editorPaddingX"] => settings.editor_padding_x.to_string(),
         _ => unreachable!(),
     }
 }
@@ -123,6 +131,8 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
                 }
                 *field = if path == ["httpIdleTimeoutMs"] {
                     crate::provider::http_idle::choice(next).into()
+                } else if path == ["editorPaddingX"] {
+                    next.parse::<u64>().unwrap_or(0).into()
                 } else if setting.choices == BOOLEANS {
                     enabled.into()
                 } else {
@@ -164,6 +174,9 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
                 }
             }
             ["hideThinkingBlock"] => agent.settings.hide_thinking = enabled,
+            ["editorPaddingX"] => {
+                agent.settings.editor_padding_x = next.parse().unwrap_or(0);
+            }
             _ => unreachable!(),
         }
         agent

@@ -1,4 +1,6 @@
 """Choose, reopen and cancel saved sessions using an actual terminal."""
+from pty_helpers import drain_wait
+
 import fcntl
 import struct
 import json
@@ -154,7 +156,7 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, "\x15Active Ω\r".encode())
                 until("> Active Ω".encode())
                 os.write(master, b"\x1b")
-                until(b"> ")
+                until(b"\x1b[7m \x1b[0m")
                 os.write(master, b"/name\r")
                 until("Session name: Active Ω".encode())
                 os.write(master, b"/model fixture/test-\x01\r")
@@ -177,7 +179,7 @@ with tempfile.TemporaryDirectory() as temp:
                 screen = until(b"Esc cancel")
                 assert b"> fixture/test-two" in screen, screen
                 os.write(master, b"\x1b")
-                until(b"> ")
+                until(b"\x1b[7m \x1b[0m")
                 project = root / "restored-project"
                 project.mkdir()
                 target = sessions / "destination.jsonl"
@@ -194,7 +196,7 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, b"\r")
                 assert b"restored history" in until(b"Resumed session")
                 os.write(master, b"!pwd > location\r")
-                until(b"> ")
+                until(b"\x1b[7m \x1b[0m")
                 os.write(master, b"/name\r")
                 until(b"Session name: Destination")
                 assert (project / "location").read_text().strip() == str(project)
@@ -209,14 +211,14 @@ with tempfile.TemporaryDirectory() as temp:
                     assert b"Session cwd not found" in dialog and "→ Yes".encode() in dialog and b"No" in dialog, dialog
                     os.write(master, b"\r" if accept else b"\x1b[B\r")
                     result = until(b"Resumed session in current cwd" if accept else b"Resume cancelled")
-                    if not result.endswith(b"> "):
-                        until(b"> ")
+                    if b"\x1b[7m \x1b[0m" not in result:
+                        until(b"\x1b[7m \x1b[0m")
                     os.write(master, b"/name\r")
                     until(("Session name: " + ("Active Ω" if accept else "Destination")).encode())
                 os.write(master, b"!pwd\r")
                 until(str(project).encode())
                 os.write(master, b"/quit\r")
-            assert proc.wait(timeout=5) == 0
+            assert drain_wait(proc, 5, master) == 0
             restored = termios.tcgetattr(slave)
             # Darwin sets PENDIN when stty returns a tty to canonical mode.
             restored[3] &= ~getattr(termios, "PENDIN", 0)

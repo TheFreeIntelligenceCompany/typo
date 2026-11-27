@@ -33,6 +33,7 @@ import sys
 import tempfile
 import termios
 import time
+import unicodedata
 from pathlib import Path
 
 EXT = r"""
@@ -45,6 +46,16 @@ export default pi => {
   });
 };
 """
+
+RENDER_CONFIGS = [
+    (80, 0),
+    (80, 1),
+    (80, 2),
+    (80, 3),
+    (40, 0),
+    (13, 0),
+    (13, 2),
+]
 
 # (key bytes sent to the PTY, expected captured text, upstream anchor)
 CASES = [
@@ -80,6 +91,303 @@ CASES = [
     (b"\x1b[200~a\x1b[106;5ub\x1b[201~\r", "a\nb",
      "editor paste: CSI-u Ctrl+J inside paste decodes to a newline"),
 ]
+
+
+def cell_width(char):
+    """Approximate terminal cells for the characters the render oracle uses."""
+    if char in ("\u200d", "\u200b"):
+        return 0
+    if unicodedata.combining(char):
+        return 0
+    if 0x1F1E6 <= ord(char) <= 0x1F1FF:
+        # A lone regional indicator takes two cells. A complete flag pair is
+        # one two-cell grapheme; the render oracle uses a lone indicator.
+        return 2
+    if unicodedata.east_asian_width(char) in ("W", "F"):
+        return 2
+    if ord(char) >= 0x1F300:
+        return 2
+    return 1
+
+
+def draw_cells(text, width, start=0):
+    """Render text into a fixed cell row; wide chars leave a continuation cell."""
+    row = [" "] * width
+    col = start
+    for char in text:
+        cells = cell_width(char)
+        if cells == 0:
+            continue
+        if col + cells > width:
+            break
+        row[col] = char
+        for offset in range(1, cells):
+            row[col + offset] = ""
+        col += cells
+    return "".join(row)
+
+
+class Screen:
+    """Small VT screen model for the editor rows emitted over a PTY.
+
+    It intentionally covers the control sequences emitted by both TUIs while
+    capturing a prompt: cursor movement, erasure, SGR, alternate screen and
+    OSC/APC. Styles are discarded; text cells, including wide-character
+    continuation cells, are retained.
+    """
+
+    def __init__(self, rows, columns):
+        self.rows = rows
+        self.columns = columns
+        self.grid = [[" "] * columns for _ in range(rows)]
+        self.row = 0
+        self.column = 0
+        self.saved = (0, 0)
+
+    def clear(self):
+        self.grid = [[" "] * self.columns for _ in range(self.rows)]
+
+    def newline(self):
+        if self.row + 1 >= self.rows:
+            self.grid.pop(0)
+            self.grid.append([" "] * self.columns)
+        else:
+            self.row += 1
+
+    def put(self, char):
+        cells = cell_width(char)
+        if cells == 0:
+            return
+        if self.column + cells > self.columns:
+            self.column = 0
+            self.newline()
+        self.grid[self.row][self.column] = char
+        for offset in range(1, cells):
+            self.grid[self.row][self.column + offset] = ""
+        self.column = min(self.columns, self.column + cells)
+
+    def erase(self, mode):
+        if mode == 2:
+            for row in self.grid:
+                row[:] = [" "] * self.columns
+        elif mode == 0:
+            self.grid[self.row][self.column:] = [" "] * (self.columns - self.column)
+            for row in self.grid[self.row + 1:]:
+                row[:] = [" "] * self.columns
+        elif mode == 1:
+            self.grid[self.row][:self.column + 1] = [" "] * (self.column + 1)
+            for row in self.grid[:self.row]:
+                row[:] = [" "] * self.columns
+
+    def feed(self, source):
+        i = 0
+        while i < len(source):
+            char = source[i]
+            if char == "\x1b":
+                if i + 1 >= len(source):
+                    break
+                kind = source[i + 1]
+                if kind == "[":
+                    j = i + 2
+                    while j < len(source) and not ("@" <= source[j] <= "~"):
+                        j += 1
+                    if j >= len(source):
+                        break
+                    self.csi(source[i + 2:j], source[j])
+                    i = j + 1
+                    continue
+                if kind in ("]", "_"):
+                    j = i + 2
+                    while j < len(source):
+                        if source[j] == "\x07":
+                            j += 1
+                            break
+                        if source[j] == "\x1b" and j + 1 < len(source) and source[j + 1] == "\\":
+                            j += 2
+                            break
+                        j += 1
+                    i = j
+                    continue
+                if kind in ("(", ")", "*", "+"):
+                    i += 3
+                    continue
+                if kind == "7":
+                    self.saved = (self.row, self.column)
+                elif kind == "8":
+                    self.row, self.column = self.saved
+                i += 2
+                continue
+            if char == "\r":
+                self.column = 0
+            elif char == "\n":
+                self.newline()
+            elif char == "\b":
+                self.column = max(0, self.column - 1)
+            elif char >= " " and char != "\x7f":
+                self.put(char)
+            i += 1
+
+    def csi(self, parameters, final):
+        private = parameters.startswith("?")
+        parameters = parameters.lstrip("?>=<")
+        values = [int(value) if value else 0 for value in parameters.split(";")] if parameters else []
+        first = values[0] if values else 0
+        if final in ("H", "f"):
+            self.row = max(0, min(self.rows - 1, (values[0] if values else 1) - 1))
+            self.column = max(0, min(self.columns, (values[1] if len(values) > 1 else 1) - 1))
+        elif final == "A":
+            self.row = max(0, self.row - max(1, first))
+        elif final == "B":
+            self.row = min(self.rows - 1, self.row + max(1, first))
+        elif final == "C":
+            self.column = min(self.columns, self.column + max(1, first))
+        elif final == "D":
+            self.column = max(0, self.column - max(1, first))
+        elif final == "G":
+            self.column = max(0, min(self.columns, max(1, first) - 1))
+        elif final == "d":
+            self.row = max(0, min(self.rows - 1, max(1, first) - 1))
+        elif final == "J":
+            self.erase(first)
+        elif final == "K":
+            line = self.grid[self.row]
+            mode = first
+            if mode == 2:
+                line[:] = [" "] * self.columns
+            elif mode == 0:
+                line[self.column:] = [" "] * (self.columns - self.column)
+            elif mode == 1:
+                line[:self.column + 1] = [" "] * (self.column + 1)
+        elif private and final in ("h", "l") and 1049 in values:
+            if final == "h":
+                self.clear()
+                self.row = self.column = 0
+        elif final == "s":
+            self.saved = (self.row, self.column)
+        elif final == "u":
+            self.row, self.column = self.saved
+
+    def lines(self):
+        return ["".join(row) for row in self.grid]
+
+
+def run_render(exe, mode, width, padding):
+    """Capture the editor block and compare its cells with Pi's geometry."""
+    with tempfile.TemporaryDirectory(prefix="tui-editor-render-") as tmp:
+        root = Path(tmp)
+        (root / "settings.json").write_text(json.dumps({"editorPaddingX": padding}))
+        env = dict(os.environ, HOME=tmp, PI_CODING_AGENT_DIR=tmp,
+                   PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1",
+                   TERM="xterm-256color")
+        for key in list(env):
+            if key.endswith("_API_KEY") or key.endswith("_AUTH_TOKEN"):
+                del env[key]
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", 24, width, 0, 0))
+        proc = subprocess.Popen(
+            [exe, "--offline", "--no-session", "--tui-mode", mode],
+            cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        output = bytearray()
+
+        def pump(timeout=0.05):
+            if select.select([master], [], [], timeout)[0]:
+                try:
+                    output.extend(os.read(master, 65536))
+                except OSError:
+                    pass
+
+        def wait_for(pred, what, timeout=30):
+            deadline = time.monotonic() + timeout
+            while not pred():
+                if time.monotonic() > deadline or proc.poll() is not None:
+                    raise AssertionError(f"{exe} mode={mode} waiting for {what}")
+                pump()
+
+        def settle(timeout=1.0):
+            deadline = time.monotonic() + timeout
+            last = len(output)
+            stable = 0
+            while time.monotonic() < deadline:
+                pump(0.05)
+                if len(output) == last:
+                    stable += 1
+                    if stable >= 4:
+                        break
+                else:
+                    last = len(output)
+                    stable = 0
+
+        def snapshot():
+            screen = Screen(24, width)
+            screen.feed(bytes(output).decode("utf-8", "replace"))
+            return screen.lines()
+
+        try:
+            wait_for(lambda: output and not (termios.tcgetattr(master)[3]
+                          & (termios.ICANON | termios.ECHO)),
+                     "editor raw mode")
+            effective = min(padding, (width - 1) // 2)
+            content = max(1, width - 2 * effective)
+            layout = max(1, content - (1 if effective == 0 else 0))
+            letters = "a" * max(1, layout - 1)
+            flag = "🇨"
+            mark = len(output)
+            os.write(master, (letters + flag).encode())
+            wait_for(lambda: flag.encode() in output[mark:], "flag render")
+            settle()
+            lines = snapshot()
+            top = next(i for i, line in enumerate(lines)
+                       if "a" * min(8, len(letters)) in line)
+            bottom = top + 2
+            if not (lines[top - 1] == "─" * width and lines[bottom] == "─" * width):
+                raise AssertionError(
+                    f"{exe} mode={mode} width={width} padding={padding}: "
+                    f"border rows missing: {lines[top - 1:bottom + 1]!r}")
+            expected = [
+                draw_cells(" " * effective + letters, width),
+                draw_cells(" " * effective + flag, width),
+            ]
+            actual = lines[top:bottom]
+            if actual != expected:
+                raise AssertionError(
+                    f"{exe} mode={mode} width={width} padding={padding}: "
+                    f"wrapped editor rows differ: expected={expected!r} actual={actual!r}")
+            if b"\x1b[7m" not in output[mark:]:
+                raise AssertionError(
+                    f"{exe} mode={mode} width={width} padding={padding}: "
+                    "no reverse-video cursor cell")
+            # A full first row is exactly layoutWidth cells; at the end the
+            # fake cursor occupies the reserved column (padding 0) or the first
+            # right-padding cell (padding > 0).
+            os.write(master, b"\x15")
+            settle()
+            mark = len(output)
+            end_text = "a" * layout
+            os.write(master, end_text.encode())
+            wait_for(lambda: end_text[:min(8, len(end_text))].encode() in output[mark:],
+                     "end-of-row render")
+            settle()
+            lines = snapshot()
+            top = next(i for i, line in enumerate(lines)
+                       if "a" * min(8, len(end_text)) in line)
+            expected_row = draw_cells(" " * effective + end_text, width)
+            actual_row = lines[top]
+            if actual_row != expected_row:
+                raise AssertionError(
+                    f"{exe} mode={mode} width={width} padding={padding}: "
+                    f"cursor-end row differs: expected={expected_row!r} actual={actual_row!r}")
+            if lines[top - 1] != "─" * width or lines[top + 1] != "─" * width:
+                raise AssertionError(
+                    f"{exe} mode={mode} width={width} padding={padding}: "
+                    f"cursor-end borders differ: {lines[top - 1:top + 2]!r}")
+            return effective
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            os.close(master)
 
 
 def run_one(exe, mode):
@@ -130,7 +438,8 @@ def run_one(exe, mode):
 
         try:
             wait_for(lambda: (root / "ready").exists(), "session_start")
-            wait_for(lambda: screen and not (termios.tcgetattr(master)[3] & termios.ICANON),
+            wait_for(lambda: screen and not (termios.tcgetattr(master)[3]
+                          & (termios.ICANON | termios.ECHO)),
                      "editor in raw mode")
             results = []
             for index, (keys, expected, _anchor) in enumerate(CASES, 1):
@@ -154,7 +463,10 @@ def run_one(exe, mode):
             mark = len(screen)
             os.write(master, b"a" * 78 + flag)
             wait_for(lambda: flag in bytes(screen[mark:]), "flag render")
-            rendered_wrap = bool(re.search(rb"(?:\x1b\[2K|\n) *" + flag, screen[mark:]))
+            pump(0.2)
+            rendered = Screen(24, 80)
+            rendered.feed(bytes(screen).decode("utf-8", "replace"))
+            rendered_wrap = any(line.startswith("🇨") for line in rendered.lines())
             os.write(master, b"\x15")
             pump(0.2)
             # Quit with Ctrl+D at an empty prompt.
@@ -230,6 +542,19 @@ def main():
                     f"rust={outcomes['rust']!r}")
             else:
                 print(f"[{mode}] pi == rust (captures, history, exit)")
+        for width, padding in RENDER_CONFIGS:
+            for label, exe in (("pi", pi), ("rust", rust)):
+                try:
+                    effective = run_render(exe, mode, width, padding)
+                except Exception as error:
+                    failures.append(
+                        f"[{mode}/{label}] render width={width} "
+                        f"padding={padding} failed: {error}")
+                    print(f"[{mode}/{label}] MISMATCH render width={width} "
+                          f"padding={padding}: {error}")
+                else:
+                    print(f"[{mode}/{label}] OK  render width={width} "
+                          f"padding={padding} (effective={effective})")
     if failures:
         print("FAILURES:")
         for failure in failures:

@@ -1,4 +1,6 @@
 """Run Radius account login, cancellation, and refresh through a PTY and fixture gateway."""
+from pty_helpers import drain_wait
+
 import base64
 import hashlib
 import http.client
@@ -110,7 +112,7 @@ with tempfile.TemporaryDirectory() as folder:
         send(method)
 
     try:
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         login("browser")
         with socket.socket() as probe:
             try:
@@ -134,24 +136,24 @@ with tempfile.TemporaryDirectory() as folder:
             expect(b"Logged in to Radius")
         else:
             expect(b"Operation not permitted")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root / "discovery").exists()
         auth = root / "auth.json"
         before = auth.read_bytes() if auth.exists() else None
         login("device")
         expect(b"TRY-123")
         os.write(master, b"\x1b")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert (auth.read_bytes() if auth.exists() else None) == before
         (root/"deny").touch()
         login("device")
         expect(b"Device authorization was denied.")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (root/"deny").unlink()
         (root/"pending").unlink(missing_ok=True)
         login("device")
         expect(b"Logged in to Radius")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         doc = json.loads(auth.read_text())
         record = doc["radius"]
         assert record["access"] == "access-fixture-device" and record["type"] == "oauth"
@@ -162,14 +164,14 @@ with tempfile.TemporaryDirectory() as folder:
         send("/share")
         expect(b"Share URL: https://example.invalid/share")
         assert json.loads(auth.read_text())["radius"]["refresh"] == "refresh-fixture-rotated"
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (root/"models.json").write_text(json.dumps({"providers": {"local-radius": {
             "name": "Local Radius", "oauth": "radius", "baseUrl": "alias.example.invalid/v1/",
             "api": "pi-messages", "models": []}}}))
         (root/"alias").touch()
         login("device", "local-radius", "Local Radius")
         expect(b"Logged in to Local Radius")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         doc = json.loads(auth.read_text())
         assert doc["local-radius"]["access"] == "access-fixture-device"
         doc["local-radius"]["expires"] = 0
@@ -178,7 +180,7 @@ with tempfile.TemporaryDirectory() as folder:
                                   "--min-expiry", "5m"], cwd=root, env=env, capture_output=True, timeout=15)
         assert printed.returncode == 0 and printed.stdout.strip() == b"access-fixture-rotated", printed.stderr
         send("/quit")
-        assert proc.wait(timeout=10) == 0
+        assert drain_wait(proc, 10, master) == 0
     finally:
         proc.kill()
         proc.wait()

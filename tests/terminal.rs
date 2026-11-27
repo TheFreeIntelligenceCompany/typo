@@ -5,8 +5,7 @@ use std::process::Command;
 fn mcp_sign_in_accepts_loopback_and_pasted_redirects_in_the_terminal() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/mcp_terminal_oauth.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp_terminal_oauth.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -18,8 +17,7 @@ fn mcp_sign_in_accepts_loopback_and_pasted_redirects_in_the_terminal() {
 fn mcp_manager_enables_servers_and_saves_tool_exposure() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/mcp_manager.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp_manager.py"),
             env!("CARGO_BIN_EXE_pi-port"),
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp_stdio.py"),
         ])
@@ -58,8 +56,7 @@ fn interactive_conversation_on_a_pseudoterminal() {
 fn session_selection_on_a_pseudoterminal() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/session_picker.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/session_picker.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -84,8 +81,7 @@ fn terminal_modes_editing_and_exit_output() {
 fn fork_selects_a_message_and_opens_an_editable_draft() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/fork.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fork.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -97,8 +93,7 @@ fn fork_selects_a_message_and_opens_an_editable_draft() {
 fn extension_dialogs_accept_keys_timeout_and_abort() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/extension_dialog.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/extension_dialog.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -110,8 +105,7 @@ fn extension_dialogs_accept_keys_timeout_and_abort() {
 fn navigates_session_tree_without_forking() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/tree.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tree.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -149,8 +143,7 @@ fn shell_hooks_render_and_persist_in_both_editor_modes() {
 fn fullscreen_scrolls_the_session_transcript_and_preserves_the_draft() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/viewport.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/viewport.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -175,8 +168,7 @@ fn renders_streaming_and_saved_tool_and_assistant_messages() {
 fn extension_oauth_login_cancellation_and_concurrent_refresh() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/extension_oauth.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/extension_oauth.py"),
             env!("CARGO_BIN_EXE_pi-port"),
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -192,8 +184,7 @@ fn extension_oauth_login_cancellation_and_concurrent_refresh() {
 fn provider_login_rotates_credentials_and_logout_removes_them_live() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/provider_auth.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_auth.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -284,8 +275,7 @@ fn codex_oauth_browser_device_and_refresh_on_a_pseudoterminal() {
 fn transport_setting_reaches_next_and_restarted_provider_requests() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/transport_settings.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/transport_settings.py"),
             env!("CARGO_BIN_EXE_pi-port"),
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -301,8 +291,7 @@ fn transport_setting_reaches_next_and_restarted_provider_requests() {
 fn extension_widgets_follow_the_editor_and_dispose_replaced_components() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/widgets.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/widgets.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -314,8 +303,7 @@ fn extension_widgets_follow_the_editor_and_dispose_replaced_components() {
 fn scoped_models_edits_persistence_and_cycling() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/scoped_models.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scoped_models.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -327,8 +315,7 @@ fn scoped_models_edits_persistence_and_cycling() {
 fn shares_session_via_gist_or_radius_and_can_cancel() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/share.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/share.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -340,8 +327,7 @@ fn shares_session_via_gist_or_radius_and_can_cancel() {
 fn native_path_attachments_and_command_arguments_complete_without_extensions() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/path_completion.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/path_completion.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -353,8 +339,7 @@ fn native_path_attachments_and_command_arguments_complete_without_extensions() {
 fn completes_discovered_slash_commands_without_losing_the_draft() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/editor_completion.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/editor_completion.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -366,8 +351,7 @@ fn completes_discovered_slash_commands_without_losing_the_draft() {
 fn bug_reports_export_consented_session_and_upload_metadata_without_transcript() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/bug_report.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/bug_report.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -379,8 +363,7 @@ fn bug_reports_export_consented_session_and_upload_metadata_without_transcript()
 fn bug_report_summary_consent_offline_and_cancellation() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/bug_summary.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/bug_summary.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -392,8 +375,7 @@ fn bug_report_summary_consent_offline_and_cancellation() {
 fn llama_download_searches_selects_and_cancels_with_isolated_credentials() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/llama_download.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/llama_download.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -556,8 +538,7 @@ fn startup_lists_the_loaded_resources_and_scoped_models() {
     assert!(
         Command::new("python3")
             .args([
-                "-c",
-                include_str!("fixtures/startup_listing.py"),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/startup_listing.py"),
                 env!("CARGO_BIN_EXE_pi-port"),
             ])
             .status()
@@ -599,8 +580,7 @@ fn working_indicator_updates_in_both_modes_and_yields_to_streams_and_dialogs() {
     assert!(
         Command::new("python3")
             .args([
-                "-c",
-                include_str!("fixtures/working_indicator.py"),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/working_indicator.py"),
                 env!("CARGO_BIN_EXE_pi-port")
             ])
             .status()
@@ -641,8 +621,7 @@ fn saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabil
 fn legacy_extension_warning_requires_one_key_before_startup() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/deprecated_extensions.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/deprecated_extensions.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()

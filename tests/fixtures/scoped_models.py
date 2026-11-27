@@ -1,4 +1,6 @@
 """Edit, reorder, persist and cycle model scopes through the terminal."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -42,9 +44,9 @@ with tempfile.TemporaryDirectory() as folder:
             expect(b"Model Configuration")
         def close():
             key(b"\x1b")
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
         try:
-            expect(b"> ",60)
+            expect(b"\x1b[7m \x1b[0m",60)
             if phase == "session":
                 scope()
                 key(b"\x18") # Clear all
@@ -90,7 +92,7 @@ with tempfile.TemporaryDirectory() as folder:
                 close()
                 assert json.loads(settings.read_text())["enabledModels"] == []
             command("/quit")
-            assert proc.wait(timeout=10)==0
+            assert drain_wait(proc, 10, master) == 0
         finally:
             if proc.poll() is None:proc.kill();proc.wait()
             os.close(master)

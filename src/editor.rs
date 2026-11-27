@@ -331,6 +331,7 @@ pub struct Editor {
     scrollbar: crate::editor_viewport::Scrollbar,
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     history: std::collections::VecDeque<String>,
+    padding_x: usize,
     kills: Vec<String>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
@@ -369,10 +370,19 @@ impl Editor {
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             history: Default::default(),
+            padding_x: 0,
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
         })
+    }
+
+    pub fn set_padding_x(&mut self, padding_x: usize) {
+        self.padding_x = padding_x;
+    }
+
+    fn layout_width(&self) -> usize {
+        crate::editor_layout::metrics(self.term.width, self.padding_x).2
     }
 
     pub fn model_cycle_label(&self) -> &str {
@@ -451,7 +461,7 @@ impl Editor {
     fn viewport_height(&self, editor_rows: usize) -> usize {
         self.term
             .height
-            .saturating_sub(editor_rows + self.widgets.height(self.term.height))
+            .saturating_sub(2 + editor_rows + self.widgets.height(self.term.height))
             .max(1)
     }
     pub fn show_initial_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
@@ -650,18 +660,18 @@ impl Editor {
         self.widgets.suggestions.clear();
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
         self.refresh_widgets();
-        if !before.is_empty() || !self.widgets.is_empty() {
-            let width = self.term.width.saturating_sub(3).max(1);
-            let layout = crate::editor_layout::Layout::new(&before, before.len(), width, &pastes);
-            layout.draw(
-                &before,
-                before.len(),
-                self.term.height,
-                &self.widgets,
-                &mut frame,
-                &mut self.term.output,
-            )?;
-        }
+        let width = self.layout_width();
+        let layout = crate::editor_layout::Layout::new(&before, before.len(), width, &pastes);
+        layout.draw(
+            &before,
+            before.len(),
+            self.term.width,
+            self.term.height,
+            &self.widgets,
+            self.padding_x,
+            &mut frame,
+            &mut self.term.output,
+        )?;
         loop {
             self.term.menu_visible = menu.visible();
             self.completion_pending = menu.pending();
@@ -759,7 +769,7 @@ impl Editor {
                 }
             }
             let mut movement = None;
-            let width = self.term.width.saturating_sub(3).max(1);
+            let width = self.layout_width();
             if !matches!(
                 key,
                 Key::Up
@@ -908,8 +918,10 @@ impl Editor {
                             .draw(
                                 &text,
                                 before.len(),
+                                self.term.width,
                                 self.term.height,
                                 &Default::default(),
+                                self.padding_x,
                                 &mut frame,
                                 &mut self.term.output,
                             )?;
@@ -1257,7 +1269,7 @@ impl Editor {
             let editor_rows = layout.row_count().min(
                 self.term
                     .height
-                    .saturating_sub(1 + self.widgets.height(self.term.height))
+                    .saturating_sub(3 + self.widgets.height(self.term.height))
                     .max(1),
             );
             let viewport_height = self.viewport_height(editor_rows);
@@ -1274,8 +1286,10 @@ impl Editor {
             layout.draw(
                 &text,
                 before.len(),
+                self.term.width,
                 self.term.height,
                 &self.widgets,
+                self.padding_x,
                 &mut frame,
                 &mut self.term.output,
             )?;

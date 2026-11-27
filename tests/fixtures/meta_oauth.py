@@ -1,4 +1,6 @@
 """Drive the Meta device flow, key mint, refresh and inference using local curl fixtures."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -90,7 +92,7 @@ with tempfile.TemporaryDirectory() as temp:
     def send(line):
         os.write(m,line.encode()+b"\r")
     try:
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         for cancel in [True,False]:
             send("/login meta\t")
             expect(b"Sign in with Meta")
@@ -98,20 +100,20 @@ with tempfile.TemporaryDirectory() as temp:
             expect(b"Open https://valid.invalid/device and enter code META-42")
             if cancel:
                 os.write(m,b"\x1b")
-                expect(b"> ")
+                expect(b"\x1b[7m \x1b[0m")
                 assert (d/"auth.json").read_bytes() == b"{}" and not (d/"polls").exists()
         expect(b"Enabling Meta Model API access")
         expect(b"Logged in to")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (d/"denied").touch()
         send("/login meta\t")
         expect(b"Sign in with Meta")
         send("")
         expect(b"Meta session expired (status 403). Run `/login meta` to sign in again.: fixture expired")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (d/"denied").unlink()
         send("/quit")
-        assert p.wait(15)==0
+        assert drain_wait(p, 15, m) == 0
     finally:
         if p.poll() is None: p.kill()
         os.close(m)

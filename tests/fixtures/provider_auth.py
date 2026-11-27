@@ -1,4 +1,6 @@
 """Exercise credential entry, model selection, rotation and logout on a real PTY."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -44,10 +46,10 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         os.write(master, line.encode() + b"\r")
 
     try:
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/logout")
         expect(b"No stored credentials to remove")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/login")
         expect(b"Sign in with an API key")
         send("API key")
@@ -56,63 +58,63 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"Enter OpenRouter API key")
         send("alpha-fixture-key")
         expect(b"Saved API key for OpenRouter. Selected")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         auth = root / "auth.json"
         assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key"}}
         assert stat.S_IMODE(auth.stat().st_mode) == 0o600
         assert json.loads((root / "settings.json").read_text())["defaultModel"] == "moonshotai/kimi-k2.6"
         send("first call")
         expect(b"fixture completed")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/login OPENROUTER\x01")
         expect(b"Sign in with an API key")
         send("API key")
         expect(b"Enter OpenRouter API key")
         send("rotated-fixture-key")
         expect(b"Saved API key for OpenRouter.")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("second call")
         expect(b"fixture completed")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/login Fixture Cloud\x01")
         expect(b"Enter API key")
         os.write(master,b"\x1b")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert list(json.loads(auth.read_text())) == ["openrouter"]
         send("/login fixture\x01")
         expect(b"Enter API key")
         send("custom-fixture-key")
         expect(b"Saved API key for Fixture Cloud")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/model fixture/test\x01")
         expect(b"Model: test")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("third call")
         expect(b"fixture completed")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/logout")
         expect(b"Select provider to log out")
         send("fixture")
         expect(b"Removed stored API key for Fixture Cloud")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("fourth call")
         expect(b"No API key found for fixture")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/login Amazon Bedrock\x01")
         expect(b"Select Amazon Bedrock authentication method")
         send("AWS profile")
         expect(b"Enter AWS profile name")
         send("fixture-profile")
         expect(b"Saved API key for Amazon Bedrock")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert json.loads(auth.read_text())["amazon-bedrock"] == {"type":"api_key", "env":{"AWS_PROFILE":"fixture-profile"}}
         send("/logout")
         expect(b"Select provider to log out")
         send("bedrock")
         expect(b"Removed stored API key for Amazon Bedrock")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/quit")
-        assert proc.wait(timeout=10) == 0
+        assert drain_wait(proc, 10, master) == 0
         assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"rotated-fixture-key"}}
         assert (root / "calls").read_text().splitlines() == ["alpha", "rotated", "custom"]
         assert all(key not in output for key in (b"alpha-fixture-key", b"rotated-fixture-key", b"custom-fixture-key"))

@@ -1,4 +1,6 @@
 """Exercise bug-report consent, offline handling, cancellation and model summaries."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -44,7 +46,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"# A generated summary"},
     def report():
         send(b"/bug initial hint\r")
         expect("What went wrong?")
-        expect("> initial hint")
+        expect("initial hint")
     def summary_delivery():
         report()
         send(b"\r")
@@ -54,7 +56,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"# A generated summary"},
         send(b"\r")
         expect("Summary: written by Fixture Model")
     try:
-        expect("> ")
+        expect("\x1b[7m \x1b[0m")
         report()
         send(b"\x1b")
         expect("Bug report cancelled")
@@ -80,7 +82,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"# A generated summary"},
         body=(root/"summary-request").read_text()
         assert "Investigate the saved failure" in body and "initial hint" in body and "Steps to reproduce" in body
         send(b"/quit\r")
-        assert child.wait(timeout=10)==0
+        assert drain_wait(child, 10, master) == 0
     finally:
         child.kill()
         child.wait()

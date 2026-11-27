@@ -1198,7 +1198,6 @@ pub fn run(
                     }
                     draft
                 };
-                print!("> ");
                 io::stdout().flush()?;
                 #[cfg(any(unix, windows))]
                 {
@@ -1207,6 +1206,7 @@ pub fn run(
                         agent.settings.fullscreen_scrollbar,
                         markdown.scrollbar_styles(),
                     );
+                    editor.set_padding_x(agent.settings.editor_padding_x);
                     editor.markdown = Some(markdown);
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);

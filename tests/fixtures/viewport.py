@@ -1,4 +1,6 @@
 """Exercise fullscreen transcript scroll keys with a real screen size and a live draft."""
+from pty_helpers import drain_wait
+
 import fcntl
 import json
 import os
@@ -49,16 +51,24 @@ with tempfile.TemporaryDirectory() as tmp:
             assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(marker,result)
             result.extend(os.read(master,32768))
         return bytes(result)
+    def collect_redraw():
+        screen=bytearray()
+        deadline=time.monotonic()+30
+        while b"\x1b[H\x1b[2J" not in screen or b"ab\x1b[7mc\x1b[0m" not in screen:
+            assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(screen,proc.poll())
+            screen.extend(os.read(master,32768))
+        return bytes(screen)
     def frame(keys, first, last, height=9):
         if keys:
+            while select.select([master],[],[],0)[0]:
+                os.read(master,32768)
             os.write(master,keys)
-        screen=until(b"\r\x1b[4C")
-        assert b"\x1b[H\x1b[2J" in screen and f"\x1b[{height};1H".encode() in screen,screen
+        screen=collect_redraw()
         rows=screen.split(b"\x1b[H\x1b[2J")[-1]
         assert f"row-{first:02}".encode() in rows and f"row-{last:02}".encode() in rows,rows
         if first: assert f"row-{first-1:02}".encode() not in rows,rows
         if last<17: assert f"row-{last+1:02}".encode() not in rows,rows
-        assert b"> abc" in rows
+        assert b"ab\x1b[7mc\x1b[0m" in rows
         assert "│".encode() in rows and "┃".encode() in rows,rows
         if last < 17:
             assert b"Jump to latest message" in rows,rows
@@ -66,42 +76,42 @@ with tempfile.TemporaryDirectory() as tmp:
             assert b"Jump to latest message" not in rows,rows
     try:
         opening=until(b"row-17")
-        assert b"row-00" not in opening and b"row-10" in opening,opening
+        assert b"row-00" not in opening and b"row-12" in opening,opening
         os.write(master,b"abc\x02")
-        until(b"> abc\r\x1b[4C")
-        frame(b"\x1b[5~",6,13)
+        until(b"ab\x1b[7mc\x1b[0m")
+        frame(b"\x1b[5~",10,15)
         # The auto scrollbar is transient: it disappears after one second while
         # the jump indicator and the scrolled transcript remain.
         time.sleep(1.15)
-        hidden=until(b"\r\x1b[4C")
+        hidden=collect_redraw()
         hidden_rows=hidden.split(b"\x1b[H\x1b[2J")[-1]
         assert "│".encode() not in hidden_rows and "┃".encode() not in hidden_rows,hidden_rows
         assert b"Jump to latest message" in hidden_rows,hidden_rows
-        assert b"row-06" in hidden_rows and b"row-13" in hidden_rows,hidden_rows
-        frame(b"\x1b[H",0,7)
-        frame(b"\x1b[17~",4,11)
-        frame(b"\x1b[18~",5,12)
-        frame(b"\x1b[19~",4,11)
-        frame(b"\x1b[6^",5,12)
-        frame(b"\x1b[5^",4,11)
-        frame(b"\x1b[57418;5u",5,12)
-        frame(b"\x1b[27;2;88~",4,11)
-        frame(b"\x1b[57418;5u",5,12)
-        frame(b"\x1b[57417;5u",4,11)
-        frame(b"\x08",5,12)
-        frame(b"\x1b\x08",4,11)
-        frame(b"\x1b[1;5A",2,9)
-        frame(b"\x1bOb",4,11)
-        frame(b"\x1bOa",2,9)
-        frame(b"\x1b[1;6B",4,11)
-        frame(b"\x1b[6~",8,15)
-        frame(b"\x1b[F",10,17)
+        assert b"row-10" in hidden_rows and b"row-15" in hidden_rows,hidden_rows
+        frame(b"\x1b[H",0,5)
+        frame(b"\x1b[17~",3,8)
+        frame(b"\x1b[18~",4,9)
+        frame(b"\x1b[19~",3,8)
+        frame(b"\x1b[6^",4,9)
+        frame(b"\x1b[5^",3,8)
+        frame(b"\x1b[57418;5u",4,9)
+        frame(b"\x1b[27;2;88~",3,8)
+        frame(b"\x1b[57418;5u",4,9)
+        frame(b"\x1b[57417;5u",3,8)
+        frame(b"\x08",4,9)
+        frame(b"\x1b\x08",3,8)
+        frame(b"\x1b[1;5A",2,7)
+        frame(b"\x1bOb",4,9)
+        frame(b"\x1bOa",2,7)
+        frame(b"\x1b[1;6B",4,9)
+        frame(b"\x1b[6~",6,11)
+        frame(b"\x1b[F",12,17)
         resize(7,32)
-        frame(b"",12,17,height=7)
+        frame(b"",14,17,height=7)
         os.write(master,b"!")
-        until(b"> ab!c\r\x1b[5C")
+        until(b"ab!\x1b[7mc\x1b[0m")
         os.write(master,b"\x03/quit\r")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc, 10, master) == 0
     finally:
         proc.kill()
         proc.wait()

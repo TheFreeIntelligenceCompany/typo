@@ -1,4 +1,6 @@
 """Exercise GGUF search, selection, download progress and cancellation through /llama."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -91,7 +93,7 @@ print(json.dumps(data));print(status,end="")
     def send(keys):
         os.write(master, keys)
     try:
-        expect("> ")
+        expect("\x1b[7m \x1b[0m")
         send(b"/llama\r");expect("Download model")
         send(b"\r");expect("Type at least 2 characters")
         send(b"rate");expect("retry in 9s")
@@ -116,7 +118,7 @@ print(json.dumps(data));print(status,end="")
         send(b"\r");expect("Type at least 2 characters")
         send(b"lab/Otter-GGUF:F32\r");expect("Manual approval is required")
         send(b"\r");expect("fixture disk full");expect("Download model")
-        send(b"\x1b");expect("> ")
-        send(b"/quit\r");assert proc.wait(timeout=10)==0
+        send(b"\x1b");expect("\x1b[7m \x1b[0m")
+        send(b"/quit\r");assert drain_wait(proc, 10, master) == 0
     finally:
         proc.kill();proc.wait();os.close(master)

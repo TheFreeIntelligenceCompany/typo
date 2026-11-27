@@ -1,4 +1,6 @@
 """Exercise real consent dialogs, then check exported files and mocked multipart delivery."""
+from pty_helpers import drain_wait
+
 import json
 import os
 import pathlib
@@ -62,7 +64,7 @@ print('{"ok":true,"bug_report":{"id":"server-report-id"}}\\n201')
         return bytes(data)
     def send(data): os.write(master,data)
     try:
-        wait(b"> ")
+        wait(b"\x1b[7m \x1b[0m")
         send(b"/bug zip fixture\r"); wait(b"Report a bug"); send(b"\r")
         wait(b"Include the session transcript?"); send(b"\r")
         wait(b"Export as Zip"); send(b"\x1b[B\r")
@@ -92,7 +94,7 @@ print('{"ok":true,"bug_report":{"id":"server-report-id"}}\\n201')
         wait(b"Upload Report");send(b"\r")
         wait(b"server-report-id")
         send(b"/quit\r")
-        assert proc.wait(timeout=15)==0
+        assert drain_wait(proc, 15, master) == 0
         records=[r["data"] for r in map(json.loads,session.read_text().splitlines()) if r.get("customType")=="pi.bug-report"]
         assert len(records)==2 and records[0]["delivery"]=="zip" and pathlib.Path(records[0]["path"]).samefile(archive)
         assert records[1]["delivery"]=="upload" and records[1]["id"]==(root/"upload-meta").read_text()

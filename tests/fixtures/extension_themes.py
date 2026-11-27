@@ -1,4 +1,6 @@
 """Check synchronous extension theme selection and persistence in a real terminal."""
+from pty_helpers import drain_wait
+
 import json
 import os
 import pty
@@ -72,14 +74,14 @@ export default pi => {
             del buf[:buf.index(marker)+len(marker)]
         try:
             expect(("Started with theme "+initial).encode())
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             if initial=="system":
                 os.write(m,b"/choose\r")
                 expect(b"Selected instance dark")
                 expect(b"Widget theme dark")
                 assert json.loads((root/"settings.json").read_text())["theme"]=="fixture"
             os.write(m,b"/quit\r")
-            assert p.wait(15)==0
+            assert drain_wait(p, 15, m) == 0
         finally:
             if p.poll() is None:p.kill()
             os.close(m)

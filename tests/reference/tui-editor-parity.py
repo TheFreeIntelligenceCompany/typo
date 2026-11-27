@@ -24,6 +24,7 @@ docs/upstream-tui-extension-parity.md).
 import json
 import os
 import pty
+import re
 import select
 import struct
 import fcntl
@@ -134,19 +135,18 @@ def run_one(exe, mode):
             os.write(master, b"\x1b[AX\r")
             wait_for(lambda: len(captured()) >= len(CASES) + 1, "history")
             history = captured()[-1]
-            # History Down lands at the end: Up, Up, Down recalls the newest
-            # prompt with the cursor at its end, so "Y" is appended.
+            # The recalled entry has two lines. After the second Up selects
+            # the older entry, Down moves within that entry to its second line.
             os.write(master, b"\x1b[A\x1b[A\x1b[BY\r")
             wait_for(lambda: len(captured()) >= len(CASES) + 2, "history down")
             history_down = captured()[-1]
-            # Rendered output: 76 cells of "a" plus an isolated flag (2 cells
-            # in Pi) exceed the 77-cell editor row, so the flag must render
-            # on a continuation row ("  " prefix). Clear with Ctrl+U after.
+            # Pi reserves one cursor cell on an 80-column terminal. With 78
+            # letters, a two-cell flag starts a new row by itself.
             flag = "🇨".encode()
             mark = len(screen)
-            os.write(master, b"a" * 76 + flag)
+            os.write(master, b"a" * 78 + flag)
             wait_for(lambda: flag in bytes(screen[mark:]), "flag render")
-            rendered_wrap = b"  " + flag in bytes(screen[mark:])
+            rendered_wrap = bool(re.search(rb"(?:\x1b\[2K|\n) *" + flag, screen[mark:]))
             os.write(master, b"\x15")
             pump(0.2)
             # Quit with Ctrl+D at an empty prompt.
@@ -200,7 +200,7 @@ def main():
                 if history != want_history:
                     failures.append(f"[{mode}/{label}] history: "
                                     f"expected={want_history!r} got={history!r}")
-                want_down = history + "Y"
+                want_down = "a\nYb"
                 status = "OK " if history_down == want_down else "MISMATCH"
                 print(f"[{mode}/{label}] {status} history-down: "
                       f"expected={want_down!r} got={history_down!r}")

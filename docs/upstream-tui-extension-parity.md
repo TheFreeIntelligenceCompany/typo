@@ -237,3 +237,7 @@ Native build for the final integrated binary (root agent, from HANDOFF):
 cargo build --locked --release
 python3 benchmarks/cli.py /tmp/pi-v100-darwin-reference/pi/pi target/release/pi-port
 ```
+
+### Native PTY observations on November 27
+
+In an 80-column PTY, official Pi lays out 79 editor cells. A row of 78 ASCII letters followed by an isolated regional indicator wraps with the indicator alone on the next row. The Rust editor reserves two additional cells for its prompt prefix and wraps after 77 letters. In regular and fullscreen mode the Rust continuation therefore contains the last letter and the indicator. The rendered-wrap comparison in `tests/reference/tui-editor-parity.py` tracks this open difference. The editor layout and the PTY fixtures that expect a literal prompt prefix need to be reconciled together. The multiline history sequence in that comparison yielded the same cursor placement on both executables.

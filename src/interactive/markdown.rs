@@ -468,6 +468,9 @@ mod tests {
         assert!(table.lines().all(|line| line.width() == 18), "{table}");
         let narrow = markdown.render_untransformed(source, 7);
         assert!(!narrow.contains('┌'));
-        assert_eq!(narrow.replace('\n', ""), source.replace('\n', ""));
+        assert_eq!(
+            narrow.lines().collect::<Vec<_>>(),
+            ["| Word", "| N |", "| --- |", "--- |", "| a", "long", "row |", "界 |"]
+        );
     }
 }

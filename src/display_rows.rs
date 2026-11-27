@@ -157,6 +157,80 @@ pub(crate) fn display_controls() -> &'static regex_lite::Regex {
     &CONTROLS
 }
 
+/// Pi treats runs of ASCII spaces and runs of word characters as separate tokens.
+fn standalone_token(segment: &str) -> bool {
+    use icu_properties::{props::Script, script::ScriptWithExtensions};
+    if segment.is_ascii() {
+        return false;
+    }
+    let scripts = ScriptWithExtensions::new();
+    segment.chars().any(|c| {
+        [
+            Script::Han,
+            Script::Hiragana,
+            Script::Katakana,
+            Script::Hangul,
+            Script::Bopomofo,
+        ]
+        .into_iter()
+        .any(|script| scripts.has_script(c, script))
+    })
+}
+
+fn wrap_plain_display(rows: &mut Vec<Range<usize>>, line: &str, offset: usize, width: usize) {
+    if crate::width::visible_width(line) <= width {
+        rows.push(offset..offset + line.len());
+        return;
+    }
+    let mut push = |start: usize, end: usize| {
+        let text = line[start..end].trim_end_matches(pi_port::ecmascript_whitespace);
+        rows.push(offset + start..offset + start + text.len());
+    };
+    let mut segments = line.grapheme_indices(true).peekable();
+    let (mut start, mut end, mut cells) = (0, 0, 0);
+    while let Some((at, first)) = segments.next() {
+        let mut token_cells = crate::width::grapheme_width(first);
+        if !standalone_token(first) {
+            while let Some(&(_, next)) = segments.peek() {
+                if (first == " ") != (next == " ") || standalone_token(next) {
+                    break;
+                }
+                token_cells += crate::width::grapheme_width(next);
+                segments.next();
+            }
+        }
+        let token_end = segments.peek().map_or(line.len(), |&(i, _)| i);
+        let token = &line[at..token_end];
+        let whitespace = token.chars().all(pi_port::ecmascript_whitespace);
+        if token_cells > width && !whitespace {
+            if start < end {
+                push(start, end);
+            }
+            start = at;
+            cells = 0;
+            for (i, grapheme) in token.grapheme_indices(true) {
+                let size = crate::width::grapheme_width(grapheme);
+                if cells + size > width {
+                    push(start, at + i);
+                    start = at + i;
+                    cells = 0;
+                }
+                cells += size;
+            }
+        } else if cells > 0 && cells + token_cells > width {
+            push(start, end);
+            start = if whitespace { token_end } else { at };
+            cells = if whitespace { 0 } else { token_cells };
+        } else {
+            cells += token_cells;
+        }
+        end = token_end;
+    }
+    if start < end {
+        push(start, end);
+    }
+}
+
 fn plain_rows(text: &str, width: usize, trim_wrapped: bool) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
@@ -164,19 +238,16 @@ fn plain_rows(text: &str, width: usize, trim_wrapped: bool) -> Vec<Range<usize>>
         let rest = &text[start..];
         let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
         let line = &rest[..end];
-        let first_row = rows.len();
-        wrap_line(
-            &mut rows,
-            line,
-            start,
-            width,
-            &mut line.grapheme_indices(true),
-        );
-        if trim_wrapped && rows.len() - first_row > 1 {
-            for range in &mut rows[first_row..] {
-                let trimmed = text[range.clone()].trim_end_matches(pi_port::ecmascript_whitespace);
-                range.end = range.start + trimmed.len();
-            }
+        if trim_wrapped {
+            wrap_plain_display(&mut rows, line, start, width);
+        } else {
+            wrap_line(
+                &mut rows,
+                line,
+                start,
+                width,
+                &mut line.grapheme_indices(true),
+            );
         }
         if end == rest.len() {
             break;

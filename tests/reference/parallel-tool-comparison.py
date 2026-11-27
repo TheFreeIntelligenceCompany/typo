@@ -41,6 +41,16 @@ def run(binary, scenario):
                             [("slow", "sleep 0.7; printf slow", 700), ("fast", "printf fast", 0)]
                         )
                     ]
+                    if scenario == "mutations":
+                        calls = [
+                            {"index": 0, "id": "slow", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "first"})}},
+                            {"index": 1, "id": "fast", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "target.txt", "edits": [{"oldText": "first", "newText": "second"}]})}},
+                        ]
+                    if scenario == "write-parallel":
+                        calls = [
+                            {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
+                            {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
+                        ]
                     chunk = {"choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]}
                 else:
                     chunk = {"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]}
@@ -65,9 +75,10 @@ def run(binary, scenario):
             }}}
             (agent / "models.json").write_text(json.dumps(model))
             (root / "sample.txt").write_text("sample contents\n")
+            (root / "target.txt").write_text("original")
             extension_args = []
-            if scenario in ("mixed", "read"):
-                extension_args = ["--tools", "bash,ls" if scenario == "mixed" else "bash,read"]
+            if scenario in ("mixed", "read", "mutations", "write-parallel"):
+                extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
             elif scenario != "builtin":
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
@@ -100,7 +111,7 @@ export default pi => { %s pi.registerTool({
             if len(requests) != 2:
                 raise RuntimeError(f"expected two provider requests, got {len(requests)}")
             log = root / "lifecycle"
-            return execution, results, log.read_text().splitlines() if log.exists() else []
+            return execution, results, log.read_text().splitlines() if log.exists() else [], (root / "target.txt").read_text() if scenario in ("mutations", "write-parallel") else None
         finally:
             server.shutdown()
             server.server_close()
@@ -111,7 +122,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
     differences = []
-    for scenario in ("builtin", "mixed", "read", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle"):
+    for scenario in ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle"):
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

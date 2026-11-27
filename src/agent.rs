@@ -1582,7 +1582,7 @@ impl Agent {
             let builtin = !self.extensions.registered.contains(name)
                 && matches!(
                     name,
-                    "bash" | "powershell" | "ls" | "find" | "grep" | "read"
+                    "bash" | "powershell" | "ls" | "find" | "grep" | "read" | "write" | "edit"
                 );
             if (!extension && !builtin)
                 || (extension && self.extensions.requires_sequential_tool_execution(name))
@@ -1668,9 +1668,27 @@ impl Agent {
         )
         .unwrap_or_else(|| model.clone());
         let resize = self.settings.resize_images;
+        let mut mutation_queues = std::collections::HashMap::new();
+        let mut mutation_waits = Vec::with_capacity(jobs.len());
+        for (index, (_, name, _, extension)) in jobs.iter().enumerate() {
+            let key = prepared[index]
+                .as_ref()
+                .filter(|_| !extension && matches!(name.as_str(), "write" | "edit"))
+                .and_then(|args| args["path"].as_str())
+                .and_then(|path| tools::resolve_path(&shell.cwd, path).ok())
+                .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
+            let wait = key.map(|key| {
+                let (release, next) = std::sync::mpsc::channel();
+                let previous = mutation_queues.insert(key, next);
+                (previous, release)
+            });
+            mutation_waits.push(wait);
+        }
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
-            for (index, (call, name, _, extension)) in jobs.iter().enumerate() {
+            for (index, ((call, name, _, extension), wait)) in
+                jobs.iter().zip(mutation_waits.into_iter()).enumerate()
+            {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
                 };
@@ -1687,6 +1705,9 @@ impl Agent {
                     model.clone()
                 };
                 scope.spawn(move || {
+                    if let Some((Some(previous), _)) = &wait {
+                        let _ = previous.recv();
+                    }
                     let result = if *extension {
                         extensions
                             .call_with_validation(
@@ -1717,6 +1738,9 @@ impl Agent {
                         tools::execute_prepared(name, args, &cancel, &model, resize, &shell)
                             .map_err(|error| error.to_string())
                     };
+                    if let Some((_, release)) = wait {
+                        let _ = release.send(());
+                    }
                     let _ = completion.send(ParallelExtensionMessage::Done(index, result));
                 });
             }

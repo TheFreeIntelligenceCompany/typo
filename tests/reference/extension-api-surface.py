@@ -469,7 +469,9 @@ export default function (pi) {
     const namedProvider = registry.getProvider("named-probe");
     rec({op: "registry.named.facade", keys: keys(namedProvider), id: namedProvider?.id,
          name: namedProvider?.name, models: namedProvider?.getModels().map((model) => model.id),
-         allModels: namedProvider?.getAllModels().map((model) => model.id)});
+         allModels: namedProvider?.getAllModels().map((model) => model.id),
+         filterModels: typeof namedProvider?.filterModels, filterAllModels: typeof namedProvider?.filterAllModels,
+         auth: keys(namedProvider?.auth), headers: namedProvider?.headers});
     const namedModel = registry.find("named-probe", "nm");
     rec({op: "registry.named.find", keys: keys(namedModel), id: namedModel?.id,
          name: namedModel?.name, provider: namedModel?.provider, api: namedModel?.api,
@@ -966,6 +968,8 @@ def main():
     rust_registry = results["rust"]["registry"]["log"]
     compare("registry.log.length", len(pi_registry), len(rust_registry))
     for index, (pi_item, rust_item) in enumerate(zip(pi_registry, rust_registry)):
+        if pi_item.get("op") == rust_item.get("op") == "registry.named.facade":
+            known_gap("named_provider_auth", pi_item.pop("auth"), rust_item.pop("auth"), [])
         compare(f"registry.{pi_item.get('op', index)}", pi_item, rust_item)
 
     # --- turn ---

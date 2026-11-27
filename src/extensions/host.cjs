@@ -812,7 +812,12 @@ let modulesInstalled = false;
 
 const mcpServers = new Map();
 const providers = new Map();
-const nativeProviders = new Map();
+// The native object follows the same registration, rollback and reload as its
+// serializable config. Symbols are omitted from provider metadata sent to Rust.
+const nativeProviderObject = Symbol("nativeProviderObject");
+function registeredNativeProvider(name) {
+    return providers.get(name)?.[nativeProviderObject];
+}
 const providerFacades = new Map();
 const registryProviderChanges = new Map();
 const registryVirtualChanges = new Map();
@@ -958,14 +963,15 @@ function agentProviderModels(name) {
     return result;
 }
 function providerFacade(name) {
-    const native = nativeProviders.get(name);
+    const native = registeredNativeProvider(name);
     if (native) return native;
     if (providerFacades.has(name)) return providerFacades.get(name);
     const config = providers.get(name);
     const status = registryProviders[name];
     const virtual = [...virtualModels.values()].some(({model}) => model.provider === name);
     if (!config && !status && !virtual) return undefined;
-    const models = agentProviderModels(name);
+    const allModels = () => agentProviderModels(name);
+    const chatModels = () => allModels().filter(model => (model.type ?? "chat") === "chat");
     const stream = config?.streamSimple && ((model,context,options) =>
         config.streamSimple(model,context,options));
     const facade = virtual
@@ -973,7 +979,7 @@ function providerFacade(name) {
             id:name,
             name:config?.name ?? status?.name ?? name,
             auth:{},
-            getModels:() => models,
+            getModels:chatModels,
             stream:stream ?? ((model,context,options) => registryChat("models.stream",model,context,options)),
             streamSimple:stream ?? ((model,context,options) => registryChat("models.streamSimple",model,context,options)),
         }
@@ -981,12 +987,12 @@ function providerFacade(name) {
             id:name,
             name:config?.name ?? status?.name ?? name,
             ...(config?.baseUrl !== undefined && {baseUrl:config.baseUrl}),
-            ...(config && {headers:{...config.headers}, refreshModels:config.refreshModels}),
+            ...(config && {headers:undefined, refreshModels:config.refreshModels}),
             auth:{},
-            getModels:() => models,
-            getAllModels:() => models,
-            filterModels:models => models,
-            filterAllModels:models => models,
+            getModels:chatModels,
+            getAllModels:allModels,
+            filterModels:undefined,
+            filterAllModels:undefined,
             stream:stream ?? ((model,context,options) => registryChat("models.stream",model,context,options)),
             streamSimple:stream ?? ((model,context,options) => registryChat("models.streamSimple",model,context,options)),
         };
@@ -994,7 +1000,7 @@ function providerFacade(name) {
     return facade;
 }
 async function resolveNativeAuth(name) {
-    const native = nativeProviders.get(name);
+    const native = registeredNativeProvider(name);
     if (!native?.auth) return undefined;
     try {
         if (typeof native.auth.apiKey?.resolve === "function") {
@@ -1020,7 +1026,7 @@ function modelRegistry() {
     const find = (type,provider,id) => {
         const model = registryGroup(type,provider)?.get(id);
         const config = providers.get(provider);
-        if (!model || !config || nativeProviders.has(provider) || "headers" in model) return model;
+        if (!model || !config || registeredNativeProvider(provider) || "headers" in model) return model;
         return {...model, headers:config.headers};
     };
     return {
@@ -1049,9 +1055,9 @@ function modelRegistry() {
             };
         },
         getProvider:provider => providerFacade(provider),
-        getRegisteredNativeProvider:provider => nativeProviders.get(provider),
+        getRegisteredNativeProvider:provider => registeredNativeProvider(provider),
         getRegisteredProviderConfig(provider) {
-            if (nativeProviders.has(provider)) return undefined;
+            if (registeredNativeProvider(provider)) return undefined;
             const config = providers.get(provider);
             if (!config) return undefined;
             const {streamSimple,oauth,refreshModels,...rest} = config;
@@ -1078,13 +1084,13 @@ function modelRegistry() {
         async getProviderAuth(provider) {
             const native = await resolveNativeAuth(provider);
             if (native !== undefined) return native;
-            if (nativeProviders.has(provider)) return undefined;
+            if (registeredNativeProvider(provider)) return undefined;
             return (await registryOperation("models.getProviderAuth",provider)) ?? undefined;
         },
         async getApiKeyForProvider(provider) {
             const native = await resolveNativeAuth(provider);
             if (native !== undefined) return native.auth?.apiKey;
-            if (nativeProviders.has(provider)) return undefined;
+            if (registeredNativeProvider(provider)) return undefined;
             try {
                 return (await registryOperation("models.getProviderAuth",provider))?.auth.apiKey;
             } catch {
@@ -1293,6 +1299,7 @@ function nativeProviderConfig(provider) {
         ...(normalized.length > 0 && {models:normalized}),
         ...(api && {api}),
         native:true,
+        [nativeProviderObject]:provider,
         streamSimple(model, context, options) {
             return (provider.streamSimple ?? provider.stream)(model, context, options);
         },
@@ -1366,7 +1373,7 @@ function providerApi(path, changes) {
                 }
                 validateProviderModels(config.models);
                 const id = providerOrName;
-                const hadNative = nativeProviders.delete(id);
+                const hadNative = Boolean(registeredNativeProvider(id));
                 invalidateProviderFacade(id);
                 const defined = Object.fromEntries(Object.entries(config).filter(([,value]) => value !== undefined));
                 const patch = {...defined};
@@ -1396,11 +1403,9 @@ function providerApi(path, changes) {
             const id = providerOrName.id.trim();
             if (!id) throw Error("Provider id must not be empty.");
             const native = nativeProviderConfig(providerOrName);
-            nativeProviders.set(id, providerOrName);
             apply(id,native,native,true);
         },
         unregisterProvider(name) {
-            nativeProviders.delete(name);
             invalidateProviderFacade(name);
             apply(name,undefined);
         },

@@ -219,7 +219,7 @@ impl<'a> Options<'a> {
             })
             .ok_or("Invalid Codex Responses URL")?;
         Ok(Self {
-            cache: connection.codex_socket.get_or_init(Default::default),
+            cache: connection.codex_socket.as_ref().ok_or("Missing Codex WebSocket cache")?,
             transport: &connection.transport,
             session,
             account,

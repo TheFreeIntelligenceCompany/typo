@@ -505,6 +505,7 @@ mod tests {
         let (message, stop) = response.finish(&model(), &events).unwrap();
         assert_eq!(stop, "stop");
         assert_eq!(message["content"].as_str(), Some("hello"));
+        assert_eq!(message["_sourceBlocks"]["blocks"][0]["text"].as_str(), Some("hello"));
     }
 
     #[test]
@@ -517,6 +518,7 @@ mod tests {
         assert_eq!(stop, "tool_calls");
         assert_eq!(message["tool_calls"][0]["function"]["name"].as_str(), Some("read"));
         assert_eq!(json::parse(message["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap()["path"].as_str(), Some("marker.txt"));
+        assert_eq!(message["_sourceBlocks"]["blocks"][0]["name"].as_str(), Some("read"));
     }
 
     #[test]

@@ -235,6 +235,12 @@ impl Stream {
         Ok(index)
     }
 
+    /// Pi's pi-messages adapter reports transport failures as a fresh error
+    /// message. Only a terminal `done`/`error` event keeps streamed blocks.
+    pub fn discards_partial_on_failure(&self, model: &Value) -> bool {
+        model["api"] == "pi-messages" && !self.pi_messages.terminal()
+    }
+
     /// Build the transcript in the same block order clients saw while streaming.
     pub fn finish_message(self, message: &mut Value, model: &Value) {
         if let Some(scripted) = self.scripted {

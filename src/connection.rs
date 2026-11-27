@@ -295,7 +295,7 @@ pub(crate) fn provider_key(
 
 #[derive(Clone)]
 pub struct Connection {
-    pub(crate) codex_socket: std::sync::OnceLock<crate::codex_responses::websocket::SharedCache>,
+    pub(crate) codex_socket: Option<crate::codex_responses::websocket::SharedCache>,
     pub stream_host: Option<std::sync::Weak<crate::extensions::Host>>,
     registration: Value,
     supplied_key: bool,
@@ -482,7 +482,7 @@ impl Connection {
                 .unwrap_or("medium"),
         );
         Ok(Self {
-            codex_socket: Default::default(),
+            codex_socket: (api == "openai-codex-responses").then(Default::default),
             http_timeouts: crate::provider::http_idle::Timeouts::load(&settings)?,
             provider_retries: crate::provider::RetrySettings::load(&settings),
             transport: settings["transport"].as_str().unwrap_or("auto").into(),

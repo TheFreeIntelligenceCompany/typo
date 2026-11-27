@@ -224,6 +224,7 @@ pub(crate) fn chat(
         &mut stream,
         events,
     );
+    let discard_partial = stream.discards_partial_on_failure(&descriptor);
     stream.finish_message(&mut reply, &descriptor);
     match result {
         Ok((_, reason)) => {
@@ -244,6 +245,9 @@ pub(crate) fn chat(
             .into();
             reply["errorMessage"] = error.to_string().into();
         }
+    }
+    if discard_partial && matches!(reply["stopReason"].as_str(), Some("aborted" | "error")) {
+        reply["content"] = Value::new_array();
     }
     reply["thinkingLevel"] = connection.thinking.into();
     Ok(reply)

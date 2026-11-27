@@ -529,6 +529,56 @@ fn streaming_state_and_abort_are_responsive() {
     assert_eq!(c.until_before("id", "abort", deadline)["success"], true);
     assert_eq!(c.cmd("get_state")["data"]["isStreaming"], false);
 }
+
+#[test]
+fn pi_messages_discards_partial_content_when_the_stream_fails_before_a_terminal_event() {
+    let mut c = Client::with_args(
+        "pi-messages-abort",
+        "printf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\ndata: {\"type\":\"start\"}\\n\\ndata: {\"type\":\"text_start\",\"contentIndex\":0}\\n\\ndata: {\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"partial\"}\\n\\n'; exec sleep 30",
+        |dir| {
+            fs::write(
+                dir.join("models.json"),
+                r#"{"providers":{"local-pi":{"api":"pi-messages","baseUrl":"https://local.fixture.dev","apiKey":"fixture","models":[{"id":"m"}]}}}"#,
+            )
+            .unwrap();
+        },
+        &["--model", "local-pi/m"],
+    );
+    c.send(object! {"type":"prompt",message:"wait"});
+    c.until("type", "message_update");
+    c.send(object! {"type":"abort",id:"abort"});
+    let end = c.until("type", "agent_end");
+    assert_eq!(end["messages"][2]["stopReason"], "aborted");
+    assert!(
+        end["messages"][2]["content"].is_empty(),
+        "{}",
+        end["messages"][2]
+    );
+    c.until("type", "agent_settled");
+}
+
+#[test]
+fn pi_messages_keeps_partial_content_when_the_gateway_sends_a_terminal_error() {
+    let mut c = Client::with_args(
+        "pi-messages-terminal-error",
+        "printf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\ndata: {\"type\":\"start\"}\\n\\ndata: {\"type\":\"text_start\",\"contentIndex\":0}\\n\\ndata: {\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"partial\"}\\n\\ndata: {\"type\":\"error\",\"reason\":\"error\",\"usage\":{\"input\":2,\"output\":1,\"totalTokens\":3},\"errorMessage\":\"gateway down\"}\\n\\n'",
+        |dir| {
+            fs::write(
+                dir.join("models.json"),
+                r#"{"providers":{"local-pi":{"api":"pi-messages","baseUrl":"https://local.fixture.dev","apiKey":"fixture","models":[{"id":"m"}]}}}"#,
+            )
+            .unwrap();
+        },
+        &["--model", "local-pi/m"],
+    );
+    c.send(object! {"type":"prompt",message:"hello"});
+    let end = c.until("type", "agent_end");
+    assert_eq!(end["messages"][2]["stopReason"], "error");
+    assert_eq!(end["messages"][2]["content"][0]["text"], "partial");
+    assert_eq!(end["messages"][2]["errorMessage"], "gateway down");
+    c.until("type", "agent_settled");
+}
+
 #[test]
 fn follows_queued_input_after_stream_finishes() {
     let mut c = Client::configured(

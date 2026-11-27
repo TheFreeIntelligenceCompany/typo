@@ -16,16 +16,50 @@ only the agent-level retry policy is observed. Loopback only; synthetic
 credentials only (a fixture AWS key pair and an unsigned Codex JWT
 whose payload carries a fixture chatgpt_account_id).
 """
-import base64, json, os, queue, subprocess, sys, tempfile, threading, time, zlib
+import base64, hashlib, json, os, queue, struct, subprocess, sys, tempfile, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 MARKER = "lumen-68453"
 REQUESTS = []  # (api, body)
+SEEN = []  # request observations: api/path/query/headers/body/connection
 LOCK = threading.Lock()
 COUNTS = {}  # (api, scenario) -> request count, reset per CLI run
 SLOW_RELEASE = threading.Event()
 SCENARIOS = ("retryonce", "always503", "perm400", "slowstream")
+WS_ATTEMPTS = 0
+WS_CONNECTIONS = 0
+WS_REFUSE = threading.Event()
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+def ws_frame(payload, opcode=1):
+    if isinstance(payload, str):
+        payload = payload.encode()
+    n = len(payload)
+    if n < 126:
+        head = bytes([0x80 | opcode, n])
+    elif n < 65536:
+        head = bytes([0x80 | opcode, 126]) + struct.pack("!H", n)
+    else:
+        head = bytes([0x80 | opcode, 127]) + struct.pack("!Q", n)
+    return head + payload
+
+def ws_read(rfile):
+    """Read one client frame; clients must mask. Returns (fin, opcode, payload)."""
+    head = rfile.read(2)
+    if len(head) != 2:
+        return None
+    fin, opcode = bool(head[0] & 0x80), head[0] & 0x0F
+    masked, n = bool(head[1] & 0x80), head[1] & 0x7F
+    if n == 126:
+        n = struct.unpack("!H", rfile.read(2))[0]
+    elif n == 127:
+        n = struct.unpack("!Q", rfile.read(8))[0]
+    mask = rfile.read(4) if masked else b""
+    payload = rfile.read(n)
+    if masked:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return fin, opcode, payload
 
 def sse(lines):
     return "".join(f"data: {json.dumps(x)}\n\n" if x != "[DONE]" else "data: [DONE]\n\n" for x in lines)
@@ -155,31 +189,34 @@ CODEX_KEY = ".".join([
 def _sse_data(events):
     return "".join(f"data: {json.dumps(e)}\n\n" for e in events)
 
-def responses_events(text_marker=None, tool=False):
-    """OpenAI Responses SSE (also azure/codex-responses on the wire)."""
+def responses_event_list(text_marker=None, tool=False):
+    """OpenAI Responses events (also azure/codex-responses on the wire)."""
     if tool:
         call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read",
                 "arguments": "", "status": "in_progress"}
         done_call = dict(call, arguments='{"path":"marker.txt"}', status="completed")
         usage = {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8}
-        return _sse_data([
+        return [
             {"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}},
             {"type": "response.output_item.added", "output_index": 0, "item": call},
             {"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_1", "delta": '{"path":"marker.txt"}'},
             {"type": "response.output_item.done", "output_index": 0, "item": done_call},
             {"type": "response.completed", "response": {"id": "resp_1", "status": "completed", "output": [done_call], "usage": usage}},
-        ])
+        ]
     item = {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": text_marker, "annotations": []}]}
     usage = {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
-    return _sse_data([
+    return [
         {"type": "response.created", "response": {"id": "resp_2", "status": "in_progress"}},
         {"type": "response.output_item.added", "output_index": 0,
          "item": {"type": "message", "id": "msg_1", "role": "assistant", "content": []}},
         {"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "item_id": "msg_1", "delta": text_marker},
         {"type": "response.output_item.done", "output_index": 0, "item": item},
         {"type": "response.completed", "response": {"id": "resp_2", "status": "completed", "output": [item], "usage": usage}},
-    ])
+    ]
+
+def responses_events(text_marker=None, tool=False):
+    return _sse_data(responses_event_list(text_marker=text_marker, tool=tool))
 
 def bedrock_frame(payload_obj, event_type=None, exception_type=None, message_type="event"):
     """One Amazon Event Stream frame with valid prelude/message CRC32s."""
@@ -248,7 +285,99 @@ def error_payload(api, status, message):
     return {"error": {"message": message, "code": status}}
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
+    def observe(self, api, body, connection=None, method="POST"):
+        parts = urlsplit(self.path)
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        with LOCK:
+            REQUESTS.append((api, body))
+            SEEN.append({"api": api, "path": parts.path, "query": parts.query,
+                         "method": method, "headers": headers, "body": body,
+                         "connection": connection,
+                         "previous_response_id": body.get("previous_response_id"),
+                         "input_items": len(body.get("input") or []) if isinstance(body.get("input"), list) else None})
+    def do_GET(self):
+        global WS_ATTEMPTS, WS_CONNECTIONS
+        parts = urlsplit(self.path)
+        if parts.path.endswith("/codex/responses") and self.headers.get("Upgrade", "").lower() == "websocket":
+            with LOCK:
+                WS_ATTEMPTS += 1
+                WS_CONNECTIONS += 1
+                connection = WS_CONNECTIONS
+            if WS_REFUSE.is_set():
+                data = b'{"error":{"message":"websocket unavailable"}}'
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.handle_websocket(connection)
+            return
+        if parts.path.endswith("/codex/responses"):
+            with LOCK:
+                WS_ATTEMPTS += 1
+        self.send_error(404)
+    def handle_websocket(self, connection):
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            self.send_error(400)
+            return
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.close_connection = True
+        self.connection.settimeout(60)
+        pending = b""
+        pending_opcode = None
+        try:
+            while True:
+                frame = ws_read(self.rfile)
+                if frame is None:
+                    return
+                fin, opcode, payload = frame
+                if opcode == 8:
+                    try:
+                        self.wfile.write(ws_frame(payload, 8))
+                        self.wfile.flush()
+                    except OSError:
+                        pass
+                    return
+                if opcode == 9:
+                    self.wfile.write(ws_frame(payload, 10))
+                    self.wfile.flush()
+                    continue
+                if opcode == 10:
+                    continue
+                if opcode in (1, 2):
+                    pending, pending_opcode = payload, opcode
+                elif opcode == 0:
+                    pending += payload
+                else:
+                    continue
+                if not fin:
+                    continue
+                message, pending = pending, b""
+                if pending_opcode != 1:
+                    continue
+                frame_body = json.loads(message)
+                frame_body.pop("type", None)
+                text = json.dumps(frame_body)
+                scenario = next((s for s in SCENARIOS if s in text), "happy")
+                self.observe("openai-codex-responses", frame_body, connection, method="WS")
+                with LOCK:
+                    COUNTS[("openai-codex-responses", scenario)] = COUNTS.get(("openai-codex-responses", scenario), 0) + 1
+                tool = "function_call_output" not in text
+                for event in responses_event_list(text_marker=MARKER, tool=tool):
+                    self.wfile.write(ws_frame(json.dumps(event)))
+                    self.wfile.flush()
+                    time.sleep(0.005)
+        except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+            return
     def route_api(self):
         """Map request path/headers to an advertised API (most specific first)."""
         parts = urlsplit(self.path)
@@ -286,8 +415,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         text = json.dumps(body)
         scenario = next((s for s in SCENARIOS if s in text), "happy")
+        self.observe(api, body)
         with LOCK:
-            REQUESTS.append((api, body))
             COUNTS[(api, scenario)] = COUNTS.get((api, scenario), 0) + 1
             count = COUNTS[(api, scenario)]
         content_type = "application/vnd.amazon.eventstream" if api == "bedrock-converse-stream" else "text/event-stream"
@@ -328,6 +457,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
 # (provider, api, baseUrl path suffix, apiKey). The vertex suffix keeps its
 # :streamGenerateContent path distinct from google-generative-ai.
 APIS = [
@@ -356,10 +491,11 @@ def models_json(port):
     return {"providers": {p: {"api": a, "baseUrl": f"http://127.0.0.1:{port}{suffix}",
                               "apiKey": key, "models": [{"id": "m"}]} for p, a, suffix, key in APIS}}
 
-def run_cli(exe, agent_dir, work, provider, model, extra):
+def run_cli(exe, agent_dir, work, provider, model, extra, env_extra=None):
     env = dict(PATH=os.environ["PATH"], PI_CODING_AGENT_DIR=agent_dir,
                PI_CODING_AGENT_SESSION_DIR=os.path.join(agent_dir, "sessions"), HOME=agent_dir,
                PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", **FIXTURE_ENV)
+    env.update(env_extra or {})
     cmd = [exe, "--mode", "json", "--no-extensions", "--no-skills", "--no-context-files",
            "--provider", provider, "--model", model] + extra
     p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=20)
@@ -456,6 +592,10 @@ def run_rpc_scenario(exe, base_models, provider, api, scenario, failures):
         settings = json.loads(json.dumps(RETRY_SETTINGS))
         if scenario == "provider_retry":
             settings["retry"].update(enabled=False, provider={"maxRetries": 1, "maxRetryDelayMs": 4000})
+        if api == "openai-codex-responses":
+            # Agent retry policy is observed over HTTP status responses; the
+            # WebSocket wire path has its own scenarios below.
+            settings["transport"] = "sse"
         if scenario == "abort_retry": settings["retry"]["baseDelayMs"] = 60000
         open(os.path.join(agent, "settings.json"), "w").write(json.dumps(settings))
         with LOCK: COUNTS.clear(); before = len(REQUESTS)
@@ -525,6 +665,261 @@ def check_rpc_scenarios(pi, rust, base_models, failures):
             if scenario == "abort_stream" and (not a["assistants"] or a["assistants"][-1][1] != "aborted"):
                 failures.append(f"{api}/abort_stream final stop pi={a['assistants']}")
 
+WS_TRANSPORTS = ("websocket", "websocket-cached", "sse")
+
+def ws_diagnostics(events):
+    out = []
+    for e in events:
+        if e.get("type") != "agent_end":
+            continue
+        for m in e.get("messages", []):
+            if m.get("role") != "assistant":
+                continue
+            for d in m.get("diagnostics") or []:
+                if d.get("type") == "provider_transport_failure":
+                    details = d.get("details") or {}
+                    out.append((details.get("configuredTransport"), details.get("fallbackTransport"),
+                                details.get("phase"), details.get("eventsEmitted"),
+                                isinstance(details.get("requestBytes"), int) and details.get("requestBytes") > 0))
+    return out
+
+def ws_headers(seen):
+    out = []
+    for r in seen:
+        if r["method"] != "WS":
+            continue
+        h = r["headers"]
+        out.append((h.get("openai-beta"), h.get("chatgpt-account-id"),
+                    (h.get("authorization") or "").split(" ", 1)[0],
+                    bool(h.get("session-id")), bool(h.get("x-client-request-id"))))
+    return out
+
+def run_ws_scenario(exe, base_models, transport, failures):
+    with tempfile.TemporaryDirectory(prefix=f"dp-ws-{transport}-") as root:
+        agent = os.path.join(root, "agent"); work = os.path.join(root, "work")
+        os.makedirs(agent); os.makedirs(work)
+        open(os.path.join(agent, "models.json"), "w").write(json.dumps(base_models))
+        open(os.path.join(agent, "settings.json"), "w").write(json.dumps({"transport": transport}))
+        open(os.path.join(work, "marker.txt"), "w").write(MARKER)
+        with LOCK:
+            before = len(SEEN); attempts0 = WS_ATTEMPTS; conns0 = WS_CONNECTIONS
+        rc1, ev1, err1 = run_cli(exe, agent, work, "local-codex", "m", ["Use the read tool to read marker.txt. Reply with only the contents."])
+        rc2, ev2, err2 = run_cli(exe, agent, work, "local-codex", "m", ["--continue", "From our conversation, repeat the exact marker again. No tools."])
+        with LOCK:
+            seen = [r for r in SEEN[before:] if r["api"] == "openai-codex-responses"]
+            attempts = WS_ATTEMPTS - attempts0
+            connections = WS_CONNECTIONS - conns0
+        groups = []
+        for r in seen:
+            if r["connection"] is not None and r["connection"] not in groups:
+                groups.append(r["connection"])
+        reads = [e for e in ev1 if e.get("type") == "tool_execution_end"
+                 and e.get("toolName") == "read" and e.get("isError") is False]
+        summary = {
+            "rc": (rc1, rc2),
+            "attempts": attempts,
+            "connections": connections,
+            "requests": len(seen),
+            "methods": [r["method"] for r in seen],
+            "groups": [None if r["connection"] is None else groups.index(r["connection"]) for r in seen],
+            "previous": [r["previous_response_id"] for r in seen],
+            "delta_items": [r["input_items"] for r in seen],
+            "texts": [[t for t in texts] for texts in (normalize(ev1)[1], normalize(ev2)[1])],
+            "reads": len(reads),
+            "headers": ws_headers(seen),
+            "stderr": (err1 + err2).strip(),
+        }
+        if not (rc1 == rc2 == 0) or summary["stderr"]:
+            failures.append(f"codex/{transport}/{os.path.basename(exe)} rc={rc1}/{rc2} stderr={summary['stderr'][:200]!r}")
+        if summary["reads"] != 1 or MARKER not in summary["texts"][0][-1]:
+            failures.append(f"codex/{transport}/{os.path.basename(exe)} turn1 texts={summary['texts'][0]} reads={summary['reads']}")
+        if not summary["texts"][1] or MARKER not in summary["texts"][1][-1]:
+            failures.append(f"codex/{transport}/{os.path.basename(exe)} turn2 texts={summary['texts'][1]}")
+        return summary
+
+def run_ws_fallback(exe, base_models, failures):
+    with tempfile.TemporaryDirectory(prefix="dp-ws-fallback-") as root:
+        agent = os.path.join(root, "agent"); work = os.path.join(root, "work")
+        os.makedirs(agent); os.makedirs(work)
+        open(os.path.join(agent, "models.json"), "w").write(json.dumps(base_models))
+        open(os.path.join(agent, "settings.json"), "w").write(json.dumps({"transport": "websocket"}))
+        open(os.path.join(work, "marker.txt"), "w").write(MARKER)
+        with LOCK:
+            before = len(SEEN); attempts0 = WS_ATTEMPTS
+        WS_REFUSE.set()
+        try:
+            rc1, ev1, err1 = run_cli(exe, agent, work, "local-codex", "m", ["Use the read tool to read marker.txt. Reply with only the contents."])
+        finally:
+            WS_REFUSE.clear()
+        with LOCK:
+            seen = [r for r in SEEN[before:] if r["api"] == "openai-codex-responses"]
+            attempts = WS_ATTEMPTS - attempts0
+        reads = [e for e in ev1 if e.get("type") == "tool_execution_end"
+                 and e.get("toolName") == "read" and e.get("isError") is False]
+        summary = {
+            "rc": rc1,
+            "attempts": attempts,
+            "methods": [r["method"] for r in seen],
+            "requests": len(seen),
+            "texts": normalize(ev1)[1],
+            "reads": len(reads),
+            "diagnostics": ws_diagnostics(ev1),
+            "stderr": err1.strip(),
+        }
+        if rc1 != 0 or summary["stderr"]:
+            failures.append(f"codex/fallback/{os.path.basename(exe)} rc={rc1} stderr={summary['stderr'][:200]!r}")
+        return summary
+
+def check_ws_scenarios(pi, rust, base_models, failures):
+    for transport in WS_TRANSPORTS:
+        got = {}
+        for label, exe in [("pi", pi), ("rust", rust)]:
+            try: got[label] = run_ws_scenario(exe, base_models, transport, failures)
+            except Exception as exc: failures.append(f"codex/{transport}/{label} raised {exc!r}"); got[label] = None
+        if not all(got.values()): continue
+        a, b = got["pi"], got["rust"]
+        for key in ("rc", "attempts", "connections", "requests", "methods", "groups", "previous", "texts", "reads", "headers"):
+            if a[key] != b[key]: failures.append(f"codex/{transport} {key} differs pi={a[key]} rust={b[key]}")
+        expected = {
+            "sse": {"attempts": 0, "connections": 0, "requests": 3, "methods": ["POST"] * 3,
+                    "groups": [None] * 3, "previous": [None] * 3, "headers": []},
+            "websocket": {"attempts": 2, "connections": 2, "requests": 3, "methods": ["WS"] * 3,
+                          "groups": [0, 0, 1], "previous": [None] * 3},
+            "websocket-cached": {"attempts": 2, "connections": 2, "requests": 3, "methods": ["WS"] * 3,
+                                 "groups": [0, 0, 1], "previous": [None, "resp_1", None]},
+        }[transport]
+        for key, want in expected.items():
+            if a[key] != want: failures.append(f"codex/{transport} pi {key}={a[key]} expected {want}")
+        if transport == "websocket-cached" and a["delta_items"][1] != 1:
+            failures.append(f"codex/{transport} cached continuation input items={a['delta_items']} expected 1")
+        if transport != "sse":
+            if not all(h[0] == "responses_websockets=2026-02-06" and h[1] == "acct-fixture"
+                       and h[2] == "Bearer" and h[3] and h[4] for h in a["headers"]):
+                failures.append(f"codex/{transport} handshake headers={a['headers']}")
+        print(f"[openai-codex-responses] ws {transport}: requests={a['requests']} attempts={a['attempts']} groups={a['groups']} previous={a['previous']}")
+    got = {}
+    for label, exe in [("pi", pi), ("rust", rust)]:
+        try: got[label] = run_ws_fallback(exe, base_models, failures)
+        except Exception as exc: failures.append(f"codex/fallback/{label} raised {exc!r}"); got[label] = None
+    if all(got.values()):
+        a, b = got["pi"], got["rust"]
+        for key in ("rc", "attempts", "methods", "requests", "texts", "reads", "diagnostics"):
+            if a[key] != b[key]: failures.append(f"codex/fallback {key} differs pi={a[key]} rust={b[key]}")
+        if a["attempts"] != 1:
+            failures.append(f"codex/fallback pi attempts={a['attempts']}")
+        if a["requests"] != 2 or a["methods"] != ["POST", "POST"]:
+            failures.append(f"codex/fallback pi requests={a['requests']} methods={a['methods']}")
+        if a["reads"] != 1 or not a["texts"] or MARKER not in a["texts"][-1]:
+            failures.append(f"codex/fallback pi texts={a['texts']} reads={a['reads']}")
+        want = ("websocket", "sse", "before_message_stream_start", False, True)
+        if a["diagnostics"] != [want]:
+            failures.append(f"codex/fallback pi diagnostics={a['diagnostics']} expected {[want]}")
+        print(f"[openai-codex-responses] ws fallback: requests={a['requests']} diagnostics={a['diagnostics']}")
+
+AUTH_HEADERS = ("authorization", "x-api-key", "x-goog-api-key", "api-key", "chatgpt-account-id")
+AUTH_EXPECT = {
+    "openai-completions": {"authorization": "Bearer fixture"},
+    "anthropic-messages": {"x-api-key": "fixture"},
+    "google-generative-ai": {"x-goog-api-key": "fixture"},
+    "openai-responses": {"authorization": "Bearer fixture"},
+    "azure-openai-responses": {"api-key": "fixture"},
+    "openai-codex-responses": {"authorization": f"Bearer {CODEX_KEY}", "chatgpt-account-id": "acct-fixture"},
+    "mistral-conversations": {"authorization": "Bearer fixture"},
+    "google-vertex": {"x-goog-api-key": "fixture"},
+    "bedrock-converse-stream": {"authorization": "Bearer fixture"},
+    "pi-messages": {"authorization": "Bearer fixture"},
+}
+
+def auth_shape(seen):
+    return [{k: r["headers"][k] for k in AUTH_HEADERS if k in r["headers"]} for r in seen]
+
+def run_azure_config(exe, base_models, failures):
+    """Azure deployment map + api-version on the wire (custom loopback base)."""
+    models = json.loads(json.dumps(base_models))
+    base = models["providers"]["local-azure"]["baseUrl"]
+    models["providers"]["local-azure"]["baseUrl"] = base + "/azure"
+    env = {"AZURE_OPENAI_DEPLOYMENT_NAME_MAP": "m=fixture-deploy",
+           "AZURE_OPENAI_API_VERSION": "2025-04-01-preview"}
+    with tempfile.TemporaryDirectory(prefix="dp-azure-config-") as root:
+        agent = os.path.join(root, "agent"); work = os.path.join(root, "work")
+        os.makedirs(agent); os.makedirs(work)
+        open(os.path.join(agent, "models.json"), "w").write(json.dumps(models))
+        open(os.path.join(work, "marker.txt"), "w").write(MARKER)
+        with LOCK: before = len(SEEN)
+        rc, ev, err = run_cli(exe, agent, work, "local-azure", "m",
+                              ["Use the read tool to read marker.txt. Reply with only the contents."],
+                              env_extra=env)
+        with LOCK: seen = [r for r in SEEN[before:] if r["api"] == "azure-openai-responses"]
+        texts = normalize(ev)[1]
+        if rc != 0 or err.strip():
+            failures.append(f"azure/config/{os.path.basename(exe)} rc={rc} stderr={err[:200]!r}")
+        if not texts or MARKER not in texts[-1]:
+            failures.append(f"azure/config/{os.path.basename(exe)} texts={texts}")
+        if not seen:
+            failures.append(f"azure/config/{os.path.basename(exe)} made no azure requests")
+        shape = [(r["path"], r["query"], r["headers"].get("api-key"),
+                  "authorization" in r["headers"], r["body"].get("model")) for r in seen]
+        want = [("/azure/responses", "api-version=2025-04-01-preview", "fixture", False,
+                 "fixture-deploy")] * len(shape)
+        if shape != want:
+            failures.append(f"azure/config/{os.path.basename(exe)} shape={shape} expected={want}")
+        return {"shape": shape, "texts": texts}
+
+def run_bedrock_sigv4(exe, base_models, failures):
+    """SigV4 path selected by AWS_BEDROCK_SKIP_AUTH (bearer is covered above)."""
+    with tempfile.TemporaryDirectory(prefix="dp-bedrock-sigv4-") as root:
+        agent = os.path.join(root, "agent"); work = os.path.join(root, "work")
+        os.makedirs(agent); os.makedirs(work)
+        open(os.path.join(agent, "models.json"), "w").write(json.dumps(base_models))
+        open(os.path.join(work, "marker.txt"), "w").write(MARKER)
+        with LOCK: before = len(SEEN)
+        rc, ev, err = run_cli(exe, agent, work, "local-bedrock", "m",
+                              ["Use the read tool to read marker.txt. Reply with only the contents."],
+                              env_extra={"AWS_BEDROCK_SKIP_AUTH": "1"})
+        with LOCK: seen = [r for r in SEEN[before:] if r["api"] == "bedrock-converse-stream"]
+        texts = normalize(ev)[1]
+        if rc != 0 or err.strip():
+            failures.append(f"bedrock/sigv4/{os.path.basename(exe)} rc={rc} stderr={err[:200]!r}")
+        if not texts or MARKER not in texts[-1]:
+            failures.append(f"bedrock/sigv4/{os.path.basename(exe)} texts={texts}")
+        if not seen:
+            failures.append(f"bedrock/sigv4/{os.path.basename(exe)} made no bedrock requests")
+        auth = []
+        for r in seen:
+            h = r["headers"]
+            auth.append((h.get("authorization", ""), h.get("x-amz-date", "")))
+        for authorization, date in auth:
+            if not authorization.startswith("AWS4-HMAC-SHA256 Credential=") or "/us-east-1/bedrock/aws4_request" not in authorization:
+                failures.append(f"bedrock/sigv4/{os.path.basename(exe)} authorization={authorization[:100]!r}")
+            if not date:
+                failures.append(f"bedrock/sigv4/{os.path.basename(exe)} missing x-amz-date")
+        return {"auth": auth, "texts": texts}
+
+def check_transport_config(pi, rust, base_models, failures):
+    for name, run in (("azure", run_azure_config), ("bedrock-sigv4", run_bedrock_sigv4)):
+        got = {}
+        for label, exe in [("pi", pi), ("rust", rust)]:
+            try: got[label] = run(exe, base_models, failures)
+            except Exception as exc: failures.append(f"{name}/{label} raised {exc!r}"); got[label] = None
+        if not all(got.values()): continue
+        a, b = got["pi"], got["rust"]
+        if name == "azure":
+            if a["shape"] != b["shape"]:
+                failures.append(f"azure/config shape differs pi={a['shape']} rust={b['shape']}")
+            print(f"[azure-openai-responses] config: {a['shape']}")
+        else:
+            def scope(auth):
+                out = []
+                for authorization, _ in auth:
+                    credential = authorization.split("Credential=", 1)[1].split(",", 1)[0]
+                    parts = credential.split("/")
+                    out.append(tuple(parts[1:]))
+                return out
+            pa, pb = scope(a["auth"]), scope(b["auth"])
+            if pa != pb:
+                failures.append(f"bedrock/sigv4 scope differs pi={pa} rust={pb}")
+            print(f"[bedrock-converse-stream] sigv4: requests={len(a['auth'])} scope={pa}")
+
 def tool_names(api, request):
     if api == "bedrock-converse-stream":
         return [t.get("toolSpec", {}).get("name") for t in request.get("toolConfig", {}).get("tools", [])]
@@ -539,7 +934,7 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     pi, rust = map(os.path.abspath, sys.argv[1:])
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failures = []
@@ -555,9 +950,11 @@ def main():
                 with LOCK: before = len(REQUESTS)
                 rc1, ev1, err1 = run_cli(exe, agent, work, provider, "m", ["Use the read tool to read marker.txt. Reply with only the contents."])
                 rc2, ev2, err2 = run_cli(exe, agent, work, provider, "m", ["--continue", "From our conversation, repeat the exact marker again. No tools."])
-                with LOCK: reqs = [b for a, b in REQUESTS[before:] if a == api]
+                with LOCK:
+                    reqs = [b for a, b in REQUESTS[before:] if a == api]
+                    auth = auth_shape([r for r in SEEN[before:] if r["api"] == api])
                 seq1, txt1 = normalize(ev1); seq2, txt2 = normalize(ev2)
-                summaries[label] = (seq1, txt1, txt2, reqs)
+                summaries[label] = (seq1, txt1, txt2, reqs, auth)
                 reads = [event for event in ev1 if event.get("type") == "tool_execution_end"
                          and event.get("toolName") == "read" and event.get("isError") is False]
                 ok = (rc1 == rc2 == 0 and txt1 and txt1[-1].strip() == MARKER and txt2
@@ -567,9 +964,14 @@ def main():
                 print(f"[{api}] {label}: rc={rc1}/{rc2} text1={txt1[-1].strip() if txt1 else ''!r} text2_ok={bool(txt2 and MARKER in txt2[-1])} requests={len(reqs)} stderr={err1.strip()[:120]!r}")
                 if not ok: failures.append(f"{api}/{label} scenario failed rc={rc1}/{rc2} texts={txt1}/{txt2} err={err1[:300]}")
         # compare shapes
-        (s1, t1, t1b, r1), (s2, t2, t2b, r2) = summaries["pi"], summaries["rust"]
+        (s1, t1, t1b, r1, a1), (s2, t2, t2b, r2, a2) = summaries["pi"], summaries["rust"]
         core1 = [x for x in s1 if x != "update"]; core2 = [x for x in s2 if x != "update"]
         if core1 != core2: failures.append(f"{api} event-shape differs pi={core1} rust={core2}")
+        if a1 != a2:
+            failures.append(f"{api} auth headers differ pi={a1} rust={a2}")
+        if not a1 or not all(item.get(k, "").startswith(v) if k == "authorization" else item.get(k) == v
+                             for item in a1 for k, v in AUTH_EXPECT[api].items()):
+            failures.append(f"{api} auth headers={a1} expected {AUTH_EXPECT[api]}")
         if bool(r1) != bool(r2): failures.append(f"{api} request presence differs pi={len(r1)} rust={len(r2)}")
         elif r1 and r2:
             k1, k2 = sorted(r1[0].keys()), sorted(r2[0].keys())
@@ -579,6 +981,8 @@ def main():
                 failures.append(f"{api} request shape differs: {(k1, stream1, tools1)} vs {(k2, stream2, tools2)}")
             print(f"[{api}] request0 keys pi={k1} rust={k2} stream pi={stream1} rust={stream2} tools pi={tools1} rust={tools2}")
     check_rpc_scenarios(pi, rust, models, failures)
+    check_ws_scenarios(pi, rust, models, failures)
+    check_transport_config(pi, rust, models, failures)
     server.shutdown()
     server.server_close()
     if failures:

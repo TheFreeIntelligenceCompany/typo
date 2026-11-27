@@ -5153,11 +5153,9 @@ impl Agent {
                 })
             };
             let needs_start = !start.emitted();
+            let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;
             let transport_failed = response.is_err();
-            if transport_failed && conn.descriptor["api"] == "pi-messages" {
-                stream.pi_messages.transport_failed();
-            }
             stream.finish_message(&mut assistant, &conn.descriptor);
             let mut reply = match response {
                 Ok((reply, reason)) => {
@@ -5186,6 +5184,12 @@ impl Agent {
                     Value::Null
                 }
             };
+            // Pi drops streamed blocks whenever the transport fails before a
+            // terminal event. A cancellation can surface as either an error or
+            // a short-circuit result, so decide from the final stop reason.
+            if discard_partial && matches!(assistant["stopReason"].as_str(), Some("aborted" | "error")) {
+                assistant["content"] = Value::new_array();
+            }
             assistant["thinkingLevel"] = conn.thinking.into();
             let start_result = if needs_start {
                 self.start_message(&assistant, sink)

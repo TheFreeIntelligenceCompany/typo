@@ -746,13 +746,37 @@ pub fn tool(
     timeout: Option<f64>,
     cancel: &crate::provider::Cancellation,
 ) -> Result<Value, Error> {
+    tool_with_updates(powershell, settings, script, timeout, cancel, |_| {})
+}
+
+pub(crate) fn tool_with_updates(
+    powershell: bool,
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
+    mut update: impl FnMut(Value) + Send + 'static,
+) -> Result<Value, Error> {
     let started = std::time::Instant::now();
+    update(object! {content:[]});
+    let mut accumulated = String::new();
     let result = run_command(
         settings,
         script,
         timeout,
         cancel,
-        |_| {},
+        move |chunk| {
+            accumulated.push_str(chunk);
+            if accumulated.len() > MAX_BYTES {
+                let mut start = accumulated.len() - MAX_BYTES;
+                while !accumulated.is_char_boundary(start) {
+                    start += 1;
+                }
+                accumulated.drain(..start);
+            }
+            let text = accumulated.as_str();
+            update(object! {content:[{"type":"text",text:text}]});
+        },
         Some(if powershell { "powershell" } else { "bash" }),
     )?;
     if result["cancelled"] == true {

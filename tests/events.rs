@@ -3039,6 +3039,51 @@ esac
 }
 
 #[test]
+fn bash_tool_streams_cumulative_output_before_completion() {
+    for parallel in [false, true] {
+        let f = Fixture::new(
+            if parallel {
+                "bash-stream-parallel"
+            } else {
+                "bash-stream-single"
+            },
+            r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+ touch sent
+ cat calls
+fi
+"#,
+        );
+        let mut calls = vec![
+            json::object! {id:"stream",function:{name:"bash",arguments:json::object! {command:"printf one; n=0; while [ ! -f release ] && [ $n -lt 500 ]; do sleep 0.02; n=$((n+1)); done; printf two"}.dump()}},
+        ];
+        if parallel {
+            calls.push(json::object! {id:"other",function:{name:"bash",arguments:json::object! {command:"printf fast"}.dump()}});
+        }
+        fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+        let mut child = f.command().spawn().unwrap();
+        let mut updates = Vec::new();
+        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            let event = json::parse(&line.unwrap()).unwrap();
+            if event["type"] == "tool_execution_update" && event["toolCallId"] == "stream" {
+                let content = &event["partialResult"]["content"];
+                let text = content[0]["text"].as_str().map(str::to_owned);
+                if text.as_deref() == Some("one") {
+                    fs::write(f.0.join("release"), []).unwrap();
+                }
+                updates.push(text);
+            }
+        }
+        assert!(child.wait().unwrap().success());
+        assert_eq!(updates, [None, Some("one".into()), Some("onetwo".into())]);
+    }
+}
+
+#[test]
 fn parallel_file_mutations_keep_same_file_order_across_symlinks() {
     let f = Fixture::new(
         "parallel-file-queue",

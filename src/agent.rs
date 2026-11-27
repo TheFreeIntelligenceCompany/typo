@@ -1770,6 +1770,24 @@ impl Agent {
                                 true,
                             )
                             .map_err(|error| error.to_string())
+                    } else if matches!(name.as_str(), "bash" | "powershell") {
+                        match args["command"].as_str() {
+                            Some(command) => crate::shell::tool_with_updates(
+                                name == "powershell",
+                                &shell,
+                                command,
+                                args["timeout"].as_f64(),
+                                &cancel,
+                                move |partial| {
+                                    let _ = updates.send(ParallelExtensionMessage::Update(
+                                        index,
+                                        object! {partialResult:partial},
+                                    ));
+                                },
+                            )
+                            .map_err(|error| error.to_string()),
+                            None => Err("Expected string field command".to_owned()),
+                        }
                     } else {
                         tools::execute_prepared(name, args, &cancel, &model, resize, &shell)
                             .map_err(|error| error.to_string())
@@ -1975,7 +1993,59 @@ impl Agent {
                 sink.emit(object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial})
             });
         }
+        if matches!(name, "bash" | "powershell") {
+            return self.run_shell_tool(call, name, arguments, sink);
+        }
         self.execute_builtin(name, arguments, &sink.cancel)
+    }
+
+    fn run_shell_tool(
+        &self,
+        call: &Value,
+        name: &str,
+        arguments: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let args = tools::validate(name, arguments)?;
+        let command = args["command"]
+            .as_str()
+            .ok_or("Expected string field command")?
+            .to_owned();
+        let original_args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+            .unwrap_or_else(|_| Value::new_object());
+        let shell = self.contextual_shell(self.selected()?);
+        let timeout = args["timeout"].as_f64();
+        let powershell = name == "powershell";
+        let cancel = sink.cancel.clone();
+        std::thread::scope(|scope| -> Result<Value, Error> {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let updates = sender.clone();
+            scope.spawn(move || {
+                let result = crate::shell::tool_with_updates(
+                    powershell,
+                    &shell,
+                    &command,
+                    timeout,
+                    &cancel,
+                    move |partial| {
+                        let _ = updates.send(ParallelExtensionMessage::Update(
+                            0,
+                            object! {partialResult:partial},
+                        ));
+                    },
+                )
+                .map_err(|error| error.to_string());
+                let _ = sender.send(ParallelExtensionMessage::Done(0, result, true));
+            });
+            while let Ok(message) = receiver.recv() {
+                match message {
+                    ParallelExtensionMessage::Update(_, mut event) => sink.emit(object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:original_args.clone(),partialResult:event.remove("partialResult")})?,
+                    ParallelExtensionMessage::Done(_, result, _) => return result.map_err(Into::into),
+                    ParallelExtensionMessage::Action(_, _) => unreachable!(),
+                }
+            }
+            Err("Shell worker exited without a result".into())
+        })
     }
     fn with_tool_hooks(
         &mut self,

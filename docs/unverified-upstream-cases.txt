@@ -851,54 +851,7 @@ packages/coding-agent/test/model-registry.test.ts:2052 :: getApiKeyAndHeaders re
 packages/coding-agent/test/model-registry.test.ts:2076 :: stored credentials bypass lower-priority configured auth commands
 packages/coding-agent/test/model-registry.test.ts:2092 :: getApiKeyAndHeaders preserves the legacy missing-key authHeader error
 packages/coding-agent/test/model-registry.test.ts:2108 :: getApiKeyAndHeaders returns an error for failed authHeader resolution
-packages/coding-agent/test/model-resolver.test.ts:84 :: exact match returns model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:91 :: partial match returns best model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:98 :: no match returns undefined model and thinking level
-packages/coding-agent/test/model-resolver.test.ts:107 :: sonnet:high returns sonnet with high thinking level
-packages/coding-agent/test/model-resolver.test.ts:114 :: gpt-4o:medium returns gpt-4o with medium thinking level
-packages/coding-agent/test/model-resolver.test.ts:121 :: all valid thinking levels work
-packages/coding-agent/test/model-resolver.test.ts:132 :: sonnet:random returns sonnet with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:140 :: gpt-4o:invalid returns gpt-4o with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:149 :: qwen3-coder:exacto matches the model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:156 :: openrouter/qwen/qwen3-coder:exacto matches with provider prefix
-packages/coding-agent/test/model-resolver.test.ts:164 :: qwen3-coder:exacto:high matches model with high thinking level
-packages/coding-agent/test/model-resolver.test.ts:171 :: openrouter/qwen/qwen3-coder:exacto:high matches with provider and thinking level
-packages/coding-agent/test/model-resolver.test.ts:179 :: gpt-4o:extended matches the extended model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:188 :: qwen3-coder:exacto:random returns model with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:196 :: qwen3-coder:exacto:high:random returns model with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:206 :: empty pattern matches via partial matching
-packages/coding-agent/test/model-resolver.test.ts:213 :: pattern ending with colon treats empty suffix as invalid
 packages/coding-agent/test/model-resolver.test.ts:224 :: returns scoped models and structured diagnostics without writing console warnings
-packages/coding-agent/test/model-resolver.test.ts:256 :: resolveModelScope preserves CLI warning output
-packages/coding-agent/test/model-resolver.test.ts:273 :: resolves bracketed model ids as exact references before glob matching
-packages/coding-agent/test/model-resolver.test.ts:296 :: resolves bracketed model ids with thinking levels as exact references before glob matching
-packages/coding-agent/test/model-resolver.test.ts:322 :: resolves --model provider/id without --provider
-packages/coding-agent/test/model-resolver.test.ts:337 :: resolves fuzzy patterns within an explicit provider
-packages/coding-agent/test/model-resolver.test.ts:353 :: supports --model <pattern>:<thinking> (without explicit --thinking)
-packages/coding-agent/test/model-resolver.test.ts:368 :: prefers exact model id match over provider inference (OpenRouter-style ids)
-packages/coding-agent/test/model-resolver.test.ts:383 :: does not strip invalid :suffix as thinking level in --model (treat as raw id)
-packages/coding-agent/test/model-resolver.test.ts:399 :: allows custom model ids for explicit providers without double prefixing
-packages/coding-agent/test/model-resolver.test.ts:415 :: returns a clear error when there are no models
-packages/coding-agent/test/model-resolver.test.ts:430 :: prefers the sole authenticated provider for an ambiguous bare exact model id
-packages/coding-agent/test/model-resolver.test.ts:458 :: requires an explicit provider for an ambiguous bare exact model id without a unique authenticated provider
-packages/coding-agent/test/model-resolver.test.ts:488 :: prefers provider/model split over gateway model with matching id
-packages/coding-agent/test/model-resolver.test.ts:530 :: prefers an authenticated exact raw model id over an unauthenticated inferred provider
-packages/coding-agent/test/model-resolver.test.ts:570 :: resolves provider-prefixed fuzzy patterns (openrouter/qwen -> openrouter model)
-packages/coding-agent/test/model-resolver.test.ts:603 :: strips :thinking suffix from custom model id in fallback path
-packages/coding-agent/test/model-resolver.test.ts:621 :: custom model without thinking suffix works normally in fallback path
-packages/coding-agent/test/model-resolver.test.ts:637 :: all valid thinking levels work in fallback path
-packages/coding-agent/test/model-resolver.test.ts:654 :: invalid thinking suffix on custom model is treated as part of model id
-packages/coding-agent/test/model-resolver.test.ts:671 :: explicit --provider with custom model:thinking strips suffix correctly
-packages/coding-agent/test/model-resolver.test.ts:688 :: with explicit --thinking, :suffix is kept as part of model id
-packages/coding-agent/test/model-resolver.test.ts:709 :: openai defaults track current models
-packages/coding-agent/test/model-resolver.test.ts:714 :: zai, minimax, cerebras, and ant-ling defaults track current models
-packages/coding-agent/test/model-resolver.test.ts:723 :: built-in chat providers have defaults in their generated catalogs
-packages/coding-agent/test/model-resolver.test.ts:738 :: ai-gateway default tracks current model
-packages/coding-agent/test/model-resolver.test.ts:742 :: xai default tracks current model
-packages/coding-agent/test/model-resolver.test.ts:746 :: qwen token plan individual default tracks current model
-packages/coding-agent/test/model-resolver.test.ts:750 :: findInitialModel accepts explicit provider custom model ids
-packages/coding-agent/test/model-resolver.test.ts:767 :: findInitialModel selects ai-gateway default when available
-packages/coding-agent/test/model-resolver.test.ts:795 :: findInitialModel ignores an unauthenticated saved default
 packages/coding-agent/test/model-resolver.test.ts:878 :: adds a persisted default to an existing scoped model list
 packages/coding-agent/test/model-resolver.test.ts:898 :: does not create a scoped model list when all models are available
 packages/coding-agent/test/model-resolver.test.ts:907 :: keeps session-only model changes out of scope

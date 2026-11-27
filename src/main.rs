@@ -318,6 +318,8 @@ mod editor_viewport;
 mod keybinding_config;
 #[cfg(any(unix, windows))]
 mod keybindings;
+#[cfg(test)]
+mod model_resolver_cases;
 mod legacy_auth;
 mod shell;
 mod skills;

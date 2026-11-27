@@ -283,7 +283,7 @@ fn apply_model_override(model: &mut Value, config: &Value) {
 }
 
 // Priority order from Pi 1.0's defaultModelPerProvider.
-const DEFAULT_MODELS: &[(&str, &str)] = &[
+pub(crate) const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("amazon-bedrock", "us.anthropic.claude-opus-4-6-v1"),
     ("ant-ling", "Ring-2.6-1T"),
     ("anthropic", "claude-opus-4-8"),

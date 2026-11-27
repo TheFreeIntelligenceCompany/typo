@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 946 normalized keys
+- Rust tests indexed: 948 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1128,7 +1128,62 @@ Cases in `packages/coding-agent/test/model-catalog-refresh.test.ts`:
 - L60 `aborts an abandoned refresh and allows a later refresh to start` → **UNVERIFIED** —
 
 | `model-registry.test.ts` | 87 | RUST | 0/0/0/0/87 |
-| `model-resolver.test.ts` | 51 | PARTIAL | 0/0/0/0/51 |
+| `model-resolver.test.ts` | 51 | PARTIAL | 47/0/0/0/4 |
+
+Cases in `packages/coding-agent/test/model-resolver.test.ts`:
+
+- L84 `exact match returns model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L91 `partial match returns best model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L98 `no match returns undefined model and thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L107 `sonnet:high returns sonnet with high thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L114 `gpt-4o:medium returns gpt-4o with medium thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L121 `all valid thinking levels work` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L132 `sonnet:random returns sonnet with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L140 `gpt-4o:invalid returns gpt-4o with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L149 `qwen3-coder:exacto matches the model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L156 `openrouter/qwen/qwen3-coder:exacto matches with provider prefix` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L164 `qwen3-coder:exacto:high matches model with high thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L171 `openrouter/qwen/qwen3-coder:exacto:high matches with provider and thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L179 `gpt-4o:extended matches the extended model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L188 `qwen3-coder:exacto:random returns model with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L196 `qwen3-coder:exacto:high:random returns model with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L206 `empty pattern matches via partial matching` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L213 `pattern ending with colon treats empty suffix as invalid` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L224 `returns scoped models and structured diagnostics without writing console warnings` → **UNVERIFIED** —
+- L256 `resolveModelScope preserves CLI warning output` → **REVIEWED** tests/reference/model-resolver-parity.py::compare_executables
+- L273 `resolves bracketed model ids as exact references before glob matching` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L296 `resolves bracketed model ids with thinking levels as exact references before glob matching` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L322 `resolves --model provider/id without --provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L337 `resolves fuzzy patterns within an explicit provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L353 `supports --model <pattern>:<thinking> (without explicit --thinking)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L368 `prefers exact model id match over provider inference (OpenRouter-style ids)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L383 `does not strip invalid :suffix as thinking level in --model (treat as raw id)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L399 `allows custom model ids for explicit providers without double prefixing` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L415 `returns a clear error when there are no models` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L430 `prefers the sole authenticated provider for an ambiguous bare exact model id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L458 `requires an explicit provider for an ambiguous bare exact model id without a unique authenticated provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L488 `prefers provider/model split over gateway model with matching id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L530 `prefers an authenticated exact raw model id over an unauthenticated inferred provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L570 `resolves provider-prefixed fuzzy patterns (openrouter/qwen -> openrouter model)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L603 `strips :thinking suffix from custom model id in fallback path` → **REVIEWED** tests/reference/model-resolver-parity.py::compare_executables
+- L621 `custom model without thinking suffix works normally in fallback path` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L637 `all valid thinking levels work in fallback path` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L654 `invalid thinking suffix on custom model is treated as part of model id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L671 `explicit --provider with custom model:thinking strips suffix correctly` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L688 `with explicit --thinking, :suffix is kept as part of model id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L709 `openai defaults track current models` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L714 `zai, minimax, cerebras, and ant-ling defaults track current models` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L723 `built-in chat providers have defaults in their generated catalogs` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L738 `ai-gateway default tracks current model` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L742 `xai default tracks current model` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L746 `qwen token plan individual default tracks current model` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L750 `findInitialModel accepts explicit provider custom model ids` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L767 `findInitialModel selects ai-gateway default when available` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L795 `findInitialModel ignores an unauthenticated saved default` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L878 `adds a persisted default to an existing scoped model list` → **UNVERIFIED** —
+- L898 `does not create a scoped model list when all models are available` → **UNVERIFIED** —
+- L907 `keeps session-only model changes out of scope` → **UNVERIFIED** —
+
 | `model-runtime-auth-options.test.ts` | 11 | RUST | 0/0/0/0/11 |
 
 Cases in `packages/coding-agent/test/model-runtime-auth-options.test.ts`:
@@ -4384,10 +4439,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 294
+- REVIEWED: 341
 - RUST: 0
 - DIFF: 354
 - TS-ONLY: 37
-- UNVERIFIED: 4359
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4750 entries)
+- UNVERIFIED: 4312
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4703 entries)
 

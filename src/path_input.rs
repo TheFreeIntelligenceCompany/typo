@@ -64,7 +64,7 @@ pub fn normalize(input: &str) -> Result<PathBuf, Error> {
     Ok(input.into())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn windows_file_url(url: &url::Url) -> Result<PathBuf, Error> {
     let decoded = percent_encoding::percent_decode_str(url.path())
         .decode_utf8()
@@ -264,6 +264,41 @@ mod tests {
         assert_eq!(windows_shell_path(r"/c/project\file"), None);
     }
 
+    // Mirrors upstream `normalizeWindowsShellPath` cases in
+    // packages/coding-agent/test/paths.test.ts (v1.0.0).
+    #[test]
+    fn windows_shell_paths_match_upstream_conversion_table() {
+        for (input, expected) in [
+            ("/c/Users/example/project", r"C:\Users\example\project"),
+            ("/cygdrive/d/work", r"D:\work"),
+            ("/mnt/e/source", r"E:\source"),
+            ("/c", r"C:\"),
+            ("/C", r"C:\"),
+            ("/mnt/c", r"C:\"),
+            ("/cygdrive/D", r"D:\"),
+        ] {
+            assert_eq!(
+                windows_shell_path(input).unwrap().as_os_str(),
+                expected,
+                "{input}"
+            );
+        }
+        for input in [
+            "C:/Users/example",
+            r"C:\Users\example",
+            "//server/share/file",
+            r"/c/Users\example",
+            "relative/file",
+            "/tmp/file",
+            "/mnt/",
+            "/ab/work",
+            "/1/work",
+            "/",
+        ] {
+            assert_eq!(windows_shell_path(input), None, "{input}");
+        }
+    }
+
     #[test]
     #[cfg(windows)]
     fn same_drive_relative_paths_use_the_supplied_directory() {
@@ -321,19 +356,29 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
     fn windows_file_urls_are_decoded_without_a_filesystem_lookup() {
-        let cwd = Path::new(r"E:\project");
         let cases = [
             ("file:///C|/docs/name.txt", "C:\\docs\\name.txt"),
             ("file:///C:/docs/%00txt", "C:\\docs\\\0txt"),
             ("file://server/", "\\\\server\\"),
+            ("file:///c:/docs/name.txt", "c:\\docs\\name.txt"),
         ];
         for (input, expected) in cases {
+            let url = url::Url::parse(input).unwrap();
+            assert_eq!(windows_file_url(&url).unwrap().as_os_str(), expected, "{input}");
+            #[cfg(windows)]
             assert_eq!(normalize(input).unwrap().as_os_str(), expected, "{input}");
         }
-        let local = normalize("file:///C:/docs/%00txt").unwrap();
-        assert_eq!(resolve(cwd, &local).unwrap(), local);
-        assert!(normalize("file:///C%7C/docs/name.txt").is_err());
+        assert!(
+            windows_file_url(&url::Url::parse("file:///C%7C/docs/name.txt").unwrap()).is_err()
+        );
+        assert!(windows_file_url(&url::Url::parse("file:///docs/name.txt").unwrap()).is_err());
+        #[cfg(windows)]
+        {
+            let cwd = Path::new(r"E:\project");
+            let local = normalize("file:///C:/docs/%00txt").unwrap();
+            assert_eq!(resolve(cwd, &local).unwrap(), local);
+            assert!(normalize("file:///C%7C/docs/name.txt").is_err());
+        }
     }
 }

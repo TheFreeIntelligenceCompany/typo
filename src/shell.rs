@@ -346,12 +346,10 @@ impl Settings {
         }
         #[cfg(windows)]
         {
-            let paths: Vec<_> = ["ProgramFiles", "ProgramFiles(x86)"]
-                .into_iter()
-                .filter_map(std::env::var_os)
-                .filter(|directory| !directory.is_empty())
-                .map(|directory| PathBuf::from(directory).join(r"Git\bin\bash.exe"))
-                .collect();
+            let paths = git_bash_candidates(
+                std::env::var_os("ProgramFiles"),
+                std::env::var_os("ProgramFiles(x86)"),
+            );
             if let Some(shell) = paths.iter().find(|path| path.exists()) {
                 return Ok(shell.clone());
             }
@@ -368,6 +366,19 @@ impl Settings {
         #[cfg(not(any(unix, windows)))]
         Ok("bash".into())
     }
+}
+
+#[cfg(any(windows, test))]
+fn git_bash_candidates(
+    program_files: Option<std::ffi::OsString>,
+    program_files_x86: Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
+    [program_files, program_files_x86]
+        .into_iter()
+        .flatten()
+        .filter(|directory| !directory.is_empty())
+        .map(|directory| PathBuf::from(directory).join(r"Git\bin\bash.exe"))
+        .collect()
 }
 
 #[cfg(windows)]
@@ -1267,6 +1278,28 @@ mod tests {
             assert_eq!(result["output"], expected.as_str());
             std::fs::remove_file(result["fullOutputPath"].as_str().unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn git_bash_candidates_follow_upstream_search_order() {
+        // Upstream getShellConfig searches ProgramFiles then ProgramFiles(x86),
+        // skipping unset or empty values, before falling back to PATH.
+        assert_eq!(
+            git_bash_candidates(
+                Some(r"C:\Program Files".into()),
+                Some(r"C:\Program Files (x86)".into())
+            ),
+            vec![
+                PathBuf::from(r"C:\Program Files").join(r"Git\bin\bash.exe"),
+                PathBuf::from(r"C:\Program Files (x86)").join(r"Git\bin\bash.exe"),
+            ]
+        );
+        assert_eq!(
+            git_bash_candidates(None, Some(r"D:\PF86".into())),
+            vec![PathBuf::from(r"D:\PF86").join(r"Git\bin\bash.exe")]
+        );
+        assert!(git_bash_candidates(Some("".into()), None).is_empty());
+        assert!(git_bash_candidates(None, None).is_empty());
     }
 
     #[test]

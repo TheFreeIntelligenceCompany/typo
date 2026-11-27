@@ -217,3 +217,47 @@ Windows GNU compilation check passed. [Native workflow run](https://github.com/d
   and terminal restoration. The Unix PTY tests exercise different operating systems.
 - Verify the final release artifacts and run the provider and performance checks
   listed in the handoff.
+
+## Windows assignment follow-up (74acea4 base)
+
+Host this run: macOS 26.6.2 arm64 (M1 Pro), shell `/bin/zsh`, Rust 1.92.0.
+Reference: `/tmp/pi-v100-darwin-reference/pi/pi --version` prints `1.0.0`;
+pinned source `/tmp/pi-v100-tag-current`. No native Windows host was
+available in this worktree and no remote dispatch was performed; the
+coordinator owns native CI and live credentials.
+
+CI run `46045179417` (head `b9edcc3`, dispatched before `74acea4`)
+ended `cancelled`: the Windows x86-64, Linux x86-64, and Linux arm64
+jobs were cancelled before completing, the Windows GNU cross-check
+passed, and the macOS job failed to compile the test binary. That
+macOS failure is reproduced at the `74acea4` base and fixed here:
+
+- `path_input::tests::home_lookup_prefers_explicit_home_and_falls_back_to_the_platform_home`
+  moved `fallback` twice (`E0382`); the final assertion now clones.
+- `agent::run_parallel` inferred the element type of
+  `deferred_sequential` only from a later push (`E0282` with Rust
+  1.92); the `VecDeque<NestedToolRequest>` type is now explicit.
+  Both errors blocked every platform's test build, not only Windows.
+
+Reproducible Windows coverage that no longer needs a Windows runner:
+
+- `windows_file_url` and the session verbatim-cwd strip
+  (`canonical_windows_cwd`) are now pure helpers exercised under
+  `#[cfg(any(windows, test))]`. Their drive, `C|` pipe, percent-decoded,
+  UNC host, and `\\?\` / `\\?\UNC\` cases run on macOS and Linux.
+- `windows_shell_paths_match_upstream_conversion_table` mirrors the
+  upstream `normalizeWindowsShellPath` table in
+  `packages/coding-agent/test/paths.test.ts`, including unchanged
+  forms (`C:/`, `C:\`, `//server/share`, `/tmp/file`, `/ab/work`).
+- `git_bash_candidates_follow_upstream_search_order` pins the
+  ProgramFiles → ProgramFiles(x86) Git Bash search order and the
+  empty-value skip from upstream `getShellConfig`.
+
+Checks run (shared warm target, no cold build):
+`cargo test --locked --bin pi-port` — 219 passed on macOS arm64.
+The filtered Windows set (7 tests above plus shell-drive, home, and
+legacy-WSL cases) passes. Native Windows, interactive Ctrl+C / paste /
+resize / restoration, extension acknowledgment in a real terminal, and
+final-artifact benchmarks remain outstanding and require the
+coordinator's Windows host and final artifacts; they are not claimed
+here.

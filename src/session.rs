@@ -367,19 +367,24 @@ fn unique_entry_id(ids: &mut HashSet<String>) -> Result<String, Error> {
 pub fn memory_header(id: Option<&str>) -> Result<Value, Error> {
     header_for(id, &env::current_dir()?)
 }
-fn header_for(id: Option<&str>, cwd: &Path) -> Result<Value, Error> {
-    let id = id.map(str::to_owned).map(Ok).unwrap_or_else(uuid)?;
-    let cwd = cwd.to_string_lossy();
-    #[cfg(windows)]
-    let cwd = if let Some(network) = cwd.strip_prefix(r"\\?\UNC\") {
+#[cfg(any(windows, test))]
+fn canonical_windows_cwd(cwd: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(network) = cwd.strip_prefix(r"\\?\UNC\") {
         std::borrow::Cow::Owned(format!(r"\\{network}"))
     } else {
         std::borrow::Cow::Borrowed(
             cwd.strip_prefix(r"\\?\")
                 .filter(|path| path.as_bytes().get(1) == Some(&b':'))
-                .unwrap_or(&cwd),
+                .unwrap_or(cwd),
         )
-    };
+    }
+}
+
+fn header_for(id: Option<&str>, cwd: &Path) -> Result<Value, Error> {
+    let id = id.map(str::to_owned).map(Ok).unwrap_or_else(uuid)?;
+    let cwd = cwd.to_string_lossy();
+    #[cfg(windows)]
+    let cwd = canonical_windows_cwd(&cwd);
     Ok(object! {"type":"session",version:3,id:id,timestamp:timestamp(millis()),cwd:cwd.as_ref()})
 }
 
@@ -1451,13 +1456,17 @@ mod discovery_tests {
     }
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn session_header_uses_conventional_windows_paths() {
         for (canonical, stored) in [
             (r"\\?\C:\work", r"C:\work"),
             (r"\\?\UNC\server\share\work", r"\\server\share\work"),
+            (r"C:\work", r"C:\work"),
+            (r"\\server\share\work", r"\\server\share\work"),
+            (r"\\?\Volume{abcd}\work", r"\\?\Volume{abcd}\work"),
         ] {
+            assert_eq!(canonical_windows_cwd(canonical).as_ref(), stored, "{canonical}");
+            #[cfg(windows)]
             assert_eq!(
                 header_for(Some("path"), Path::new(canonical)).unwrap()["cwd"],
                 stored

@@ -171,6 +171,11 @@ impl Options {
             return Ok(state("provider_not_found"));
         }
         let auth = crate::resources::config(&dir, "auth.json")?;
+        if !self.refresh && !valid_read_only_auth(&auth) {
+            return Ok(
+                object! {status:"invalid",provider:provider.as_str(),reason:"invalid_state"},
+            );
+        }
         let record = &auth[provider.as_str()];
         if !catalog::has_credentials(&provider, custom, record) {
             return Ok(state("credentials_not_configured"));
@@ -301,6 +306,26 @@ impl Options {
             .into()),
         }
     }
+}
+
+fn valid_read_only_auth(auth: &Value) -> bool {
+    auth.is_object()
+        && auth
+            .entries()
+            .all(|(_, record)| match record["type"].as_str() {
+                Some("api_key") => {
+                    (!record.has_key("key") || record["key"].is_string())
+                        && (!record.has_key("env")
+                            || (record["env"].is_object()
+                                && record["env"].entries().all(|(_, value)| value.is_string())))
+                }
+                Some("oauth") => {
+                    record["access"].is_string()
+                        && record["refresh"].is_string()
+                        && record["expires"].as_f64().is_some_and(f64::is_finite)
+                }
+                _ => false,
+            })
 }
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {

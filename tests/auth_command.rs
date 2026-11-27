@@ -329,3 +329,25 @@ fn no_refresh_returns_stored_command_references_verbatim() {
         auth
     );
 }
+
+#[test]
+fn no_refresh_validates_every_stored_credential_record() {
+    let p = Profile::new("invalid-records");
+    for invalid in [
+        r#"{"type":"api_key","key":42}"#,
+        r#"{"type":"api_key","env":{"SCOPE":true}}"#,
+        r#"{"type":"oauth","access":"fixture"}"#,
+        r#"{"type":"unused"}"#,
+        "null",
+        "{}",
+    ] {
+        p.write(
+            "auth.json",
+            &format!(r#"{{"openai":{{"type":"api_key","key":"fixture"}},"other":{invalid}}}"#),
+        );
+        assert_eq!(
+            p.check(&["--provider", "openai", "--no-refresh"], 2),
+            object! {status:"invalid",provider:"openai",reason:"invalid_state"}
+        );
+    }
+}

@@ -168,10 +168,35 @@ the extension registry. Consequently:
 
 Each call to `builtinModels()` constructs an independent mutable collection.
 The extension host bundles the MIT-licensed Pi 1.0.0 `createModels` implementation.
-The executable comparison exercises replacing, deleting and clearing providers,
-typed lookups, a provider whose catalog throws, and availability checks with a
-caller-supplied authentication method. Built-in provider callbacks for auth,
-Copilot filtering, Radius refresh, images and classification still need work.
+Built-in providers implement the same observable callbacks as Pi 1.0.0:
+
+- Standard api-key auth, stored credentials, explicit api keys, environment
+  fallback ordering, and each provider's login prompts.
+- Provider-specific credential resolvers for Anthropic (bearer token, OAuth
+  token, API key, and workload identity federation), Amazon Bedrock (bearer
+  token, AWS profile, access keys, ECS and web identity), Google Vertex AI (API
+  key, ADC file, stored project/location), and Cloudflare Workers AI and AI
+  Gateway (per-field credential/environment merge and scoped headers).
+- OAuth metadata, `toAuth` derivation (including Copilot's per-token base URL
+  and enterprise-domain fallback), stored OAuth resolution, and Copilot
+  available-model filtering.
+- OAuth refresh through the native Rust transports. Radius and Kimi Code
+  refresh are loopback-verified and OpenRouter is verified offline; Anthropic,
+  GitHub Copilot, OpenAI, OpenAI Codex, xAI, and Meta reuse their existing
+  native refresh transports but are not loopback-verified here.
+- Radius persisted-catalog restore, legacy `gatewayConfig` import, network
+  refresh at a custom gateway, abort handling, and config error messages.
+- Image generation and classifier dispatch, including the unconfigured,
+  unknown-provider, unsupported-api, and aborted result shapes. Successful
+  catalog image/classifier requests remain unverified because the native
+  operation re-resolves the built-in model rather than honoring a JavaScript
+  base-URL override.
+
+OAuth `login` through the catalog (`auth.oauth.login`) is the one deliberately
+unimplemented callback: Pi's flows own an interactive terminal or callback
+server, so the catalog throws a documented CLI-only message instead. API-key
+login, stored OAuth resolution, and refresh work normally. The separate
+`ctx.modelRegistry` facade remains C8's scope.
 
 To reproduce [the SDK bundle](../vendor/pi-ai/models.mjs), run esbuild from
 the pinned upstream checkout's `packages/ai` directory using its installed dependencies.
@@ -184,6 +209,23 @@ echo 'export { createModels } from "./src/models.ts";' | ../../node_modules/.bin
 ```
 
 ## Verification
+
+Provider callbacks have their own executable differential at
+[tests/reference/package-sdk-provider-callbacks.py](../tests/reference/package-sdk-provider-callbacks.py).
+It uses synthetic credential and model stores, fake environment readers, and
+`127.0.0.1` loopback servers only (no ambient credentials or live providers).
+It compares every built-in provider's auth shape and resolve matrix, Anthropic,
+Bedrock, Vertex, and Cloudflare fallback branches, OAuth metadata and `toAuth`,
+Copilot filtering, login prompts and cancellation, image/classifier dispatch
+and aborted results, Radius restore/legacy/network/error/abort/OAuth refresh,
+and Kimi and OpenRouter refresh. Node's abort `DOMException` wording differs
+between the two runtimes, so both sides normalize it to one canonical message.
+
+```sh
+python3 tests/reference/package-sdk-provider-callbacks.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+# RESULT: PASS
+```
 
 Executable differential added at
 [tests/reference/package-sdk-surface.py](../tests/reference/package-sdk-surface.py).
@@ -231,6 +273,7 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
 | `cargo build --locked --offline` | ok |
 | `cargo check --locked --offline` | ok |
 | `python3 tests/reference/package-sdk-surface.py <official-pi> target/debug/pi-port` | **PASS** |
+| `python3 tests/reference/package-sdk-provider-callbacks.py <official-pi> target/debug/pi-port` | **PASS** |
 | `cargo test --locked --offline --test resources` | 67 passed |
 | `cargo test --locked --offline --test packages` | 9 passed |
 
@@ -248,12 +291,18 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
   are not complete. `pi-ai/models`, `./api/*`, `./utils/*`,
   `./bedrock-provider`, and `./bun-oauth` are not extension virtual modules
   in Pi either, so extensions cannot rely on them here.
-- **`providers/all` authentication-gated collection methods**:
-  `builtinModels().getAuth`, `checkAuth`, `getAvailable*`, `login`, `logout`,
-  deferred streams, image generation, and classification are intentionally
-  static stubs. They do not resolve credentials or call provider APIs; use
-  `ctx.modelRegistry` for runtime auth and those operations. The C8 lane owns
-  caller-visible provider authentication.
+- **OAuth `login` on catalog providers**: API-key login, stored OAuth
+  resolution, and OAuth refresh work, but `auth.oauth.login` throws
+  `"<provider> OAuth login is only available through the pi login flow"`.
+  Interactive browser/device flows stay in the CLI. `logout` is provided by
+  the bundled collection. The C8 lane still owns the separate
+  `ctx.modelRegistry` provider-authentication facade.
+- **Successful catalog image generation and classification**: dispatch,
+  argument/error results, and cancellation match Pi, but requests execute
+  through the native provider transport. That transport re-resolves the
+  built-in model, so a fixture cannot redirect it to loopback without a live
+  provider call. Anthropic, Copilot, OpenAI, Codex, xAI, and Meta refresh
+  transports have the same limitation and are not loopback-verified.
 - **TUI rendering**: module and argument behavior are present, but exact cell
   painting is outside this assignment. Known differences remain in
   `Text.render()` padding, ANSI-aware `truncateToWidth()`, and an extra Rust

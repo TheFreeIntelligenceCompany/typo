@@ -134,9 +134,17 @@ from `pi-ai/providers/all`) is checked by
 fixture registers a named provider and virtual model, both operations remain
 the 42-provider, 1,532-chat-model (1,604 total) static catalog and contain no
 extension-owned provider or model. Extensions can then modify their own
-collection and supply provider authentication callbacks. Built-in provider
-authentication callbacks and the context registry have separate verification
-tasks in the [worker queue](muse-work-queue.md).
+collection and supply provider authentication callbacks.
+
+Built-in catalog callbacks are checked separately by
+[package-sdk-provider-callbacks.py](../tests/reference/package-sdk-provider-callbacks.py)
+(C13). It compares ordinary, stored, explicit and multi-key auth, provider-
+specific Anthropic/Bedrock/Vertex/Cloudflare resolvers, OAuth `toAuth` and
+Copilot filtering, login prompts and cancellation, Radius refresh, and
+image/classifier dispatch on both executables. OAuth interactive `login` is
+intentionally CLI-only, and successful catalog image/classifier requests reuse
+the native transports and are not loopback-verified. The context registry's
+named-provider authentication remains C8's separate facade.
 
 ### 4. Native provider objects
 
@@ -239,7 +247,7 @@ The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 ## Remaining work
 
 1. Verify `ctx.compact` and the command-context session actions through C6.
-2. Check built-in llama.cpp registration.
+2. Check built-in llama.cpp registration. The package-SDK comparison exercises built-in provider callbacks.
 3. Compare discovery and blocking-dialog events through C7.
 4. Match `getAllTools()` ordering.
 5. Verify the packaged documentation layout against the pinned release.

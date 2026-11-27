@@ -62,6 +62,39 @@ impl Host {
     }
 }
 
+/// Refresh one OAuth credential with the native transport for the SDK catalog.
+///
+/// The package SDK exposes the same built-in provider auth objects that Pi's
+/// own model registry uses. Keeping refresh on the native transports (rather
+/// than porting every provider's token endpoint into the extension bundle)
+/// keeps client ids, form fields and retry policy in one place. Radius gateways
+/// are provider instances with their own URL, so the caller supplies it.
+pub(crate) fn refresh_credential(
+    provider: &str,
+    credential: &Value,
+    gateway: Option<&str>,
+    cancel: &Cancellation,
+) -> Result<Value, Error> {
+    validate(credential)?;
+    let next = match provider {
+        "radius" => crate::radius_oauth::refresh(
+            gateway.unwrap_or("https://radius.pi.dev"),
+            credential,
+            cancel,
+        )?,
+        "anthropic" => crate::anthropic_oauth::refresh(credential, cancel)?,
+        "github-copilot" => crate::copilot_oauth::refresh(credential, cancel)?,
+        "xai" => crate::xai_oauth::refresh(credential, cancel)?,
+        "meta" => crate::meta_oauth::refresh(credential, cancel)?,
+        "kimi-coding" => crate::kimi_oauth::refresh(credential, cancel)?,
+        "openai" => crate::chatgpt_oauth::refresh(credential, cancel)?,
+        "openai-codex" => crate::codex_oauth::refresh(credential, cancel)?,
+        other => return Err(format!("Unsupported OAuth refresh provider: {other}").into()),
+    };
+    validate(&next)?;
+    Ok(next)
+}
+
 fn refresh_lock(provider: &str, dir: &Path, cancel: &Cancellation) -> Result<std::fs::File, Error> {
     use sha2::{Digest, Sha256};
     let name = format!(

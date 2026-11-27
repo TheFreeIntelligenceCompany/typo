@@ -621,6 +621,25 @@ eval(source.toString('utf8'));"#,
                     let _ = host.send(&reply);
                     return;
                 }
+                if operation["name"] == "models.refreshOAuth" {
+                    let args = &operation["args"];
+                    let gateway = args[2]["gateway"].as_str();
+                    match args[0].as_str() {
+                        Some(provider) => match oauth::refresh_credential(
+                            provider,
+                            &args[1],
+                            gateway,
+                            &cancel,
+                        ) {
+                            Ok(result) => reply["result"] = result,
+                            Err(error) => reply["error"] = error.to_string().into(),
+                        },
+                        None => reply["error"] = "Missing OAuth provider".into(),
+                    }
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
                 if operation["name"] == "models.getProviderAuth" {
                     let provider = operation["args"][0].as_str().unwrap_or_default();
                     match crate::catalog::provider_auth_result(provider, &providers, &cancel) {

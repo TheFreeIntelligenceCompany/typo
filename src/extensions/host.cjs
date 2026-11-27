@@ -886,7 +886,7 @@ export default exports_value;
         export const getAllBuiltinModels = provider => requireBuiltin().allBuiltinModels(provider);
         export const getBuiltinModelDataGeneratedAt = () => 1790880788962;
         export const builtinProviders = () => requireBuiltin().builtinProviders();
-        export const builtinModels = () => requireBuiltin().builtinModels();
+        export const builtinModels = options => requireBuiltin().builtinModels(options);
         export const radiusProvider = options => requireBuiltin().radiusProvider(options);
     `;
     const modules = new Map([
@@ -2000,6 +2000,7 @@ async function initialize(request) {
         builtinCatalogApi=await import("data:text/javascript;base64,"+Buffer.from(request.builtinCatalog).toString("base64"));
         globalThis[Symbol.for("pi-port.builtin-catalog")]=builtinCatalogApi;
         globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
+        globalThis[Symbol.for("pi-port.registry-operation")]=registryOperation;
         globalThis[Symbol.for("pi-port.model-catalog")]={
             model:(type,provider,id) => registryGroup(type,provider)?.get(id),
             models:(type,provider) => [...(registryGroup(type,provider)?.values() ?? [])],

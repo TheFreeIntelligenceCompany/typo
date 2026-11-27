@@ -56,6 +56,8 @@ def run(binary, scenario):
                         tool_inputs = [("slow", {"label": "slow"}), ("fast", {"label": "fast"})]
                         if scenario == "mcp-invalid":
                             tool_inputs.insert(1, ("invalid", {}))
+                        elif scenario == "mcp-hooks":
+                            tool_inputs.insert(1, ("blocked", {"label": "blocked"}))
                         elif scenario == "mcp-disconnect-single":
                             tool_inputs = tool_inputs[:1]
                         calls = [
@@ -113,6 +115,21 @@ def run(binary, scenario):
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
+            elif scenario == "mcp-hooks":
+                extension = root / "mcp-hooks.mjs"
+                extension.write_text(r'''import {appendFileSync} from "node:fs";
+export default pi => {
+  const log = (stage, id) => appendFileSync("lifecycle", stage + ":" + id + "\n");
+  pi.on("tool_execution_start", event => log("start", event.toolCallId));
+  pi.on("tool_call", event => {
+    log("prepare", event.toolCallId);
+    if (event.toolCallId === "blocked") return {block: true, reason: "blocked by fixture"};
+    if (event.toolCallId === "fast") event.input.label = "rewritten";
+  });
+  pi.on("tool_execution_end", event => log("end", event.toolCallId));
+};
+''')
+                extension_args = ["--extension", str(extension)]
             elif scenario != "builtin" and not scenario.startswith(("mcp", "bash-")):
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
@@ -153,7 +170,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith("mcp-disconnect") or scenario in ("mcp-noise", "mcp-timeout"):
+            if scenario.startswith("mcp-disconnect") or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
@@ -173,7 +190,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout")
+    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks")
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

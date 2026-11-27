@@ -132,3 +132,17 @@ hashes, the integrated source SHA with its GitHub check, and any
 artifacts, (2) a loopback-capable host for `loopback-tool-turn`,
 (3) disk headroom for the single release build, (4) native Windows CI
 from run 46045179417's successor, dispatched by the coordinator.
+
+## November 27 integrated macOS arm64 build
+
+Both binaries ran on the same macOS arm64 workstation while parity workers were active. Values are medians after one discarded warmup per binary. The source checkout was `56fbd52`, which has the same Rust sources, manifest and lockfile as the recorded candidate revision `2f360a4`. Compare these measurements again on the release revision and on an idle host. The fixture uses a loopback model, so the turn timings exclude remote inference latency.
+
+| Workload | Runs | Pi 1.0.0 time (ms) | Rust time (ms) | Pi peak RSS (MiB) | Rust peak RSS (MiB) |
+|---|---:|---:|---:|---:|---:|
+| Version | 5 | 334.86 | 11.73 | 121.91 | 7.02 |
+| HTML export | 5 | 278.84 | 14.57 | 129.27 | 11.89 |
+| RPC startup and get_state | 5 | 297.67 | 15.66 | 138.55 | 13.55 |
+| Resume and read 20,000 messages | 3 | 356.40 | 110.27 | 179.69 | 117.83 |
+| Loopback tool turn | 3 | 338.38 | 71.04 | 146.28 | 12.20 |
+
+The release executable was 26,749,520 bytes. Its SHA-256 was `571a279420b3da4ea4ed09f816e5aef7c2d7da3989ea733ed5564f720798635c`. The official Pi executable was 76,787,810 bytes with SHA-256 `64abe2cd05b1ebab085934ce8bd31c49e26ac4e2aa658739d8f5100235ebe0a8`. The full run manifest, including raw samples, is in [the benchmark results](../benchmarks/results/macos-arm64-2f360a4.json).

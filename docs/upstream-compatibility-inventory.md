@@ -190,7 +190,17 @@ Rust: [tests/resources.rs](../tests/resources.rs) (`mcp_validates_handshake_and_
 (`running_session_connects_mcp_tools_after_external_oauth_sign_in`,
 `mcp_stdio_batch_routes_out_of_order_results_and_progress`), and differential
 [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py) (HANDOFF: stdio +
-HTTP pagination/refresh matches Pi).
+HTTP pagination/refresh matches Pi). Connection lifecycle (assignment 3):
+[src/mcp/registry.rs](../src/mcp/registry.rs) (`stdio_call_after_peer_exit_reconnects_with_a_fresh_handshake`,
+`stdio_batch_after_peer_exit_reconnects_for_the_next_batch`,
+`stdio_discovery_failure_makes_one_handshake_attempt`,
+`transient_http_error_text_matches_pi_retry_bounds`) against fixture
+[mcp_lifecycle.py](../tests/fixtures/mcp_lifecycle.py) covers stdio discovery,
+reconnection after a peer drop, and shutdown; differential
+[mcp-lifecycle.py](../tests/reference/mcp-lifecycle.py) covers the stdio
+agent-level reconnect plus HTTP discovery retry bounds, call-time auth,
+read-only retry, and shutdown DELETE — written for the integrated revision,
+not yet executed (this worktree's sandbox refuses loopback binds).
 
 ### Nested Code Mode
 

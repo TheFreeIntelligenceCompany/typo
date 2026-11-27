@@ -214,6 +214,8 @@ pub(super) struct Client {
     has_tools: bool,
     established: bool,
     recovering_session: bool,
+    closed: bool,
+    current_tools: Vec<Value>,
 }
 fn workspace_root(cwd: &Path) -> Value {
     let name = cwd.file_name().unwrap_or_default().to_string_lossy();
@@ -353,6 +355,7 @@ impl Client {
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            self.closed = true;
                             return Err("MCP connection closed".into());
                         }
                     },
@@ -536,7 +539,13 @@ impl Client {
 
     fn send(&mut self, msg: Value) -> Result<(), Error> {
         match &mut self.transport {
-            Transport::Stdio(s) => s.send(msg),
+            Transport::Stdio(s) => {
+                let result = s.send(msg);
+                if result.is_err() {
+                    self.closed = true;
+                }
+                result
+            }
             Transport::Http(h) => h.send(msg),
         }
     }
@@ -595,6 +604,8 @@ impl Client {
             has_tools: false,
             established: false,
             recovering_session: false,
+            closed: false,
+            current_tools: Vec::new(),
         };
         let setup = (|| -> Result<_, Error> {
             let caps = client.initialize()?["capabilities"].clone();
@@ -790,6 +801,7 @@ impl Client {
                     continue;
                 }
                 Err(_) if matches!(self.transport, Transport::Stdio(_)) => {
+                    self.closed = true;
                     return Err("MCP connection closed".into());
                 }
                 Err(_) => return Err("MCP server closed the response stream".into()),
@@ -939,6 +951,8 @@ impl Client {
                 has_tools: self.has_tools,
                 established: true,
                 recovering_session: false,
+                closed: false,
+                current_tools: Vec::new(),
             };
             let (send, result) = mpsc::sync_channel(1);
             let cancel = crate::provider::Cancellation::default();
@@ -1042,7 +1056,17 @@ impl Client {
         eprintln!("Warning: MCP: {}: {error}", self.server_name);
     }
 
+    /// True once the stdio peer is gone; the registry reconnects on the next call.
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    pub(super) fn tools_snapshot(&self) -> Vec<Value> {
+        self.current_tools.clone()
+    }
+
     fn remember_offered_tools(&mut self, tools: &[Value]) {
+        self.current_tools = tools.to_vec();
         self.offered_tools = tools
             .iter()
             .filter_map(|tool| tool["name"].as_str().map(str::to_owned))

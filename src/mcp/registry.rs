@@ -113,6 +113,9 @@ pub struct Registry {
     pub codemode: bool,
     scripts_only: bool,
     connections: Vec<Connection>,
+    /// Servers whose transport dropped, with their resources capability.
+    /// Like Pi, the next call reconnects instead of failing forever.
+    disconnected: HashMap<String, bool>,
     awaiting_sign_in: Vec<PendingSignIn>,
     status_entries: Vec<ServerStatus>,
     status_errors: Vec<String>,
@@ -129,6 +132,21 @@ struct ServerStatus {
     disabled: bool,
     failure: Option<String>,
     oauth_url: Option<url::Url>,
+}
+
+const AUTH_ERROR_TEXT: &str = "MCP server requires sign-in";
+
+/// Pi retries read-only requests once after a transient HTTP error; tool
+/// calls are not retried because they may already have run.
+fn is_transient_http_error(text: &str) -> bool {
+    let Some(status) = text
+        .strip_prefix("MCP HTTP request failed with status ")
+        .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|digits| digits.parse::<u16>().ok())
+    else {
+        return false;
+    };
+    matches!(status, 408 | 429 | 500..=599) && status != 501
 }
 
 fn oauth_url(config: &Value) -> Option<url::Url> {
@@ -526,6 +544,134 @@ impl Registry {
             Some(&Cancellation::default()),
         )
     }
+    fn sign_in_message(server: &list::Server) -> String {
+        let name = &server.name;
+        match server.config["auth"]["provider"].as_str() {
+            Some(provider) => {
+                format!("MCP server \"{name}\" requires sign-in. Run /login {provider} to sign in.")
+            }
+            None => format!("MCP server \"{name}\" requires sign-in. Run /mcp to sign in."),
+        }
+    }
+
+    fn note_disconnected(&mut self, name: &str) {
+        if let Some(index) = self
+            .connections
+            .iter()
+            .position(|connection| connection.server.name == name)
+        {
+            let connection = self.connections.remove(index);
+            self.disconnected
+                .insert(name.to_owned(), connection.resources);
+        }
+    }
+
+    /// Pi drops the client and asks for a fresh sign-in when a request is
+    /// rejected after any token refresh the transport already attempted.
+    fn note_auth_failure(&mut self, name: &str) {
+        self.note_disconnected(name);
+        let Some((order, server)) = self
+            .status_entries
+            .iter()
+            .find(|entry| entry.server.name == name)
+            .map(|entry| (entry.order, entry.server.clone()))
+        else {
+            return;
+        };
+        if let Some(url) = oauth_url(&server.config)
+            && let Ok(store) = super::oauth_store::Store::new(name, &url)
+            && !self
+                .awaiting_sign_in
+                .iter()
+                .any(|pending| pending.server.name == name)
+        {
+            let tokens = store.token_fingerprint().ok().flatten();
+            self.awaiting_sign_in.push(PendingSignIn {
+                config_order: order,
+                server: server.clone(),
+                store,
+                tokens,
+            });
+        }
+        if let Some(status) = self
+            .status_entries
+            .iter_mut()
+            .find(|entry| entry.server.name == name)
+        {
+            status.failure = Some(Self::sign_in_message(&server));
+        }
+    }
+
+    fn ensure_connection(&mut self, server: &str) -> Result<(), String> {
+        if self
+            .connections
+            .iter()
+            .any(|connection| connection.server.name == server)
+        {
+            return Ok(());
+        }
+        let awaited = self
+            .awaiting_sign_in
+            .iter()
+            .any(|pending| pending.server.name == server);
+        if !awaited && !self.disconnected.contains_key(server) {
+            return Err("Missing MCP connection".into());
+        }
+        self.reconnect_connection(server)
+    }
+
+    fn reconnect_connection(&mut self, server_name: &str) -> Result<(), String> {
+        let Some((order, server)) = self
+            .status_entries
+            .iter()
+            .find(|entry| entry.server.name == server_name)
+            .map(|entry| (entry.order, entry.server.clone()))
+        else {
+            return Err("Missing MCP connection".into());
+        };
+        let connected = Client::connect(
+            &server.name,
+            &server.config,
+            Some(&self.providers),
+            &self.cwd,
+        )
+        .and_then(|(client, caps, tools)| {
+            self.entries(&server, &client.instructions, tools)
+                .map(|_| (client, caps))
+        });
+        match connected {
+            Ok((client, caps)) => {
+                let resources = caps.has_key("resources") && server.config["exposure"] != "hidden";
+                self.disconnected.remove(server_name);
+                self.awaiting_sign_in
+                    .retain(|pending| pending.server.name != server_name);
+                if let Some(status) = self
+                    .status_entries
+                    .iter_mut()
+                    .find(|entry| entry.server.name == server_name)
+                {
+                    status.failure = None;
+                }
+                self.insert_connection(Connection {
+                    config_order: order,
+                    server,
+                    client,
+                    resources,
+                });
+                Ok(())
+            }
+            Err(error) => {
+                if error.is::<super::http::AuthRequired>() {
+                    self.note_auth_failure(server_name);
+                    return Err(Self::sign_in_message(&server));
+                }
+                Err(format!(
+                    "MCP server \"{server_name}\" failed to connect: {error}"
+                ))
+            }
+        }
+    }
+
     pub(crate) fn status(&self) -> Option<String> {
         self.extension_servers.as_ref()?;
         if self.status_entries.is_empty() && self.status_errors.is_empty() {
@@ -789,7 +935,11 @@ impl Registry {
                         .iter_mut()
                         .find(|status| status.server.name == server.name)
                     {
-                        status.failure = Some(e.clone());
+                        status.failure = Some(if needs_auth {
+                            Self::sign_in_message(&server)
+                        } else {
+                            e.clone()
+                        });
                     }
                     errors.push(format!("{}: {e}", server.name));
                     if needs_auth && let Some(store) = oauth {
@@ -1164,10 +1314,15 @@ impl Registry {
             defs
         });
         for i in 0..self.connections.len() {
-            if cancel.aborted() {
+            if cancel.aborted() || i >= self.connections.len() {
                 break;
             }
             let changed = self.connections[i].client.changed_tools(cancel);
+            if changed.is_err() && self.connections[i].client.is_closed() {
+                let name = self.connections[i].server.name.clone();
+                self.note_disconnected(&name);
+                continue;
+            }
             let connection = &self.connections[i];
             let server = &connection.server;
             let entries = match changed.and_then(|tools| {
@@ -1440,11 +1595,18 @@ impl Registry {
         args: Value,
         cancel: Option<Cancellation>,
     ) -> Result<(), Error> {
-        let tool = self.tools.get(name).ok_or("Unknown MCP tool")?;
-        match &tool.target {
+        let target = match &self.tools.get(name).ok_or("Unknown MCP tool")?.target {
+            Target::Server { server, original } => Target::Server {
+                server: server.clone(),
+                original: original.clone(),
+            },
+            Target::Resource(tool) => Target::Resource(*tool),
+        };
+        match &target {
             Target::Server { server, original } => {
                 let server = server.clone();
                 let original = original.clone();
+                self.ensure_connection(&server).map_err(Error::from)?;
                 let connection = self
                     .connections
                     .iter()
@@ -1466,13 +1628,23 @@ impl Registry {
                 );
             }
             Target::Resource(tool) => {
-                let names = self
+                let mut names: Vec<String> = self
                     .connections
                     .iter()
                     .filter(|connection| connection.resources)
                     .map(|connection| connection.server.name.clone())
                     .collect();
+                names.extend(
+                    self.disconnected
+                        .iter()
+                        .filter(|(_, resources)| **resources)
+                        .map(|(name, _)| name.clone()),
+                );
                 let (call, servers, params) = ResourceCall::prepare(*tool, &args, names, cancel)?;
+                for server in &servers {
+                    // Reconnect dropped peers; failures surface per request below.
+                    let _ = self.ensure_connection(server);
+                }
                 if servers.is_empty() {
                     batch.ready.push_back(BatchEvent::Completed(
                         index,
@@ -1581,10 +1753,27 @@ impl Registry {
                         original,
                         resources,
                     } => {
-                        let result = result.and_then(|value| {
-                            super::result::convert(&server, &original, value, resources)
-                                .map_err(|error| error.to_string())
-                        });
+                        if matches!(&result, Err(text) if text == "MCP connection closed") {
+                            self.note_disconnected(&server);
+                        }
+                        let result = match result {
+                            Err(text) if text == AUTH_ERROR_TEXT => {
+                                let configured = self
+                                    .status_entries
+                                    .iter()
+                                    .find(|entry| entry.server.name == server)
+                                    .map(|entry| entry.server.clone());
+                                self.note_auth_failure(&server);
+                                Err(match &configured {
+                                    Some(configured) => Self::sign_in_message(configured),
+                                    None => text,
+                                })
+                            }
+                            result => result.and_then(|value| {
+                                super::result::convert(&server, &original, value, resources)
+                                    .map_err(|error| error.to_string())
+                            }),
+                        };
                         BatchEvent::Completed(index, result)
                     }
                     BatchRequest::Resource {
@@ -1605,11 +1794,29 @@ impl Registry {
         pages: Option<Pages>,
         result: Result<Value, String>,
     ) -> BatchEvent {
+        if matches!(&result, Err(text) if text == "MCP connection closed") {
+            self.note_disconnected(&server);
+        }
         let Some(mut pages) = pages else {
             let call = batch
                 .resource_calls
                 .remove(&index)
                 .expect("pending resource call");
+            let result = match result {
+                Err(text) if text == AUTH_ERROR_TEXT => {
+                    let configured = self
+                        .status_entries
+                        .iter()
+                        .find(|entry| entry.server.name == server)
+                        .map(|entry| entry.server.clone());
+                    self.note_auth_failure(&server);
+                    Err(match &configured {
+                        Some(configured) => Self::sign_in_message(configured),
+                        None => text,
+                    })
+                }
+                result => result,
+            };
             return BatchEvent::Completed(
                 index,
                 call.finish_page(result).map_err(|e| e.to_string()),
@@ -1685,6 +1892,14 @@ impl Registry {
                 }
                 Err(error) => {
                     let error = error.to_string();
+                    let closed = self
+                        .connections
+                        .iter()
+                        .find(|connection| connection.server.name == peer.server)
+                        .is_some_and(|connection| connection.client.is_closed());
+                    if closed {
+                        self.note_disconnected(&peer.server);
+                    }
                     batch.failures.extend(
                         peer.requests
                             .pending_indices()
@@ -1743,33 +1958,87 @@ impl Registry {
         mut update: impl FnMut(Value) -> Result<(), Error>,
     ) -> Result<Value, Error> {
         let arguments = self.validate_arguments(name, arguments)?;
-        let tool = &self.tools[name];
-        match &tool.target {
+        let target = match &self.tools[name].target {
+            Target::Server { server, original } => Target::Server {
+                server: server.clone(),
+                original: original.clone(),
+            },
+            Target::Resource(tool) => Target::Resource(*tool),
+        };
+        match &target {
             Target::Resource(_) => {
-                let mut batch = ServerBatch::default();
-                self.enqueue_tool_call(&mut batch, 0, name, arguments, None)?;
-                while let Some(event) = self.next_server_batch_event(&mut batch, cancel) {
-                    if let BatchEvent::Completed(_, result) = event {
-                        return result.map_err(Into::into);
+                // Read-only: Pi retries once after a transient HTTP error.
+                let mut retried = false;
+                loop {
+                    let mut batch = ServerBatch::default();
+                    self.enqueue_tool_call(&mut batch, 0, name, arguments.clone(), None)?;
+                    let mut outcome = None;
+                    while let Some(event) = self.next_server_batch_event(&mut batch, cancel) {
+                        if let BatchEvent::Completed(_, result) = event {
+                            outcome = Some(result.map_err(Error::from));
+                            break;
+                        }
+                    }
+                    match outcome {
+                        Some(Err(error))
+                            if !retried && is_transient_http_error(&error.to_string()) =>
+                        {
+                            retried = true;
+                            std::thread::sleep(Duration::from_millis(250));
+                        }
+                        Some(result) => return result,
+                        None => return Err("MCP resource call did not complete".into()),
                     }
                 }
-                Err("MCP resource call did not complete".into())
             }
             Target::Server { server, original } => {
-                let connection = self
-                    .connections
-                    .iter_mut()
-                    .find(|c| &c.server.name == server)
-                    .ok_or("Missing MCP connection")?;
-                let mut progress =
-                    |params: &Value| update(Self::tool_progress(server, original, params));
-                let result = connection.client.request_with_progress(
-                    "tools/call",
-                    object! {name:original.as_str(),arguments:arguments},
-                    Some(cancel),
-                    Some(&mut progress),
-                )?;
-                super::result::convert(server, original, result, connection.resources)
+                let (server, original) = (server.clone(), original.clone());
+                self.ensure_connection(&server).map_err(Error::from)?;
+                let outcome = {
+                    let connection = self
+                        .connections
+                        .iter_mut()
+                        .find(|c| c.server.name == server)
+                        .ok_or("Missing MCP connection")?;
+                    let mut progress =
+                        |params: &Value| update(Self::tool_progress(&server, &original, params));
+                    let result = connection.client.request_with_progress(
+                        "tools/call",
+                        object! {name:original.as_str(),arguments:arguments},
+                        Some(cancel),
+                        Some(&mut progress),
+                    );
+                    let closed = connection.client.is_closed();
+                    let resources = connection.resources;
+                    result
+                        .map(|value| (value, resources))
+                        .map_err(|error| (error, closed))
+                };
+                match outcome {
+                    Ok((result, resources)) => {
+                        super::result::convert(&server, &original, result, resources)
+                    }
+                    Err((error, closed)) => {
+                        if error.is::<super::http::AuthRequired>()
+                            || error.to_string() == AUTH_ERROR_TEXT
+                        {
+                            let configured = self
+                                .status_entries
+                                .iter()
+                                .find(|entry| entry.server.name == server)
+                                .map(|entry| entry.server.clone());
+                            self.note_auth_failure(&server);
+                            return Err(match &configured {
+                                Some(configured) => Self::sign_in_message(configured).into(),
+                                None => error,
+                            });
+                        }
+                        if closed {
+                            self.note_disconnected(&server);
+                        }
+                        Err(error)
+                    }
+                }
             }
         }
     }
@@ -1829,5 +2098,234 @@ mod tests {
         let result = registry.search(object! {query:"file"}).unwrap();
         assert_eq!(result["content"][0]["text"], "No matching tools found.");
         assert_eq!(result["details"]["loaded"], Value::new_array());
+    }
+
+    fn lifecycle_state(test: &str) -> std::path::PathBuf {
+        let state = std::env::temp_dir().join(format!(
+            "pi-port-mcp-lifecycle-{test}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        state
+    }
+
+    fn lifecycle_registry(
+        state: &std::path::Path,
+        extra_env: &[(&str, &str)],
+    ) -> (Registry, Value) {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_lifecycle.py"
+        );
+        let mut env = object! {MCP_STATE:state.to_string_lossy().into_owned()};
+        for (key, value) in extra_env {
+            env[*key] = (*value).into();
+        }
+        let server = list::Server::registered(&object! {
+            name:"life", config:{command:"python3",args:[script],env:env,timeout:5,exposure:"direct"}
+        })
+        .unwrap();
+        let mut registry = Registry {
+            cwd: state.to_path_buf(),
+            codemode: true,
+            ..Default::default()
+        };
+        registry.status_entries.push(ServerStatus {
+            order: 0,
+            exposure: "direct".into(),
+            disabled: false,
+            failure: None,
+            oauth_url: oauth_url(&server.config),
+            server: server.clone(),
+        });
+        let (client, caps, tools) = Client::connect("life", &server.config, None, state).unwrap();
+        let entries = registry
+            .entries(&server, &client.instructions, tools)
+            .unwrap();
+        let mut definitions = Value::new_array();
+        registry.insert(entries, &mut definitions);
+        let resources = caps.has_key("resources");
+        registry.insert_connection(Connection {
+            config_order: 0,
+            server,
+            client,
+            resources,
+        });
+        registry.register_resources(&mut definitions);
+        (registry, definitions)
+    }
+
+    fn handshake_count(state: &std::path::Path) -> usize {
+        std::fs::read_to_string(state.join("inits"))
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn stdio_call_after_peer_exit_reconnects_with_a_fresh_handshake() {
+        let state = lifecycle_state("sync-reconnect");
+        let (mut registry, _definitions) =
+            lifecycle_registry(&state, &[("MCP_EXIT_AFTER", "first")]);
+        let cancel = Cancellation::default();
+        let first = registry
+            .call("mcp__life__probe", object! {label:"first"}, &cancel, |_| {
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(first["content"][0]["text"], "first");
+        // The peer exited after replying; this call observes the drop and,
+        // like Pi, fails instead of replaying a call that may have run.
+        let dropped = registry
+            .call(
+                "mcp__life__probe",
+                object! {label:"second"},
+                &cancel,
+                |_| Ok(()),
+            )
+            .unwrap_err();
+        assert!(dropped.to_string().contains("closed"), "{dropped}");
+        // The next call reconnects: exactly one more handshake.
+        let third = registry
+            .call("mcp__life__probe", object! {label:"third"}, &cancel, |_| {
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(third["content"][0]["text"], "third");
+        assert_eq!(handshake_count(&state), 2);
+        let resource = registry
+            .call(
+                "read_mcp_resource",
+                object! {server:"life",uri:"docs://a"},
+                &cancel,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(
+            resource["structuredContent"]["contents"][0]["text"],
+            "doc body"
+        );
+        drop(registry);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !state.join("shutdown").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            state.join("shutdown").exists(),
+            "dropping the registry must close the stdio peer"
+        );
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn stdio_batch_after_peer_exit_reconnects_for_the_next_batch() {
+        let state = lifecycle_state("batch-reconnect");
+        let (mut registry, _definitions) =
+            lifecycle_registry(&state, &[("MCP_EXIT_AFTER", "first")]);
+        let cancel = Cancellation::default();
+        let mut batch = ServerBatch::default();
+        for (index, label) in [(0, "first"), (1, "second")] {
+            registry
+                .enqueue_tool_call(
+                    &mut batch,
+                    index,
+                    "mcp__life__probe",
+                    object! {label:label},
+                    None,
+                )
+                .unwrap();
+        }
+        let mut completed = Vec::new();
+        while completed.len() < 2 {
+            match registry.next_server_batch_event(&mut batch, &cancel) {
+                Some(BatchEvent::Completed(index, result)) => {
+                    completed.push((index, result.map_err(|e| e.to_string())));
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        completed.sort_by_key(|(index, _)| *index);
+        assert_eq!(
+            completed[0].1.as_ref().unwrap()["content"][0]["text"],
+            "first"
+        );
+        assert!(
+            completed[1].1.as_ref().unwrap_err().contains("closed"),
+            "{completed:?}"
+        );
+        let mut batch = ServerBatch::default();
+        registry
+            .enqueue_tool_call(
+                &mut batch,
+                0,
+                "mcp__life__probe",
+                object! {label:"third"},
+                None,
+            )
+            .unwrap();
+        let mut result = None;
+        while result.is_none() {
+            match registry.next_server_batch_event(&mut batch, &cancel) {
+                Some(BatchEvent::Completed(_, completed)) => result = Some(completed),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        assert_eq!(result.unwrap().unwrap()["content"][0]["text"], "third");
+        assert_eq!(handshake_count(&state), 2);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn stdio_discovery_failure_makes_one_handshake_attempt() {
+        let state = lifecycle_state("discovery");
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_lifecycle.py"
+        );
+        let config = object! {command:"python3",args:[script],timeout:5,
+        env:{MCP_STATE:state.to_string_lossy().into_owned(),MCP_FAIL_INIT:"1"}};
+        assert!(
+            Client::connect("life", &config, None, &state).is_err(),
+            "a peer that exits during initialize must fail discovery"
+        );
+        assert_eq!(handshake_count(&state), 1);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn transient_http_error_text_matches_pi_retry_bounds() {
+        for (text, expected) in [
+            ("MCP HTTP request failed with status 408", true),
+            ("MCP HTTP request failed with status 429: slow down", true),
+            ("MCP HTTP request failed with status 500", true),
+            ("MCP HTTP request failed with status 503: unavailable", true),
+            ("MCP HTTP request failed with status 501", false),
+            ("MCP HTTP request failed with status 403: forbidden", false),
+            ("MCP HTTP request failed with status 404: gone", false),
+            ("MCP session expired", false),
+            ("MCP connection closed", false),
+        ] {
+            assert_eq!(is_transient_http_error(text), expected, "{text}");
+        }
+        assert_eq!(
+            Registry::sign_in_message(
+                &list::Server::registered(&object! {
+                    name:"radius", config:{url:"https://example.invalid/mcp",auth:{provider:"radius"}}
+                })
+                .unwrap()
+            ),
+            "MCP server \"radius\" requires sign-in. Run /login radius to sign in."
+        );
+        assert_eq!(
+            Registry::sign_in_message(
+                &list::Server::registered(&object! {
+                    name:"docs", config:{url:"https://example.invalid/mcp"}
+                })
+                .unwrap()
+            ),
+            "MCP server \"docs\" requires sign-in. Run /mcp to sign in."
+        );
     }
 }

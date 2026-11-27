@@ -438,6 +438,10 @@ impl Endpoint {
             }
             .into());
         }
+        if response.status == 401 {
+            // Pi's transport names this failure before any status formatting.
+            return Err("MCP server requires authentication".into());
+        }
         if response.status == 404 && self.session.lock().unwrap().is_some() {
             return Err(SessionExpired.into());
         }

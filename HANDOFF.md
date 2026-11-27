@@ -107,3 +107,11 @@ Pass `--peak-rss` to the CLI benchmark for an instrumented memory run. Linux req
 The live test reads `OPENROUTER_API_KEY` from the environment. Use an isolated Pi agent directory and throwaway transcripts for reference comparisons. Install Node.js and ripgrep for the full Linux fixture run, along with the build and HTTP dependencies. On Windows, use the native executable from a Windows terminal and record the terminal and shell used.
 
 The parity work keeps Pi’s JavaScript/TypeScript compatibility in scope. Branding changes, a Rust plugin ecosystem, and closer integration with model serving or cloud sandbox orchestration are future projects.
+
+## Direct provider verification
+
+The [direct provider comparison](tests/reference/direct-provider-loopback.py) passed on macOS against official Pi 1.0.0. Its local server provides deterministic streaming responses for Chat Completions, Anthropic Messages, and Gemini. For each API, both CLIs read the fixture file, include its output in the next request, return the same text, and resume the saved session. The comparison checks normalized event boundaries, the number of requests, and the initial wire fields and tool names. These are simulated provider responses.
+
+The provider worker also compared the missing-key diagnostics for OpenAI, Anthropic, and Google. It ran 116 event fixtures and 30 session fixtures using earlier debug test binaries. Fresh fixture gates and direct live calls still need to run on the integrated revision. Authorized direct provider credentials were unavailable. Earlier authorized OpenRouter runs are recorded above.
+
+Run the direct comparison with `python3 tests/reference/direct-provider-loopback.py /path/to/pi-v1.0.0 target/debug/pi-port`.

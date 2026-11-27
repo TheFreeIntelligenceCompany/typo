@@ -115,6 +115,7 @@ pub(super) struct Batch {
 }
 
 pub(crate) enum BatchEvent {
+    Waiting,
     Progress(usize, Value),
     Completed(usize, Result<Value, String>),
 }
@@ -219,7 +220,7 @@ impl Client {
                     .map(|(_, start)| self.timeout.saturating_sub(start.elapsed()))
                     .min()
                     .unwrap_or(Duration::ZERO)
-                    .min(Duration::from_millis(50));
+                    .min(Duration::from_millis(5));
                 let Transport::Stdio(transport) = &self.transport else {
                     return Err("Concurrent MCP HTTP requests are not supported yet".into());
                 };
@@ -259,7 +260,7 @@ impl Client {
                 return Ok(Some(BatchEvent::Completed(index, result)));
             }
             let Some((received, line)) = batch.buffered.take() else {
-                continue;
+                return Ok(Some(BatchEvent::Waiting));
             };
             let Some(msg) = self.decode_message(&line)? else {
                 continue;
@@ -311,6 +312,7 @@ impl Client {
         let mut batch = self.start_batch(method, requests)?;
         while let Some(event) = self.next_batch_event(&mut batch, cancel)? {
             match event {
+                BatchEvent::Waiting => {}
                 BatchEvent::Progress(index, params) => progress(index, &params)?,
                 BatchEvent::Completed(index, result) => {
                     completed(index, &result)?;

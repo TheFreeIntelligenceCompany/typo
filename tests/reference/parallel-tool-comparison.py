@@ -130,11 +130,21 @@ export default pi => {
   pi.on("tool_execution_end", event => log("end", event.toolCallId));
   RESULT_HOOK
 };
-'''.replace("RESULT_HOOK", r'''pi.on("tool_result", async event => {
+'''.replace("RESULT_HOOK", r'''let releaseFast;
+  const slowStarted = new Promise(resolve => { releaseFast = resolve; });
+  pi.on("tool_result", async event => {
     if (SLOW_HOOK && event.toolCallId === "fast") await new Promise(resolve => setTimeout(resolve, 750));
     log("result", event.toolCallId);
+    if (OVERLAP_HOOKS) {
+      if (event.toolCallId === "fast") await slowStarted;
+      else {
+        releaseFast();
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
     return {content: [{type: "text", text: "result-hook:" + event.content[0].text}]};
   });'''.replace("SLOW_HOOK", str(scenario == "mcp-result-hooks-slow").lower())
+                    .replace("OVERLAP_HOOKS", str(scenario == "mcp-result-hooks-immediate").lower())
                     if scenario.startswith("mcp-result-hooks") else ""))
                 extension_args = ["--extension", str(extension)]
             elif scenario != "builtin" and not scenario.startswith(("mcp", "bash-")):
@@ -204,7 +214,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks", "mcp-result-hooks")
+    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks", "mcp-result-hooks", "mcp-result-hooks-immediate")
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

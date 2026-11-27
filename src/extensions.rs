@@ -938,7 +938,7 @@ eval(source.toString('utf8'));"#,
         update: impl FnMut(Value) -> Result<(), Error>,
         select_session: Option<&mut HandleSessionAction<'_>>,
     ) -> Result<Value, Error> {
-        self.request_with_preflight(message, cancel, update, select_session, None)
+        self.request_with_preflight(message, cancel, update, select_session, None, None)
     }
 
     fn request_with_preflight(
@@ -948,6 +948,7 @@ eval(source.toString('utf8'));"#,
         mut update: impl FnMut(Value) -> Result<(), Error>,
         mut select_session: Option<&mut HandleSessionAction<'_>>,
         preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
+        sent: Option<mpsc::Sender<()>>,
     ) -> Result<Value, Error> {
         if message.has_key("context") && message["op"] != "project_trust" {
             self.sync_registry_snapshot(false, None, None)?;
@@ -982,6 +983,9 @@ eval(source.toString('utf8'));"#,
         }
         let outcome = (|| {
             self.send(&message)?;
+            if let Some(sent) = sent {
+                let _ = sent.send(());
+            }
             let mut abort_at = None;
             #[cfg(any(unix, windows))]
             let mut pending = std::collections::VecDeque::new();
@@ -1534,6 +1538,7 @@ impl Commands {
                 update,
                 Some(select_session),
                 preflight,
+                None,
             )
     }
     pub fn notify(
@@ -2129,6 +2134,27 @@ impl Extensions {
                 cancel,
                 update,
                 Some(select_session),
+            )
+    }
+    pub(crate) fn emit_parallel(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+        sent: mpsc::Sender<()>,
+    ) -> Result<Value, Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request_with_preflight(
+                object! {op:"event",event:event,context:context},
+                cancel,
+                update,
+                Some(select_session),
+                None,
+                Some(sent),
             )
     }
     pub(crate) fn route_virtual_model(

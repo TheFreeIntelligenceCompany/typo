@@ -1465,6 +1465,7 @@ impl Registry {
             .client
             .next_batch_event(&mut batch.requests, cancel)?;
         Ok(event.map(|event| match event {
+            BatchEvent::Waiting => BatchEvent::Waiting,
             BatchEvent::Progress(index, params) => {
                 let text = params["message"]
                     .as_str()

@@ -1566,16 +1566,11 @@ impl Agent {
         }
         jobs.truncate(prepared);
         results.truncate(prepared);
-        let finish = |agent: &mut Self,
-                      index: usize,
-                      outcome: Result<Value, Error>,
-                      result_event| {
-            let result = agent
-                .finalize_tool_call(outcome, result_event, &sink.cancel, sink)
-                .and_then(|mut payload| {
-                    agent.normalize_tool_payload(&mut payload)?;
-                    Ok(payload)
-                });
+        let finish = |agent: &mut Self, index: usize, outcome: Result<Value, Error>| {
+            let result = outcome.and_then(|mut payload| {
+                agent.normalize_tool_payload(&mut payload)?;
+                Ok(payload)
+            });
             let is_error = result
                 .as_ref()
                 .map_or(true, |payload| payload["isError"] == true);
@@ -1593,29 +1588,105 @@ impl Agent {
         } else if sink.cancel.aborted() {
             Err("MCP request aborted".into())
         } else {
-            (|| -> Result<(), Error> {
-                let mut batch = self.mcp.start_server_batch(input)?;
-                while let Some(event) =
-                    self.mcp.next_server_batch_event(&mut batch, &sink.cancel)?
-                {
-                    match event {
-                        crate::mcp::BatchEvent::Progress(index, partial) => {
-                            let (call, name, args) = &jobs[source_indices[index]];
-                            sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})?;
+            std::thread::scope(|scope| -> Result<(), Error> {
+                // Drop the receiver before joining workers, including on error,
+                // so a worker waiting for an agent action can always exit.
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let mut batch = Some(self.mcp.start_server_batch(input)?);
+                let mut hooks_in_flight = 0;
+                let mut transport_error = None;
+                while batch.is_some() || hooks_in_flight > 0 {
+                    if let Some(active) = batch.as_mut() {
+                        match self.mcp.next_server_batch_event(active, &sink.cancel) {
+                            Ok(Some(crate::mcp::BatchEvent::Waiting)) => {}
+                            Ok(Some(crate::mcp::BatchEvent::Progress(index, partial))) => {
+                                let (call, name, args) = &jobs[source_indices[index]];
+                                sink.emit(object! {"type":"tool_execution_update",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone(),partialResult:partial})?;
+                                continue;
+                            }
+                            Ok(Some(crate::mcp::BatchEvent::Completed(index, result))) => {
+                                let index = source_indices[index];
+                                let outcome = result.map_err(Into::into);
+                                if let Some(mut event) = result_events[index].take() {
+                                    let payload = Self::result_hook_input(outcome, &mut event);
+                                    let context = self.tool_context(sink)?;
+                                    let extensions = self.extensions.clone();
+                                    let cancel = sink.cancel.clone();
+                                    let sender = sender.clone();
+                                    let (sent, started) = std::sync::mpsc::channel();
+                                    scope.spawn(move || {
+                                        let result = extensions
+                                            .emit_parallel(
+                                                event,
+                                                context,
+                                                &cancel,
+                                                |update| {
+                                                    sender
+                                                        .send(ParallelExtensionMessage::Update(
+                                                            index, update,
+                                                        ))
+                                                        .map_err(|_| "Agent output closed".into())
+                                                },
+                                                &mut |action| {
+                                                    let (reply, response) =
+                                                        std::sync::mpsc::sync_channel(1);
+                                                    sender
+                                                        .send(ParallelExtensionMessage::Action(
+                                                            action, reply,
+                                                        ))
+                                                        .map_err(|_| "Agent output closed")?;
+                                                    response.recv()?.map_err(Into::into)
+                                                },
+                                                sent,
+                                            )
+                                            .map(|patch| Self::apply_result_hook(payload, &patch))
+                                            .map_err(|error| error.to_string());
+                                        let _ = sender.send(ParallelExtensionMessage::Done(
+                                            index, result, true,
+                                        ));
+                                    });
+                                    hooks_in_flight += 1;
+                                    // The host receives result hooks in response order.
+                                    let _ = started.recv();
+                                } else {
+                                    results[index] = Some(finish(self, index, outcome)?);
+                                }
+                                continue;
+                            }
+                            Ok(None) => batch = None,
+                            Err(error) => {
+                                batch = None;
+                                transport_error = Some(error);
+                            }
                         }
-                        crate::mcp::BatchEvent::Completed(index, result) => {
-                            let index = source_indices[index];
-                            results[index] = Some(finish(
-                                self,
-                                index,
-                                result.map_err(Into::into),
-                                result_events[index].take(),
-                            )?);
+                    }
+                    let message = if hooks_in_flight == 0 {
+                        continue;
+                    } else if batch.is_some() {
+                        match receiver.try_recv() {
+                            Ok(message) => message,
+                            Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                            Err(error) => return Err(error.into()),
+                        }
+                    } else {
+                        receiver.recv()?
+                    };
+                    match message {
+                        ParallelExtensionMessage::Action(action, reply) => {
+                            let result = self
+                                .handle_extension_action(action, sink)
+                                .map_err(|error| error.to_string());
+                            let _ = reply.send(result);
+                        }
+                        ParallelExtensionMessage::Update(_, update) => sink.emit(update)?,
+                        ParallelExtensionMessage::Done(index, result, _) => {
+                            hooks_in_flight -= 1;
+                            results[index] = Some(finish(self, index, result.map_err(Into::into))?);
                         }
                     }
                 }
-                Ok(())
-            })()
+                transport_error.map_or(Ok(()), Err)
+            })
         };
         if let Err(error) = outcome {
             let error = error.to_string();
@@ -1626,12 +1697,13 @@ impl Agent {
                     } else {
                         result_events[index].take()
                     };
-                    *result = Some(finish(
-                        self,
-                        index,
+                    let outcome = self.finalize_tool_call(
                         Err(error.clone().into()),
                         result_event,
-                    )?);
+                        &sink.cancel,
+                        sink,
+                    );
+                    *result = Some(finish(self, index, outcome)?);
                 }
             }
         }
@@ -2243,7 +2315,13 @@ impl Agent {
         let Some(mut event) = result_event else {
             return outcome;
         };
-        let mut result = outcome.unwrap_or_else(failed_tool);
+        let result = Self::result_hook_input(outcome, &mut event);
+        let patch = self.run_tool_hook(event, cancel, sink)?;
+        Ok(Self::apply_result_hook(result, &patch))
+    }
+
+    fn result_hook_input(outcome: Result<Value, Error>, event: &mut Value) -> Value {
+        let result = outcome.unwrap_or_else(failed_tool);
         event["type"] = "tool_result".into();
         event["isError"] = (result["isError"] == true).into();
         for key in ["content", "details", "structuredContent", "usage"] {
@@ -2251,7 +2329,10 @@ impl Agent {
                 event[key] = result[key].clone();
             }
         }
-        let patch = self.run_tool_hook(event, cancel, sink)?;
+        result
+    }
+
+    fn apply_result_hook(mut result: Value, patch: &Value) -> Value {
         for (key, value) in patch.entries() {
             if key == "structuredContent" && value.is_null() {
                 result.remove(key);
@@ -2259,7 +2340,7 @@ impl Agent {
                 result[key] = value.clone();
             }
         }
-        Ok(result)
+        result
     }
     fn run_tool_hook(
         &mut self,

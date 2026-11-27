@@ -101,7 +101,10 @@ pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'st
             "Execute PowerShell commands",
             &["You can inspect PI_* environment variables for current model and session details."],
         ),
-        "bash" => ("Execute bash commands (ls, grep, find, etc.)", &[]),
+        "bash" => (
+            "Execute bash commands (ls, grep, find, etc.)",
+            &["You can inspect PI_* environment variables for current model and session details."],
+        ),
         "edit" => (
             "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
             &[

@@ -3124,6 +3124,13 @@ fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
     });
     c.send(object! {"type":"prompt",message:"seed compactable history"});
     c.until("type", "agent_settled");
+    let now_millis = || {
+        std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_millis() as u64
+    };
+    let started_at = now_millis();
     c.send(object! {"type":"compact",id:"compact"});
     c.until("type", "compaction_start");
     assert_eq!(c.until("method", "notify")["message"], "before idle: false");
@@ -3143,11 +3150,29 @@ fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
     assert_eq!(c.until("id", "compact")["success"], true);
     assert_eq!(c.cmd("get_state")["data"]["pendingMessageCount"], 0);
     let entries = c.cmd("get_entries");
+    let checkpoint = entries["data"]["entries"]
+        .members()
+        .find(|entry| entry["type"] == "compaction")
+        .expect("saved checkpoint");
+    let system = &checkpoint["systemMessage"];
+    let timestamp = system["timestamp"].as_u64().expect("system timestamp");
+    assert!((started_at..=now_millis()).contains(&timestamp));
     assert!(
-        entries["data"]["entries"]
-            .members()
-            .any(|entry| entry["type"] == "compaction")
+        system["sections"]["rules"]
+            .as_str()
+            .unwrap()
+            .contains("You can inspect PI_* environment variables for current model and session details.")
     );
+    for name in ["read", "bash", "edit", "write"] {
+        let tool = system["toolsAdded"]
+            .members()
+            .find(|tool| tool["name"] == name)
+            .expect("saved built-in tool");
+        assert_eq!(
+            tool["constrainedSampling"],
+            object! {"type":"json_schema",strict:"prefer"}
+        );
+    }
     assert!(!entries.dump().contains("manual hook follow-up"));
 }
 

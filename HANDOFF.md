@@ -8,6 +8,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 - During manual RPC compaction, a rejected user prompt from `session_compact` reports its error between the same hook notifications as Pi, including notifications on either side of a promise continuation. The checkpoint is saved and the rejected prompt never reaches the provider.
 
+- The manual RPC compaction comparison reported 55 tokens in both binaries with the same custom system prompt containing Unicode and no tools. The saved system message uses the checkpoint timestamp and retains Pi's preferred strict schema metadata for the main built-in tools. The default Bash prompt also mentions the available `PI_*` variables.
+
 - At `076d0ee`, macOS and Linux arm64 each passed 713 Cargo tests with two live tests skipped. Both live OpenRouter tests separately passed on macOS. Fifteen direct compaction comparisons and all 29 tests in the pinned upstream agent-session compaction suite passed.
 
 - The overflow and truncated-response cases in `tests/reference/post-error-compaction.py` match Pi. The failed run ends before compaction, older history and the interrupted turn are summarized in separate requests, and recovery starts a fresh run. The retry uses the saved split summary and steering queued by the compaction hook, then sends the follow-up after the retry response. The single-turn RPC regression verifies the split summary with no prior history and checks that a second failure receives no additional retry. In the RPC cancellation comparison, aborting during overflow summarization produces an aborted event, saves no checkpoint, and sends no retry.
@@ -64,7 +66,7 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 ## Remaining verification
 
-**Compaction token estimate.** In the manual RPC hook fixture, Pi displayed 1439 for `estimatedTokensAfter` and Rust displayed 1091. Compare the projected messages and token heuristics before changing how the estimate is calculated.
+**Default system prompt.** In the manual RPC hook fixture, Pi estimates 1439 tokens after compaction and Rust estimates 1175. The remaining difference comes from the bundled documentation and example paths in Pi's prompt and the product name in the preamble. Rust links to the pinned online documentation. Compare default prompt and documentation discovery behavior as part of distribution verification.
 
 **Compaction hook edge cases.** Run `python3 tests/reference/preprompt-compaction-followup.py /path/to/pi-v1.0.0 target/debug/pi-port` to compare RPC behavior. With synchronous `before_agent_start` hooks or no such hooks, Pi sends only the follow-up after the checkpoint and acknowledges the original prompt as started. With a hook paused until the other turn settles, Pi sends both prompts in the order the hooks finish. In every case with hooks, the follow-up reaches `before_agent_start` first. The fixture releases the paused hook after the first settlement and checks request contents, hook order, and RPC boundary events. The Rust comparison currently fails when it acknowledges the original before the follow-up starts. In JSON mode the synchronous case produced a concurrent-prompt error in Pi, whereas Rust completed the original prompt and then sent the follow-up.
 

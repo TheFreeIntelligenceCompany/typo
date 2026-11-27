@@ -1168,11 +1168,13 @@ impl Agent {
             }
             let mut entry = result.clone();
             entry["type"] = "compaction".into();
-            entry["timestamp"] = session::timestamp(session::millis()).into();
+            let timestamp = session::millis();
+            entry["timestamp"] = session::timestamp(timestamp).into();
             let mut branch: Vec<_> = session.branch_entries().collect();
             branch.reverse();
             let previous = session_message::project(branch.clone())?;
-            if let Some(system) = session_message::current_system(previous.iter()) {
+            if let Some(mut system) = session_message::current_system(previous.iter()) {
+                system["timestamp"] = timestamp.into();
                 entry["systemMessage"] = system;
             }
             branch.push(&entry);

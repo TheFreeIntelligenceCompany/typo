@@ -91,6 +91,7 @@
   },
   "read": {
     "type": "function",
+    "constrainedSampling": {"type": "json_schema", "strict": "prefer"},
     "function": {
       "name": "read",
       "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
@@ -118,6 +119,7 @@
   },
   "write": {
     "type": "function",
+    "constrainedSampling": {"type": "json_schema", "strict": "prefer"},
     "function": {
       "name": "write",
       "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
@@ -142,6 +144,7 @@
   },
   "edit": {
     "type": "function",
+    "constrainedSampling": {"type": "json_schema", "strict": "prefer"},
     "function": {
       "name": "edit",
       "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
@@ -183,6 +186,7 @@
   },
   "bash": {
     "type": "function",
+    "constrainedSampling": {"type": "json_schema", "strict": "prefer"},
     "function": {
       "name": "bash",
       "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
@@ -206,6 +210,7 @@
   },
   "powershell": {
     "type": "function",
+    "constrainedSampling": {"type": "json_schema", "strict": "prefer"},
     "function": {
       "name": "powershell",
       "description": "Execute a PowerShell command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",

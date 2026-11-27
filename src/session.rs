@@ -512,25 +512,28 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
     }
 
     let path_ids: HashSet<_> = result.iter().map(|entry| entry["id"].dump()).collect();
-    let mut labels: Vec<&Value> = Vec::new();
+    let mut labels: Vec<Option<&Value>> = Vec::new();
+    let mut label_positions = HashMap::new();
     for label in transcript.iter().filter(|entry| entry["type"] == "label") {
-        let target = &label["targetId"];
-        let previous = labels.iter().position(|entry| entry["targetId"] == *target);
+        let target = label["targetId"].dump();
         let value = &label["label"];
         let active =
             !value.is_null() && *value != false && *value != "" && value.as_f64() != Some(0.0);
-        if let Some(index) = previous {
+        if let Some(&index) = label_positions.get(&target) {
             if active {
-                labels[index] = label;
+                labels[index] = Some(label);
             } else {
-                labels.remove(index);
+                labels[index] = None;
+                label_positions.remove(&target);
             }
         } else if active {
-            labels.push(label);
+            label_positions.insert(target, labels.len());
+            labels.push(Some(label));
         }
     }
     for label in labels
         .into_iter()
+        .flatten()
         .filter(|label| path_ids.contains(&label["targetId"].dump()))
     {
         let id = unique_entry_id(&mut ids)?;
@@ -1397,6 +1400,31 @@ impl Session {
 
 #[cfg(test)]
 mod discovery_tests {
+    #[test]
+    fn branched_labels_keep_map_order_after_updates_and_removals() {
+        use super::*;
+        let entries = vec![
+            object! {type:"message",id:42,parentId:Value::Null},
+            object! {type:"message",id:"42",parentId:42},
+            object! {type:"label",id:"l1",targetId:42,label:"old"},
+            object! {type:"label",id:"l2",targetId:"42",label:"string"},
+            object! {type:"label",id:"l3",targetId:42,label:"updated"},
+            object! {type:"label",id:"l4",targetId:42,label:Value::Null},
+            object! {type:"label",id:"l5",targetId:42,label:"restored"},
+        ];
+        let branched = branched_entries(vec![&entries[1], &entries[0]], &entries).unwrap();
+        let labels: Vec<_> = branched
+            .iter()
+            .filter(|entry| entry["type"] == "label")
+            .collect();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0]["targetId"], "42");
+        assert_eq!(labels[0]["label"], "string");
+        assert_eq!(labels[1]["targetId"], 42);
+        assert_eq!(labels[1]["label"], "restored");
+        assert_eq!(labels[1]["parentId"], labels[0]["id"]);
+    }
+
     #[test]
     fn branch_uses_latest_duplicate_even_when_records_are_out_of_order() {
         use super::*;

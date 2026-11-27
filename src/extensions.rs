@@ -1688,11 +1688,17 @@ pub struct Extensions {
     pub commands: Commands,
     script_functions: Vec<Value>,
     direct_functions: Vec<Value>,
+    sequential_tools: HashSet<String>,
     pub prompt: HashMap<String, Value>,
     pub registered: HashSet<String>,
     loadout_hooks: HashSet<String>,
     events: HashSet<String>,
 }
+
+fn take_sequential_mode(function: &mut Value) -> bool {
+    function.remove("executionMode") == "sequential"
+}
+
 impl Extensions {
     pub(crate) fn initialize<'a>(
         resources: &Resources,
@@ -1932,6 +1938,7 @@ impl Extensions {
         let mut registered = HashSet::new();
         let mut loadout_hooks = HashSet::new();
         let mut script_functions = Vec::new();
+        let mut sequential_tools = HashSet::new();
         let scripts_only = resources.setting("codemode")["mode"] == "only"
             && defs.members().any(|f| f["function"]["name"] == "codemode");
         for function in all["functions"].members() {
@@ -1948,6 +1955,9 @@ impl Extensions {
             let exposure = function["exposure"].as_str().unwrap_or("direct");
             let active = selected.iter().any(|s| s == name) || function["defaultActive"] != false;
             let mut function = function.clone();
+            if take_sequential_mode(&mut function) {
+                sequential_tools.insert(name.to_owned());
+            }
             let has_loadout_hook = function.remove("hasLoadoutHook") == true;
             function.remove("exposure");
             function.remove("defaultActive");
@@ -2005,6 +2015,7 @@ impl Extensions {
             host: Some(host),
             script_functions,
             direct_functions,
+            sequential_tools,
             prompt,
             registered,
             loadout_hooks,
@@ -2182,6 +2193,10 @@ impl Extensions {
     pub fn script_functions(&self) -> &[Value] {
         &self.script_functions
     }
+    #[allow(dead_code)] // Used by the parallel tool scheduler when it is introduced.
+    pub(crate) fn requires_sequential_tool_execution(&self, name: &str) -> bool {
+        self.sequential_tools.contains(name)
+    }
     pub fn model_only(&self, name: &str) -> bool {
         self.contains(name) && !self.script_functions.iter().any(|f| f["name"] == name)
     }
@@ -2228,5 +2243,21 @@ impl Extensions {
             update,
             Some(select_session),
         )
+    }
+}
+
+#[cfg(test)]
+mod execution_mode_tests {
+    use super::*;
+
+    #[test]
+    fn execution_mode_is_recorded_without_leaking_into_provider_definitions() {
+        for (mode, sequential) in [("sequential", true), ("parallel", false), ("other", false)] {
+            let mut function = object! {name:"probe",executionMode:mode};
+            assert_eq!(take_sequential_mode(&mut function), sequential);
+            assert!(!function.has_key("executionMode"));
+        }
+        let mut function = object! {name:"probe"};
+        assert!(!take_sequential_mode(&mut function));
     }
 }

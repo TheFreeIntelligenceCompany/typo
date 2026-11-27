@@ -4623,7 +4623,7 @@ fn extension_packages_run_pi_typescript_tools_and_stream_updates() {
     let count = r#"import {Type} from "typebox";
 export default function(pi){
     let sum:number=0;
-    pi.registerTool({name:"count", description:"Add a number", promptSnippet:"Add  to\n the sum", promptGuidelines:[" Supply a number. ","Supply a number."], parameters:Type.Object({n:Type.Integer()}),
+    pi.registerTool({name:"count", description:"Add a number", executionMode:"sequential", promptSnippet:"Add  to\n the sum", promptGuidelines:[" Supply a number. ","Supply a number."], parameters:Type.Object({n:Type.Integer()}),
         async execute(id, {n}, signal, update, ctx){
             if(typeof n!=="number" || ctx.cwd!==process.cwd() || signal.aborted) throw Error("Invalid invocation");
             if (!Array.isArray(ctx.scopedModels) || ctx.scopedModels.length) throw Error("Expected an empty model scope");

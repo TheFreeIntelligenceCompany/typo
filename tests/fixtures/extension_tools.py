@@ -8,6 +8,7 @@ assert "ignored" not in tools and "untrusted" not in tools
 system = req["messages"][0]["content"]
 assert "- count: Add to the sum" in system and system.count("Supply a number.") == 1
 assert "promptSnippet" not in tools["count"]
+assert "executionMode" not in tools["count"]
 prior = [m for m in req["messages"] if m["role"]=="tool"]
 message = {"role":"assistant"}
 if not prior:

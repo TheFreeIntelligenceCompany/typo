@@ -232,6 +232,7 @@ fn does_not_consume_another_option_as_a_mode_value_32() {
 #[test]
 fn reports_an_invalid_mode_value_after_a_valid_one_33() {
     let a = parse_args(["--mode", "json", "--mode", "yaml"].map(str::to_owned));
+    assert_eq!(a.mode.as_deref(), Some("json"));
     assert_eq!(
         a.errors,
         vec!["Invalid mode \"yaml\". Valid values: text, json, rpc".to_owned()] as Vec<String>
@@ -266,6 +267,7 @@ fn normalizes_display_names_and_rejects_whitespace_only_values_37() {
 #[test]
 fn reports_missing_value_38() {
     let a = parse_args(["--name"].map(str::to_owned));
+    assert!(a.name.is_none());
     assert_eq!(
         a.errors,
         vec!["--name requires a value".to_owned()] as Vec<String>
@@ -472,6 +474,7 @@ fn parses_fullscreen_mode_67() {
 #[test]
 fn rejects_invalid_modes_68() {
     let a = parse_args(["--tui-mode", "other"].map(str::to_owned));
+    assert!(a.tui_mode.is_none());
     assert_eq!(
         a.errors,
         vec!["Invalid TUI mode \"other\". Valid values: regular, fullscreen".to_owned()]
@@ -482,6 +485,7 @@ fn rejects_invalid_modes_68() {
 #[test]
 fn requires_a_mode_69() {
     let a = parse_args(["--tui-mode"].map(str::to_owned));
+    assert!(a.tui_mode.is_none());
     assert_eq!(
         a.errors,
         vec!["--tui-mode requires regular or fullscreen".to_owned()] as Vec<String>
@@ -636,6 +640,25 @@ fn parses_multiple_flags_together_87() {
     assert_eq!(a.thinking.as_deref(), Some("high"));
     assert_eq!(a.file_args, vec!["prompt.md".to_owned()] as Vec<String>);
     assert_eq!(a.messages, vec!["Do the task".to_owned()] as Vec<String>);
+}
+
+#[test]
+fn empty_provider_and_model_values_are_treated_as_absent_for_truthiness_parity() {
+    // The reference parser keeps an empty string, but every downstream check
+    // gates on JS truthiness. Rust represents that same semantic state as None.
+    let a = parse_args(["--provider", "", "--model", ""].map(str::to_owned));
+    assert!(a.provider.is_none());
+    assert!(a.model.is_none());
+    assert_eq!(a.errors, vec![] as Vec<String>);
+    assert_eq!(a.warnings, vec![] as Vec<String>);
+
+    let a = parse_args(["--provider", "", "--model", "gpt-4o"].map(str::to_owned));
+    assert!(a.provider.is_none());
+    assert_eq!(a.model.as_deref(), Some("gpt-4o"));
+
+    let a = parse_args(["--provider", "openai", "--model", ""].map(str::to_owned));
+    assert_eq!(a.provider.as_deref(), Some("openai"));
+    assert!(a.model.is_none());
 }
 
 #[test]

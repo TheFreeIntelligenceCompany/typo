@@ -8646,3 +8646,59 @@ fn json_mode_preprompt_compaction_delayed_followup_reaches_provider_after_settle
         ["seed fixture history", "hook queued followup", "original RPC prompt"]
     );
 }
+
+#[test]
+fn json_multiple_compaction_followups_reject_original_and_pin_first_hook_only() {
+    let f = Fixture::new("probe-multi", r#"#!/bin/sh
+set -eu
+cat > request
+if grep -q 'context summarization assistant' request; then
+    echo SUMMARY >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture checkpoint summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+elif grep -q 'original RPC prompt' request || grep -q 'followup' request; then
+    o=0; a=0; b=0; s=0
+    grep -q 'original RPC prompt' request && o=1
+    grep -q 'followup one' request && a=1
+    grep -q 'followup two' request && b=1
+    grep -q 'fixture checkpoint summary' request && s=1
+    printf 'TURN o=%s a=%s b=%s s=%s\n' "$o" "$a" "$b" "$s" >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"turn answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+else
+    echo SEED >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"seed answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19994,"completion_tokens":1,"total_tokens":19995}}'
+fi
+"#);
+    f.enable_node();
+    fs::write(f.0.join("followup.mjs"), r#"
+import { appendFileSync } from "node:fs";
+export default function(pi) {
+    pi.on("session_compact", () => {
+        pi.sendUserMessage("followup one", { deliverAs: "followUp" });
+        pi.sendUserMessage("followup two", { deliverAs: "followUp" });
+    });
+    pi.on("before_agent_start", async event => {
+        appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
+    });
+}
+"#).unwrap();
+    fs::write(f.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
+    fs::create_dir(f.0.join("work")).unwrap();
+    let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_pi-port")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).output().unwrap();
+    fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let seed = run("seed fixture history");
+    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    fs::remove_file(f.0.join("reqlog")).unwrap();
+    fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let out = run("original RPC prompt");
+    // Pi parity for multiple queued follow-ups is not yet verified (see
+    // tests/reference/agent-loop-followups.py); this pins current Rust
+    // behavior: the original is rejected, only the first follow-up's
+    // before_agent_start hook runs, and no prompt reaches the provider.
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Agent is already processing a prompt."));
+    assert_eq!(fs::read_to_string(f.0.join("reqlog")).unwrap(), "SUMMARY\n");
+    let hooks: Vec<String> = fs::read_to_string(f.0.join("hook-prompts.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
+    assert_eq!(hooks, ["seed fixture history", "followup one", "original RPC prompt"]);
+    let boundaries: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|l| json::parse(l).unwrap()["type"].as_str().unwrap_or("?").to_owned()).filter(|t| ["compaction_start", "compaction_end", "agent_start", "agent_end", "agent_settled"].contains(&t.as_str())).collect();
+    assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled"]);
+}

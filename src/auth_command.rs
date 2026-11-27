@@ -177,12 +177,18 @@ impl Options {
         }
         let mut output = object! {status:"ready",provider:provider.as_str(),authType:if record["type"]=="oauth" {"oauth"} else {"api_key"}};
         if self.credentials || self.refresh {
-            let value = crate::connection::stored_token(
-                &provider,
-                registry,
-                self.refresh.then_some(self.validity),
-                &Default::default(),
-            )?;
+            // Pi's read-only credential store returns command references as written.
+            let command = record["key"].as_str().filter(|key| key.starts_with('!'));
+            let value = if !self.refresh && record["type"] == "api_key" && command.is_some() {
+                command.map(str::to_owned)
+            } else {
+                crate::connection::stored_token(
+                    &provider,
+                    registry,
+                    self.refresh.then_some(self.validity),
+                    &Default::default(),
+                )?
+            };
             if self.credentials {
                 if let Some(value) = value {
                     output["credentials"] = value.into();

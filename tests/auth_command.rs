@@ -311,3 +311,21 @@ fn startup_initializes_private_empty_auth_storage() {
         );
     }
 }
+
+#[test]
+fn no_refresh_returns_stored_command_references_verbatim() {
+    let p = Profile::new("command-reference");
+    let auth = r#"{"openai":{"type":"api_key","key":"!echo fixture-command"}}"#;
+    p.write("auth.json", auth);
+    assert_eq!(
+        p.check(
+            &["--provider", "openai", "--credentials", "--no-refresh"],
+            0
+        ),
+        object! {status:"ready", provider:"openai", authType:"api_key", credentials:"!echo fixture-command"}
+    );
+    assert_eq!(
+        fs::read_to_string(p.0.join("agent/auth.json")).unwrap(),
+        auth
+    );
+}

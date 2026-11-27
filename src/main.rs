@@ -308,6 +308,7 @@ mod session_picker {
 }
 mod display_rows;
 mod width;
+mod wrap;
 #[cfg(any(unix, windows))]
 mod editor;
 #[cfg(any(unix, windows))]

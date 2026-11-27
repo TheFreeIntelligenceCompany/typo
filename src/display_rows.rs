@@ -64,89 +64,6 @@ impl DisplayRow {
     }
 }
 
-// Track current attributes rather than replaying every earlier SGR sequence
-// at the start of a scrolled row. Resets can target a single attribute.
-#[derive(Default)]
-struct Styles(std::collections::BTreeMap<u16, String>);
-impl Styles {
-    fn apply(&mut self, sequence: &str) {
-        if let Some(rest) = sequence.strip_prefix("\x1b]8;;") {
-            let url = rest
-                .strip_suffix("\x1b\\")
-                .or_else(|| rest.strip_suffix('\x07'))
-                .unwrap_or(rest);
-            if url.is_empty() {
-                self.0.remove(&u16::MAX);
-            } else {
-                self.0.insert(u16::MAX, sequence.to_owned());
-            }
-            return;
-        }
-        // Other OSC/APC sequences (titles, OSC 133 markers, graphics
-        // responses) are zero-width and carry no SGR state.
-        if sequence.starts_with("\x1b]") || sequence.starts_with("\x1b_") {
-            return;
-        }
-        let params = &sequence[2..sequence.len() - 1];
-        let mut tokens = params.split(';').peekable();
-        while let Some(param) = tokens.next() {
-            let code = if param.is_empty() {
-                0
-            } else if let Ok(code) = param.split(':').next().unwrap_or("").parse::<u16>() {
-                code
-            } else {
-                continue;
-            };
-            let mut value = param.to_owned();
-            if matches!(code, 38 | 48 | 58)
-                && !param.contains(':')
-                && let Some(mode) = tokens.next()
-            {
-                value.push(';');
-                value.push_str(mode);
-                for component in tokens.by_ref().take(match mode {
-                    "2" => 3,
-                    "5" => 1,
-                    _ => 0,
-                }) {
-                    value.push(';');
-                    value.push_str(component);
-                }
-            }
-            let (attr, active) = match code {
-                0 => {
-                    self.0.retain(|attr, _| *attr == u16::MAX);
-                    continue;
-                }
-                22 => {
-                    self.0.remove(&1);
-                    self.0.remove(&2);
-                    continue;
-                }
-                23 => (3, false),
-                24 => (4, false),
-                25 => (5, false),
-                27 => (7, false),
-                28 => (8, false),
-                29 => (9, false),
-                30..=38 | 90..=97 => (38, true),
-                39 => (38, false),
-                40..=48 | 100..=107 => (48, true),
-                49 => (48, false),
-                59 => (58, false),
-                6 => (5, true),
-                21 => (4, true),
-                1..=5 | 7..=9 | 58 => (code, true),
-                _ => continue,
-            };
-            if active {
-                self.0.insert(attr, format!("\x1b[{value}m"));
-            } else {
-                self.0.remove(&attr);
-            }
-        }
-    }
-}
 pub(crate) fn display_controls() -> &'static regex_lite::Regex {
     static CONTROLS: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(
@@ -155,26 +72,6 @@ pub(crate) fn display_controls() -> &'static regex_lite::Regex {
         .unwrap()
     });
     &CONTROLS
-}
-
-/// Pi treats runs of ASCII spaces and runs of word characters as separate tokens.
-fn standalone_token(segment: &str) -> bool {
-    use icu_properties::{props::Script, script::ScriptWithExtensions};
-    if segment.is_ascii() {
-        return false;
-    }
-    let scripts = ScriptWithExtensions::new();
-    segment.chars().any(|c| {
-        [
-            Script::Han,
-            Script::Hiragana,
-            Script::Katakana,
-            Script::Hangul,
-            Script::Bopomofo,
-        ]
-        .into_iter()
-        .any(|script| scripts.has_script(c, script))
-    })
 }
 
 fn wrap_plain_display(rows: &mut Vec<Range<usize>>, line: &str, offset: usize, width: usize) {
@@ -190,9 +87,9 @@ fn wrap_plain_display(rows: &mut Vec<Range<usize>>, line: &str, offset: usize, w
     let (mut start, mut end, mut cells) = (0, 0, 0);
     while let Some((at, first)) = segments.next() {
         let mut token_cells = crate::width::grapheme_width(first);
-        if !standalone_token(first) {
+        if !crate::wrap::is_cjk_break(first) {
             while let Some(&(_, next)) = segments.peek() {
-                if (first == " ") != (next == " ") || standalone_token(next) {
+                if (first == " ") != (next == " ") || crate::wrap::is_cjk_break(next) {
                     break;
                 }
                 token_cells += crate::width::grapheme_width(next);
@@ -231,24 +128,14 @@ fn wrap_plain_display(rows: &mut Vec<Range<usize>>, line: &str, offset: usize, w
     }
 }
 
-fn plain_rows(text: &str, width: usize, trim_wrapped: bool) -> Vec<Range<usize>> {
+pub(crate) fn plain_rows(text: &str, width: usize) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
     loop {
         let rest = &text[start..];
         let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
         let line = &rest[..end];
-        if trim_wrapped {
-            wrap_plain_display(&mut rows, line, start, width);
-        } else {
-            wrap_line(
-                &mut rows,
-                line,
-                start,
-                width,
-                &mut line.grapheme_indices(true),
-            );
-        }
+        wrap_plain_display(&mut rows, line, start, width);
         if end == rest.len() {
             break;
         }
@@ -262,55 +149,25 @@ fn plain_rows(text: &str, width: usize, trim_wrapped: bool) -> Vec<Range<usize>>
     rows
 }
 
+/// Split `text` into rows no wider than `width`, keeping Pi's wrapping.
+///
+/// Unstyled text keeps ranges into the source; styled text becomes one string
+/// per row, wrapped by Pi's `wrapTextWithAnsi` and closed the way Pi's TUI
+/// closes each drawn line (full SGR reset and OSC 8 close).
 pub fn display_rows(text: &str, width: usize) -> Vec<DisplayRow> {
     if !text.contains('\x1b') {
-        return plain_rows(text, width, true)
+        return plain_rows(text, width)
             .into_iter()
             .map(DisplayRow::Plain)
             .collect();
     }
-    let mut plain = String::with_capacity(text.len());
-    let mut controls = Vec::new();
-    let mut from = 0;
-    for style in display_controls().find_iter(text) {
-        plain.push_str(&text[from..style.start()]);
-        controls.push((plain.len(), style.as_str()));
-        from = style.end();
-    }
-    plain.push_str(&text[from..]);
-    let mut controls = controls.into_iter().peekable();
-    let mut style = Styles::default();
-    let mut result = Vec::new();
-    for range in plain_rows(&plain, width, false) {
-        let mut row: String = style.0.values().map(String::as_str).collect();
-        let mut pos = range.start;
-        while let Some(&(at, seq)) = controls.peek()
-            && at <= range.end
-        {
-            if at >= pos {
-                row.push_str(&plain[pos..at]);
-                pos = at;
-            }
-            row.push_str(seq);
-            style.apply(seq);
-            controls.next();
-        }
-        row.push_str(&plain[pos..range.end]);
-        if let Some(open) = style.0.get(&u16::MAX) {
-            // Close with the same terminator the link opened with (Pi
-            // preserves BEL vs ST when re-emitting wrapped links).
-            if open.ends_with('\x07') {
-                row.push_str("\x1b]8;;\x07");
-            } else {
-                row.push_str("\x1b]8;;\x1b\\");
-            }
-        }
-        if style.0.keys().any(|key| *key != u16::MAX) {
-            row.push_str("\x1b[0m");
-        }
-        result.push(DisplayRow::Styled(row));
-    }
-    result
+    crate::wrap::wrap_text_with_ansi(text, width)
+        .into_iter()
+        .map(|mut row| {
+            crate::wrap::terminal_row(&mut row);
+            DisplayRow::Styled(row)
+        })
+        .collect()
 }
 
 #[cfg(test)]

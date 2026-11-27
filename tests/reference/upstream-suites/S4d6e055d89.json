@@ -1,0 +1,169 @@
+{
+  "suite": "packages/tui/test/wrap-ansi.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-node-suite.mjs",
+    "{suite}",
+    "../src/utils.ts",
+    "visibleWidth,wrapTextWithAnsi",
+    "--",
+    "{rust_tests}",
+    "width::tests::upstream_suite_adapter",
+    "--ignored",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "title": "should not apply underline style before the styled text",
+      "line": 7,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_underline_is_not_applied_before_the_styled_text",
+      "check": "wrap_text_with_ansi(text, 40) keeps `read this thread` free of \\x1b[4m and starts the next row with it"
+    },
+    {
+      "title": "should not have whitespace before underline reset code",
+      "line": 23,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_no_whitespace_before_underline_reset",
+      "check": "the row never contains ` \\x1b[24m`: trailing space is trimmed before the underline reset"
+    },
+    {
+      "title": "should not bleed underline to padding - each line should end with reset for underline only",
+      "line": 33,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_underline_reset_does_not_reach_padding",
+      "check": "every middle row containing \\x1b[4m ends with \\x1b[24m and never with \\x1b[0m"
+    },
+    {
+      "title": "should preserve background color across wrapped lines without full reset",
+      "line": 55,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_background_survives_wraps_without_full_reset",
+      "check": "all rows carry \\x1b[44m and no non-final row ends with \\x1b[0m"
+    },
+    {
+      "title": "should reset underline but preserve background when wrapping underlined text inside background",
+      "line": 73,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_underline_reset_keeps_background",
+      "check": "all rows carry bg 41 (combined as needed); underlined non-final rows end with \\x1b[24m only"
+    },
+    {
+      "title": "should handle LF, CRLF, and CR line endings",
+      "line": 104,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_splits_lf_crlf_and_cr",
+      "check": "LF/CRLF/CR split into four rows without an empty row for \\r\\n"
+    },
+    {
+      "title": "should preserve ANSI state across CRLF and CR line endings",
+      "line": 113,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_state_survives_crlf_and_cr",
+      "check": "red is re-emitted on every literal-line row and the reset stays only on the final row"
+    },
+    {
+      "title": "should wrap plain text correctly",
+      "line": 124,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_wraps_plain_text",
+      "check": "plain text wraps to more than one row, each at most 10 cells"
+    },
+    {
+      "title": "should break CJK runs at grapheme boundaries after Latin text",
+      "line": 134,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_breaks_cjk_after_latin",
+      "check": "CJK runs break per grapheme after Latin words: two exact rows at width 40"
+    },
+    {
+      "title": "should preserve color codes when wrapping CJK runs",
+      "line": 144,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_keeps_color_across_cjk_runs",
+      "check": "exact red-prefixed CJK rows with the reset only on the continuation row"
+    },
+    {
+      "title": "should ignore OSC 133 semantic markers in visible width",
+      "line": 158,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_osc133_markers_have_no_width",
+      "check": "visible_width of OSC 133 BEL markers plus `hello` is 5"
+    },
+    {
+      "title": "should ignore OSC sequences terminated with ST in visible width",
+      "line": 163,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_osc_st_markers_have_no_width",
+      "check": "visible_width of OSC 133 ST markers plus `hello` is 5"
+    },
+    {
+      "title": "should treat isolated regional indicators as width 2",
+      "line": 168,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_isolated_regional_indicator_is_two_cells",
+      "check": "visible_width of an isolated \\U0001F1E8 is 2 and of \\U0001F1E8\\U0001F1F3 is 2"
+    },
+    {
+      "title": "should truncate trailing whitespace that exceeds width",
+      "line": 173,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_truncates_trailing_whitespace",
+      "check": "wrap_text_with_ansi(\"  \", 1) yields a row of at most one cell"
+    },
+    {
+      "title": "should preserve color codes across wraps",
+      "line": 178,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_keeps_color_across_wraps",
+      "check": "continuation rows start with \\x1b[31m and non-final rows do not end with \\x1b[0m"
+    },
+    {
+      "title": "re-emits OSC 8 open at the start of continuation lines",
+      "line": 199,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_reopens_hyperlink_on_continuation",
+      "check": "every row with visible link text contains the OSC 8 open sequence"
+    },
+    {
+      "title": "closes OSC 8 before each line break",
+      "line": 221,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_closes_hyperlink_before_breaks",
+      "check": "every non-final row inside the link ends with the OSC 8 close"
+    },
+    {
+      "title": "preserves BEL terminators when wrapping OAuth-style hyperlinks",
+      "line": 238,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_preserves_bel_terminator",
+      "check": "wrapped OAuth link rows reopen and close with BEL, never ST"
+    },
+    {
+      "title": "does not emit OSC 8 sequences on lines that are outside the hyperlink",
+      "line": 253,
+      "status": "verified",
+      "evidence": "src/wrap.rs::upstream_wrap_ansi_no_hyperlink_codes_outside_link",
+      "check": "text that fits has one OSC 8 open and one close and no codes outside the link"
+    }
+  ],
+  "generated_cases": [],
+  "runner_milliseconds": {
+    "pi": 225,
+    "adapter": 66,
+    "rust": 167
+  },
+  "seconds": 0.811,
+  "command": "node tests/reference/run-node-suite.mjs {upstream}/packages/tui/test/wrap-ansi.test.ts ../src/utils.ts visibleWidth,wrapTextWithAnsi -- {rust_tests} width::tests::upstream_suite_adapter --ignored --exact",
+  "production_path": "src/display_rows.rs::display_rows wraps with src/wrap.rs::wrap_text_with_ansi and then appends src/wrap.rs::terminal_row (OSC 8 close, then \\x1b[0m when SGR is active), which is the reset Pi's TUI adds to every drawn row",
+  "skipped": 0,
+  "generated": 0,
+  "setup_seconds": 275,
+  "notes": [
+    "The adapter replaces both imported functions (visibleWidth, wrapTextWithAnsi) with production Rust, so the original assertions run unchanged against src/wrap.rs.",
+    "The 19 literal titles matched at runtime exactly once each (0 generated, 0 skipped); the runner fails on a skipped test, an empty call list or a missing result.",
+    "src/wrap.rs::plain_rows uses the same row algorithm for unstyled text; src/wrap.rs::tests::plain_rows_match_the_string_wrapper ties the range path to the string path.",
+    "Whole-suite regression: 302 passed / 1 failed / 1 ignored in `cargo test --bin pi-port` and 47 passed in `cargo test --test terminal`. The single failure, interactive::markdown::tests::table_columns_fit_terminal_cells_and_fall_back_at_tiny_widths, also fails at revision 2e0d5e3 with the untouched display_rows.rs (verified by restoring HEAD files and rerunning), so it predates this suite and belongs to the Markdown/table work."
+  ]
+}

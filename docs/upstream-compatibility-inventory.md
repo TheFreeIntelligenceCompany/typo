@@ -914,7 +914,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `visible-width.test.ts` | 4 | PARTIAL | [tests/rpc.rs::rpc_bash_is_visible_while_agent_settled_extension_waits](../tests/rpc.rs) + TUI exercised via PTY/editor Rust suites: [tests/terminal.rs](../tests/terminal.rs), [src/editor.rs](../src/editor.rs), [src/editor_layout.rs](../src/editor_layout.rs); upstream TUI suite also run as oracle (see Representative runs) |
 | `wheel-scroll.test.ts` | 6 | PARTIAL | TUI exercised via PTY/editor Rust suites: [tests/terminal.rs](../tests/terminal.rs), [src/editor.rs](../src/editor.rs), [src/editor_layout.rs](../src/editor_layout.rs); upstream TUI suite also run as oracle (see Representative runs) |
 | `word-navigation.test.ts` | 19 | RUST | [src/editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace](../src/editor.rs) |
-| `wrap-ansi.test.ts` | 19 | PARTIAL | [src/display_rows.rs::plugin_colors_wrap_at_visible_columns_and_resume_on_scrolled_rows](../src/display_rows.rs) + TUI exercised via PTY/editor Rust suites: [tests/terminal.rs](../tests/terminal.rs), [src/editor.rs](../src/editor.rs), [src/editor_layout.rs](../src/editor_layout.rs); upstream TUI suite also run as oracle (see Representative runs) |
+| `wrap-ansi.test.ts` | 19 | DIFF | Original Node assertions cover styled line breaks, background and underline state, CJK text, and OSC 8 hyperlinks through the native renderer. [Suite comparison](../tests/reference/upstream-suites/S4d6e055d89.json) |
 
 ## Re-running this inventory
 

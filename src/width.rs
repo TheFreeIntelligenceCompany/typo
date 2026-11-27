@@ -101,15 +101,19 @@ mod tests {
         let mut results = json::JsonValue::new_array();
         for call in inputs.members() {
             let text = call["args"][0].as_str().unwrap();
-            let value = match call["op"].as_str().unwrap() {
+            let value: json::JsonValue = match call["op"].as_str().unwrap() {
                 "visibleWidth" => visible_width(text).into(),
                 "wrapTextWithAnsi" => {
                     let width = call["args"][1].as_usize().unwrap();
-                    let mut lines = json::JsonValue::new_array();
-                    for row in crate::display_rows::display_rows(text, width) {
-                        lines.push(row.text(text)).unwrap();
+                    if text.contains('\x1b') {
+                        crate::wrap::wrap_text_with_ansi(text, width).into()
+                    } else {
+                        crate::display_rows::plain_rows(text, width)
+                            .into_iter()
+                            .map(|range| &text[range])
+                            .collect::<Vec<_>>()
+                            .into()
                     }
-                    lines
                 }
                 op => panic!("unsupported upstream operation {op}"),
             };

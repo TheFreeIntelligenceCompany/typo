@@ -4511,22 +4511,3 @@ packages/tui/test/wheel-scroll.test.ts:23 :: scales auto mode with wheel velocit
 packages/tui/test/wheel-scroll.test.ts:31 :: does not accelerate bursts of events for a single notch
 packages/tui/test/wheel-scroll.test.ts:36 :: resets acceleration on direction changes and pauses
 packages/tui/test/wheel-scroll.test.ts:43 :: carries fractional lines between events
-packages/tui/test/wrap-ansi.test.ts:7 :: should not apply underline style before the styled text
-packages/tui/test/wrap-ansi.test.ts:23 :: should not have whitespace before underline reset code
-packages/tui/test/wrap-ansi.test.ts:33 :: should not bleed underline to padding - each line should end with reset for underline only
-packages/tui/test/wrap-ansi.test.ts:55 :: should preserve background color across wrapped lines without full reset
-packages/tui/test/wrap-ansi.test.ts:73 :: should reset underline but preserve background when wrapping underlined text inside background
-packages/tui/test/wrap-ansi.test.ts:104 :: should handle LF, CRLF, and CR line endings
-packages/tui/test/wrap-ansi.test.ts:113 :: should preserve ANSI state across CRLF and CR line endings
-packages/tui/test/wrap-ansi.test.ts:124 :: should wrap plain text correctly
-packages/tui/test/wrap-ansi.test.ts:134 :: should break CJK runs at grapheme boundaries after Latin text
-packages/tui/test/wrap-ansi.test.ts:144 :: should preserve color codes when wrapping CJK runs
-packages/tui/test/wrap-ansi.test.ts:158 :: should ignore OSC 133 semantic markers in visible width
-packages/tui/test/wrap-ansi.test.ts:163 :: should ignore OSC sequences terminated with ST in visible width
-packages/tui/test/wrap-ansi.test.ts:168 :: should treat isolated regional indicators as width 2
-packages/tui/test/wrap-ansi.test.ts:173 :: should truncate trailing whitespace that exceeds width
-packages/tui/test/wrap-ansi.test.ts:178 :: should preserve color codes across wraps
-packages/tui/test/wrap-ansi.test.ts:199 :: re-emits OSC 8 open at the start of continuation lines
-packages/tui/test/wrap-ansi.test.ts:221 :: closes OSC 8 before each line break
-packages/tui/test/wrap-ansi.test.ts:238 :: preserves BEL terminators when wrapping OAuth-style hyperlinks
-packages/tui/test/wrap-ansi.test.ts:253 :: does not emit OSC 8 sequences on lines that are outside the hyperlink

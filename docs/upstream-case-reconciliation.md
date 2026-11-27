@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1015 normalized keys
+- Rust tests indexed: 1035 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4597,7 +4597,30 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 - L184 `backward skips whitespace then atomic marker as one unit` → **REVIEWED** src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments
 - L188 `forward skips atomic marker as one unit` → **REVIEWED** src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments
 
-| `wrap-ansi.test.ts` | 19 | PARTIAL | 0/0/0/0/19 |
+| `wrap-ansi.test.ts` | 19 | DIFF | 19/0/0/0/0 |
+
+Cases in `packages/tui/test/wrap-ansi.test.ts`:
+
+- L7 `should not apply underline style before the styled text` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_underline_is_not_applied_before_the_styled_text
+- L23 `should not have whitespace before underline reset code` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_no_whitespace_before_underline_reset
+- L33 `should not bleed underline to padding - each line should end with reset for underline only` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_underline_reset_does_not_reach_padding
+- L55 `should preserve background color across wrapped lines without full reset` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_background_survives_wraps_without_full_reset
+- L73 `should reset underline but preserve background when wrapping underlined text inside background` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_underline_reset_keeps_background
+- L104 `should handle LF, CRLF, and CR line endings` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_splits_lf_crlf_and_cr
+- L113 `should preserve ANSI state across CRLF and CR line endings` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_state_survives_crlf_and_cr
+- L124 `should wrap plain text correctly` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_wraps_plain_text
+- L134 `should break CJK runs at grapheme boundaries after Latin text` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_breaks_cjk_after_latin
+- L144 `should preserve color codes when wrapping CJK runs` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_keeps_color_across_cjk_runs
+- L158 `should ignore OSC 133 semantic markers in visible width` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_osc133_markers_have_no_width
+- L163 `should ignore OSC sequences terminated with ST in visible width` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_osc_st_markers_have_no_width
+- L168 `should treat isolated regional indicators as width 2` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_isolated_regional_indicator_is_two_cells
+- L173 `should truncate trailing whitespace that exceeds width` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_truncates_trailing_whitespace
+- L178 `should preserve color codes across wraps` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_keeps_color_across_wraps
+- L199 `re-emits OSC 8 open at the start of continuation lines` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_reopens_hyperlink_on_continuation
+- L221 `closes OSC 8 before each line break` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_closes_hyperlink_before_breaks
+- L238 `preserves BEL terminators when wrapping OAuth-style hyperlinks` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_preserves_bel_terminator
+- L253 `does not emit OSC 8 sequences on lines that are outside the hyperlink` → **REVIEWED** src/wrap.rs::upstream_wrap_ansi_no_hyperlink_codes_outside_link
+
 
 ## Inventory entries with no file in this tree
 
@@ -4607,10 +4630,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 512
+- REVIEWED: 531
 - RUST: 0
 - DIFF: 272
 - TS-ONLY: 37
-- UNVERIFIED: 4223
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4532 entries)
+- UNVERIFIED: 4204
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4513 entries)
 

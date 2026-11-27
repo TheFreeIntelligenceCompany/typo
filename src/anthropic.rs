@@ -96,22 +96,55 @@ pub(super) fn effort(conn: &Connection) -> &str {
         })
 }
 
-fn tool_definition(function: &Value, model: &Value) -> Value {
+fn unsupported_strict_keyword(key: &str, value: &Value) -> bool {
+    match key {
+        "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf"
+        | "maxItems" | "uniqueItems" | "minContains" | "maxContains" | "minProperties"
+        | "maxProperties" => true,
+        "minItems" => !matches!(value.as_f64(), Some(0.0 | 1.0)),
+        "format" => !matches!(
+            value.as_str(),
+            Some("date-time" | "time" | "date" | "duration" | "email" | "hostname" | "uri"
+                | "ipv4" | "ipv6" | "uuid")
+        ),
+        _ => false,
+    }
+}
+
+fn tool_definition(definition: &Value, model: &Value) -> Result<Value, Error> {
+    let function = &definition["function"];
+    let (mut schema, strict) = crate::tools::strict_schema::tool_parameters_with(
+        definition,
+        model["compat"]["supportsStrictTools"] == true,
+        Some(unsupported_strict_keyword),
+    )?;
+    let properties = schema.remove("properties");
+    let required = schema.remove("required");
+    if !strict {
+        schema = object! {"type":"object"};
+    }
+    schema["properties"] = if properties.is_null() {
+        Value::new_object()
+    } else {
+        properties
+    };
+    schema["required"] = if required.is_null() {
+        Value::new_array()
+    } else {
+        required
+    };
     let mut tool = object! {
         name: function["name"].clone(),
         description: function["description"].clone(),
-        input_schema: function["parameters"].clone()
+        input_schema: schema
     };
-    if model["compat"]["supportsStrictTools"] == true && crate::tools::prefers_strict(function) {
+    if strict {
         tool["strict"] = true.into();
-        crate::tools::close_builtin_schema(&mut tool["input_schema"]);
-    } else if !tool["input_schema"].has_key("required") {
-        tool["input_schema"]["required"] = Value::new_array();
     }
     if model["compat"]["supportsEagerToolInputStreaming"] != false {
         tool["eager_input_streaming"] = true.into();
     }
-    tool
+    Ok(tool)
 }
 
 pub(super) fn betas(
@@ -201,7 +234,8 @@ pub fn request(
                             content
                                 .push(object! {type:kind,tool:{type:"tool_reference",name:name}});
                             if field == "toolsAdded" && declared.insert(name) {
-                                let mut definition = tool_definition(tool, model);
+                                let mut definition =
+                                    tool_definition(&crate::provider::tool_declaration(tool), model)?;
                                 definition["defer_loading"] = true.into();
                                 deferred.push(definition);
                             }
@@ -289,8 +323,8 @@ pub fn request(
     }
     let mut tools: Vec<_> = definitions
         .members()
-        .map(|d| tool_definition(&d["function"], model))
-        .collect();
+        .map(|definition| tool_definition(definition, model))
+        .collect::<Result<_, Error>>()?;
     if let Some(last) = tools.last_mut() {
         if let Some(cache) = cache
             && model["compat"]["supportsCacheControlOnTools"] != false
@@ -703,13 +737,13 @@ mod tests {
 
     #[test]
     fn tool_streaming_compatibility_matches_anthropic_request_headers() {
-        let function = object! {name:"lookup",description:"Look up a value",parameters:{
+        let definition = object! {function:{name:"lookup",description:"Look up a value",parameters:{
             "type":"object",properties:{value:{"type":"string"}}
-        }};
+        }}};
         let eager_model = object! {};
         let legacy_model = object! {compat:{supportsEagerToolInputStreaming:false}};
-        let eager_tool = tool_definition(&function, &eager_model);
-        let legacy_tool = tool_definition(&function, &legacy_model);
+        let eager_tool = tool_definition(&definition, &eager_model).unwrap();
+        let legacy_tool = tool_definition(&definition, &legacy_model).unwrap();
         assert_eq!(eager_tool["eager_input_streaming"], true);
         assert!(!legacy_tool.has_key("eager_input_streaming"));
 

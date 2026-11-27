@@ -4,7 +4,7 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 ## Verified so far
 
-- `tests/reference/chat-tool-sampling.py` matches Pi in seven Chat Completions cases for extension tools. A supported schema closes its objects and makes optional fields nullable, unsupported preferred schemas fall back, and unsupported required schemas produce the same assistant error without a provider request. The two pinned upstream schema sampling and Chat Completions tool choice suites passed all 56 tests.
+- `tests/reference/provider-tool-sampling.py` matches Pi in seven Chat Completions and 13 Anthropic Messages cases for extension tools. A supported schema closes its objects and makes optional fields nullable, unsupported preferred schemas fall back, and unsupported required schemas produce the same assistant error without a provider request. The Anthropic cases verify restrictions on nested numeric bounds, string formats, and array minimum lengths. The pinned upstream schema sampling and Chat Completions tool choice suites passed all 56 tests, and the pinned Anthropic strict schema suite passed both tests.
 
 - All seven cases in `tests/reference/between-turn-compaction.py` match Pi, including cancellation of overflow summarization triggered by either an HTTP 400 JSON response or a streaming error. The RPC comparison checks for empty stderr, an aborted checkpoint, and no retry.
 
@@ -67,8 +67,6 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 - `tests/reference/mcp-dynamic-batch.py` matches Pi for both controlled stdio discovery orderings. In `before-result`, both request and receive the paginated replacement list while the last call is still running, then advertise the replacement in the next provider request. In `after-request`, the peer holds the list until the next provider request arrives. Both send that request with the old schema and advertise the replacement in the following request. The optional `immediate` scenario races publication against the request boundary. These scenarios exercise refreshes started during a same-server stdio batch. Initial discovery and refreshes started outside a batch use the existing synchronous path.
 
 ## Remaining verification
-
-**Anthropic constrained sampling.** Extension registration now retains declared schema sampling settings. The Anthropic adapter still selects strict schemas by built-in tool name. Use the pinned upstream Anthropic schema tests to check its provider-specific keyword restrictions, preferred fallback, and required errors.
 
 **Default system prompt.** In the manual RPC hook fixture, Pi estimates 1439 tokens after compaction and Rust estimates 1175. The remaining difference comes from the bundled documentation and example paths in Pi's prompt and the product name in the preamble. Rust links to the pinned online documentation. Compare default prompt and documentation discovery behavior as part of distribution verification.
 

@@ -39,32 +39,6 @@ pub fn definitions(enabled: &[&str]) -> JsonValue {
         .into()
 }
 
-/// These Pi built-ins opt into strict JSON-schema sampling when supported.
-pub fn prefers_strict(function: &JsonValue) -> bool {
-    matches!(
-        function["name"].as_str(),
-        Some("read" | "edit" | "write" | "bash")
-    )
-}
-
-pub fn close_builtin_schema(schema: &mut JsonValue) {
-    if schema["type"] == "array" {
-        close_builtin_schema(&mut schema["items"]);
-    } else if schema["type"] == "object" {
-        let original = schema["required"].clone();
-        let mut names = Vec::new();
-        for (key, property) in schema["properties"].entries_mut() {
-            close_builtin_schema(property);
-            if !original.members().any(|required| required == key) {
-                *property = object! {anyOf:vec![property.clone(),object!{"type":"null"}]};
-            }
-            names.push(key.to_owned());
-        }
-        schema["required"] = names.into();
-        schema["additionalProperties"] = false.into();
-    }
-}
-
 fn string<'a>(args: &'a JsonValue, k: &str) -> Result<&'a str, Error> {
     args[k]
         .as_str()

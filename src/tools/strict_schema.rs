@@ -10,7 +10,12 @@ fn allows_null(schema: &Value) -> bool {
         || schema["anyOf"].members().any(allows_null)
 }
 
-fn make_strict_schema(schema: &mut Value) -> Result<(), String> {
+type UnsupportedKeyword = fn(&str, &Value) -> bool;
+
+fn make_strict_schema(
+    schema: &mut Value,
+    unsupported_keyword: Option<UnsupportedKeyword>,
+) -> Result<(), String> {
     if !schema.is_object() {
         return Err("boolean schemas are unsupported".into());
     }
@@ -37,6 +42,11 @@ fn make_strict_schema(schema: &mut Value) -> Result<(), String> {
     {
         return Err(format!("{keyword} schemas are unsupported"));
     }
+    if let Some(check) = unsupported_keyword
+        && let Some((keyword, value)) = schema.entries().find(|(key, value)| check(key, value))
+    {
+        return Err(format!("{keyword}: {} is unsupported", value.dump()));
+    }
     if schema.has_key("anyOf") {
         if !schema["anyOf"].is_array() || schema["anyOf"].is_empty() {
             return Err("anyOf must contain at least one schema".into());
@@ -52,14 +62,14 @@ fn make_strict_schema(schema: &mut Value) -> Result<(), String> {
             {
                 return Err("object and array unions are unsupported".into());
             }
-            make_strict_schema(variant)?;
+            make_strict_schema(variant, unsupported_keyword)?;
         }
     }
     if schema.has_key("items") {
         if schema["items"].is_array() {
             return Err("tuple schemas are unsupported".into());
         }
-        make_strict_schema(&mut schema["items"])?;
+        make_strict_schema(&mut schema["items"], unsupported_keyword)?;
     }
     if schema["type"] != "object" {
         return if schema.has_key("properties") {
@@ -90,7 +100,7 @@ fn make_strict_schema(schema: &mut Value) -> Result<(), String> {
     let mut names = Vec::new();
     if schema.has_key("properties") {
         for (key, property) in schema["properties"].entries_mut() {
-            make_strict_schema(property)?;
+            make_strict_schema(property, unsupported_keyword)?;
             if !required.members().any(|name| name == key) && !allows_null(property) {
                 *property = object! {anyOf:vec![property.clone(),object!{"type":"null"}]};
             }
@@ -105,6 +115,14 @@ fn make_strict_schema(schema: &mut Value) -> Result<(), String> {
 pub(crate) fn tool_parameters(
     definition: &Value,
     supports_strict: bool,
+) -> Result<(Value, bool), Error> {
+    tool_parameters_with(definition, supports_strict, None)
+}
+
+pub(crate) fn tool_parameters_with(
+    definition: &Value,
+    supports_strict: bool,
+    unsupported_keyword: Option<UnsupportedKeyword>,
 ) -> Result<(Value, bool), Error> {
     let function = &definition["function"];
     let sampling = &definition["constrainedSampling"];
@@ -121,7 +139,7 @@ pub(crate) fn tool_parameters(
         }
         let mut strict_parameters = parameters.clone();
         let normalized = if strict_parameters["type"] == "object" {
-            make_strict_schema(&mut strict_parameters)
+            make_strict_schema(&mut strict_parameters, unsupported_keyword)
         } else {
             Err("root schema must have type object".into())
         };

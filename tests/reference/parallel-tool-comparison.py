@@ -70,6 +70,10 @@ def run(binary, scenario):
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
                         ]
                     chunk = {"choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]}
+                elif scenario == "mcp-timeout" and len(requests) == 2:
+                    call = {"index": 0, "id": "recovery", "type": "function", "function": {
+                        "name": "mcp__docs__probe", "arguments": json.dumps({"label": "recovery"})}}
+                    chunk = {"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
                 else:
                     chunk = {"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]}
                 body = ("data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n").encode()
@@ -96,9 +100,11 @@ def run(binary, scenario):
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
+                    **({"timeout": 0.5} if scenario == "mcp-timeout" else {}),
                     "env": {
                         "mcp-disconnect": {"MCP_BATCH_DISCONNECT": "after-result"},
                         "mcp-noise": {"MCP_BATCH_NOISE": "1"},
+                        "mcp-timeout": {"MCP_BATCH_TIMEOUT": "1"},
                         "mcp-disconnect-single": {"MCP_BATCH_DISCONNECT": "before-results"},
                     }.get(scenario, {})
                 }}}))
@@ -147,13 +153,14 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith("mcp-disconnect") or scenario == "mcp-noise":
+            if scenario.startswith("mcp-disconnect") or scenario in ("mcp-noise", "mcp-timeout"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
                            if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
-            if len(requests) != 2:
-                raise RuntimeError(f"expected two provider requests, got {len(requests)}")
+            expected_requests = 3 if scenario == "mcp-timeout" else 2
+            if len(requests) != expected_requests:
+                raise RuntimeError(f"expected {expected_requests} provider requests, got {len(requests)}")
             log = root / "lifecycle"
             return execution, results, updates, log.read_text().splitlines() if log.exists() else [], (root / "target.txt").read_text() if scenario in ("mutations", "write-parallel") else None
         finally:
@@ -166,7 +173,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
-    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single")
+    scenarios = sys.argv[3:] or ("builtin", "mixed", "read", "mutations", "write-parallel", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle", "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout")
     for scenario in scenarios:
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)

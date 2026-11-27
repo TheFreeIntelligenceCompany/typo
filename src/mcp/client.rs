@@ -49,20 +49,29 @@ mod batch_tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/mcp_out_of_order.py"
         );
-        let config = object! {command:"python3",args:[script],timeout:5};
+        let config = object! {command:"python3",args:[script],timeout:5,env:{MCP_BATCH_HOLD:"1"}};
         let (mut client, _, _) =
             Client::connect("batch", &config, None, &std::env::current_dir().unwrap()).unwrap();
         let cancellation = crate::provider::Cancellation::with_timeout(Duration::from_millis(100));
+        let mut completion_order = Vec::new();
         let results = client
             .request_batch_with_progress(
                 "tools/call",
-                vec![object! {name:"waiting",arguments:{}}],
+                vec![
+                    object! {name:"first",arguments:{}},
+                    object! {name:"second",arguments:{}},
+                ],
                 &cancellation,
                 |_, _| Ok(()),
-                |_, _| Ok(()),
+                |index, _| {
+                    completion_order.push(index);
+                    Ok(())
+                },
             )
             .unwrap();
         assert_eq!(results[0].as_ref().unwrap_err(), "MCP request aborted");
+        assert_eq!(results[1].as_ref().unwrap_err(), "MCP request aborted");
+        assert_eq!(completion_order, [0, 1]);
         assert!(client.request("ping", object! {}).unwrap().is_object());
     }
 }
@@ -151,7 +160,8 @@ impl Client {
             }
             return Ok(results);
         }
-        let mut pending = std::collections::HashMap::new();
+        // Report requests that expire together in the order they were sent.
+        let mut pending = std::collections::BTreeMap::new();
         let mut results = vec![None; requests.len()];
         for (index, mut params) in requests.into_iter().enumerate() {
             self.next_id += 1;

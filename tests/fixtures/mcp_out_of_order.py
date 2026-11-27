@@ -8,6 +8,8 @@ def send(value):
     print(json.dumps(value), flush=True)
 
 pending = []
+timed_out = None
+saw_timeout_cancel = False
 for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")
@@ -20,6 +22,11 @@ for line in sys.stdin:
     elif method == "tools/call":
         if os.environ.get("MCP_BATCH_DISCONNECT") == "before-results":
             sys.exit(0)
+        label = request["params"].get("arguments", {}).get("label")
+        if label == "recovery" and os.environ.get("MCP_BATCH_TIMEOUT"):
+            assert saw_timeout_cancel
+            send({"jsonrpc":"2.0", "id":request["id"], "result":{"content":[{"type":"text", "text":label}]}})
+            continue
         pending.append(request)
         if len(pending) == 2 and not os.environ.get("MCP_BATCH_HOLD"):
             if os.environ.get("MCP_BATCH_NOISE"):
@@ -28,6 +35,9 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": pending[1]["id"], "error": {"code": -32603}})
             for call in reversed(pending):
                 label = call["params"].get("arguments", {}).get("label", call["params"]["name"])
+                if label == "slow" and os.environ.get("MCP_BATCH_TIMEOUT"):
+                    timed_out = call["id"]
+                    continue
                 send({"jsonrpc":"2.0", "method":"notifications/progress", "params":{
                     "progressToken":call["params"]["_meta"]["progressToken"], "progress":1,
                     "message":label}})
@@ -35,5 +45,10 @@ for line in sys.stdin:
                     "content":[{"type":"text", "text":label}]}})
                 if os.environ.get("MCP_BATCH_DISCONNECT") == "after-result":
                     sys.exit(0)
+    elif method == "notifications/cancelled" and timed_out is not None:
+        assert request["params"] == {"requestId": timed_out, "reason": "Request timed out"}
+        send({"jsonrpc":"2.0", "id":timed_out, "result":{"content":[{"type":"text", "text":"late reply"}]}})
+        timed_out = None
+        saw_timeout_cancel = True
     elif method == "ping":
         send({"jsonrpc":"2.0", "id":request["id"], "result":{}})

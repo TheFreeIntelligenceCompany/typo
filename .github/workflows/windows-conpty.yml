@@ -1,0 +1,77 @@
+name: windows-conpty
+
+# Manual native-Windows ConPTY gate for the Rust port's interactive terminal.
+# This workflow runs the Python ConPTY driver against pi-port.exe, including
+# console-mode restoration observed through a child process on the same
+# pseudoconsole. Physical keyboard/clipboard/window-drag checks still require a
+# person at a real console and are reported as pending by the driver.
+
+on:
+  workflow_dispatch:
+    inputs:
+      reference_path:
+        description: Optional absolute path to an official Pi executable on the runner
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  conpty:
+    name: windows-x86-64-conpty
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check runner architecture
+        shell: bash
+        run: test "$RUNNER_ARCH" = "X64"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build release pi-port.exe
+        run: cargo build --locked --release
+
+      - name: ConPTY driver self-test
+        run: python tests/windows/conpty_driver.py --selftest
+
+      - name: Run ConPTY driver
+        shell: pwsh
+        env:
+          REFERENCE_PATH: ${{ inputs.reference_path }}
+        run: |
+          $arguments = @(
+            "tests/windows/conpty_driver.py",
+            "--exe", "target/release/pi-port.exe",
+            "--report", "artifacts/conpty-report.json",
+            "--log-dir", "artifacts/conpty-logs",
+            "--timeout", "45",
+            "--require-windows"
+          )
+          if ($env:REFERENCE_PATH) {
+            $arguments += @("--reference", $env:REFERENCE_PATH)
+          }
+          python @arguments
+
+      - name: Upload ConPTY report and raw logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-conpty-report
+          path: artifacts
+          if-no-files-found: warn

@@ -164,10 +164,13 @@ Still interactive-only on Windows (not covered by the non-interactive
 CI runner, which has no terminal): the legacy extension-directory
 single-key acknowledgment and terminal-flag restoration after it, the
 `config` resource TUI success path (CI covers only its help/parser/
-trust-error paths), Ctrl+C/resize/paste and terminal restoration in
-the interactive editor, and shell cancellation from an interactive
-session. These remain open until a person runs the checklist below in
-a real Windows terminal and records the terminal and shell used.
+trust-error paths), and shell cancellation from an interactive session.
+These remain open until a person runs the checklist below in a real
+Windows terminal and records the terminal and shell used. The separate
+ConPTY workflow (`windows-conpty.yml`, below) now drives the interactive
+editor's startup, typing, paste, resize, Ctrl+C, and console-mode
+restoration against `pi-port.exe`. It does not replace the physical
+keyboard, clipboard, window-drag, or foreground-shell checks.
 
 #### Prioritized native-Windows checklist
 
@@ -203,6 +206,10 @@ architecture, builds and runs the release executable, and checks the Windows
 GNU target separately. The workflow runs on demand with
 `gh workflow run platform-matrix.yml --ref main`.
 
+`.github/workflows/windows-conpty.yml` is a separate manual gate that runs
+only the native Windows ConPTY driver. It is not part of the matrix. See
+"Native Windows ConPTY driver" below for its coverage and dispatch command.
+
 At revision `59682c2`, all three Unix jobs passed 713 tests each, including
 43 terminal tests, and skipped the two opt-in live tests. Each job built the
 release executable and ran its version command. Native Windows passed the
@@ -213,8 +220,10 @@ Windows GNU compilation check passed. [Native workflow run](https://github.com/d
 ## Remaining gaps
 
 - Verify both Windows fixes by rerunning the native matrix on the integrated revision.
-- Run the Windows interactive checklist above, including Ctrl+C, paste, resize,
-  and terminal restoration. The Unix PTY tests exercise different operating systems.
+- Run the Windows interactive checklist above, including physical-console
+  Ctrl+C, clipboard paste, window-drag resize, and terminal restoration.
+  The Unix PTY tests exercise different operating systems; the ConPTY driver
+  covers the console API path but not physical input devices.
 - Verify the final release artifacts and run the provider and performance checks
   listed in the handoff.
 
@@ -261,3 +270,88 @@ resize / restoration, extension acknowledgment in a real terminal, and
 final-artifact benchmarks remain outstanding and require the
 coordinator's Windows host and final artifacts; they are not claimed
 here.
+
+## Native Windows ConPTY driver (this assignment)
+
+Host this run: macOS 26.6.2 arm64 (M1 Pro), shell `/bin/zsh`, Python 3.14.7,
+Rust/Cargo 1.92.0. Base revision: `2f360a4`. No native Windows host was
+available in this worktree (no Windows machine, no Wine), and the coordinator
+owns CI dispatch. Nothing below is claimed as a native Windows pass.
+
+Added files:
+
+- `tests/windows/conpty_driver.py` — creates a Windows pseudoconsole with
+  `CreatePseudoConsole`, starts a small Python probe on it with
+  `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`, and drives the real `pi-port.exe`
+  through that console. Input is injected as synthesized console key events
+  via the probe, because ConPTY's VT input parser consumes bracketed-paste
+  markers; resize uses `ResizePseudoConsole` and output is observed from the
+  ConPTY pipe. It uses an isolated `HOME`/`USERPROFILE`/
+  `PI_CODING_AGENT_DIR`/`TEMP` tree, a loopback fixture provider in
+  `models.json`, and `--offline`; no credentials or network are used.
+- `tests/windows/console_mode_probe.py` — opens the attached console with
+  `CONIN$`/`CONOUT$` so redirected stdio cannot hide the real console handles,
+  starts the executable with those console handles, samples `GetConsoleMode`
+  before, during, and after the child run,
+  and writes an atomic JSON result. It also writes a sidecar marker when the
+  input mode first changes, so the driver can wait for the editor's raw-mode
+  handshake instead of guessing from screen contents. With `--control`/`--ack`
+  it also injects exact characters with `WriteConsoleInputW` (a zero virtual
+  key passes the character through conhost's VT input translation), which
+  preserves bracketed-paste markers that the ConPTY input parser would drop.
+  This makes restoration of console input/output modes directly observable
+  after the editor exits.
+- `.github/workflows/windows-conpty.yml` — `workflow_dispatch` only,
+  `windows-2025`/X64, builds `target/release/pi-port.exe`, runs the driver
+  self-test and driver, and uploads the JSON report plus raw ConPTY logs.
+  Optional input `reference_path` supplies an official Pi executable for the
+  differential comparison.
+
+Scenarios:
+
+- `fullscreen-ctrl-c`: wait for the raw-input handshake and an idle first
+  frame, inject `typed-text`, paste 11 lines and check the
+  `[paste #1 +11 lines]` marker, resize from 80x24 to 100x31 and
+  check for a redraw, press Ctrl+U and check the draft is cleared, press
+  Ctrl+C once and check the process survives, then press Ctrl+C twice and
+  check a clean exit. Checks alternate-screen enter/leave, bracketed-paste
+  enable/disable, cursor show, and input/output console-mode restoration.
+- `regular-quit`: type `/quit`, press Enter, and check a clean exit with
+  console-mode restoration. This exercises the non-alternate-screen editor
+  path.
+
+The driver also records these as `pending`, never as passes:
+
+- `physical_terminal_manual` — real keyboard, clipboard paste, and
+  window-drag resize in Windows Terminal or a console window.
+- `foreground_shell_mode_restoration` — a foreground shell command is not
+  run by this driver; the Unix PTY fixture covers that path.
+- `official_pi_reference` — only pending when `--reference` is absent. A
+  supplied reference must exist and complete both scenarios, otherwise the
+  comparison is a failure.
+
+Local, safe verification on the macOS host (no native Windows execution):
+
+```sh
+python3 -m py_compile tests/windows/conpty_driver.py tests/windows/console_mode_probe.py
+python3 tests/windows/conpty_driver.py --selftest
+python3 tests/windows/conpty_driver.py --dry-run --exe target/debug/pi-port.exe
+```
+
+Results: `py_compile` passed; self-test 23/23 passed; dry run printed the
+planned Rust/reference scenarios and isolated/offline configuration. On a
+non-Windows host the actual driver prints a skip unless `--require-windows`
+is set, which exits 2; the workflow uses `--require-windows` so a runner
+misconfiguration cannot silently skip.
+
+Dispatch the native gate with:
+
+```sh
+gh workflow run windows-conpty.yml --ref pi-morph-queue-AUo9Ig/C2
+# optional official Pi executable already on the runner:
+gh workflow run windows-conpty.yml --ref pi-morph-queue-AUo9Ig/C2 \
+  -f reference_path='C:\path\to\pi.exe'
+```
+
+The report and raw logs are uploaded as `windows-conpty-report`. Physical
+checks remain open until a person records the terminal and shell used.

@@ -44,7 +44,7 @@ The fixture:
 | Base context | 15 methods, 10 properties; `compact` present | 14/15, all 10 properties | GAP: `compact` |
 | Command context | 25 keys | 18 keys | GAP: 7 keys |
 | `ctx.sessionManager` | 15/15 methods | 15/15 | MATCH |
-| `ctx.modelRegistry` | 29 methods | 29/29 exposed | Named provider authentication differs |
+| `ctx.modelRegistry` | 29 methods | 29/29 exposed | Named provider authentication compared against Pi |
 | `ctx.ui` | 28 keys; same types; sampled values equal | 28/28 | MATCH |
 | Tools/commands/settings | active set, command list, settings keys equal | equal | MATCH; `getAllTools()` order differs |
 | Hook payloads | keys/types/values and mutations compared | equal for fired hooks | MATCH except `systemPrompt` text |
@@ -106,7 +106,27 @@ extension command API.
 
 ### 3. Registry operations and named provider authentication
 
-Extensions can call `getProvider`, `getRegisteredNativeProvider`, `registerProvider`, `unregisterProvider`, `registerVirtualModel` and `unregisterVirtualModel` through the context registry. The differential checks returned objects, model lookup and removal. With a configured API key, Pi exposes an `auth.apiKey` object on the named provider. Rust returns an empty auth object. Assignment C8 covers the caller-visible authentication operations.
+Extensions can call `getProvider`, `getRegisteredNativeProvider`, `registerProvider`, `unregisterProvider`, `registerVirtualModel` and `unregisterVirtualModel` through the context registry. The differential checks returned objects, model lookup and removal. The fixture compares:
+
+- `auth` keys and the `apiKey`/`oauth` sub-objects, including `name`,
+  `isSubscription`, and callback/result types;
+- the API-key login prompt (`{type:"secret", message:"Enter API key"}`) and
+  caller-supplied credentials, including `credential.env`;
+- `check`/`resolve` for configured, caller-supplied, environment, literal,
+  shell-command, and missing credentials;
+- `headers` and `authHeader`, including `$ENV`/`${ENV}` templates, `$$`/`$!`
+  escapes, per-model headers, and Pi's exact missing-env/shell-command errors;
+- status sources: `fallback`, `models_json_command`, `environment`,
+  `OAuth`/stored credentials, and `{configured:false}` when unresolved;
+- `getProviderAuth`, `getApiKeyForProvider`, and `getApiKeyAndHeaders`,
+  including the `API key auth failed for provider …` wrapper;
+- OAuth-only providers: no fabricated API-key login, callback adaptation,
+  refresh, and `toAuth` header/auth-header merging;
+- registration validation messages for missing model/provider `api` and
+  `baseUrl`;
+- failed re-registration preserving the prior config, merge/reload behavior,
+  and named-provider model filtering through `getModels`, `getAvailable`, and
+  `getAvailableOfType`.
 
 The separate package-owned static catalog (`builtinProviders`/`builtinModels`
 from `pi-ai/providers/all`) is checked by
@@ -231,7 +251,7 @@ The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 ## Remaining work
 
 1. Verify `ctx.compact` and the command-context session actions through C6.
-2. Match named provider authentication through C8 and check built-in llama.cpp registration.
+2. Check built-in llama.cpp registration.
 3. Compare discovery and blocking-dialog events through C7.
 4. Match `getAllTools()` ordering.
 5. Verify transport cache hints and the packaged documentation layout against the pinned release.

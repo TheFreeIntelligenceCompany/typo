@@ -1060,6 +1060,18 @@ const builtinProviderIds = new Set();
 let builtinProviderIdsInitialized = false;
 let registryError;
 let registryTypes = new Map();
+let baseRegistryTypes;
+function copyRegistryTypes(source) {
+    const copy = new Map();
+    for (const [type, groups] of source) {
+        const copied = new Map();
+        for (const [provider, models] of groups) {
+            copied.set(provider, typeof models === "string" ? models : new Map(models));
+        }
+        copy.set(type, copied);
+    }
+    return copy;
+}
 function registryGroup(type,provider,create = false) {
     let groups = registryTypes.get(type);
     if (!groups) {
@@ -1099,6 +1111,7 @@ function updateModelRegistry(snapshot) {
             registryTypes.get(type).set(entry.provider,entry.bundled);
         } else registryGroup(type,entry.provider,true).set(entry.id,entry);
     }
+    baseRegistryTypes ??= copyRegistryTypes(registryTypes);
 }
 const modelOperations = new Map();
 let nextModelOperation = 0;
@@ -1192,6 +1205,202 @@ function agentProviderModels(name) {
     }
     return result;
 }
+const configValueCommandCache = new Map();
+const CONFIG_ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const CONFIG_ENV_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*/;
+function parseConfigValueTemplate(config) {
+    const parts = [];
+    let index = 0;
+    while (index < config.length) {
+        const dollar = config.indexOf("$", index);
+        if (dollar < 0) {
+            if (index < config.length) parts.push({type:"literal", value:config.slice(index)});
+            break;
+        }
+        if (dollar > index) parts.push({type:"literal", value:config.slice(index, dollar)});
+        const next = config[dollar + 1];
+        if (next === "$" || next === "!") {
+            parts.push({type:"literal", value:next});
+            index = dollar + 2;
+            continue;
+        }
+        if (next === "{") {
+            const end = config.indexOf("}", dollar + 2);
+            if (end < 0) {
+                parts.push({type:"literal", value:"$"});
+                index = dollar + 1;
+                continue;
+            }
+            const name = config.slice(dollar + 2, end);
+            if (CONFIG_ENV_NAME_RE.test(name)) parts.push({type:"env", name});
+            else parts.push({type:"literal", value:config.slice(dollar, end + 1)});
+            index = end + 1;
+            continue;
+        }
+        const match = config.slice(dollar + 1).match(CONFIG_ENV_PREFIX_RE);
+        if (match) {
+            parts.push({type:"env", name:match[0]});
+            index = dollar + 1 + match[0].length;
+        } else {
+            parts.push({type:"literal", value:"$"});
+            index = dollar + 1;
+        }
+    }
+    return parts;
+}
+function isCommandConfigValue(config) {
+    return config.startsWith("!");
+}
+function configValueEnvVarNames(config) {
+    if (isCommandConfigValue(config)) return [];
+    const names = [];
+    for (const part of parseConfigValueTemplate(config)) {
+        if (part.type === "env" && !names.includes(part.name)) names.push(part.name);
+    }
+    return names;
+}
+function resolveEnvConfigValue(name, env) {
+    return env?.[name] || process.env[name] || undefined;
+}
+function executeConfigCommand(command) {
+    if (configValueCommandCache.has(command)) return configValueCommandCache.get(command);
+    let value;
+    try {
+        value = require("node:child_process").execSync(command, {
+            encoding:"utf-8", timeout:10000, stdio:["ignore","pipe","ignore"],
+        }).trim() || undefined;
+    } catch {
+        value = undefined;
+    }
+    configValueCommandCache.set(command, value);
+    return value;
+}
+function resolveConfigValue(config, env) {
+    if (isCommandConfigValue(config)) return executeConfigCommand(config.slice(1));
+    let value = "";
+    for (const part of parseConfigValueTemplate(config)) {
+        if (part.type === "literal") value += part.value;
+        else {
+            const resolved = resolveEnvConfigValue(part.name, env);
+            if (resolved === undefined) return undefined;
+            value += resolved;
+        }
+    }
+    return value;
+}
+function resolveConfigValueOrThrow(config, description, env) {
+    const value = resolveConfigValue(config, env);
+    if (value !== undefined) return value;
+    if (isCommandConfigValue(config)) {
+        throw Error(`Failed to resolve ${description} from shell command: ${config.slice(1)}`);
+    }
+    const missing = configValueEnvVarNames(config).filter(name => resolveEnvConfigValue(name, env) === undefined);
+    if (missing.length === 1) {
+        throw Error(`Failed to resolve ${description} from environment variable: ${missing[0]}`);
+    }
+    if (missing.length > 1) {
+        throw Error(`Failed to resolve ${description} from environment variables: ${missing.join(", ")}`);
+    }
+    throw Error(`Failed to resolve ${description}`);
+}
+function resolveHeadersOrThrow(headers, description, env) {
+    if (!headers) return undefined;
+    const resolved = {};
+    for (const [key, value] of Object.entries(headers)) {
+        resolved[key] = resolveConfigValueOrThrow(value, `${description} header "${key}"`, env);
+    }
+    return Object.keys(resolved).length > 0 ? resolved : undefined;
+}
+async function configContextEnv(values, ctx, explicit) {
+    const env = {...explicit};
+    for (const name of new Set(values.flatMap(configValueEnvVarNames))) {
+        if (env[name] !== undefined) continue;
+        const value = await ctx.env(name);
+        if (value !== undefined) env[name] = value;
+    }
+    return Object.keys(env).length > 0 ? env : undefined;
+}
+function withConfiguredAuth(auth, headers, authHeader) {
+    let merged = auth.headers || headers ? {...auth.headers, ...headers} : undefined;
+    if (authHeader) {
+        if (!auth.apiKey) throw Error("authHeader requires a resolved API key");
+        merged = {...merged, Authorization:`Bearer ${auth.apiKey}`};
+    }
+    return {...auth, headers:merged};
+}
+function namedApiKeyAuth(providerId, config) {
+    const rawKey = config.apiKey;
+    const rawHeaders = config.headers;
+    const authHeader = config.authHeader ?? false;
+    return {
+        name:"API key",
+        login:async interaction => ({type:"api_key", key:await interaction.prompt({type:"secret", message:"Enter API key"})}),
+        check:async input => {
+            if (input.credential) {
+                if (input.credential.key) return {type:"api_key", source:"stored credential"};
+                return undefined;
+            }
+            if (rawKey !== undefined) {
+                if (isCommandConfigValue(rawKey)) return {type:"api_key", source:"configured API key"};
+                for (const name of configValueEnvVarNames(rawKey)) {
+                    if (await input.ctx.env(name) === undefined) return undefined;
+                }
+                return {type:"api_key", source:"configured API key"};
+            }
+            return undefined;
+        },
+        resolve:async input => {
+            let result;
+            if (input.credential) {
+                result = input.credential.key
+                    ? {auth:{apiKey:input.credential.key}, env:input.credential.env, source:"stored credential"}
+                    : undefined;
+            } else if (rawKey !== undefined) {
+                const env = await configContextEnv([rawKey], input.ctx);
+                result = {auth:{apiKey:resolveConfigValueOrThrow(rawKey, `API key for provider "${providerId}"`, env)}, source:"configured API key"};
+            }
+            if (!result) return undefined;
+            const explicitEnv = {...(input.credential?.env ?? {}), ...(result.env ?? {})};
+            const headerEnv = await configContextEnv(Object.values(rawHeaders ?? {}), input.ctx, explicitEnv);
+            const headers = resolveHeadersOrThrow(rawHeaders, `provider "${providerId}"`, headerEnv);
+            return {...result, auth:withConfiguredAuth(result.auth, headers, authHeader)};
+        },
+    };
+}
+function adaptNamedOAuth(providerId, config) {
+    const oauth = config.oauth;
+    const rawHeaders = config.headers;
+    const authHeader = config.authHeader ?? false;
+    return {
+        name:oauth.name,
+        isSubscription:oauth.isSubscription,
+        login:async callbacks => {
+            const credential = await oauth.login({
+                onAuth:info => callbacks.notify({type:"auth_url", ...info}),
+                onDeviceCode:info => callbacks.notify({type:"device_code", ...info}),
+                onPrompt:prompt => callbacks.prompt({type:"text", ...prompt}),
+                onProgress:message => callbacks.notify({type:"progress", message}),
+                onManualCodeInput:() => callbacks.prompt({type:"manual_code", message:"Paste the authorization code"}),
+                onSelect:prompt => callbacks.prompt({type:"select", ...prompt}),
+                signal:callbacks.signal,
+            });
+            return {...credential, type:"oauth"};
+        },
+        refresh:async (credential, signal) => ({...await oauth.refreshToken(credential, signal), type:"oauth"}),
+        toAuth:async credential => {
+            const auth = {apiKey:oauth.getApiKey(credential)};
+            const env = credential.env;
+            const headers = resolveHeadersOrThrow(rawHeaders, `provider "${providerId}"`,
+                typeof env === "object" && env !== null ? env : undefined);
+            return withConfiguredAuth(auth, headers, authHeader);
+        },
+    };
+}
+function namedProviderAuth(providerId, config) {
+    const oauth = config.oauth ? adaptNamedOAuth(providerId, config) : undefined;
+    const apiKey = config.apiKey !== undefined || !oauth ? namedApiKeyAuth(providerId, config) : undefined;
+    return {...(apiKey && {apiKey}), ...(oauth && {oauth})};
+}
 function providerFacade(name) {
     const native = registeredNativeProvider(name);
     if (native) return native;
@@ -1218,7 +1427,7 @@ function providerFacade(name) {
             name:config?.name ?? status?.name ?? name,
             ...(config?.baseUrl !== undefined && {baseUrl:config.baseUrl}),
             ...(config && {headers:undefined, refreshModels:config.refreshModels}),
-            auth:{},
+            auth:config ? namedProviderAuth(name, config) : {},
             getModels:chatModels,
             getAllModels:allModels,
             filterModels:undefined,
@@ -1436,6 +1645,34 @@ function validateProviderModels(models) {
         throw Error("Provider models must have string IDs");
     }
 }
+function extensionModelDefaults(providerId, definition) {
+    const type = definition?.type ?? "chat";
+    let group = (baseRegistryTypes ?? registryTypes).get(type)?.get(providerId);
+    if (typeof group === "string") group = new Map(group.trimEnd().split("\n").map(line => {
+        const model = JSON.parse(line);
+        return [model.id, model];
+    }));
+    const candidates = group ? [...group.values()] : [];
+    return candidates.find(model => model.id === definition?.id) ??
+        (definition?.api ? candidates.find(model => model.api === definition.api) : undefined) ??
+        (type === "chat" ? candidates.find(model => model.api === "openai-completions") : undefined) ??
+        candidates[0];
+}
+function validateNamedProvider(providerId, config) {
+    if (config.streamSimple !== undefined && !config.api) {
+        throw Error(`Provider ${providerId}: "api" is required when registering streamSimple.`);
+    }
+    for (const definition of config.models ?? []) {
+        const type = definition?.type ?? "chat";
+        const defaults = extensionModelDefaults(providerId, definition);
+        const api = definition?.api ?? (type === "chat" ? config.api : undefined) ?? defaults?.api;
+        if (!api) {
+            throw Error(`Provider ${providerId}, model ${definition?.id}: no "api" specified. Set it at model level${type === "chat" ? " or provider level" : ""}.`);
+        }
+        const baseUrl = definition?.baseUrl ?? config.baseUrl ?? defaults?.baseUrl;
+        if (!baseUrl) throw Error(`Provider ${providerId}: "baseUrl" is required when defining custom models.`);
+    }
+}
 function awaitProviderRefresh(callback, signal) {
     if (signal.aborted) return Promise.resolve();
     let abort;
@@ -1535,17 +1772,26 @@ function nativeProviderConfig(provider) {
         },
     };
 }
+function localProviderStatus(config, previous) {
+    if (config.apiKey !== undefined) {
+        if (isCommandConfigValue(config.apiKey)) return {configured:true, source:"models_json_command"};
+        const names = configValueEnvVarNames(config.apiKey);
+        if (names.length > 0) {
+            return names.every(name => resolveEnvConfigValue(name) !== undefined)
+                ? {configured:true, source:"environment", label:names.join(", ")}
+                : {configured:false};
+        }
+        return {configured:true, source:"fallback"};
+    }
+    return previous.status ?? {configured:false};
+}
 function syncLocalProvider(name, config) {
     const previous = registryProviders[name] ?? {};
     const oauth = config.oauth !== undefined ? true : previous.oauth === true;
-    const configured = config.apiKey !== undefined || config.oauth !== undefined
-        ? true : previous.configured === true;
-    const status = config.apiKey !== undefined || config.oauth !== undefined
-        ? {configured:true,source:config.oauth !== undefined ? "oauth" : "models_json_key"}
-        : previous.status ?? {configured:false};
+    const status = localProviderStatus(config, previous);
     registryProviders[name] = {
         name:config.name ?? previous.name ?? name,
-        configured,
+        configured:status.configured === true,
         oauth,
         status,
         ...(previous.availableModelIds && {availableModelIds:previous.availableModelIds}),
@@ -1560,6 +1806,7 @@ function syncLocalProvider(name, config) {
             const entry = {...model,provider:model.provider ?? name};
             if (entry.api === undefined && config.api !== undefined) entry.api = config.api;
             if (entry.baseUrl === undefined && config.baseUrl !== undefined) entry.baseUrl = config.baseUrl;
+            if (!registryTypes.has(type)) registryTypes.set(type,new Map());
             registryGroup(type,name,true).set(entry.id,entry);
         }
     }
@@ -1598,18 +1845,13 @@ function providerApi(path, changes) {
                 if (!config) throw Error("Provider config is required when registering by name");
                 if (typeof config !== "object") throw Error("Expected registerProvider(name, config) with a native provider API");
                 if (config.refreshModels !== undefined && typeof config.refreshModels !== "function") throw Error("Provider refreshModels must be a function");
-                if (config.streamSimple !== undefined && (typeof config.streamSimple !== "function" || !config.api)) {
-                    throw Error(`Provider ${providerOrName}: "api" and a function are required when registering streamSimple.`);
-                }
-                validateProviderModels(config.models);
+                validateNamedProvider(providerOrName, config);
                 const id = providerOrName;
                 const hadNative = Boolean(registeredNativeProvider(id));
                 invalidateProviderFacade(id);
                 const defined = Object.fromEntries(Object.entries(config).filter(([,value]) => value !== undefined));
                 const patch = {...defined};
                 const {streamSimple,oauth,refreshModels,...rest} = {...(hadNative ? {} : providers.get(id)), ...patch};
-                if (streamSimple !== undefined && (typeof streamSimple !== "function" || !rest.api)) throw Error('Provider ' + id + ': "api" and a function are required when registering streamSimple.');
-                if (oauth && (!rest.baseUrl || ["login","getApiKey","refreshToken"].some(k=>typeof oauth[k]!=="function"))) throw Error("OAuth provider requires baseUrl, login, getApiKey, and refreshToken");
                 const {streamSimple:patchStream,oauth:patchOAuth,refreshModels:patchRefresh,...patchData} = patch;
                 apply(id,{
                     ...structuredClone(rest),

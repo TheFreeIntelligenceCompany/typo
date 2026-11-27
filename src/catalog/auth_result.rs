@@ -128,7 +128,16 @@ pub(crate) fn provider_auth_result(
         let key = match (runtime, stored_key, configured) {
             (Some(key), _, _) => Some(key.to_owned()),
             (_, Some(spec), _) => Some(resolve_value(spec, vars, true)?),
-            (_, _, Some(spec)) => Some(resolve_value(spec, &Value::Null, false)?),
+            (_, _, Some(spec)) => Some(if registered {
+                crate::connection::resolve_described(
+                    spec,
+                    &Value::Null,
+                    false,
+                    &format!("API key for provider \"{id}\""),
+                )?
+            } else {
+                resolve_value(spec, &Value::Null, false)?
+            }),
             _ => None,
         };
         if llama {
@@ -190,7 +199,17 @@ pub(crate) fn provider_auth_result(
     }
     for (name, value) in cfg["headers"].entries() {
         if let Some(spec) = value.as_str() {
-            result["auth"]["headers"][name] = resolve_value(spec, &header_env, false)?.into();
+            result["auth"]["headers"][name] = if registered {
+                crate::connection::resolve_described(
+                    spec,
+                    &header_env,
+                    false,
+                    &format!("provider \"{id}\" header \"{name}\""),
+                )?
+            } else {
+                resolve_value(spec, &header_env, false)?
+            }
+            .into();
         }
     }
     if cfg["authHeader"] == true {

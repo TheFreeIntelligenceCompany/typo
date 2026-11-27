@@ -98,6 +98,103 @@ pub fn configured(spec: &str, vars: &Value) -> bool {
     spec.starts_with('!') || expand_environment(spec, vars).is_ok()
 }
 
+fn config_env_names(spec: &str) -> Vec<String> {
+    let identifier_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
+    let identifier_char = |b: u8| identifier_start(b) || b.is_ascii_digit();
+    let bytes = spec.as_bytes();
+    let mut names = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'$' {
+            index += 1;
+            continue;
+        }
+        let Some(&next) = bytes.get(index + 1) else {
+            break;
+        };
+        if next == b'$' || next == b'!' {
+            index += 2;
+            continue;
+        }
+        if next == b'{' {
+            let Some(offset) = spec[index + 2..].find('}') else {
+                index += 1;
+                continue;
+            };
+            let end = index + 2 + offset;
+            let name = &spec[index + 2..end];
+            if name.bytes().next().is_some_and(identifier_start)
+                && name.bytes().all(identifier_char)
+                && !names.iter().any(|existing| existing == name)
+            {
+                names.push(name.to_owned());
+            }
+            index = end + 1;
+            continue;
+        }
+        if identifier_start(next) {
+            let start = index + 1;
+            let mut end = start;
+            while end < bytes.len() && identifier_char(bytes[end]) {
+                end += 1;
+            }
+            let name = &spec[start..end];
+            if !names.iter().any(|existing| existing == name) {
+                names.push(name.to_owned());
+            }
+            index = end;
+            continue;
+        }
+        index += 1;
+    }
+    names
+}
+
+fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
+    config_env_names(spec)
+        .into_iter()
+        .filter(|name| {
+            !vars[name].as_str().is_some_and(|value| !value.is_empty())
+                && !env::var(name).is_ok_and(|value| !value.is_empty())
+        })
+        .collect()
+}
+
+pub(crate) fn resolve_described(
+    spec: &str,
+    vars: &Value,
+    stored: bool,
+    description: &str,
+) -> Result<String, Error> {
+    match resolve_value(spec, vars, stored) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if let Some(command) = spec.strip_prefix('!') {
+                return Err(format!(
+                    "Failed to resolve {description} from shell command: {command}"
+                )
+                .into());
+            }
+            let missing = missing_env_names(spec, vars);
+            if missing.len() == 1 {
+                return Err(format!(
+                    "Failed to resolve {description} from environment variable: {}",
+                    missing[0]
+                )
+                .into());
+            }
+            if missing.len() > 1 {
+                return Err(format!(
+                    "Failed to resolve {description} from environment variables: {}",
+                    missing.join(", ")
+                )
+                .into());
+            }
+            Err(error)
+        }
+    }
+}
+
 fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
     let identifier_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
     let identifier_char = |b: u8| identifier_start(b) || b.is_ascii_digit();
@@ -298,6 +395,7 @@ pub struct Connection {
     pub(crate) codex_socket: Option<crate::codex_responses::websocket::SharedCache>,
     pub stream_host: Option<std::sync::Weak<crate::extensions::Host>>,
     registration: Value,
+    extension: bool,
     supplied_key: bool,
     pub(crate) fallback_template: Option<String>,
     copilot_oauth: bool,
@@ -400,6 +498,7 @@ impl Connection {
             } else {
                 None
             };
+        let extension = registrations.has_key(provider);
         let native = registrations[provider]["native"] == true;
         let scripted = registrations[provider]["streamSimple"] == true
             && registrations[provider]["api"] == api;
@@ -492,6 +591,7 @@ impl Connection {
             thinking,
             stream_host: scripted.then(|| extensions.host.clone()),
             registration: registrations[provider].clone(),
+            extension,
             supplied_key: key.is_some(),
             fallback_template: fallback_template.map(str::to_owned),
             copilot_oauth: provider == "github-copilot"
@@ -664,7 +764,15 @@ impl Connection {
                 &crate::resources::agent_dir()?,
                 cancel,
             )?,
-            None => self.key_source.resolve(&self.key, &self.credential_env)?,
+            None => match self.key_source {
+                KeySource::ProviderConfig if self.extension => resolve_described(
+                    &self.key,
+                    &Value::Null,
+                    false,
+                    &format!("API key for provider \"{}\"", self.provider),
+                )?,
+                _ => self.key_source.resolve(&self.key, &self.credential_env)?,
+            },
         };
         if matches!(self.provider.as_str(), "opencode" | "opencode-go")
             && let Some(id) = session.filter(|s| !s.is_empty())
@@ -672,7 +780,17 @@ impl Connection {
             options["x-opencode-session"] = id.into();
         }
         for (name, spec) in &self.headers {
-            options[name.as_str()] = resolve_value(spec, &self.credential_env, false)?.into();
+            options[name.as_str()] = if self.extension {
+                resolve_described(
+                    spec,
+                    &self.credential_env,
+                    false,
+                    &format!("provider \"{}\" header \"{}\"", self.provider, name),
+                )?
+            } else {
+                resolve_value(spec, &self.credential_env, false)?
+            }
+            .into();
         }
         if matches!(self.key_source, KeySource::BearerHeader)
             && !options

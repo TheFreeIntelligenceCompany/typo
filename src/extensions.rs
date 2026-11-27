@@ -535,12 +535,6 @@ eval(source.toString('utf8'));"#,
             .clone()
             .ok_or("Missing model registry")?;
         let host = providers.host.upgrade().ok_or("Extension host exited")?;
-        let snapshot = self
-            .registry_snapshot
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|entry| entry.data.clone());
         let id = operation["id"]
             .as_u64()
             .ok_or("Missing model operation ID")?;
@@ -628,13 +622,14 @@ eval(source.toString('utf8'));"#,
                     return;
                 }
                 if operation["name"] == "models.getProviderAuth" {
-                    match crate::catalog::provider_auth_result(
-                        operation["args"][0].as_str().unwrap_or_default(),
-                        &providers,
-                        &cancel,
-                    ) {
+                    let provider = operation["args"][0].as_str().unwrap_or_default();
+                    match crate::catalog::provider_auth_result(provider, &providers, &cancel) {
                         Ok(result) => reply["result"] = result.into(),
-                        Err(error) => reply["error"] = error.to_string().into(),
+                        Err(error) => {
+                            reply["error"] =
+                                format!("API key auth failed for provider {provider}: {error}")
+                                    .into()
+                        }
                     }
                     active.lock().unwrap().remove(&id);
                     let _ = host.send(&reply);
@@ -643,18 +638,25 @@ eval(source.toString('utf8'));"#,
                 if operation["name"] == "models.getApiKeyAndHeaders" {
                     let reference = &operation["args"][0];
                     let kind = reference["type"].as_str().unwrap_or("chat");
-                    let model = snapshot.as_deref().and_then(|snapshot| {
-                        crate::catalog::snapshot_model(
-                            snapshot,
-                            kind,
-                            reference["provider"].as_str()?,
-                            reference["id"].as_str()?,
-                        )
-                    });
-                    let result = model
-                        .ok_or_else(|| "Unknown model".into())
+                    let result = host
+                        .sync_registry_snapshot(false, None, Some(&cancel))
+                        .and_then(|()| {
+                            let snapshot = host.registry_snapshot.lock().unwrap();
+                            snapshot
+                                .as_ref()
+                                .and_then(|entry| {
+                                    crate::catalog::snapshot_model(
+                                        &entry.data,
+                                        kind,
+                                        reference["provider"].as_str()?,
+                                        reference["id"].as_str()?,
+                                    )
+                                })
+                                .map(|model| model.clone())
+                                .ok_or_else(|| "Unknown model".into())
+                        })
                         .and_then(|model| {
-                            crate::connection::Connection::catalog_model(model, &providers)
+                            crate::connection::Connection::catalog_model(&model, &providers)
                         })
                         .and_then(|connection| connection.operation_auth(&cancel));
                     reply["result"] =
@@ -1740,6 +1742,7 @@ impl Extensions {
         operation_registry.runtime_key = resources.runtime_key.clone();
         operation_registry.llama = resources.providers().llama;
         *host.operation_registry.lock().unwrap() = Some(operation_registry);
+        host.sync_registry_snapshot(true, None, None)?;
         let scoped_models = scope
             .iter()
             .map(|entry| {

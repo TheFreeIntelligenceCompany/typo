@@ -522,6 +522,210 @@ export default function (pi) {
 """
 
 
+AUTH_EXT = r"""
+import * as fs from "node:fs";
+export default function (pi) {
+  const log = process.env.PI_FIXTURE_LOG;
+  const rec = (o) => { if (log) fs.appendFileSync(log, JSON.stringify(o) + "\n"); };
+  const keys = (value) => value && typeof value === "object" ? Object.keys(value).sort() : null;
+  const err = async (fn) => {
+    try { const value = await fn(); return value === undefined ? {} : {ok: true, value}; }
+    catch (error) { return {ok: false, error: String(error && error.message || error)}; }
+  };
+  const syntheticEnv = {
+    NAMED_PROBE_KEY: "env-key",
+    NAMED_PROBE_HEADER: "env-header",
+    NAMED_PROBE_MODEL_HEADER: "env-model-header",
+  };
+  const ctx = {env: async (name) => syntheticEnv[name], fileExists: async () => false};
+  const signal = new AbortController().signal;
+  const secrets = ["typed-secret"];
+  const prompts = [];
+  const notifications = [];
+  const prompt = async (request) => {
+    prompts.push({...request, signal: typeof request.signal});
+    return secrets.shift() ?? "typed-secret";
+  };
+  const notify = (event) => notifications.push(event);
+  const oauth = {name: "Synthetic OAuth", isSubscription: true,
+    login: async (callbacks) => {
+      rec({op: "oauth.login.callbacks", keys: keys(callbacks),
+           types: Object.fromEntries(Object.entries(callbacks).map(([name, value]) => [name, typeof value]).sort())});
+      callbacks.onAuth({url: "https://example.invalid/auth"});
+      callbacks.onDeviceCode({userCode: "ABCD", verificationUri: "https://example.invalid/device"});
+      callbacks.onPrompt({message: "OAuth code", placeholder: "code"});
+      callbacks.onProgress("authorizing");
+      callbacks.onManualCodeInput();
+      callbacks.onSelect({message: "Pick account", options: [{value: "one", label: "One"}]});
+      return {access: "access-token", refresh: "refresh-token", expires: 0, extra: "kept"};
+    },
+    refreshToken: async (credential) => ({...credential, access: "refreshed-token"}),
+    getApiKey: (credential) => credential.access};
+  const base = {api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1"};
+  pi.on("session_start", async (_event, context) => {
+    const registry = context.modelRegistry;
+
+    const name = "named-auth";
+    const config = {name: "Named Auth", ...base, apiKey: "$NAMED_PROBE_KEY",
+      headers: {"x-named": "$NAMED_PROBE_HEADER"}, authHeader: true,
+      models: [{id: "nm", name: "NM"}]};
+    rec({op: "auth.register", value: registry.registerProvider(name, structuredClone(config))});
+    const provider = registry.getProvider(name);
+    rec({op: "auth.keys", value: keys(provider?.auth),
+         apiKey: keys(provider?.auth?.apiKey), oauth: keys(provider?.auth?.oauth)});
+    rec({op: "auth.apiKey.name", value: provider?.auth?.apiKey?.name});
+    rec({op: "auth.login", value: await err(() => provider.auth.apiKey.login({prompt, notify, signal}))});
+    rec({op: "auth.login.prompts", value: prompts});
+    rec({op: "auth.check.nocred", value: await err(() => provider.auth.apiKey.check({ctx, signal}))});
+    rec({op: "auth.resolve.nocred", value: await err(() => provider.auth.apiKey.resolve({ctx, signal}))});
+    rec({op: "auth.check.cred", value: await err(() => provider.auth.apiKey.check(
+      {ctx, credential: {type: "api_key", key: "caller-key"}, signal}))});
+    rec({op: "auth.resolve.cred", value: await err(() => provider.auth.apiKey.resolve(
+      {ctx, credential: {type: "api_key", key: "caller-key",
+                         env: {NAMED_PROBE_HEADER: "cred-header"}}, signal}))});
+    rec({op: "auth.status", value: registry.getProviderAuthStatus(name)});
+    rec({op: "auth.configured", value: registry.hasConfiguredAuth(registry.find(name, "nm"))});
+    rec({op: "auth.result", value: await err(() => registry.getProviderAuth(name))});
+    rec({op: "auth.key", value: await err(() => registry.getApiKeyForProvider(name))});
+    rec({op: "auth.keyHeaders", value: await err(() => registry.getApiKeyAndHeaders(registry.find(name, "nm")))});
+    rec({op: "auth.usingOAuth", value: registry.isUsingOAuth(registry.find(name, "nm"))});
+
+    const missing = "named-missing";
+    registry.registerProvider(missing, {name: "Missing", ...base,
+      apiKey: "$NAMED_ABSENT_KEY", headers: {"x-missing": "$NAMED_ABSENT_HEADER"},
+      models: [{id: "mm", name: "MM"}]});
+    const missingProvider = registry.getProvider(missing);
+    rec({op: "missing.keys", value: keys(missingProvider?.auth?.apiKey)});
+    rec({op: "missing.check", value: await err(() => missingProvider.auth.apiKey.check({ctx, signal}))});
+    rec({op: "missing.resolve", value: await err(() => missingProvider.auth.apiKey.resolve({ctx, signal}))});
+    rec({op: "missing.status", value: registry.getProviderAuthStatus(missing)});
+    rec({op: "missing.result", value: await err(() => registry.getProviderAuth(missing))});
+    rec({op: "missing.key", value: await err(() => registry.getApiKeyForProvider(missing))});
+    rec({op: "missing.keyHeaders", value: await err(
+      () => registry.getApiKeyAndHeaders(registry.find(missing, "mm")))});
+
+    const headerOnly = "named-header-missing";
+    registry.registerProvider(headerOnly, {name: "Header Missing", ...base, apiKey: "header-key",
+      headers: {"x-header": "$$ESCAPED$NAMED_ABSENT_HEADER"}, models: [{id: "hm", name: "HM"}]});
+    const headerProvider = registry.getProvider(headerOnly);
+    rec({op: "header.resolve", value: await err(() => headerProvider.auth.apiKey.resolve({ctx, signal}))});
+    rec({op: "header.keyHeaders", value: await err(
+      () => registry.getApiKeyAndHeaders(registry.find(headerOnly, "hm")))});
+
+    const literal = "named-literal";
+    registry.registerProvider(literal, {name: "Literal", ...base, apiKey: "CUSTOM_NAME",
+      headers: {Authorization: "BEARER", "x-escape": "$$$!"}, authHeader: true,
+      models: [{id: "lm", name: "LM", headers: {"x-model-token": "MODEL_TOKEN"}}]});
+    rec({op: "literal.status", value: registry.getProviderAuthStatus(literal)});
+    rec({op: "literal.keyHeaders", value: await err(
+      () => registry.getApiKeyAndHeaders(registry.find(literal, "lm")))});
+
+    const statusCases = {
+      empty: {},
+      command: {apiKey: "!exit 47"},
+      env: {apiKey: "$NAMED_PROBE_KEY"},
+      both: {apiKey: "both-key", oauth},
+      oauth: {oauth},
+    };
+    for (const [suffix, fields] of Object.entries(statusCases)) {
+      const id = `status-${suffix}`;
+      registry.registerProvider(id, {name: `Status ${suffix}`, ...base,
+        models: [{id: "m", name: "M"}], ...fields});
+      const item = registry.getProvider(id);
+      const detail = {status: registry.getProviderAuthStatus(id),
+        configured: registry.hasConfiguredAuth(registry.find(id, "m")),
+        auth: keys(item?.auth)};
+      if (item?.auth?.apiKey) {
+        detail.check = await err(() => item.auth.apiKey.check({ctx, signal}));
+        detail.resolve = await err(() => item.auth.apiKey.resolve({ctx, signal}));
+      }
+      rec({op: `status.${suffix}`, value: detail});
+    }
+
+    const oauthName = "named-oauth";
+    registry.registerProvider(oauthName, {name: "Named OAuth", ...base,
+      headers: {"x-oauth": "oauth-header"}, authHeader: true, oauth,
+      models: [{id: "om", name: "OM"}]});
+    const oauthProvider = registry.getProvider(oauthName);
+    rec({op: "oauth.keys", value: keys(oauthProvider?.auth),
+         oauth: keys(oauthProvider?.auth?.oauth), name: oauthProvider?.auth?.oauth?.name,
+         subscription: oauthProvider?.auth?.oauth?.isSubscription,
+         types: Object.fromEntries(Object.entries(oauthProvider?.auth?.oauth ?? {})
+           .map(([key, value]) => [key, typeof value]).sort())});
+    rec({op: "oauth.status", value: registry.getProviderAuthStatus(oauthName)});
+    rec({op: "oauth.configured", value: registry.hasConfiguredAuth(registry.find(oauthName, "om"))});
+    rec({op: "oauth.result", value: await err(() => registry.getProviderAuth(oauthName))});
+    rec({op: "oauth.login", value: await err(
+      () => oauthProvider.auth.oauth.login({prompt, notify, signal}))});
+    rec({op: "oauth.login.prompts", value: prompts});
+    rec({op: "oauth.login.notifications", value: notifications});
+    const oauthCredential = {type: "oauth", access: "access-token",
+      refresh: "refresh-token", expires: 0, extra: "kept"};
+    rec({op: "oauth.refresh", value: await err(
+      () => oauthProvider.auth.oauth.refresh(oauthCredential, signal))});
+    rec({op: "oauth.toAuth", value: await err(
+      () => oauthProvider.auth.oauth.toAuth(oauthCredential))});
+
+    const invalidCases = {
+      "model-no-api": {apiKey: "k", baseUrl: "http://127.0.0.1:1/v1", models: [{id: "m"}]},
+      "model-no-base": {apiKey: "k", api: "openai-completions", models: [{id: "m"}]},
+      "model-image-no-api": {apiKey: "k", baseUrl: "http://127.0.0.1:1/v1",
+                             models: [{id: "m", type: "image"}]},
+      "stream-no-api": {apiKey: "k", streamSimple() {}},
+      "oauth-incomplete": {baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions",
+                           oauth: {name: "Incomplete"}, models: [{id: "m"}]},
+    };
+    for (const [suffix, fields] of Object.entries(invalidCases)) {
+      rec({op: `invalid.${suffix}`, value: await err(
+        () => registry.registerProvider(`invalid-${suffix}`, fields))});
+    }
+
+    const preserve = "named-preserve";
+    registry.registerProvider(preserve, {name: "Preserve", ...base, apiKey: "keep-key",
+      models: [{id: "keep", name: "Keep"}]});
+    rec({op: "preserve.fail", value: await err(() => registry.registerProvider(preserve,
+      {name: "Broken", apiKey: "broken", models: [{id: "broken", name: "Broken"}]}))});
+    const preserved = registry.getProvider(preserve);
+    rec({op: "preserve.state", value: {
+      config: {name: registry.getRegisteredProviderConfig(preserve)?.name,
+               apiKey: registry.getRegisteredProviderConfig(preserve)?.apiKey,
+               baseUrl: registry.getRegisteredProviderConfig(preserve)?.baseUrl,
+               models: registry.getRegisteredProviderConfig(preserve)?.models?.map((model) => model.id)},
+      facade: {name: preserved?.name,
+               models: preserved?.getModels().map((model) => model.id),
+               allModels: preserved?.getAllModels().map((model) => model.id)},
+      find: registry.find(preserve, "keep")?.id,
+      broken: registry.find(preserve, "broken")?.id,
+      available: registry.getAvailable().filter((model) => model.provider === preserve)
+        .map((model) => model.id)}});
+    rec({op: "preserve.merge", value: registry.registerProvider(preserve,
+      {baseUrl: "http://127.0.0.1:2/v1"})});
+    rec({op: "preserve.merged", value: {
+      config: {apiKey: registry.getRegisteredProviderConfig(preserve)?.apiKey,
+               baseUrl: registry.getRegisteredProviderConfig(preserve)?.baseUrl,
+               models: registry.getRegisteredProviderConfig(preserve)?.models?.map((model) => model.id)},
+      models: registry.getProvider(preserve)?.getModels().map((model) => model.id)}});
+    rec({op: "preserve.refresh", value: await err(() => registry.refresh({allowNetwork: false}))});
+    rec({op: "preserve.reloaded", value: {
+      config: {apiKey: registry.getRegisteredProviderConfig(preserve)?.apiKey,
+               baseUrl: registry.getRegisteredProviderConfig(preserve)?.baseUrl,
+               models: registry.getRegisteredProviderConfig(preserve)?.models?.map((model) => model.id)},
+      models: registry.getProvider(preserve)?.getModels().map((model) => model.id),
+      find: registry.find(preserve, "keep")?.id}});
+    rec({op: "preserve.filter", value: {
+      getModels: registry.getProvider(preserve)?.getModels().map((model) => model.id),
+      filterModels: typeof registry.getProvider(preserve)?.filterModels,
+      filterAllModels: typeof registry.getProvider(preserve)?.filterAllModels,
+      available: registry.getAvailable().filter((model) => model.provider === preserve)
+        .map((model) => model.id),
+      availableOfType: (await registry.getAvailableOfType("chat", preserve))
+        .map((model) => model.id)}});
+    rec({op: "auth.done"});
+  });
+}
+"""
+
+
 class Loopback:
     def __init__(self):
         self.requests = []
@@ -838,6 +1042,30 @@ def registry_scenario(binary, root, loopback):
             "log": norm(read_log(root), root)}
 
 
+def auth_scenario(binary, root):
+    stage(root, AUTH_EXT)
+    env = base_env(root)
+    env.update({"NAMED_PROBE_KEY": "env-key", "NAMED_PROBE_HEADER": "env-header",
+                "NAMED_PROBE_MODEL_HEADER": "env-model-header"})
+    for name in ("NAMED_ABSENT_KEY", "NAMED_ABSENT_HEADER"):
+        env.pop(name, None)
+    rpc = Rpc([binary, "--mode", "rpc", "--offline", "--no-session", "-e", "./ext.ts"],
+              root / "work", env)
+    rpc.send({"type": "get_commands", "id": "d1"})
+    try:
+        rpc.wait_id("d1")
+    except TimeoutError:
+        pass
+    log_path = root / "fixture.log"
+    end = time.time() + 30
+    while time.time() < end:
+        if log_path.exists() and '"op":"auth.done"' in log_path.read_text():
+            break
+        time.sleep(0.05)
+    code, err = rpc.close()
+    return {"exit": code, "stderr": norm(err, root), "log": norm(read_log(root), root)}
+
+
 def diag_scenario(binary, root):
     stage(root, DIAG_EXT)
     rpc = Rpc([binary, "--mode", "rpc", "--offline", "--no-session", "-e", "./ext.ts"],
@@ -880,6 +1108,7 @@ def main():
                 results[label] = {
                     "surface": surface_scenario(binary, root / "surface"),
                     "registry": registry_scenario(binary, root / "registry", loopback),
+                    "auth": auth_scenario(binary, root / "auth"),
                     "turn": turn_scenario(binary, root / "turn", loopback),
                     "diag": diag_scenario(binary, root / "diag"),
                 }
@@ -968,9 +1197,16 @@ def main():
     rust_registry = results["rust"]["registry"]["log"]
     compare("registry.log.length", len(pi_registry), len(rust_registry))
     for index, (pi_item, rust_item) in enumerate(zip(pi_registry, rust_registry)):
-        if pi_item.get("op") == rust_item.get("op") == "registry.named.facade":
-            known_gap("named_provider_auth", pi_item.pop("auth"), rust_item.pop("auth"), [])
         compare(f"registry.{pi_item.get('op', index)}", pi_item, rust_item)
+
+    # --- named-provider auth ---
+    for key in ["exit", "stderr"]:
+        compare(f"auth.{key}", results["pi"]["auth"][key], results["rust"]["auth"][key])
+    pi_auth = results["pi"]["auth"]["log"]
+    rust_auth = results["rust"]["auth"]["log"]
+    compare("auth.log.length", len(pi_auth), len(rust_auth))
+    for index, (pi_item, rust_item) in enumerate(zip(pi_auth, rust_auth)):
+        compare(f"auth.{pi_item.get('op', index)}", pi_item, rust_item)
 
     # --- turn ---
     for key in ["command", "prompt", "agent_end", "exit", "stderr", "requests", "session", "rpc_events"]:

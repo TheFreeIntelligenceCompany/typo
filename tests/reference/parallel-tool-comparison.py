@@ -33,6 +33,10 @@ def run(binary, scenario):
         intrascript_mcp = scenario == "codemode-intrascript-mcp"
         intrascript_sequential = scenario == "codemode-intrascript-sequential"
         script_cancel = scenario == "codemode-parallel-mcp-cancel"
+        resource_script = scenario.startswith("codemode-resource-")
+        http_resource = scenario == "mcp-http-resource-parallel"
+        direct_resource = scenario == "mcp-resource-parallel" or http_resource
+        resource_pages = scenario == "codemode-resource-pages"
         http_timeout = scenario == "mcp-http-timeout"
         expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
@@ -71,11 +75,18 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
-                    if scenario == "codemode-nested" or parallel_script or intrascript:
+                    if scenario == "codemode-nested" or parallel_script or intrascript or resource_script:
                         if scenario == "codemode-nested":
                             source = ('text(await tools.read({path:"sample.txt"})); '
                                       'text(await tools.bash({command:"printf one; sleep 0.3; printf two"})); '
                                       'await tools.read({path:"missing.txt"});')
+                        elif resource_script:
+                            if resource_pages:
+                                source = ('const result = await tools.list_mcp_resources({}); '
+                                          'text(result.resources.map(r => r.name).join(","));')
+                            else:
+                                source = ('const result = await tools.read_mcp_resource({server:"docs",uri:"fixture://first"}); '
+                                          'text(result.contents[0].text);')
                         elif parallel_script_mcp:
                             source = 'text(await tools.mcp__docs__probe({label:"slow"})); text("overlapped");'
                             if script_cancel:
@@ -98,13 +109,13 @@ def run(binary, scenario):
                         calls = [{"index": 0, "id": "script", "type": "function", "function": {
                             "name": "codemode", "arguments": json.dumps({"code": source}),
                         }}]
-                        if parallel_script:
+                        if parallel_script or resource_script:
                             sibling_name = "bash"
                             sibling_args = {"command": "touch sibling-called; printf sibling"}
                             if scenario == "codemode-parallel-scripts":
                                 sibling_name = "codemode"
                                 sibling_args = {"code": 'text(await tools.bash({command:"touch sibling-called; printf sibling"}));'}
-                            elif parallel_script_mcp:
+                            elif parallel_script_mcp or resource_script:
                                 sibling_name = "mcp__docs__probe"
                                 sibling_args = {"label": "fast"}
                             calls.append({"index": 1, "id": "sibling", "type": "function", "function": {
@@ -128,6 +139,10 @@ def run(binary, scenario):
                                 "arguments": json.dumps(args)}}
                             for index, (call_id, args) in enumerate(tool_inputs)
                         ]
+                        if direct_resource:
+                            calls[0]["function"] = {"name": "read_mcp_resource", "arguments": json.dumps({
+                                "server": "docs", "uri": "fixture://first",
+                            })}
                         if mixed_mcp:
                             if scenario == "mcp-cross-builtin":
                                 name = "bash"
@@ -176,12 +191,28 @@ def run(binary, scenario):
                     return
                 label = None
                 if method == "initialize":
-                    result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                    capabilities = {"tools": {}}
+                    if http_resource:
+                        capabilities["resources"] = {}
+                    result = {"protocolVersion": "2025-11-25", "capabilities": capabilities,
                               "serverInfo": {"name": "fixture", "version": "1"}}
                 elif method == "tools/list":
                     result = {"tools": [{"name": "probe", "description": "Coordinate HTTP calls",
                                          "inputSchema": {"type": "object", "required": ["label"],
                                                          "properties": {"label": {"type": "string"}}}}]}
+                elif method == "resources/list" and http_resource:
+                    result = {"resources": [{"uri": "fixture://first", "name": "first"}]}
+                elif method == "resources/templates/list" and http_resource:
+                    result = {"resourceTemplates": []}
+                elif method == "resources/read" and http_resource:
+                    params = request["params"]
+                    assert "progressToken" not in params.get("_meta", {})
+                    if fast_finished.wait(timeout=2):
+                        time.sleep(0.15)
+                        text = "overlapped"
+                    else:
+                        text = "sibling-missing"
+                    result = {"contents": [{"uri": params["uri"], "text": text}]}
                 elif method == "tools/call":
                     label = request["params"]["arguments"]["label"]
                     if label == "fast" and scenario == "mcp-http-error":
@@ -240,7 +271,7 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
-            if scenario.startswith("mcp") or parallel_script_mcp or intrascript_mcp:
+            if scenario.startswith("mcp") or parallel_script_mcp or intrascript_mcp or resource_script:
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 servers = {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
@@ -270,12 +301,21 @@ def run(binary, scenario):
                     servers["docs"]["timeout"] = 3
                 elif intrascript_mcp:
                     servers["docs"]["timeout"] = 3
+                elif resource_script or direct_resource:
+                    servers["docs"]["timeout"] = 2
+                    servers["docs"]["env"]["MCP_RESOURCE_BATCH"] = "pages" if resource_pages else "read"
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
+            elif resource_script or direct_resource:
+                resource = "list_mcp_resources" if resource_pages else "read_mcp_resource"
+                names = [resource, "mcp__docs__probe"]
+                if resource_script:
+                    names.insert(0, "codemode")
+                extension_args = ["--tools", ",".join(names)]
             elif scenario == "codemode-nested" or parallel_script or intrascript:
                 extension_args = ["--tools", "codemode,mcp__docs__probe" if parallel_script_mcp or intrascript_mcp else "codemode,read,bash"]
                 if intrascript_sequential:
@@ -375,6 +415,18 @@ export default pi => { %s pi.registerTool({
                 cwd=root, env=env, capture_output=True, text=True, timeout=20, check=True,
             )
             events = [json.loads(line) for line in process.stdout.splitlines()]
+            if resource_script or direct_resource:
+                execution = [(e["type"], e["toolCallId"]) for e in events
+                             if e["type"] in ("tool_execution_start", "tool_execution_end")]
+                marker = "first,second" if resource_pages else "overlapped"
+                results = [(m["toolCallId"], m["isError"],
+                            any(marker in block.get("text", "") for block in m["content"]))
+                           for e in events if e["type"] == "message_end"
+                           and (m := e["message"]).get("role") == "toolResult"]
+                expected = [("script", False, True), ("sibling", False, False)] if resource_script else [
+                    ("slow", False, True), ("fast", False, False)]
+                assert results == expected, results
+                return execution, results
             if intrascript:
                 execution = [(e["toolCallId"], e["isError"]) for e in events
                              if e["type"] == "tool_execution_end" and e.get("parentToolCallId")]
@@ -480,6 +532,8 @@ if __name__ == "__main__":
         "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
         "codemode-parallel-mcp-cancel",
         "codemode-intrascript", "codemode-intrascript-mcp", "codemode-intrascript-sequential",
+        "codemode-resource-read", "codemode-resource-pages", "mcp-resource-parallel",
+        "mcp-http-resource-parallel",
     )
     for scenario in scenarios:
         reference = run(reference_path, scenario)

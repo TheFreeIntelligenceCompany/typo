@@ -112,8 +112,8 @@ mod batch_tests {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Batch {
-    method: &'static str,
     pending: std::collections::BTreeMap<u64, PendingCall>,
     buffered: Option<BatchFrame>,
     http_replies: BatchReplies,
@@ -121,38 +121,35 @@ pub(super) struct Batch {
 
 struct PendingCall {
     index: usize,
+    method: &'static str,
     started: Instant,
     cancel: Option<crate::provider::Cancellation>,
 }
 
 impl Batch {
-    pub(super) fn new(method: &'static str) -> Self {
-        Self {
-            method,
-            pending: Default::default(),
-            buffered: None,
-            http_replies: BatchReplies::default(),
-        }
-    }
-
     pub(super) fn pending_indices(self) -> impl Iterator<Item = usize> {
         self.pending.into_values().map(|call| call.index)
     }
 
-    fn complete(&mut self, id: u64) -> Option<usize> {
+    fn complete(&mut self, id: u64) -> Option<PendingCall> {
         self.http_replies.finish(id);
-        self.pending.remove(&id).map(|call| call.index)
+        self.pending.remove(&id)
     }
 }
 
 #[derive(Default)]
-struct Pages {
+pub(super) struct Pages {
     cursors: HashSet<String>,
-    items: Vec<Value>,
+    pub(super) items: Vec<Value>,
 }
 
 impl Pages {
-    fn append(&mut self, method: &str, key: &str, page: &Value) -> Result<Option<Value>, Error> {
+    pub(super) fn append(
+        &mut self,
+        method: &str,
+        key: &str,
+        page: &Value,
+    ) -> Result<Option<Value>, Error> {
         self.items.extend(page[key].members().cloned());
         let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
             return Ok(None);
@@ -247,13 +244,16 @@ impl Client {
         &mut self,
         batch: &mut Batch,
         index: usize,
+        method: &'static str,
         mut params: Value,
         cancel: Option<crate::provider::Cancellation>,
     ) -> Result<(), Error> {
         self.next_id += 1;
         let id = self.next_id;
-        params["_meta"]["progressToken"] = id.into();
-        let message = object! {jsonrpc:"2.0",id:id,method:batch.method,params:params};
+        if method == "tools/call" {
+            params["_meta"]["progressToken"] = id.into();
+        }
+        let message = object! {jsonrpc:"2.0",id:id,method:method,params:params};
         let started = match &mut self.transport {
             Transport::Stdio(transport) => {
                 transport.send(message)?;
@@ -270,6 +270,7 @@ impl Client {
             id,
             PendingCall {
                 index,
+                method,
                 started,
                 cancel,
             },
@@ -330,7 +331,7 @@ impl Client {
                     .then_some((id, aborted))
             });
             if let Some((id, aborted)) = expired {
-                let index = batch.complete(id).expect("pending request");
+                let index = batch.complete(id).expect("pending request").index;
                 let reason = if aborted {
                     "Aborted"
                 } else {
@@ -374,8 +375,11 @@ impl Client {
                 Ok(Some(message)) => message,
                 Ok(None) => continue,
                 Err(error) => {
-                    if let Some(index) = frame.request.and_then(|id| batch.complete(id)) {
-                        return Ok(Some(BatchEvent::Completed(index, Err(error.to_string()))));
+                    if let Some(call) = frame.request.and_then(|id| batch.complete(id)) {
+                        return Ok(Some(BatchEvent::Completed(
+                            call.index,
+                            Err(error.to_string()),
+                        )));
                     }
                     return Err(error);
                 }
@@ -385,6 +389,7 @@ impl Client {
                     && msg["params"]["progress"].is_number()
                     && let Some(id) = msg["params"]["progressToken"].as_u64()
                     && let Some(call) = batch.pending.get_mut(&id)
+                    && call.method == "tools/call"
                 {
                     call.started = frame.received;
                     return Ok(Some(BatchEvent::Progress(
@@ -404,21 +409,24 @@ impl Client {
             let Some(id) = msg["id"].as_u64() else {
                 continue;
             };
-            let Some(index) = batch.complete(id) else {
+            let Some(call) = batch.complete(id) else {
                 continue;
             };
-            let result = if msg.has_key("error") {
-                Err(msg["error"]["message"]
-                    .as_str()
-                    .unwrap_or("MCP request failed")
-                    .to_owned())
-            } else if !msg.has_key("result") {
-                Err("Missing MCP result".into())
-            } else {
-                validated_result(batch.method, msg["result"].clone())
-                    .map_err(|error| error.to_string())
-            };
-            return Ok(Some(BatchEvent::Completed(index, result)));
+            let result =
+                if call.method == "resources/templates/list" && msg["error"]["code"] == -32601 {
+                    Ok(object! {resourceTemplates:[]})
+                } else if msg.has_key("error") {
+                    Err(msg["error"]["message"]
+                        .as_str()
+                        .unwrap_or("MCP request failed")
+                        .to_owned())
+                } else if !msg.has_key("result") {
+                    Err("Missing MCP result".into())
+                } else {
+                    validated_result(call.method, msg["result"].clone())
+                        .map_err(|error| error.to_string())
+                };
+            return Ok(Some(BatchEvent::Completed(call.index, result)));
         }
         Ok(None)
     }
@@ -433,9 +441,9 @@ impl Client {
         mut completed: impl FnMut(usize, &Result<Value, String>) -> Result<(), Error>,
     ) -> Result<Vec<Result<Value, String>>, Error> {
         let mut results = vec![None; requests.len()];
-        let mut batch = Batch::new(method);
+        let mut batch = Batch::default();
         for (index, request) in requests.into_iter().enumerate() {
-            self.start_batch_request(&mut batch, index, request, None)?;
+            self.start_batch_request(&mut batch, index, method, request, None)?;
         }
         while let Some(event) =
             self.next_batch_event(&mut batch, cancel, Duration::from_millis(5))?

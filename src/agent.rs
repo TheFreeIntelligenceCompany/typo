@@ -1672,7 +1672,6 @@ impl Agent {
             let mut mcp = None;
             let mut nested = std::collections::HashMap::<usize, ParallelNestedTool>::new();
             let mut next_nested_index = jobs.len();
-            let mut deferred_resources = std::collections::VecDeque::new();
             let mut sequential_nested = None;
             let mut deferred_sequential = std::collections::VecDeque::new();
             for (index, ((call, name, original_args, kind), wait)) in
@@ -1688,7 +1687,7 @@ impl Agent {
                             Err("Operation aborted".into()),
                             false,
                         ))?;
-                    } else if let Err(error) = self.mcp.enqueue_server_call(
+                    } else if let Err(error) = self.mcp.enqueue_tool_call(
                         mcp.get_or_insert_with(Default::default),
                         index,
                         name,
@@ -1809,17 +1808,11 @@ impl Agent {
             }
             let mut completed = ordered.iter().filter(|result| result.is_some()).count();
             let mut failure: Option<String> = None;
-            while completed < jobs.len()
-                || !nested.is_empty()
-                || !deferred_sequential.is_empty()
-                || !deferred_resources.is_empty()
-            {
+            while completed < jobs.len() || !nested.is_empty() || !deferred_sequential.is_empty() {
                 let message = if sequential_nested.is_none()
                     && let Some(request) = deferred_sequential.pop_front()
                 {
                     ParallelExtensionMessage::RunNested(request)
-                } else if mcp.is_none() && !deferred_resources.is_empty() {
-                    ParallelExtensionMessage::RunNested(deferred_resources.pop_front().unwrap())
                 } else if let Some(active) = mcp.as_mut() {
                     match receiver.try_recv() {
                         Ok(message) => message,
@@ -1873,28 +1866,6 @@ impl Agent {
                             .iter()
                             .any(|entry| entry["name"] == name);
                         let is_builtin = self.prompt_resources.enabled.contains(&name);
-                        if !is_extension && !is_builtin && !self.mcp.is_server_tool(name) {
-                            // Resource helpers run several synchronous requests on the registry.
-                            // Drain the shared server streams before giving a helper ownership.
-                            if mcp.is_some() {
-                                deferred_resources.push_back(request);
-                                continue;
-                            }
-                            let result = self.execute_codemode_call(
-                                &parent["id"],
-                                &request.function,
-                                &request.id,
-                                request.args,
-                                &request.cancel,
-                                sink,
-                                report_running,
-                            );
-                            request
-                                .reply
-                                .finish(result.map_err(|error| error.to_string()));
-                            continue;
-                        }
-
                         if !request.started {
                             self.emit_nested_start(
                                 &parent["id"],
@@ -1962,7 +1933,7 @@ impl Agent {
                             },
                         );
                         if !is_extension && !is_builtin {
-                            if let Err(error) = self.mcp.enqueue_server_call(
+                            if let Err(error) = self.mcp.enqueue_tool_call(
                                 mcp.get_or_insert_with(Default::default),
                                 index,
                                 &name,
@@ -2385,64 +2356,6 @@ impl Agent {
             sink.emit(object! {"type":"entry_appended",entry:entry})?;
         }
         Ok(())
-    }
-
-    fn execute_codemode_call(
-        &mut self,
-        parent: &Value,
-        function: &Value,
-        id: &Value,
-        args: Value,
-        cancel: &provider::Cancellation,
-        sink: &Events,
-        report_running: impl FnOnce() -> Result<(), Error>,
-    ) -> Result<Value, Error> {
-        let name = function["name"]
-            .as_str()
-            .ok_or("Missing nested tool name")?;
-        self.emit_nested_start(parent, name, id, &args, sink)?;
-        report_running()?;
-        let update = |partial| Self::emit_nested_update(parent, name, id, &args, partial, sink);
-        let invocation = ToolInvocation {
-            name,
-            id,
-            nested: Some((parent, function)),
-        };
-        let result = self.with_tool_hooks(invocation, args.clone(), cancel, sink, |agent, args| {
-            if agent
-                .extensions
-                .script_functions()
-                .iter()
-                .any(|entry| entry["name"] == name)
-            {
-                let context = agent.tool_context(sink)?;
-                let extensions = agent.extensions.clone();
-                extensions.call(
-                    name,
-                    id,
-                    args,
-                    context,
-                    cancel,
-                    |mut event| {
-                        if event.has_key("partialResult") {
-                            update(event.remove("partialResult"))
-                        } else {
-                            sink.emit(event)
-                        }
-                    },
-                    &mut |selection| agent.handle_extension_action(selection, sink),
-                )
-            } else if agent.prompt_resources.enabled.contains(&name) {
-                if matches!(name, "bash" | "powershell") {
-                    agent.stream_shell_tool(name, args, cancel, update)
-                } else {
-                    agent.execute_builtin(name, args, cancel)
-                }
-            } else {
-                agent.mcp.call(name, args, cancel, update)
-            }
-        });
-        self.emit_nested_end(parent, name, id, result, sink)
     }
 
     fn dispatch_tool(

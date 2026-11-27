@@ -1,6 +1,7 @@
-use super::{client::Client, result};
+use super::result;
 use crate::{Error, provider::Cancellation};
 use json::{JsonValue as Value, object};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResourceTool {
@@ -19,13 +20,13 @@ impl ResourceTool {
             Self::Read => "read_mcp_resource",
         }
     }
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Templates => "resourceTemplates",
             _ => "resources",
         }
     }
-    fn method(self) -> &'static str {
+    pub(super) fn method(self) -> &'static str {
         match self {
             Self::List => "resources/list",
             Self::Templates => "resources/templates/list",
@@ -53,103 +54,7 @@ impl ResourceTool {
         object! {"type":"function",function:{name:self.name(),description:desc,parameters:schema}}
     }
 
-    pub fn execute(
-        self,
-        mut servers: Vec<(&str, &mut Client)>,
-        args: &Value,
-        cancel: &Cancellation,
-    ) -> Result<Value, Error> {
-        let argument = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
-        let server = argument("server");
-        let cursor = argument("cursor");
-        let uri = argument("uri");
-        if self == Self::Read {
-            if server.is_none() {
-                return Err("server must be provided".into());
-            }
-            if uri.is_none() {
-                return Err("uri must be provided".into());
-            }
-        }
-        let key = self.key();
-        let mut payload = Value::new_object();
-        if let Some(name) = server {
-            let available = servers
-                .iter()
-                .map(|(n, _)| *n)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let (_, client) = servers
-                .iter_mut()
-                .find(|(n, _)| *n == name)
-                .ok_or_else(|| {
-                    let suffix = if available.is_empty() {
-                        String::new()
-                    } else {
-                        format!(". Servers with resources: {available}")
-                    };
-                    format!("MCP server \"{name}\" has no resources{suffix}")
-                })?;
-            payload["server"] = name.into();
-            if self == Self::Read {
-                return self.read(name, client, uri.expect("validated URI"), cancel);
-            }
-            let mut params = Value::new_object();
-            if let Some(c) = cursor {
-                params["cursor"] = c.into();
-            }
-            let page = client.request_with_cancel(self.method(), params, Some(cancel))?;
-            payload[key] = listed(name, page[key].members().cloned()).into();
-            if let Some(c) = page["nextCursor"].as_str() {
-                payload["nextCursor"] = c.into();
-            }
-        } else {
-            if cursor.is_some() {
-                return Err("cursor can only be used when a server is specified".into());
-            }
-            servers.sort_by(|a, b| a.0.cmp(b.0));
-            let mut items = Vec::new();
-            let mut errors = Vec::new();
-            std::thread::scope(|scope| {
-                let jobs = servers
-                    .into_iter()
-                    .map(|(name, client)| {
-                        (
-                            name,
-                            scope.spawn(move || {
-                                client
-                                    .pages_with_cancel(self.method(), key, Some(cancel))
-                                    .map(|rows| listed(name, rows.into_iter()))
-                                    .map_err(|e| e.to_string())
-                            }),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                for (name, job) in jobs {
-                    match job.join().expect("resource listing worker") {
-                        Ok(mut rows) => items.append(&mut rows),
-                        Err(e) => errors.push(object! {server:name,error:e}),
-                    }
-                }
-            });
-            payload[key] = items.into();
-            if !errors.is_empty() {
-                payload["errors"] = errors.into();
-            }
-        }
-        let blocks = vec![object! {"type":"text",text:payload.dump()}];
-        self.output(server.unwrap_or(""), blocks, payload)
-    }
-
-    fn read(
-        self,
-        name: &str,
-        client: &mut Client,
-        uri: &str,
-        cancel: &Cancellation,
-    ) -> Result<Value, Error> {
-        let response =
-            client.request_with_cancel(self.method(), object! {uri:uri}, Some(cancel))?;
+    fn read(self, name: &str, uri: &str, response: Value) -> Result<Value, Error> {
         let mut blocks = Vec::new();
         let mut contents = Vec::new();
         for mut item in response["contents"].members().cloned() {
@@ -176,6 +81,113 @@ impl ResourceTool {
         let mut result = result::convert(server, self.name(), object! {content:blocks}, false)?;
         result["structuredContent"] = payload;
         Ok(result)
+    }
+}
+
+pub(super) struct ResourceCall {
+    pub tool: ResourceTool,
+    pub cancel: Option<Cancellation>,
+    server: Option<String>,
+    uri: Option<String>,
+    remaining: usize,
+    results: BTreeMap<String, Result<Vec<Value>, String>>,
+}
+
+impl ResourceCall {
+    pub fn prepare(
+        tool: ResourceTool,
+        args: &Value,
+        mut servers: Vec<String>,
+        cancel: Option<Cancellation>,
+    ) -> Result<(Self, Vec<String>, Value), Error> {
+        let argument = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let server = argument("server");
+        let cursor = argument("cursor");
+        let uri = argument("uri");
+        let mut params = Value::new_object();
+        if tool == ResourceTool::Read {
+            if server.is_none() {
+                return Err("server must be provided".into());
+            }
+            params["uri"] = uri.ok_or("uri must be provided")?.into();
+        } else if let Some(cursor) = cursor {
+            if server.is_none() {
+                return Err("cursor can only be used when a server is specified".into());
+            }
+            params["cursor"] = cursor.into();
+        }
+        if let Some(name) = server {
+            if !servers.iter().any(|server| server == name) {
+                let suffix = if servers.is_empty() {
+                    String::new()
+                } else {
+                    format!(". Servers with resources: {}", servers.join(", "))
+                };
+                return Err(format!("MCP server \"{name}\" has no resources{suffix}").into());
+            }
+            servers.retain(|server| server == name);
+        } else {
+            servers.sort();
+        }
+        let call = Self {
+            tool,
+            cancel,
+            server: server.map(str::to_owned),
+            uri: uri
+                .filter(|_| tool == ResourceTool::Read)
+                .map(str::to_owned),
+            remaining: servers.len(),
+            results: BTreeMap::new(),
+        };
+        Ok((call, servers, params))
+    }
+
+    pub fn aggregate(&self) -> bool {
+        self.server.is_none()
+    }
+
+    pub fn finish_page(&self, response: Result<Value, String>) -> Result<Value, Error> {
+        let response = response?;
+        let server = self.server.as_deref().expect("single resource server");
+        if let Some(uri) = &self.uri {
+            return self.tool.read(server, uri, response);
+        }
+        let key = self.tool.key();
+        let mut payload = object! {server:server};
+        payload[key] = listed(server, response[key].members().cloned()).into();
+        if let Some(cursor) = response["nextCursor"].as_str() {
+            payload["nextCursor"] = cursor.into();
+        }
+        self.listing(payload)
+    }
+
+    pub fn record(&mut self, server: String, result: Result<Vec<Value>, String>) -> bool {
+        self.results.insert(server, result);
+        self.remaining -= 1;
+        self.remaining == 0
+    }
+
+    pub fn finish_listing(mut self) -> Result<Value, Error> {
+        let mut items = Vec::new();
+        let mut errors = Vec::new();
+        for (server, result) in std::mem::take(&mut self.results) {
+            match result {
+                Ok(values) => items.extend(listed(&server, values.into_iter())),
+                Err(error) => errors.push(object! {server:server,error:error}),
+            }
+        }
+        let mut payload = Value::new_object();
+        payload[self.tool.key()] = items.into();
+        if !errors.is_empty() {
+            payload["errors"] = errors.into();
+        }
+        self.listing(payload)
+    }
+
+    fn listing(&self, payload: Value) -> Result<Value, Error> {
+        let blocks = vec![object! {"type":"text",text:payload.dump()}];
+        self.tool
+            .output(self.server.as_deref().unwrap_or(""), blocks, payload)
     }
 }
 

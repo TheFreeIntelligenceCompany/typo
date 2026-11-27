@@ -1,7 +1,7 @@
 use super::{
-    client::{Batch, BatchEvent, Client},
+    client::{Batch, BatchEvent, Client, Pages},
     list,
-    resources::ResourceTool,
+    resources::{ResourceCall, ResourceTool},
     search,
 };
 use crate::{Error, provider::Cancellation, resources::Resources};
@@ -44,14 +44,30 @@ struct Connection {
 
 #[derive(Default)]
 pub(crate) struct ServerBatch {
-    originals: HashMap<usize, String>,
+    next_request: usize,
+    requests: HashMap<usize, BatchRequest>,
+    resource_calls: HashMap<usize, ResourceCall>,
     peers: VecDeque<ServerRequests>,
     failures: VecDeque<(usize, String)>,
+    ready: VecDeque<BatchEvent>,
+}
+
+enum BatchRequest {
+    Tool {
+        index: usize,
+        server: String,
+        original: String,
+        resources: bool,
+    },
+    Resource {
+        index: usize,
+        server: String,
+        pages: Option<Pages>,
+    },
 }
 
 struct ServerRequests {
     server: String,
-    resources: bool,
     requests: Batch,
 }
 
@@ -1406,14 +1422,17 @@ impl Registry {
     pub(crate) fn supports_parallel_call(&self, name: &str) -> bool {
         self.tools.get(name).is_some_and(|tool| {
             tool.active
-                && matches!(&tool.target, Target::Server { server, .. } if self
-                    .connections
-                    .iter()
-                    .any(|connection| &connection.server.name == server))
+                && match &tool.target {
+                    Target::Server { server, .. } => self
+                        .connections
+                        .iter()
+                        .any(|connection| &connection.server.name == server),
+                    Target::Resource(_) => true,
+                }
         })
     }
 
-    pub(crate) fn enqueue_server_call(
+    pub(crate) fn enqueue_tool_call(
         &mut self,
         batch: &mut ServerBatch,
         index: usize,
@@ -1422,36 +1441,113 @@ impl Registry {
         cancel: Option<Cancellation>,
     ) -> Result<(), Error> {
         let tool = self.tools.get(name).ok_or("Unknown MCP tool")?;
-        let Target::Server { server, original } = &tool.target else {
-            return Err("MCP batch requires server tools".into());
-        };
-        let connection = self
+        match &tool.target {
+            Target::Server { server, original } => {
+                let server = server.clone();
+                let original = original.clone();
+                let connection = self
+                    .connections
+                    .iter()
+                    .find(|connection| connection.server.name == server)
+                    .ok_or("Missing MCP connection")?;
+                let request = BatchRequest::Tool {
+                    index,
+                    server: server.clone(),
+                    original: original.clone(),
+                    resources: connection.resources,
+                };
+                self.enqueue_batch_request(
+                    batch,
+                    &server,
+                    request,
+                    "tools/call",
+                    object! {name:original.as_str(),arguments:args},
+                    cancel,
+                );
+            }
+            Target::Resource(tool) => {
+                let names = self
+                    .connections
+                    .iter()
+                    .filter(|connection| connection.resources)
+                    .map(|connection| connection.server.name.clone())
+                    .collect();
+                let (call, servers, params) = ResourceCall::prepare(*tool, &args, names, cancel)?;
+                if servers.is_empty() {
+                    batch.ready.push_back(BatchEvent::Completed(
+                        index,
+                        call.finish_listing().map_err(|e| e.to_string()),
+                    ));
+                    return Ok(());
+                }
+                let method = tool.method();
+                for server in servers {
+                    let request = BatchRequest::Resource {
+                        index,
+                        server: server.clone(),
+                        pages: call.aggregate().then(Pages::default),
+                    };
+                    self.enqueue_batch_request(
+                        batch,
+                        &server,
+                        request,
+                        method,
+                        params.clone(),
+                        call.cancel.clone(),
+                    );
+                }
+                batch.resource_calls.insert(index, call);
+            }
+        }
+        Ok(())
+    }
+
+    fn enqueue_batch_request(
+        &mut self,
+        batch: &mut ServerBatch,
+        server: &str,
+        request: BatchRequest,
+        method: &'static str,
+        params: Value,
+        cancel: Option<Cancellation>,
+    ) {
+        let id = batch.next_request;
+        batch.next_request += 1;
+        batch.requests.insert(id, request);
+        if cancel.as_ref().is_some_and(Cancellation::aborted) {
+            batch.failures.push_back((id, "MCP request aborted".into()));
+            return;
+        }
+        let Some(connection) = self
             .connections
             .iter_mut()
-            .find(|connection| &connection.server.name == server)
-            .ok_or("Missing MCP connection")?;
+            .find(|connection| connection.server.name == server)
+        else {
+            batch
+                .failures
+                .push_back((id, "Missing MCP connection".into()));
+            return;
+        };
         let peer_index = batch
             .peers
             .iter()
-            .position(|peer| &peer.server == server)
+            .position(|peer| peer.server == server)
             .unwrap_or_else(|| {
                 batch.peers.push_back(ServerRequests {
-                    server: server.clone(),
-                    resources: connection.resources,
-                    requests: Batch::new("tools/call"),
+                    server: server.to_owned(),
+                    requests: Batch::default(),
                 });
                 batch.peers.len() - 1
             });
-        batch.originals.insert(index, original.clone());
         if let Err(error) = connection.client.start_batch_request(
             &mut batch.peers[peer_index].requests,
-            index,
-            object! {name:original.as_str(),arguments:args},
+            id,
+            method,
+            params,
             cancel,
         ) {
-            batch.failures.push_back((index, error.to_string()));
+            batch.failures.push_back((id, error.to_string()));
         }
-        Ok(())
     }
 
     pub(crate) fn next_server_batch_event(
@@ -1459,8 +1555,107 @@ impl Registry {
         batch: &mut ServerBatch,
         cancel: &Cancellation,
     ) -> Option<BatchEvent> {
+        if let Some(event) = batch.ready.pop_front() {
+            return Some(event);
+        }
+        match self.poll_server_batch(batch, cancel)? {
+            BatchEvent::Waiting => Some(BatchEvent::Waiting),
+            BatchEvent::Progress(id, params) => Some(match &batch.requests[&id] {
+                BatchRequest::Tool {
+                    index,
+                    server,
+                    original,
+                    ..
+                } => BatchEvent::Progress(*index, Self::tool_progress(server, original, &params)),
+                BatchRequest::Resource { .. } => BatchEvent::Waiting,
+            }),
+            BatchEvent::Completed(id, result) => {
+                let request = batch
+                    .requests
+                    .remove(&id)
+                    .expect("pending MCP batch request");
+                Some(match request {
+                    BatchRequest::Tool {
+                        index,
+                        server,
+                        original,
+                        resources,
+                    } => {
+                        let result = result.and_then(|value| {
+                            super::result::convert(&server, &original, value, resources)
+                                .map_err(|error| error.to_string())
+                        });
+                        BatchEvent::Completed(index, result)
+                    }
+                    BatchRequest::Resource {
+                        index,
+                        server,
+                        pages,
+                    } => self.complete_resource_request(batch, index, server, pages, result),
+                })
+            }
+        }
+    }
+
+    fn complete_resource_request(
+        &mut self,
+        batch: &mut ServerBatch,
+        index: usize,
+        server: String,
+        pages: Option<Pages>,
+        result: Result<Value, String>,
+    ) -> BatchEvent {
+        let Some(mut pages) = pages else {
+            let call = batch
+                .resource_calls
+                .remove(&index)
+                .expect("pending resource call");
+            return BatchEvent::Completed(
+                index,
+                call.finish_page(result).map_err(|e| e.to_string()),
+            );
+        };
+        let call = batch
+            .resource_calls
+            .get_mut(&index)
+            .expect("pending resource listing");
+        let method = call.tool.method();
+        let page = result.and_then(|page| {
+            pages
+                .append(method, call.tool.key(), &page)
+                .map_err(|e| e.to_string())
+        });
+        let listing = match page {
+            Ok(Some(params)) => {
+                let cancel = call.cancel.clone();
+                let request = BatchRequest::Resource {
+                    index,
+                    server: server.clone(),
+                    pages: Some(pages),
+                };
+                self.enqueue_batch_request(batch, &server, request, method, params, cancel);
+                return BatchEvent::Waiting;
+            }
+            Ok(None) => Ok(pages.items),
+            Err(error) => Err(error),
+        };
+        if call.record(server, listing) {
+            let call = batch
+                .resource_calls
+                .remove(&index)
+                .expect("completed resource listing");
+            BatchEvent::Completed(index, call.finish_listing().map_err(|e| e.to_string()))
+        } else {
+            BatchEvent::Waiting
+        }
+    }
+
+    fn poll_server_batch(
+        &mut self,
+        batch: &mut ServerBatch,
+        cancel: &Cancellation,
+    ) -> Option<BatchEvent> {
         if let Some((index, error)) = batch.failures.pop_front() {
-            batch.originals.remove(&index);
             return Some(BatchEvent::Completed(index, Err(error)));
         }
         let peers = batch.peers.len();
@@ -1485,10 +1680,6 @@ impl Registry {
                 Ok(None) => {}
                 Ok(Some(BatchEvent::Waiting)) => batch.peers.push_back(peer),
                 Ok(Some(event)) => {
-                    let event = Self::convert_batch_event(&batch.originals, &peer, event);
-                    if let BatchEvent::Completed(index, _) = &event {
-                        batch.originals.remove(index);
-                    }
                     batch.peers.push_back(peer);
                     return Some(event);
                 }
@@ -1500,7 +1691,6 @@ impl Registry {
                             .map(|index| (index, error.clone())),
                     );
                     if let Some((index, error)) = batch.failures.pop_front() {
-                        batch.originals.remove(&index);
                         return Some(BatchEvent::Completed(index, Err(error)));
                     }
                 }
@@ -1516,40 +1706,18 @@ impl Registry {
         Some(BatchEvent::Waiting)
     }
 
-    fn convert_batch_event(
-        originals: &HashMap<usize, String>,
-        peer: &ServerRequests,
-        event: BatchEvent,
-    ) -> BatchEvent {
-        match event {
-            BatchEvent::Waiting => BatchEvent::Waiting,
-            BatchEvent::Progress(index, params) => {
-                let text = params["message"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        let mut text = format!("Progress {}", params["progress"]);
-                        if params.has_key("total") {
-                            text.push_str(&format!("/{}", params["total"]));
-                        }
-                        text
-                    });
-                BatchEvent::Progress(
-                    index,
-                    object! {
-                        content:[{"type":"text",text:text.as_str()}],
-                        details:{server:peer.server.as_str(),tool:originals[&index].as_str()}
-                    },
-                )
-            }
-            BatchEvent::Completed(index, result) => {
-                let result = result.and_then(|value| {
-                    super::result::convert(&peer.server, &originals[&index], value, peer.resources)
-                        .map_err(|error| error.to_string())
-                });
-                BatchEvent::Completed(index, result)
-            }
-        }
+    fn tool_progress(server: &str, tool: &str, params: &Value) -> Value {
+        let text = params["message"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let mut text = format!("Progress {}", params["progress"]);
+                if params.has_key("total") {
+                    text.push_str(&format!("/{}", params["total"]));
+                }
+                text
+            });
+        object! {content:[{"type":"text",text:text.as_str()}],details:{server:server,tool:tool}}
     }
 
     pub fn validate_arguments(&self, name: &str, arguments: Value) -> Result<Value, Error> {
@@ -1577,14 +1745,15 @@ impl Registry {
         let arguments = self.validate_arguments(name, arguments)?;
         let tool = &self.tools[name];
         match &tool.target {
-            Target::Resource(kind) => {
-                let servers = self
-                    .connections
-                    .iter_mut()
-                    .filter(|c| c.resources)
-                    .map(|c| (c.server.name.as_str(), &mut c.client))
-                    .collect();
-                kind.execute(servers, &arguments, cancel)
+            Target::Resource(_) => {
+                let mut batch = ServerBatch::default();
+                self.enqueue_tool_call(&mut batch, 0, name, arguments, None)?;
+                while let Some(event) = self.next_server_batch_event(&mut batch, cancel) {
+                    if let BatchEvent::Completed(_, result) = event {
+                        return result.map_err(Into::into);
+                    }
+                }
+                Err("MCP resource call did not complete".into())
             }
             Target::Server { server, original } => {
                 let connection = self
@@ -1592,21 +1761,8 @@ impl Registry {
                     .iter_mut()
                     .find(|c| &c.server.name == server)
                     .ok_or("Missing MCP connection")?;
-                let mut progress = |params: &Value| {
-                    let text = params["message"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            let mut text = format!("Progress {}", params["progress"]);
-                            if params.has_key("total") {
-                                text.push_str(&format!("/{}", params["total"]));
-                            }
-                            text
-                        });
-                    update(
-                        object! {content:vec![object! {"type":"text",text:text}],details:{server:server.as_str(),tool:original.as_str()}},
-                    )
-                };
+                let mut progress =
+                    |params: &Value| update(Self::tool_progress(server, original, params));
                 let result = connection.client.request_with_progress(
                     "tools/call",
                     object! {name:original.as_str(),arguments:arguments},

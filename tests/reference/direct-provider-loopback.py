@@ -5,14 +5,22 @@ Usage: python3 direct-provider-loopback.py /path/to/pi /path/to/pi-port
 Serves deterministic SSE for openai-completions, anthropic-messages and
 google-generative-ai on 127.0.0.1, runs streaming + read-tool + resume
 scenarios in both CLIs, and compares normalized events and request bodies.
+Also runs RPC retry/cancellation scenarios per API: a transient HTTP 503
+then success, exhausted retries, a permanent quota error (no retry),
+abort during streaming, and abort_retry during retry backoff. Provider
+(SDK) retries are disabled (retry.provider.maxRetries=0) so only the
+agent-level retry policy is observed. Loopback only; no real credentials.
 """
-import json, os, subprocess, sys, tempfile, threading
+import json, os, queue, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 MARKER = "lumen-68453"
 REQUESTS = []  # (api, body)
 LOCK = threading.Lock()
+COUNTS = {}  # (api, scenario) -> request count, reset per CLI run
+SLOW_RELEASE = threading.Event()
+SCENARIOS = ("retryonce", "always503", "perm400", "slowstream")
 
 def sse(lines):
     return "".join(f"data: {json.dumps(x)}\n\n" if x != "[DONE]" else "data: [DONE]\n\n" for x in lines)
@@ -55,19 +63,91 @@ def gemini_body(body):
         chunk = {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "read", "args": {"path": "marker.txt"}}}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 5, "totalTokenCount": 5}}
     return f"data: {json.dumps(chunk)}\n\n"
 
+def text_body(api, body):
+    """Single-turn success text (no tool call) for retry/cancel scenarios."""
+    if api == "openai-completions":
+        return sse([{"id": "c9", "model": body.get("model", "m"), "choices": [{"delta": {"content": MARKER}, "finish_reason": "stop"}]}, "[DONE]"])
+    if api == "anthropic-messages":
+        events = [
+            {"type": "message_start", "message": {"id": "m9", "model": body.get("model", "m"), "usage": {"input_tokens": 5, "output_tokens": 1}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": MARKER}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3}},
+            {"type": "message_stop"},
+        ]
+        return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+    chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": MARKER}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7}}
+    return f"data: {json.dumps(chunk)}\n\n"
+
+def partial_body(api):
+    if api == "openai-completions":
+        return sse([{"id": "c1", "model": "m", "choices": [{"delta": {"content": "partial-"}}]}])
+    if api == "anthropic-messages":
+        events = [
+            {"type": "message_start", "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 5, "output_tokens": 1}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "partial-"}},
+        ]
+        return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+    chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": "partial-"}]}}], "usageMetadata": {"promptTokenCount": 5}}
+    return f"data: {json.dumps(chunk)}\n\n"
+
+def error_payload(api, status, message):
+    if api == "anthropic-messages":
+        kind = "overloaded_error" if status >= 500 else "invalid_request_error"
+        return {"type": "error", "error": {"type": kind, "message": message}}
+    if api == "google-generative-ai":
+        return {"error": {"code": status, "message": message, "status": "UNAVAILABLE" if status >= 500 else "INVALID_ARGUMENT"}}
+    return {"error": {"message": message, "code": status}}
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(n) or b"{}")
         path = urlsplit(self.path).path
-        if path.endswith("/chat/completions"): api, out = "openai-completions", chat_body(body)
-        elif path.endswith("/messages"): api, out = "anthropic-messages", anthropic_body(body)
-        elif ":streamGenerateContent" in path: api, out = "google-generative-ai", gemini_body(body)
+        if path.endswith("/chat/completions"): api = "openai-completions"
+        elif path.endswith("/messages"): api = "anthropic-messages"
+        elif ":streamGenerateContent" in path: api = "google-generative-ai"
         else:
             self.send_error(404)
             return
-        with LOCK: REQUESTS.append((api, body))
+        text = json.dumps(body)
+        scenario = next((s for s in SCENARIOS if s in text), "happy")
+        with LOCK:
+            REQUESTS.append((api, body))
+            COUNTS[(api, scenario)] = COUNTS.get((api, scenario), 0) + 1
+            count = COUNTS[(api, scenario)]
+        if scenario == "slowstream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            try:
+                self.wfile.write(partial_body(api).encode())
+                self.wfile.flush()
+                SLOW_RELEASE.wait(timeout=20)
+                self.wfile.write(text_body(api, body).encode())
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            return
+        if scenario in ("retryonce", "always503", "perm400"):
+            failing = scenario == "always503" or (scenario == "retryonce" and count == 1) or scenario == "perm400"
+            if failing:
+                status = 400 if scenario == "perm400" else 503
+                message = "insufficient_quota: billing quota exceeded" if status == 400 else "503 service unavailable"
+                data = json.dumps(error_payload(api, status, message)).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            out = text_body(api, body)
+        elif api == "openai-completions": out = chat_body(body)
+        elif api == "anthropic-messages": out = anthropic_body(body)
+        else: out = gemini_body(body)
         data = out.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -101,6 +181,142 @@ def normalize(events):
                 if m.get("role") == "assistant":
                     texts.append("".join(b.get("text", "") for b in m.get("content", []) if isinstance(b, dict)))
     return out, texts
+
+RETRY_SETTINGS = {"retry": {"enabled": True, "maxRetries": 2, "baseDelayMs": 1, "maxAgentDelayMs": 60000, "provider": {"maxRetries": 0}}}
+
+class Rpc:
+    """Minimal RPC client: collects every frame, answers by command id."""
+    def __init__(self, exe, agent, work, provider):
+        env = dict(PATH=os.environ["PATH"], PI_CODING_AGENT_DIR=agent,
+                   PI_CODING_AGENT_SESSION_DIR=os.path.join(agent, "sessions"), HOME=agent,
+                   PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+        self.proc = subprocess.Popen([exe, "--mode", "rpc", "--no-extensions", "--no-skills",
+                                      "--no-context-files", "--provider", provider, "--model", "m"],
+                                     cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+        self.frames = queue.Queue()
+        self.events = []
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+    def _read(self):
+        try:
+            for line in self.proc.stdout:
+                try: self.frames.put(json.loads(line))
+                except ValueError: pass
+        finally: self.frames.put(None)
+    def send(self, obj): self.proc.stdin.write(json.dumps(obj) + "\n"); self.proc.stdin.flush()
+    def wait_for(self, pred, what, timeout=25):
+        deadline = time.time() + timeout
+        for frame in self.events:
+            if pred(frame): return frame
+        while time.time() < deadline:
+            frame = self.frames.get(timeout=max(1, deadline - time.time()))
+            if frame is None: raise RuntimeError(f"RPC exited waiting for {what}: {self.events[-5:]}")
+            self.events.append(frame)
+            if pred(frame): return frame
+        raise RuntimeError(f"timeout waiting for {what}: {[e.get('type') for e in self.events]}")
+    def command(self, obj, timeout=25):
+        self.send(obj)
+        return self.wait_for(lambda f: f.get("id") == obj.get("id") and f.get("type") == "response", obj.get("type", "?"), timeout)
+    def settled(self, timeout=25): return self.wait_for(lambda f: f.get("type") == "agent_settled", "agent_settled", timeout)
+    def close(self):
+        try:
+            if self.proc.poll() is None:
+                self.proc.stdin.close(); self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+        return self.proc.returncode, self.proc.stderr.read() if self.proc.stderr else ""
+
+def assistants(events):
+    out = []
+    for e in events:
+        if e.get("type") == "agent_end":
+            for m in e.get("messages", []):
+                if m.get("role") == "assistant":
+                    out.append(("".join(b.get("text", "") for b in m.get("content", []) if isinstance(b, dict)),
+                                m.get("stopReason"), m.get("errorMessage") or ""))
+    return out
+
+def retry_summary(events, request_count):
+    return {
+        "requests": request_count,
+        "starts": [(e.get("attempt"), e.get("maxAttempts"), e.get("delayMs")) for e in events if e.get("type") == "auto_retry_start"],
+        "ends": [(e.get("success"), e.get("attempt")) for e in events if e.get("type") == "auto_retry_end"],
+        "final_errors": [e.get("finalError", "") for e in events if e.get("type") == "auto_retry_end"],
+        "will_retry": [e.get("willRetry") for e in events if e.get("type") == "agent_end"],
+        "assistants": [(t, s, ("503" in err), ("insufficient_quota" in err)) for t, s, err in assistants(events)],
+        "settled": any(e.get("type") == "agent_settled" for e in events),
+    }
+
+def run_rpc_scenario(exe, base_models, provider, api, scenario, failures):
+    """Run one RPC scenario for one CLI; return its retry_summary."""
+    with tempfile.TemporaryDirectory(prefix=f"dp-rpc-{scenario}-") as root:
+        agent = os.path.join(root, "agent"); work = os.path.join(root, "work")
+        os.makedirs(agent); os.makedirs(work)
+        open(os.path.join(agent, "models.json"), "w").write(json.dumps(base_models))
+        settings = json.loads(json.dumps(RETRY_SETTINGS))
+        if scenario == "abort_retry": settings["retry"]["baseDelayMs"] = 60000
+        open(os.path.join(agent, "settings.json"), "w").write(json.dumps(settings))
+        with LOCK: COUNTS.clear(); before = len(REQUESTS)
+        SLOW_RELEASE.clear()
+        prompt_word = {"abort_stream": "slowstream", "abort_retry": "always503"}.get(scenario, scenario)
+        rpc = Rpc(exe, agent, work, provider)
+        try:
+            # Prompt response is only a preflight ack; do not block on it or
+            # the abort below could never be sent while streaming/retrying.
+            rpc.send({"type": "prompt", "id": "p1", "message": f"{prompt_word} please reply"})
+            if scenario == "abort_stream":
+                rpc.wait_for(lambda f: f.get("type") == "message_update", "message_update")
+                rpc.command({"type": "abort", "id": "a1"})
+            elif scenario == "abort_retry":
+                rpc.wait_for(lambda f: f.get("type") == "auto_retry_start", "auto_retry_start")
+                rpc.command({"type": "abort_retry", "id": "a1"})
+            rpc.settled()
+            state = rpc.command({"type": "get_state", "id": "gs"})
+            streaming = (state.get("data") or {}).get("isStreaming")
+        finally:
+            SLOW_RELEASE.set()
+            rc, stderr = rpc.close()
+        with LOCK: count = len([1 for a, _ in REQUESTS[before:] if a == api])
+        summary = retry_summary(rpc.events, count)
+        summary["streaming_after"] = streaming
+        summary["rc"] = rc
+        if rc != 0 or stderr.strip(): failures.append(f"{exe} {api}/{scenario} rpc exit rc={rc} stderr={stderr[:200]!r}")
+        if not summary["settled"]: failures.append(f"{api}/{scenario} never settled")
+        if streaming is not False: failures.append(f"{api}/{scenario} isStreaming after settle={streaming!r}")
+        print(f"[{api}] rpc {scenario}: requests={count} starts={summary['starts']} ends={summary['ends']} assistants={summary['assistants']}")
+        return summary
+
+# Expected agent-retry shapes (baseDelayMs=1, maxRetries=2 -> delays 1,2).
+EXPECTED = {
+    "retryonce": {"requests": 2, "starts": [(1, 2, 1)], "ends": [(True, 1)]},
+    "always503": {"requests": 3, "starts": [(1, 2, 1), (2, 2, 2)], "ends": [(False, 2)]},
+    "perm400": {"requests": 1, "starts": [], "ends": []},
+    "abort_stream": {"requests": 1, "starts": [], "ends": []},
+    "abort_retry": {"requests": 1, "starts": [(1, 2, 60000)], "ends": [(False, 1)]},
+}
+
+def check_rpc_scenarios(pi, rust, base_models, failures):
+    for provider, api in APIS:
+        for scenario in ("retryonce", "always503", "perm400", "abort_stream", "abort_retry"):
+            got = {}
+            for label, exe in [("pi", pi), ("rust", rust)]:
+                try: got[label] = run_rpc_scenario(exe, base_models, provider, api, scenario, failures)
+                except Exception as exc: failures.append(f"{api}/{scenario}/{label} raised {exc!r}"); got[label] = None
+            if not all(got.values()): continue
+            a, b = got["pi"], got["rust"]
+            for key in ("requests", "starts", "ends", "will_retry", "assistants", "settled", "streaming_after"):
+                if a[key] != b[key]: failures.append(f"{api}/{scenario} {key} differs pi={a[key]} rust={b[key]}")
+            # Error text is compared by token, not exact wording (see assistants).
+            if scenario == "abort_retry" and not all("Retry cancelled" in e for e in a["final_errors"] + b["final_errors"]):
+                failures.append(f"{api}/abort_retry finalError pi={a['final_errors']} rust={b['final_errors']}")
+            exp = EXPECTED[scenario]
+            for key, want in exp.items():
+                if a[key] != want: failures.append(f"{api}/{scenario} pi {key}={a[key]} expected {want}")
+            if scenario == "retryonce" and (not a["assistants"] or a["assistants"][-1][0] != MARKER):
+                failures.append(f"{api}/retryonce final text pi={a['assistants']}")
+            if scenario == "abort_stream" and (not a["assistants"] or a["assistants"][-1][1] != "aborted"):
+                failures.append(f"{api}/abort_stream final stop pi={a['assistants']}")
 
 def tool_names(api, request):
     tools = request.get("tools", [])
@@ -152,6 +368,8 @@ def main():
             if k1 != k2 or stream1 != stream2 or tools1 != tools2 or "read" not in tools1:
                 failures.append(f"{api} request shape differs: {(k1, stream1, tools1)} vs {(k2, stream2, tools2)}")
             print(f"[{api}] request0 keys pi={k1} rust={k2} stream pi={stream1} rust={stream2} tools pi={tools1} rust={tools2}")
+    base_models = {"providers": {p: {"api": a, "baseUrl": f"http://127.0.0.1:{port}", "apiKey": "fixture", "models": [{"id": "m"}]} for p, a in APIS}}
+    check_rpc_scenarios(pi, rust, base_models, failures)
     server.shutdown()
     server.server_close()
     if failures:

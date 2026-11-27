@@ -592,8 +592,8 @@ impl Server {
             let error = result
                 .err()
                 .filter(|error| {
-                    // An aborted assistant response has already been emitted as an RPC event.
-                    !(sink.cancel.aborted() && error.is::<crate::agent::AssistantFailure>())
+                    // The terminal assistant message already carries provider failures.
+                    !error.is::<crate::agent::AssistantFailure>()
                 })
                 .map(|error| error.to_string());
             let _ = tx.send(Input::Finished(agent, error));

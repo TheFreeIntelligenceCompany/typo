@@ -4927,7 +4927,7 @@ impl Agent {
                     if rpc {
                         let messages = std::mem::replace(&mut new_messages, Value::new_array());
                         if !self.end_agent_run(messages, true, sink)? {
-                            return Err(error.into());
+                            return Err(AssistantFailure(error).into());
                         }
                     }
                     attempts += 1;
@@ -4944,7 +4944,7 @@ impl Agent {
                     }
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:"Retry cancelled"})?;
                     if rpc {
-                        return Err(error.into());
+                        return Err(AssistantFailure(error).into());
                     }
                 } else if attempts > 0 {
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;

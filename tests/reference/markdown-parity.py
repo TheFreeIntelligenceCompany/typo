@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Compare the pinned upstream Markdown suite with the Rust parity runner.
+"""Legacy Markdown parity driver retained as focused regression coverage.
+
+The authoritative D3 comparison is `tests/reference/markdown-suite.py`, which
+runs the unmodified upstream suite twice and replays its original assertions on
+production Rust rows (including the real TUI/xterm modules). This earlier
+driver compares against a hand-written Rust case list instead; it is not the
+source of the report verdicts.
 
 Usage:
   python3 tests/reference/markdown-parity.py \
       --upstream /tmp/pi-v100-tag-current \
       --worktree . \
-      [--output tests/reference/upstream-suites/D3.json]
-
-The Node run is the source of truth for case identity. The Rust run is a
-batched adapter that mirrors the same inputs and assertions; its CASE lines
-record per-title verdicts.
+      [--output /tmp/markdown-parity-legacy.json]
 """
 from __future__ import annotations
 

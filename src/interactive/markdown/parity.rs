@@ -1,4 +1,10 @@
-//! Batched comparison cases ported from `packages/tui/test/markdown.test.ts`.
+//! Legacy focused regression cases ported from `packages/tui/test/markdown.test.ts`.
+//!
+//! The authoritative upstream replay is `tests/reference/markdown-suite.py`
+//! (driven by `run-markdown-suite.mjs` and `src/interactive/markdown/upstream.rs`),
+//! which runs the unmodified upstream suite and real terminal modules. These
+//! hand-written checks are retained as fast regression coverage; they are not
+//! the source of the D3 report verdicts.
 //!
 //! Titles and inputs mirror the pinned upstream suite. ANSI assertions are
 //! evaluated by a small SGR state machine instead of an xterm emulator; cases

@@ -1135,3 +1135,5 @@ mod tests {
 
 #[cfg(test)]
 mod parity;
+#[cfg(test)]
+mod upstream;

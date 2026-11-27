@@ -1,1368 +1,509 @@
 {
-  "assignment": "D3",
   "suite": "packages/tui/test/markdown.test.ts",
-  "upstream_revision": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
-  "worktree_revision": "27e0bf4383c9c7b5a546c46421ca2156bf28192e",
-  "node_version": "v24.21.0",
-  "commands": {
-    "upstream": [
-      "node",
-      "--test",
-      "--test-reporter=tap",
-      "packages/tui/test/markdown.test.ts"
-    ],
-    "rust": [
-      "cargo",
-      "test",
-      "--bin",
-      "pi-port",
-      "markdown::parity",
-      "--",
-      "--nocapture"
-    ]
-  },
-  "exit_codes": {
-    "upstream": 0,
-    "rust": 0
-  },
-  "elapsed_ms": {
-    "upstream": 3478,
-    "rust_wall": 2401,
-    "rust_runner": 123,
-    "total": 6341
-  },
-  "counts": {
-    "upstream_cases": 81,
-    "rust_cases": 81,
-    "duplicate_rust_titles": 0,
-    "verdicts": {
-      "verified": 81
-    }
-  },
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "seconds": 1.0,
+  "upstream_seconds": 0.45,
+  "adapter_seconds": 0.07,
+  "rust_seconds": 0.42,
   "cases": [
     {
-      "group": "Transforms",
+      "line": 31,
       "title": "caches transformed Markdown by source and available width",
-      "kind": "callback",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 31
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1227
-      }
+      "status": "typescript-only",
+      "reason": "The case asserts the real component's transform callback and render cache; the Rust renderer has no render cache, so the actual upstream SDK supplies this verdict."
     },
     {
-      "group": "Lists",
+      "line": 69,
       "title": "should render simple nested list",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 69
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1233
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 95,
       "title": "should render deeply nested list",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 95
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1239
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 116,
       "title": "should render ordered nested list",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 116
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1245
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 136,
       "title": "should normalize ordered list markers by default",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 136
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1251
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 144,
       "title": "should preserve source list markers when configured",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 144
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1257
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 172,
       "title": "should render mixed ordered and unordered nested lists",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 172
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1263
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 192,
       "title": "should render blank lines between loose list items",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 192
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1269
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 223,
       "title": "should render task list markers",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 223
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1275
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 231,
       "title": "should maintain numbering when code blocks are not indented (LLM output)",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 231
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1281
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 268,
       "title": "should indent wrapped unordered list lines",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 268
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1287
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 276,
       "title": "should indent wrapped ordered list lines",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 276
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1293
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 284,
       "title": "should indent wrapped ordered list lines with multi-digit markers",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 284
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1299
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 292,
       "title": "should indent wrapped nested list lines",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 292
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1305
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 300,
       "title": "should indent wrapped nested list lines under ordered parents",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 300
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1311
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 308,
       "title": "should render and wrap blockquotes inside list items",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 308
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1317
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Lists",
+      "line": 316,
       "title": "should render and wrap code blocks inside list items",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 316
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1323
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 331,
       "title": "should render simple table",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 331
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1329
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 355,
       "title": "should render row dividers between data rows",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 355
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1335
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 373,
       "title": "should keep column width at least the longest word",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 373
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1341
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 401,
       "title": "should render table with alignment",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 401
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1347
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 423,
       "title": "should handle tables with varying column widths",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 423
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1353
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 444,
       "title": "should wrap table cells when table exceeds available width",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 444
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1359
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 472,
       "title": "should not leak wrapped link styles into table borders or plain cells",
-      "kind": "xterm-only",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 472
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1365
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 523,
       "title": "should restore the enclosing style after a wrapped table link",
-      "kind": "xterm-only",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 523
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1371
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 571,
       "title": "should wrap long cell content to multiple lines",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 571
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1377
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 596,
       "title": "should wrap long unbroken tokens inside table cells (not only at line start)",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 596
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1383
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 633,
       "title": "should wrap styled inline code inside table cells without breaking borders",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 633
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1389
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 660,
       "title": "should handle extremely narrow width gracefully",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 660
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1395
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 683,
       "title": "should render table correctly when it fits naturally",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 683
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1401
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 709,
       "title": "should respect paddingX when calculating table width",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 709
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1407
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Tables",
+      "line": 733,
       "title": "should not add a trailing blank line when table is the last rendered block",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 733
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1413
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Combined features",
+      "line": 755,
       "title": "should render lists and tables together",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 755
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1419
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 786,
       "title": "renders inline dollar and parenthesis delimiters",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 786
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1425
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 799,
       "title": "renders display dollar delimiters without Markdown escape corruption",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 799
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1431
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 816,
       "title": "renders display bracket delimiters",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 816
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1437
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 835,
       "title": "aligns matrix rows with the opening delimiter",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 835
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1443
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 856,
       "title": "renders lower limits beneath display operators",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 856
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1449
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 871,
       "title": "renders math inside lists and tables",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 871
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1455
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 890,
       "title": "does not treat currency, shell variables, or code spans as math",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 890
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1461
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 905,
       "title": "preserves unsupported and incomplete LaTeX exactly",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 905
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1467
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 915,
       "title": "preserves incomplete backslash delimiters while streaming",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 915
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1473
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 929,
       "title": "does not render LaTeX inside escaped delimiters or code fences",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 929
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1479
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 937,
       "title": "allows LaTeX rendering to be disabled",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 937
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1485
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "LaTeX math",
+      "line": 969,
       "title": "switches from raw to rendered math when a streamed delimiter closes",
-      "kind": "latex",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 969
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1491
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Backslash escapes",
+      "line": 986,
       "title": "should normalize escaped punctuation by default",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 986
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1497
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Backslash escapes",
+      "line": 994,
       "title": "should preserve source backslash escapes when configured",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 994
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1503
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Pre-styled text (thinking traces)",
+      "line": 1006,
       "title": "should preserve gray italic styling after inline code",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1006
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1509
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Pre-styled text (thinking traces)",
+      "line": 1034,
       "title": "should preserve gray italic styling after bold text",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1034
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1515
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Pre-styled text (thinking traces)",
+      "line": 1060,
       "title": "should not leak styles into following lines when rendered in TUI",
-      "kind": "xterm-only",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1060
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1521
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after code blocks",
+      "line": 1100,
       "title": "should have only one blank line between code block and following paragraph",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1100
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1527
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after code blocks",
+      "line": 1130,
       "title": "should normalize paragraph and code block spacing to one blank line",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1130
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1533
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after code blocks",
+      "line": 1160,
       "title": "should not add a trailing blank line when code block is the last rendered block",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1160
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1539
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after dividers",
+      "line": 1178,
       "title": "should have only one blank line between divider and following paragraph",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1178
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1545
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after dividers",
+      "line": 1206,
       "title": "should not add a trailing blank line when divider is the last rendered block",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1206
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1551
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after headings",
+      "line": 1220,
       "title": "should have only one blank line between heading and following paragraph",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1220
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1557
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after headings",
+      "line": 1246,
       "title": "should not add a trailing blank line when heading is the last rendered block",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1246
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1563
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after blockquotes",
+      "line": 1260,
       "title": "should have only one blank line between blockquote and following paragraph",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1260
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1569
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Spacing after blockquotes",
+      "line": 1288,
       "title": "should not add a trailing blank line when blockquote is the last rendered block",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1288
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1575
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Blockquotes with multiline content",
+      "line": 1302,
       "title": "should apply consistent styling to all lines in lazy continuation blockquote",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1302
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1581
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Blockquotes with multiline content",
+      "line": 1337,
       "title": "should apply consistent styling to explicit multiline blockquote",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1337
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1587
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Blockquotes with multiline content",
+      "line": 1367,
       "title": "should render list content inside blockquotes",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1367
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1593
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Blockquotes with multiline content",
+      "line": 1390,
       "title": "should wrap long blockquote lines and add border to each wrapped line",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1390
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1599
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Blockquotes with multiline content",
+      "line": 1416,
       "title": "should properly indent wrapped blockquote lines with styling",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1416
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1605
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Blockquotes with multiline content",
+      "line": 1447,
       "title": "should render inline formatting inside blockquotes and reapply quote styling after",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1447
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1611
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Heading with inline code",
+      "line": 1479,
       "title": "should preserve heading styling after inline code",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1479
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1617
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Heading with inline code",
+      "line": 1508,
       "title": "should preserve heading styling after inline code for h1",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1508
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1623
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Heading with inline code",
+      "line": 1524,
       "title": "should not leak h1 underline into padding when inline code is the last token",
-      "kind": "xterm-only",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1524
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1629
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Heading with inline code",
+      "line": 1548,
       "title": "should preserve heading styling after bold text",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1548
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1635
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Strikethrough syntax",
+      "line": 1564,
       "title": "should render ~~text~~ as strikethrough",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1564
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1641
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Strikethrough syntax",
+      "line": 1576,
       "title": "should keep ~text~ as plain text",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1576
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1647
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1593,
       "title": "should not duplicate URL for autolinked emails",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1593
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1653
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1607,
       "title": "should not duplicate URL for bare URLs",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1607
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1659
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1620,
       "title": "should show URL in parentheses when hyperlinks are not supported",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1620
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1665
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1632,
       "title": "should show mailto URL in parentheses when hyperlinks are not supported",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1632
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1671
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1644,
       "title": "should emit OSC 8 hyperlink sequence when terminal supports hyperlinks",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1644
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1677
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1665,
       "title": "should use OSC 8 for mailto links when terminal supports hyperlinks",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1665
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1683
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Links",
+      "line": 1679,
       "title": "should use OSC 8 for bare URLs when terminal supports hyperlinks",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1679
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1689
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "HTML-like tags in text",
+      "line": 1696,
       "title": "should render content with HTML-like tags as text",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1696
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1695
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "HTML-like tags in text",
+      "line": 1717,
       "title": "should render HTML tags in code blocks correctly",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1717
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1701
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     },
     {
-      "group": "Streaming code fences",
+      "line": 1733,
       "title": "stabilizes partial closing fence rendering",
-      "kind": "core",
-      "upstream": "pass",
-      "rust": "pass",
-      "verdict": "verified",
-      "upstream_source": {
-        "file": "packages/tui/test/markdown.test.ts",
-        "line": 1733
-      },
-      "rust_source": {
-        "file": "src/interactive/markdown/parity.rs",
-        "line": 1707
-      }
+      "status": "verified",
+      "evidence": "src/interactive/markdown/upstream.rs::upstream_suite_adapter"
     }
   ],
-  "notes": [
-    "The Rust runner mirrors upstream inputs, widths, Unicode text, theme colors, visible cells, and ANSI attributes. It is not a byte-for-byte transcript of Node rendering because the Rust renderer does not pad lines to the display width.",
-    "callback cases verify the width contract only; the TypeScript render cache is deliberately absent in Rust (forward and reverse width lookups both dispatch the callback there).",
-    "xterm-only cases inspect SGR state at plain-text columns. They do not model TUI viewport padding or terminal line wrapping; those are covered by the upstream VirtualTerminal run.",
-    "Rust LaTeX support is a port of the upstream subset needed by this suite; unsupported expressions fall back to the trimmed raw source."
-  ],
-  "rust_exit_stderr_tail": [
-    "291 |     fn split_sentence_bound_indices(&self) -> USentenceBoundIndices<'_> {",
-    "    |                                                                    ++++",
-    "",
-    "warning: `unicode-segmentation` (lib) generated 9 warnings (run `cargo fix --lib -p unicode-segmentation` to apply 9 suggestions)",
-    "warning: hiding a lifetime that's elided elsewhere is confusing",
-    "  --> vendor/similar/src/algorithms/utils.rs:68:28",
-    "   |",
-    "68 | pub fn unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<Idx>>",
-    "   |                            ^^^^ the lifetime is elided here  ^^^^^^^^^^^^^^^ the same lifetime is hidden here",
-    "   |",
-    "   = help: the same lifetime is referred to in inconsistent ways, making the signature confusing",
-    "   = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default",
-    "help: use `'_` for type paths",
-    "   |",
-    "68 | pub fn unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<'_, Idx>>",
-    "   |                                                                         +++",
-    "",
-    "warning: `similar` (lib) generated 1 warning (run `cargo fix --lib -p similar` to apply 1 suggestion)",
-    "    Finished `test` profile [unoptimized] target(s) in 1.60s",
-    "     Running unittests src/main.rs (/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/D3/debug/deps/pi_port-badda5d99b26a1ec)"
+  "generated_cases": [],
+  "argv": [
+    "{python}",
+    "tests/reference/markdown-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--rust-tests",
+    "{rust_tests}",
+    "--output",
+    "tests/reference/upstream-suites/D3.json"
   ]
 }

@@ -9,29 +9,29 @@ This handoff compares the production Rust Markdown renderer in
 - Upstream revision: `a13d35a742c6ef8462812a28fbe1d8c8b7431c32`
 - Suite: `packages/tui/test/markdown.test.ts`
 - Node: `v24.21.0`
-- Worktree branch at measurement: `pi-morph-queue-AUo9Ig/D3`
-- Worktree revision at measurement: `27e0bf4383c9c7b5a546c46421ca2156bf28192e` (plus the
-  uncommitted D3 changes described below)
+- Worktree branch: `pi-morph-queue-AUo9Ig/D3`
+- Worktree base for the replay harness: `18fbbcb` (merge of main's CJK and
+  wrapping reconciliation into the earlier D3 Markdown work)
 
 The machine-readable evidence is
 [`tests/reference/upstream-suites/D3.json`](../tests/reference/upstream-suites/D3.json).
-It contains all 81 case titles, group names, upstream and Rust source line
-numbers, per-side status, kind, verdict, command lines, exit codes, setup and
-run timings.
+It contains the suite, pin, rerun `argv`, all 81 case titles and source lines,
+per-case status and evidence, and `generated_cases: []`.
 
 ## Result
 
-All 81 upstream cases passed and all 81 have a matching Rust parity case.
+All 81 upstream cases run on the Rust renderer. 80 are verified against the
+original assertions; one callback/cache case is intentionally TypeScript-only.
 
-| Group | Cases | Verdict |
+| Group | Cases | Status |
 | --- | ---: | --- |
-| Transforms | 1 | verified (callback contract; see caveat) |
+| Transforms | 1 | TypeScript-only (real component; no Rust render cache) |
 | Lists | 16 | verified |
-| Tables | 15 | verified (11 core, 4 xterm cell/ANSI checks) |
+| Tables | 15 | verified, including the 4 real-xterm cell/ANSI cases |
 | Combined features | 1 | verified |
-| LaTeX math | 12 | verified (suite subset) |
+| LaTeX math | 12 | verified |
 | Backslash escapes | 2 | verified |
-| Pre-styled text (thinking traces) | 3 | verified (1 xterm reset check) |
+| Pre-styled text (thinking traces) | 3 | verified, including the real-TUI reset case |
 | Spacing after code blocks | 3 | verified |
 | Spacing after dividers | 2 | verified |
 | Spacing after headings | 2 | verified |
@@ -39,99 +39,123 @@ All 81 upstream cases passed and all 81 have a matching Rust parity case.
 | Blockquotes with multiline content | 6 | verified |
 | Heading with inline code | 4 | verified |
 | Strikethrough syntax | 2 | verified |
-| Links | 7 | verified |
+| Links | 7 | verified, including OSC 8 hyperlink cases |
 | HTML-like tags in text | 2 | verified |
 | Streaming code fences | 1 | verified |
 
-Case kinds: 64 core text/layout assertions, 12 LaTeX, 1 callback-only, and 4
-xterm-only SGR/cell assertions.
+The table cases use the upstream `VirtualTerminal` and `TuiMainScreen` with
+Rust-produced rows; they are not a hand-written substitute for terminal
+behavior. The same is true for the pre-styled TUI reset case. The only open
+case is `caches transformed Markdown by source and available width`, which
+asserts the real component's `transform` callback and render-cache identity.
+Rust has no render cache by design, so that case uses the actual upstream SDK
+and is reported as `typescript-only` rather than claimed as Rust parity.
+
+## How the suite is replayed
+
+`tests/reference/run-markdown-suite.mjs` runs the unmodified pinned suite twice:
+
+1. **Pi pass.** The suite imports the real `packages/tui/src/components/markdown.ts`.
+   A facade records every `render(width)` request together with the source,
+   padding, theme prefixes, options, default style, and hyperlink capability.
+   The original assertions decide the upstream verdicts.
+2. **Rust batch.** The requests are written as JSON, and
+   `src/interactive/markdown/upstream.rs::upstream_suite_adapter` (a test-only
+   `#[ignore]` test) builds the production `Markdown` struct for each request
+   and writes back its rows. Missing dependent inputs are added in further
+   batches, up to 32 rounds.
+3. **Rust pass.** The same suite runs again with `Markdown` replaced by a
+   facade whose `render` returns the Rust rows. All other imports are the real
+   upstream modules, including `node:test`, `VirtualTerminal`,
+   `TuiMainScreen`, `getCell`, `setCapabilities`, and the test themes. The
+   assertions are byte-for-byte the pinned originals: whitespace, trimming,
+   ANSI attributes, callback counts, and terminal cells are unchanged.
+4. **Verdicts.** A custom reporter records `test:pass`/`test:fail` events per
+   case. A Rust failure keeps the failing assertion's message, operator,
+   actual, and expected text and is marked `divergent`; the runner never swaps
+   in a narrower assertion. A failure in the Pi pass makes the comparison
+   `blocked` because no trustworthy baseline exists.
+
+Theme colors are passed to Rust as the literal SGR prefix produced by the
+upstream theme function (using a sentinel probe), and the Rust renderer applies
+its own attributes around them. The default text style is passed the same way.
+`transform` callbacks are the one behavior that stays in TypeScript.
 
 ## Commands and timing
 
-Run both sides, including Cargo setup, with the shared driver:
+The approved driver rebuilds the Rust test binary from the report's
+`{rust_tests}` placeholder and runs the report `argv`:
 
 ```sh
-python3 tests/reference/markdown-parity.py \
+CARGO_TARGET_DIR=<queue>/target/D3 \
+python3 tests/reference/run-reviewed-suites.py \
+  --candidate D3 \
   --upstream /tmp/pi-v100-tag-current \
-  --worktree . \
+  --repo /Users/dennison/develop/pi-morph-queue-AUo9Ig/D3 \
+  --pi /tmp/pi-v100-darwin-reference/pi/pi \
+  --output /tmp/d3-reviewed
+```
+
+The last candidate run reported:
+
+- setup (including `cargo test --no-run`): **0.49 s**
+- suite wall time: **1.06 s**
+- end-to-end wall time including setup: **1.57 s**
+- report breakdown: **0.45 s** Pi pass, **0.07 s** Rust batch, **0.42 s** Rust pass
+
+The report `argv` runs the same harness directly:
+
+```sh
+{python} tests/reference/markdown-suite.py \
+  --upstream {upstream} \
+  --suite {suite} \
+  --rust-tests {rust_tests} \
   --output tests/reference/upstream-suites/D3.json
 ```
 
-The driver sets `CARGO_TARGET_DIR=<queue>/target/D3` so this assignment does
-not contend on the queue's root target lock. It runs:
+`{rust_tests}` is the compiled `pi-port` test binary; the harness invokes it as
+`--ignored --exact interactive::markdown::upstream::upstream_suite_adapter`.
 
-```sh
-# upstream, cwd /tmp/pi-v100-tag-current
-node --test --test-reporter=tap packages/tui/test/markdown.test.ts
+## Reconciliation with main
 
-# Rust, cwd this worktree
-CARGO_TARGET_DIR=<queue>/target/D3 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4 \
-  cargo test --bin pi-port markdown::parity -- --nocapture
-```
+D3 was merged with main before the final replay so that the comparison uses the
+newer display-row and table-width behavior:
 
-The recorded run took 6.341 s end to end: 3.478 s upstream and 2.401 s Rust
-wall time (including Cargo setup; the runner itself reported 123 ms), plus
-driver overhead. Warm runs of the already-built Rust runner alone are under
-100 ms.
+- `394bea8` — Pi space and CJK token boundaries on soft-wrapped display rows.
+- `99b91f7` — replay original upstream suite assertions on batched Rust results
+  and use `crate::width::visible_width` for table columns.
 
-## What was compared
+The merge had no conflicts. Post-merge table rendering uses the production
+`visible_width` implementation, and the baseline `cargo test --bin pi-port
+--locked markdown::` still passes.
 
-The Rust runner is one batched, data-driven test in
-`src/interactive/markdown/parity.rs`. It reuses the upstream case titles,
-source inputs, widths, Unicode text, theme attributes, and asserted visible
-output. It drives the production `Markdown` renderer, not a reimplementation of
-the assertions.
+## Gaps and boundaries
 
-Core cases compare exact visible text or the exact strings the upstream test
-asserts. Table cases check wrapped column layout and cell contents. LaTeX cases
-compare rendered layout lines, including fractions, matrices, operators with
-limits, and fallback behavior. Xterm cases parse the emitted SGR stream into
-cells and inspect the foreground color, default-color flag, bold, dim and
-underline attributes at the same plain-text columns as the upstream
-`VirtualTerminal` assertions. OSC 8 hyperlink escapes are stripped before
-byte-to-column mapping.
+- **Render cache.** The Transforms case is the only TypeScript-only verdict.
+  Rust does not cache rendered Markdown, so cache identity is not claimed.
+- **Trailing padding.** Upstream `Markdown.render` pads each row to the
+  requested width; Rust returns content-sized rows. This is not hidden in the
+  replay: the original assertions either trim trailing spaces, inspect visible
+  text, or let `TuiMainScreen` pad the viewport. No assertion was narrowed to
+  accommodate it.
+- **LaTeX surface.** `latex.rs` is a focused port of the constructs exercised
+  by the upstream TUI and this suite, not all of `packages/tui/src/latex.ts`.
+  Unsupported or incomplete syntax deliberately falls back to the trimmed raw
+  source, matching the upstream fallback path. All 12 pinned LaTeX cases pass.
+- **Generated cases.** The pinned suite contains no generated titles, so
+  `generated_cases` is `[]`; the report still lists all 81 observed titles.
 
-Implementing these cases changed the production renderer in these areas:
-
-- GFM bare-URL and email autolinking before Markdown parsing, with `mailto:`
-  destinations left to the link path.
-- Partial closing code-fence stabilization for streaming output.
-- Ordered-list marker preservation and source-aware gaps between loose items.
-- Wrapped-list indentation for multi-digit markers and nested lists.
-- Task-list markers, blockquote-in-list composition, and quote-style
-  continuation rows.
-- Strict `~~` strikethrough; single tildes remain literal.
-- Preserved backslash escapes when requested.
-- Theme-driven table headers, quoted table borders, and wrapped link styling
-  without leaking color or attributes into borders or neighboring cells.
-- LaTeX extraction and Unicode layout in `src/interactive/markdown/latex.rs`,
-  including display/inline math, matrices, fractions, limits, and raw-source
-  fallback for unsupported or pending input.
-- Reset/reapply of pre-styled text after inline elements and after each output
-  row, including a styled-false path that emits no ANSI escapes.
-
-## Deferred and TypeScript-only evidence
-
-- **Render cache:** the Transforms case is a callback/cache identity test.
-  Rust has no Markdown render cache by design, so the parity case verifies the
-  width-dispatch contract (both widths call the transformer and return the
-  expected text) rather than cache identity. This is marked `callback` in the
-  JSON and is not claimed as byte-for-byte cache parity.
-- **xterm emulation:** four cases are marked `xterm-only`. The Rust runner
-  models SGR state and visible cells, but not TUI viewport padding or terminal
-  line wrapping. The upstream `VirtualTerminal` run remains the evidence for
-  those terminal semantics.
-- **LaTeX surface:** `latex.rs` is a focused port of the upstream constructs
-  used by the upstream TUI and this suite, not all 1,506 lines of
-  `packages/tui/src/latex.ts`. Unsupported syntax intentionally falls back to
-  the trimmed raw source, which is the upstream fallback behavior.
-- **Styled output width:** Rust lines are not space-padded to the requested
-  width; upstream component output is. Assertions therefore compare content,
-  wrapping, and attributes rather than trailing padding.
+The earlier manually enumerated harness
+(`tests/reference/markdown-parity.py` and
+`src/interactive/markdown/parity.rs`) is retained as focused regression
+coverage. It is not the source of the report verdicts; the replay runner above
+is authoritative.
 
 ## Verification
 
-- `python3 tests/reference/markdown-parity.py ...`: exit 0, 81/81 verified,
-  no duplicate or missing Rust titles.
-- `cargo test --bin pi-port markdown -- --nocapture`: both Markdown tests pass;
-  the parity runner reports `SUMMARY passed=81 failed=0`.
+- `python3 tests/reference/run-reviewed-suites.py --candidate D3 ...`:
+  exit 0, 80 `verified`, 1 `typescript-only`, 0 `divergent`, 0 `blocked`.
+- `cargo test --bin pi-port --locked markdown::`: both Markdown tests pass
+  (`table_columns_fit_terminal_cells_and_fall_back_at_tiny_widths` and
+  `parity::upstream_markdown_suite`); the adapter is additionally exercised by
+  the replay runner.

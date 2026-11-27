@@ -1568,6 +1568,361 @@ mod discovery_tests {
     }
 
     #[test]
+    fn tree_appends_navigation_and_effective_branch_match_pi() {
+        use super::*;
+        let mut session = Session::memory(Some("tree")).unwrap();
+        assert_eq!(session.header["id"], "tree");
+        assert_eq!(
+            session.header["cwd"].as_str(),
+            Some(env::current_dir().unwrap().to_string_lossy().as_ref())
+        );
+        assert!(session.path.as_os_str().is_empty());
+        assert!(session.transcript.is_empty());
+        assert_eq!(session.leaf_id(), &Value::Null);
+        assert_eq!(session.branch_entries().count(), 0);
+        assert!(
+            crate::session_tree::forest(&session.transcript)
+                .roots
+                .is_empty()
+        );
+        let generated = Session::memory(None).unwrap();
+        let generated_id = generated.header["id"].as_str().unwrap();
+        assert_eq!(generated_id.len(), 36);
+        assert_eq!(&generated_id[8..9], "-");
+
+        session
+            .append_entry(object! {"type":"message","message":{role:"user",content:"first"}})
+            .unwrap();
+        let first = session.leaf_id().as_str().unwrap().to_owned();
+        assert_eq!(session.transcript[0]["parentId"], Value::Null);
+
+        session.record_thinking("high").unwrap();
+        let thinking = session.leaf_id().as_str().unwrap().to_owned();
+        assert_eq!(session.transcript[1]["type"], "thinking_level_change");
+        assert_eq!(session.transcript[1]["parentId"], first.as_str());
+        assert_eq!(session.transcript[1]["thinkingLevel"], "high");
+
+        session.select_model("fixture", "fixture/model").unwrap();
+        let model = session.leaf_id().as_str().unwrap().to_owned();
+        assert_eq!(session.transcript[2]["type"], "model_change");
+        assert_eq!(session.transcript[2]["parentId"], thinking.as_str());
+        assert_eq!(session.transcript[2]["provider"], "fixture");
+        assert_eq!(session.transcript[2]["modelId"], "fixture/model");
+
+        session
+            .append_entry(object! {"type":"custom","customType":"note","data":"kept"})
+            .unwrap();
+        let custom = session.leaf_id().as_str().unwrap().to_owned();
+        assert_eq!(session.transcript[3]["parentId"], model.as_str());
+
+        session
+            .append_entry(object! {
+                "type":"compaction","summary":"checkpoint","firstKeptEntryId":first.clone(),
+                "tokensBefore":1000,"usage":{input:11,output:7}
+            })
+            .unwrap();
+        let compact = session.leaf_id().as_str().unwrap().to_owned();
+        assert_eq!(session.transcript[4]["parentId"], custom.as_str());
+        assert_eq!(session.transcript[4]["firstKeptEntryId"], first.as_str());
+        assert_eq!(session.transcript[4]["usage"]["input"], 11);
+
+        let mut full: Vec<_> = session
+            .branch_entries()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        full.reverse();
+        assert_eq!(
+            full,
+            [
+                first.as_str(),
+                thinking.as_str(),
+                model.as_str(),
+                custom.as_str(),
+                compact.as_str()
+            ]
+        );
+        let single: Vec<_> = branch_entries(&session.transcript, Some(first.as_str()))
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(single, [first.as_str()]);
+
+        let linear = crate::session_tree::forest(&session.transcript);
+        assert_eq!(linear.roots.len(), 1);
+        let mut node = linear.roots[0];
+        for id in [
+            first.as_str(),
+            thinking.as_str(),
+            model.as_str(),
+            custom.as_str(),
+        ] {
+            assert_eq!(session.transcript[node]["id"], id);
+            assert_eq!(linear.children[node].len(), 1, "{id}");
+            node = linear.children[node][0];
+        }
+        assert_eq!(session.transcript[node]["id"], compact.as_str());
+        assert!(linear.children[node].is_empty());
+
+        let old_leaf = session.leaf_id().clone();
+        session
+            .navigate(
+                Some(&first),
+                Some(object! {
+                    "type":"branch_summary","fromId":old_leaf,"summary":"branch",
+                    "usage":{input:3,output:2}
+                }),
+            )
+            .unwrap();
+        let summary = session.leaf_id().as_str().unwrap().to_owned();
+        let saved = session.transcript.last().unwrap();
+        assert_eq!(saved["type"], "branch_summary");
+        assert_eq!(saved["parentId"], first.as_str());
+        assert_eq!(saved["fromId"], compact.as_str());
+        assert_eq!(saved["usage"]["input"], 3);
+
+        session.navigate(Some(&first), None).unwrap();
+        session
+            .append_entry(object! {"type":"message","message":{role:"user",content:"left"}})
+            .unwrap();
+        let left = session.leaf_id().as_str().unwrap().to_owned();
+        session.navigate(Some(&left), None).unwrap();
+        session
+            .append_entry(object! {"type":"message","message":{role:"user",content:"left-deep"}})
+            .unwrap();
+        let deep = session.leaf_id().as_str().unwrap().to_owned();
+        session.navigate(Some(&first), None).unwrap();
+        session
+            .append_entry(object! {"type":"message","message":{role:"user",content:"right"}})
+            .unwrap();
+        let right = session.leaf_id().as_str().unwrap().to_owned();
+
+        let branched = crate::session_tree::forest(&session.transcript);
+        assert_eq!(branched.roots.len(), 1);
+        let root = branched.roots[0];
+        assert_eq!(session.transcript[root]["id"], first.as_str());
+        assert_eq!(branched.children[root].len(), 4);
+        let left_index = session
+            .transcript
+            .iter()
+            .position(|entry| entry["id"] == left.as_str())
+            .unwrap();
+        assert_eq!(branched.children[left_index].len(), 1);
+        assert_eq!(
+            session.transcript[branched.children[left_index][0]]["id"],
+            deep.as_str()
+        );
+
+        let mut current: Vec<_> = session
+            .branch_entries()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        current.reverse();
+        assert_eq!(current, [first.as_str(), right.as_str()]);
+        let context = Value::from(session.projected_messages().unwrap()).dump();
+        assert!(context.contains("right"), "{context}");
+        assert!(!context.contains("left-deep"), "{context}");
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|entry| entry["id"] == model.as_str())
+        );
+        assert!(
+            !session
+                .transcript
+                .iter()
+                .any(|entry| entry["id"] == "missing")
+        );
+
+        let cwd = env::current_dir().unwrap();
+        let fork = session.branch(Some(&left), &cwd).unwrap();
+        let fork_ids: Vec<_> = fork
+            .branch_entries()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(fork_ids, [left.as_str(), first.as_str()]);
+        assert_eq!(
+            fork_ids.iter().filter(|id| **id == first.as_str()).count(),
+            1
+        );
+        assert!(fork.path.as_os_str().is_empty());
+        let active_fork = session.branch(Some(&right), &cwd).unwrap();
+        let active_ids: Vec<_> = active_fork
+            .transcript
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(active_ids, [first.as_str(), right.as_str()]);
+        assert!(session.branch(Some("missing"), &cwd).is_err());
+        assert!(session.navigate(Some("missing"), None).is_err());
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|entry| entry["id"] == summary.as_str())
+        );
+    }
+
+    #[test]
+    fn file_backed_load_preserves_tool_and_summary_usage() {
+        use super::*;
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let path = root.join("usage.jsonl");
+        let mut source = Session::fresh(Some("usage"), &root, None, Some(path.clone())).unwrap();
+        source
+            .append_entry(object! {"type":"message","message":{role:"user",content:"question"}})
+            .unwrap();
+        let root_id = source.leaf_id().as_str().unwrap().to_owned();
+        let usage = object! {
+            "input":10,"output":20,"cacheRead":30,"cacheWrite":40,"totalTokens":100,
+            "cost":{input:0.1,output:0.2,cacheRead:0.3,cacheWrite:0.4,total:1.0}
+        };
+        source
+            .append_entry(object! {
+                "type":"message","message":{
+                    "role":"toolResult","toolCallId":"call-1","toolName":"nested-model",
+                    "content":[{"type":"text","text":"result"}],"isError":false,
+                    "usage":usage.clone()
+                }
+            })
+            .unwrap();
+        source
+            .append_entry(object! {
+                "type":"compaction","summary":"summary","firstKeptEntryId":root_id.clone(),
+                "tokensBefore":100,"usage":usage.clone()
+            })
+            .unwrap();
+        source
+            .append_entry(object! {
+                "type":"branch_summary","fromId":root_id,"summary":"branch summary",
+                "usage":usage.clone()
+            })
+            .unwrap();
+        let reopened = Session::load(path).unwrap();
+        for kind in ["compaction", "branch_summary"] {
+            let entry = reopened
+                .transcript
+                .iter()
+                .find(|entry| entry["type"] == kind)
+                .unwrap();
+            assert_eq!(entry["usage"], usage, "{kind}");
+        }
+        let tool = reopened
+            .transcript
+            .iter()
+            .find(|entry| entry["message"]["role"] == "toolResult")
+            .unwrap();
+        assert_eq!(tool["message"]["usage"], usage);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn setup_entries_wait_for_the_first_user_message_before_creating_a_file() {
+        use super::*;
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let path = root.join("session.jsonl");
+        let mut session = Session::fresh(Some("setup"), &root, None, Some(path.clone())).unwrap();
+        session.select_model("fixture", "fixture/model").unwrap();
+        session.record_thinking("high").unwrap();
+        assert!(
+            !path.exists(),
+            "setup metadata must stay pending until a message is appended"
+        );
+        let unflushed = match session.branch(Some("setup"), &root) {
+            Ok(_) => panic!("an unsaved setup-only session must not be forkable"),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            unflushed,
+            "This session has not been saved yet. Send a message before cloning or forking it."
+        );
+
+        session
+            .append_entry(object! {"type":"message","message":{role:"user",content:"first"}})
+            .unwrap();
+        let first = fs::read_to_string(&path).unwrap();
+        let entries: Vec<_> = first
+            .lines()
+            .map(|line| json::parse(line).unwrap())
+            .collect();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0]["id"], "setup");
+        assert_eq!(entries[1]["type"], "model_change");
+        assert_eq!(entries[2]["type"], "thinking_level_change");
+        assert_eq!(entries[3]["message"]["role"], "user");
+
+        session
+            .append_entry(object! {
+                "type":"message","message":{role:"assistant","content":"reply","stopReason":"stop"}
+            })
+            .unwrap();
+        let appended = fs::read_to_string(&path).unwrap();
+        assert!(appended.starts_with(&first));
+        assert_eq!(appended.lines().count(), 5);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn forking_at_a_user_message_writes_only_that_branch_immediately() {
+        use super::*;
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source_path = root.join("source.jsonl");
+        let mut source =
+            Session::fresh(Some("source"), &root, None, Some(source_path.clone())).unwrap();
+        source
+            .append_entry(object! {"type":"message","message":{role:"user",content:"original"}})
+            .unwrap();
+        let user = source.leaf_id().as_str().unwrap().to_owned();
+        let fork = source.branch(Some(&user), &root).unwrap();
+        assert!(fork.path.exists());
+        assert_ne!(fork.path, source_path);
+        let entries: Vec<_> = fs::read_to_string(&fork.path)
+            .unwrap()
+            .lines()
+            .map(|line| json::parse(line).unwrap())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["id"], user.as_str());
+        assert_eq!(
+            fork.branch_entries()
+                .filter(|entry| entry["id"] == user.as_str())
+                .count(),
+            1
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn recent_session_uses_file_mtime_and_skips_invalid_candidates() {
+        use super::*;
+        let root = env::temp_dir().join(uuid().unwrap());
+        assert_eq!(discover_recent(&root, None).unwrap(), None);
+        fs::create_dir(&root).unwrap();
+        assert_eq!(discover_recent(&root, None).unwrap(), None);
+        let write = |name: &str, body: &str, seconds| {
+            let path = root.join(name);
+            fs::write(&path, body).unwrap();
+            fs::OpenOptions::new().write(true).open(&path).unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)).unwrap();
+            path
+        };
+        let header = |cwd: &str| object! {
+            "type":"session",id:"fixture",timestamp:"2025-01-01T00:00:00Z",cwd:cwd
+        }.dump();
+        write("ignored.txt", &header("/work"), 140);
+        write("broken.jsonl", "{}", 130);
+        assert_eq!(discover_recent(&root, None).unwrap(), None);
+        let older = write("z.jsonl", &header("/work"), 100);
+        assert_eq!(discover_recent(&root, None).unwrap(), Some(older.clone()));
+        let newer = write("a.jsonl", &header("/other"), 120);
+        assert_eq!(discover_recent(&root, None).unwrap(), Some(newer));
+        assert_eq!(discover_recent(&root, Some(Path::new("/work"))).unwrap(), Some(older));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn header_discovery_accepts_eof_at_the_limit_and_rejects_oversized_input() {
         let header = br#"{"type":"session","id":"found"}"#;
         let mut line = vec![b' '; 1024 * 1024 - header.len()];
@@ -1578,5 +1933,20 @@ mod discovery_tests {
         assert!(
             read_header(&mut &b"garbage\n{}\n{\"type\":\"session\",\"id\":\"late\"}"[..]).is_none()
         );
+
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let path = root.join("large.jsonl");
+        let header =
+            object! {"type":"session",version:3,id:"large",cwd:root.to_string_lossy().as_ref()};
+        let message = object! {
+            "type":"message","id":"u","parentId":Value::Null,
+            "message":{role:"user",content:"x".repeat(1024 * 1024 + 16)}
+        };
+        fs::write(&path, format!("{header}\n{message}\n")).unwrap();
+        let loaded = Session::load(path).unwrap();
+        assert_eq!(loaded.transcript.len(), 1);
+        assert_eq!(loaded.header["id"], "large");
+        fs::remove_dir_all(&root).unwrap();
     }
 }

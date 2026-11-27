@@ -1438,14 +1438,8 @@ packages/coding-agent/test/restore-sandbox-env.test.ts:46 :: restores environmen
 packages/coding-agent/test/rpc-client-clear-queue.test.ts:10 :: sends the clear_queue RPC command
 packages/coding-agent/test/rpc-client-clone.test.ts:10 :: sends the clone RPC command
 packages/coding-agent/test/rpc-client-process-exit.test.ts:24 :: rejects an in-flight request when the child process exits
-packages/coding-agent/test/rpc-jsonl.test.ts:6 :: serializes strict JSONL records without escaping Unicode separators
-packages/coding-agent/test/rpc-jsonl.test.ts:14 :: splits on LF only and preserves U+2028/U+2029 inside payloads
-packages/coding-agent/test/rpc-jsonl.test.ts:32 :: handles CRLF-delimited input
-packages/coding-agent/test/rpc-jsonl.test.ts:49 :: emits a final line without trailing LF
-packages/coding-agent/test/rpc-prompt-response-semantics.test.ts:197 :: emits one failure response when prompt preflight rejects
 packages/coding-agent/test/rpc-prompt-response-semantics.test.ts:237 :: emits one started response when prompt preflight succeeds
 packages/coding-agent/test/rpc-prompt-response-semantics.test.ts:259 :: reports extension commands and intercepted input as handled without starting a run
-packages/coding-agent/test/rpc-prompt-response-semantics.test.ts:291 :: emits one success response when prompt is queued during streaming
 packages/coding-agent/test/rpc-prompt-response-semantics.test.ts:411 :: returns and clears queued steering and follow-up messages
 packages/coding-agent/test/rpc.test.ts:36 :: should get state
 packages/coding-agent/test/rpc.test.ts:47 :: should save messages to session file
@@ -1575,23 +1569,12 @@ packages/coding-agent/test/session-manager/file-operations.test.ts:106 :: adds a
 packages/coding-agent/test/session-manager/file-operations.test.ts:116 :: does not modify an unterminated non-session file
 packages/coding-agent/test/session-manager/file-operations.test.ts:139 :: opens compatible sessions beyond the discovery scan limit
 packages/coding-agent/test/session-manager/file-operations.test.ts:162 :: opens session files larger than Node's max string length
-packages/coding-agent/test/session-manager/file-operations.test.ts:204 :: returns null for empty directory
-packages/coding-agent/test/session-manager/file-operations.test.ts:208 :: returns null for non-existent directory
-packages/coding-agent/test/session-manager/file-operations.test.ts:212 :: ignores non-jsonl files
-packages/coding-agent/test/session-manager/file-operations.test.ts:218 :: ignores jsonl files without valid session header
-packages/coding-agent/test/session-manager/file-operations.test.ts:223 :: returns single valid session file
-packages/coding-agent/test/session-manager/file-operations.test.ts:229 :: returns most recently modified session
-packages/coding-agent/test/session-manager/file-operations.test.ts:241 :: skips invalid files and returns valid one
 packages/coding-agent/test/session-manager/file-operations.test.ts:252 :: skips oversized corrupt files and returns a valid session
-packages/coding-agent/test/session-manager/file-operations.test.ts:261 :: filters most recent session by cwd
 packages/coding-agent/test/session-manager/file-operations.test.ts:326 :: scopes current-folder APIs by cwd while listing all flat sessions
 packages/coding-agent/test/session-manager/file-operations.test.ts:341 :: rejects a cancelled session listing
 packages/coding-agent/test/session-manager/file-operations.test.ts:370 :: truncates and rewrites empty file with valid header
-packages/coding-agent/test/session-manager/file-operations.test.ts:390 :: throws and preserves non-empty file without valid header
-packages/coding-agent/test/session-manager/file-operations.test.ts:402 :: throws and preserves non-session JSONL files
 packages/coding-agent/test/session-manager/file-operations.test.ts:413 :: preserves explicit session file path when recovering from corrupted file
 packages/coding-agent/test/session-manager/file-operations.test.ts:423 :: subsequent loads of initialized empty file work correctly
-packages/coding-agent/test/session-manager/file-operations.test.ts:447 :: does not create a file for a session with only setup entries
 packages/coding-agent/test/session-manager/file-operations.test.ts:456 :: creates the file when the first user message is appended
 packages/coding-agent/test/session-manager/file-operations.test.ts:466 :: appends later entries to the file without rewriting earlier ones
 packages/coding-agent/test/session-manager/labels.test.ts:5 :: sets and gets labels
@@ -1624,32 +1607,18 @@ packages/coding-agent/test/session-manager/tree-traversal.test.ts:31 :: appendTh
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:49 :: appendModelChange integrates into tree
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:69 :: appendCompaction integrates into tree
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:100 :: appendCustomEntry integrates into tree
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:118 :: leaf pointer advances after each append
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:135 :: returns empty array for empty session
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:140 :: returns single entry path
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:149 :: returns full path from root to leaf
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:162 :: returns path from specified entry to root
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:177 :: returns empty array for empty session
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:182 :: returns single root for linear session
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:201 :: returns tree with branches after branch
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:228 :: handles multiple branches at same point
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:255 :: handles deep branching
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:288 :: moves leaf pointer to specified entry
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:301 :: throws for non-existent entry
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:308 :: new appends become children of branch point
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:324 :: inserts branch summary with the source and destination and advances leaf
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:354 :: throws for non-existent entry
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:363 :: returns undefined for empty session
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:368 :: returns current leaf entry
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:381 :: returns undefined for non-existent id
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:386 :: returns entry by id
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:408 :: returns messages from current branch only
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:431 :: throws for non-existent entry
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:438 :: creates new session with path to specified leaf (in-memory)
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:462 :: extracts correct path from branched tree
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:483 :: does not duplicate entries when forking from before the first user message
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:515 :: preserves tool and summary usage across a file-backed reload
-packages/coding-agent/test/session-manager/tree-traversal.test.ts:561 :: writes file immediately when forking at a user message
 packages/coding-agent/test/session-selector-path-delete.test.ts:108 :: does not treat Ctrl+Backspace as delete when search query is non-empty
 packages/coding-agent/test/session-selector-path-delete.test.ts:132 :: enters confirmation mode on Ctrl+D even with a non-empty search query
 packages/coding-agent/test/session-selector-path-delete.test.ts:156 :: enters confirmation mode on Ctrl+Backspace when search query is empty

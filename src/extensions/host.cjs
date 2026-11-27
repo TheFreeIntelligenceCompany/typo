@@ -2252,13 +2252,17 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             },
             getHeader:()=>structuredClone(data.header),getEntries:()=>structuredClone(data.entries),
             getLeafId:leafId,getLeafEntry:()=>structuredClone(data.entries.findLast(e=>e.id===leafId())),
-            getEntry:id=>structuredClone(data.entries.find(e=>e.id===id)),
+            getEntry:id=>structuredClone(data.entries.findLast(e=>e.id===id)),
             getSessionName:()=>(rpc ? requireRuntime().sessionName : data.sessionName) ?? undefined,
-            getBranch:(leaf=leafId())=>{
-                const branch=[];
-                for(let i=data.entries.length-1;i>=0 && leaf;i--) {
-                    const entry=data.entries[i];
-                    if(entry.id===leaf){branch.push(entry);leaf=entry.parentId;}
+            getBranch:fromId=>{
+                const byId = new Map(data.entries.map(entry => [entry.id, entry]));
+                const branch = [];
+                let id = fromId ?? leafId();
+                while (id && byId.has(id)) {
+                    const entry = byId.get(id);
+                    byId.delete(id);
+                    branch.push(entry);
+                    id = entry.parentId;
                 }
                 return structuredClone(branch.reverse());
             }

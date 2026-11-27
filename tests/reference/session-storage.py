@@ -47,7 +47,7 @@ def run(binary, cwd, args, env_extra):
     env.update(env_extra)
     env.pop("PI_CODING_AGENT_SESSION_DIR", None)
     proc = subprocess.run(
-        [binary, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30
+        [binary, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30
     )
     return proc
 
@@ -98,6 +98,46 @@ def case_replay(binary, root, label, raw, expect_stdout):
     write(proj / "s.jsonl", raw)
     proc = run(binary, proj, ["--session", "s.jsonl"], base_env(proj))
     return proc, parse_jsonl(proj / "s.jsonl")
+
+
+def case_extension_branch(binary, root, label):
+    project = root / "extension-branch"
+    project.mkdir()
+    # The last row selects the leaf. Its parent appears earlier, but that
+    # parent's own parent is recorded later in this imported transcript.
+    entries = [
+        {"type": "custom", "id": entry_id, "parentId": parent, "customType": "fixture"}
+        for entry_id, parent in [
+            ("a", None), ("c", "b"), ("b", "a"), ("sibling", "b"), ("sibling", "a"), ("d", "c")
+        ]
+    ]
+    entries[0] = dict(BRANCH[0])
+    entries[1] = dict(BRANCH[2], parentId="b")
+    write(project / "tree.jsonl", "\n".join(json.dumps(v) for v in [dict(HEADER, cwd=str(project)), *entries]) + "\n")
+    write(project / "branch.mjs", """
+import {writeFileSync} from "node:fs";
+export default pi => pi.on("session_start", (_, ctx) => {
+    const sm = ctx.sessionManager;
+    const ids = branch => branch.map(entry => entry.id);
+    const active = ids(sm.getBranch());
+    writeFileSync("branches.json", JSON.stringify({
+        activeStartsWith:active.slice(0, 4), activeEndsAtLeaf:active.at(-1) === sm.getLeafId(),
+        leaf:ids(sm.getBranch("d")), explicit:ids(sm.getBranch("c")), root:ids(sm.getBranch("a")),
+        sibling:ids(sm.getBranch("sibling")), missing:ids(sm.getBranch("unknown")),
+        siblingParent:sm.getEntry("sibling")?.parentId, missingEntry:sm.getEntry("unknown") === undefined,
+        userMessage:sm.getEntry("a")?.message, assistantMessage:sm.getEntry("c")?.message,
+        nullSelectsActive:JSON.stringify(ids(sm.getBranch(null))) === JSON.stringify(active),
+    }));
+});
+""")
+    run(binary, project, ["--offline", "--mode", "rpc", "--session", "tree.jsonl", "-e", "./branch.mjs"], base_env(project))
+    observed = json.loads((project / "branches.json").read_text())
+    expected = {"activeStartsWith": ["a", "b", "c", "d"], "activeEndsAtLeaf": True,
+                "leaf": ["a", "b", "c", "d"], "explicit": ["a", "b", "c"], "root": ["a"],
+                "sibling": ["a", "sibling"], "missing": [], "siblingParent": "a",
+                "userMessage": BRANCH[0]["message"], "assistantMessage": BRANCH[2]["message"],
+                "missingEntry": True, "nullSelectsActive": True}
+    check(f"{label} extension branch paths", observed == expected, str(observed))
 
 
 def main():
@@ -162,6 +202,8 @@ def main():
             check(f"{label} unterminated stdout", proc.stdout == "active answer\n", repr(proc.stdout))
             check(f"{label} unterminated newline",
                   (proj / "u.jsonl").read_text().startswith(raw_unterminated + "\n"))
+
+            case_extension_branch(binary, root, label)
 
             # HTML export preserves branch entries and leaf.
             proj = root / "export"; proj.mkdir()

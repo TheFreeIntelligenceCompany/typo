@@ -1184,7 +1184,7 @@ fn collect_until_id(c: &mut Client, id: &str) -> Vec<Value> {
 }
 
 #[test]
-fn rpc_eof_flushes_final_line_and_exits_cleanly() {
+fn rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line() {
     let dir = std::env::temp_dir().join(format!("pi-port-rpc-eof-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let script = format!("#!/bin/sh\nset -eu\ncat > request\n{ANSWER}\n");
@@ -1219,21 +1219,27 @@ fn rpc_eof_flushes_final_line_and_exits_cleanly() {
             }
         }
     });
-    // CRLF framing is accepted, then a final line without LF still answers.
+    // CRLF framing is accepted. U+2028/U+2029 are JSON string characters, not
+    // record separators, and must survive both input framing and JSONL output
+    // without being escaped or split onto another line.
     child
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(b"{\"type\":\"get_state\",\"id\":\"crlf\"}\r\n")
+        .write_all("{\"type\":\"get_state\",\"id\":\"left\u{2028}middle\u{2029}right\"}\r\n".as_bytes())
         .unwrap();
-    let first: Value = json::parse(
-        &output
-            .recv_timeout(FIXTURE_WAIT)
-            .expect("CRLF get_state response"),
-    )
-    .unwrap();
-    assert_eq!(first["id"], "crlf");
+    let first_line = output
+        .recv_timeout(FIXTURE_WAIT)
+        .expect("CRLF get_state response");
+    assert!(first_line.contains('\u{2028}'), "{first_line:?}");
+    assert!(first_line.contains('\u{2029}'), "{first_line:?}");
+    assert!(!first_line.contains("\\u2028"), "{first_line:?}");
+    assert!(!first_line.contains("\\u2029"), "{first_line:?}");
+    let first: Value = json::parse(&first_line).unwrap();
+    assert_eq!(first["id"], "left\u{2028}middle\u{2029}right");
+    assert_eq!(first["command"], "get_state");
     assert_eq!(first["success"], true);
+    // A final line without LF is still processed before EOF.
     child
         .stdin
         .as_mut()
@@ -1248,6 +1254,7 @@ fn rpc_eof_flushes_final_line_and_exits_cleanly() {
     )
     .unwrap();
     assert_eq!(second["id"], "eof-final");
+    assert_eq!(second["data"]["sessionId"], "controlled");
     let deadline = Instant::now() + FIXTURE_WAIT;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -3932,7 +3939,16 @@ fn preflight_failure_returns_a_prompt_error_without_starting_generation() {
     c.send(object! {"type":"switch_session",sessionPath:"earlier.jsonl",id:"open"});
     assert_eq!(c.until("id", "open")["success"], true);
     c.send(object! {"type":"prompt",id:"attempt",message:"launch"});
-    let failed = c.until("id", "attempt");
+    let mut frames = collect_until_id(&mut c, "attempt");
+    c.send(object! {"type":"get_state",id:"after-rejection"});
+    frames.extend(collect_until_id(&mut c, "after-rejection"));
+    assert_eq!(frames.last().unwrap()["data"]["isStreaming"], false);
+    let responses: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["type"] == "response" && frame["id"] == "attempt")
+        .collect();
+    assert_eq!(responses.len(), 1, "{frames:?}");
+    let failed = responses[0];
     assert_eq!(failed["success"], false, "{failed}");
     assert!(
         failed["error"]
@@ -3940,8 +3956,40 @@ fn preflight_failure_returns_a_prompt_error_without_starting_generation() {
             .unwrap()
             .contains("compaction.reserveTokens")
     );
+    assert!(!frames.iter().any(|frame| frame["type"] == "agent_start"));
     assert!(!c.dir.join("request").exists());
-    assert_eq!(c.cmd("get_state")["data"]["isStreaming"], false);
+}
+
+#[test]
+fn rpc_prompt_queued_during_streaming_gets_one_success_response() {
+    let mut c = Client::new(
+        "prompt-queued-during-stream",
+        "printf 'data: %s\\n\\n' '{\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}'; exec sleep 30",
+    );
+    c.send(object! {"type":"prompt",id:"start",message:"Start"});
+    assert_eq!(c.until("id", "start")["data"]["disposition"], "started");
+    c.until("type", "message_update");
+    c.send(object! {
+        "type":"prompt",id:"queued",message:"Queue this",streamingBehavior:"followUp"
+    });
+    let mut frames = collect_until_id(&mut c, "queued");
+    c.send(object! {"type":"clear_queue",id:"clear"});
+    frames.extend(collect_until_id(&mut c, "clear"));
+    assert_eq!(frames.last().unwrap()["data"]["followUp"][0], "Queue this");
+    c.send(object! {"type":"abort",id:"stop"});
+    loop {
+        let frame = c.output.recv_timeout(FIXTURE_WAIT).expect("agent end after abort");
+        let ended = frame["type"] == "agent_end";
+        frames.push(frame);
+        if ended { break; }
+    }
+    c.send(object! {"type":"get_state",id:"settled"});
+    frames.extend(collect_until_id(&mut c, "settled"));
+    let queued: Vec<_> = frames.iter().filter(|frame| frame["id"] == "queued").collect();
+    assert_eq!(queued.len(), 1, "{frames:?}");
+    assert_eq!(queued[0]["success"], true);
+    assert_eq!(queued[0]["data"]["disposition"], "queued");
+    assert!(!frames.iter().any(|frame| frame["type"] == "agent_start"));
 }
 
 #[test]

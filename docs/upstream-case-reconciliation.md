@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 906 normalized keys
+- Rust tests indexed: 912 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1359,23 +1359,23 @@ Cases in `packages/coding-agent/test/rpc-client-process-exit.test.ts`:
 
 - L24 `rejects an in-flight request when the child process exits` → **UNVERIFIED** —
 
-| `rpc-jsonl.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `rpc-jsonl.test.ts` | 4 | PARTIAL | 4/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/rpc-jsonl.test.ts`:
 
-- L6 `serializes strict JSONL records without escaping Unicode separators` → **UNVERIFIED** —
-- L14 `splits on LF only and preserves U+2028/U+2029 inside payloads` → **UNVERIFIED** —
-- L32 `handles CRLF-delimited input` → **UNVERIFIED** —
-- L49 `emits a final line without trailing LF` → **UNVERIFIED** —
+- L6 `serializes strict JSONL records without escaping Unicode separators` → **REVIEWED** tests/rpc.rs::rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line
+- L14 `splits on LF only and preserves U+2028/U+2029 inside payloads` → **REVIEWED** tests/rpc.rs::rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line
+- L32 `handles CRLF-delimited input` → **REVIEWED** tests/rpc.rs::rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line
+- L49 `emits a final line without trailing LF` → **REVIEWED** tests/rpc.rs::rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line
 
-| `rpc-prompt-response-semantics.test.ts` | 5 | RUST | 0/0/0/0/5 |
+| `rpc-prompt-response-semantics.test.ts` | 5 | RUST | 2/0/0/0/3 |
 
 Cases in `packages/coding-agent/test/rpc-prompt-response-semantics.test.ts`:
 
-- L197 `emits one failure response when prompt preflight rejects` → **UNVERIFIED** —
+- L197 `emits one failure response when prompt preflight rejects` → **REVIEWED** tests/rpc.rs::preflight_failure_returns_a_prompt_error_without_starting_generation
 - L237 `emits one started response when prompt preflight succeeds` → **UNVERIFIED** —
 - L259 `reports extension commands and intercepted input as handled without starting a run` → **UNVERIFIED** —
-- L291 `emits one success response when prompt is queued during streaming` → **UNVERIFIED** —
+- L291 `emits one success response when prompt is queued during streaming` → **REVIEWED** tests/rpc.rs::rpc_prompt_queued_during_streaming_gets_one_success_response
 - L411 `returns and clears queued steering and follow-up messages` → **UNVERIFIED** —
 
 | `rpc.test.ts` | 18 | PARTIAL | 0/0/0/0/18 |
@@ -1489,7 +1489,41 @@ Cases in `packages/coding-agent/test/session-manager/custom-session-id.test.ts`:
 - L99 `generates a UUIDv7 id when forking from another session file` → **UNVERIFIED** —
 - L146 `uses the provided id when forking from another session file` → **UNVERIFIED** —
 
-| `session-manager/file-operations.test.ts` | 30 | RUST | 0/0/0/0/30 |
+| `session-manager/file-operations.test.ts` | 30 | RUST | 11/0/0/0/19 |
+
+Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
+
+- L47 `returns empty array for non-existent file` → **UNVERIFIED** —
+- L52 `returns empty array for empty file` → **UNVERIFIED** —
+- L58 `returns empty array for file without valid session header` → **UNVERIFIED** —
+- L64 `returns empty array for malformed JSON` → **UNVERIFIED** —
+- L70 `loads valid session file` → **UNVERIFIED** —
+- L83 `skips malformed lines but keeps valid ones` → **UNVERIFIED** —
+- L95 `adds a newline after an unterminated valid record` → **UNVERIFIED** —
+- L106 `adds a newline after an unterminated malformed final fragment` → **UNVERIFIED** —
+- L116 `does not modify an unterminated non-session file` → **UNVERIFIED** —
+- L139 `opens compatible sessions beyond the discovery scan limit` → **UNVERIFIED** —
+- L162 `opens session files larger than Node's max string length` → **UNVERIFIED** —
+- L204 `returns null for empty directory` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L208 `returns null for non-existent directory` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L212 `ignores non-jsonl files` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L218 `ignores jsonl files without valid session header` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L223 `returns single valid session file` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L229 `returns most recently modified session` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L241 `skips invalid files and returns valid one` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L252 `skips oversized corrupt files and returns a valid session` → **UNVERIFIED** —
+- L261 `filters most recent session by cwd` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
+- L326 `scopes current-folder APIs by cwd while listing all flat sessions` → **UNVERIFIED** —
+- L341 `rejects a cancelled session listing` → **UNVERIFIED** —
+- L370 `truncates and rewrites empty file with valid header` → **UNVERIFIED** —
+- L390 `throws and preserves non-empty file without valid header` → **REVIEWED** tests/sessions.rs::invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes
+- L402 `throws and preserves non-session JSONL files` → **REVIEWED** tests/sessions.rs::invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes
+- L413 `preserves explicit session file path when recovering from corrupted file` → **UNVERIFIED** —
+- L423 `subsequent loads of initialized empty file work correctly` → **UNVERIFIED** —
+- L447 `does not create a file for a session with only setup entries` → **REVIEWED** src/session.rs::setup_entries_wait_for_the_first_user_message_before_creating_a_file
+- L456 `creates the file when the first user message is appended` → **UNVERIFIED** —
+- L466 `appends later entries to the file without rewriting earlier ones` → **UNVERIFIED** —
+
 | `session-manager/labels.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
 
 Cases in `packages/coding-agent/test/session-manager/labels.test.ts`:
@@ -1518,7 +1552,42 @@ Cases in `packages/coding-agent/test/session-manager/save-entry.test.ts`:
 
 - L5 `saves custom entries and includes them in tree traversal` → **UNVERIFIED** —
 
-| `session-manager/tree-traversal.test.ts` | 31 | RUST | 0/0/0/0/31 |
+| `session-manager/tree-traversal.test.ts` | 31 | RUST | 14/0/0/0/17 |
+
+Cases in `packages/coding-agent/test/session-manager/tree-traversal.test.ts`:
+
+- L10 `appendMessage creates entry with correct parentId chain` → **UNVERIFIED** —
+- L31 `appendThinkingLevelChange integrates into tree` → **UNVERIFIED** —
+- L49 `appendModelChange integrates into tree` → **UNVERIFIED** —
+- L69 `appendCompaction integrates into tree` → **UNVERIFIED** —
+- L100 `appendCustomEntry integrates into tree` → **UNVERIFIED** —
+- L118 `leaf pointer advances after each append` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L135 `returns empty array for empty session` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L140 `returns single entry path` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
+- L149 `returns full path from root to leaf` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
+- L162 `returns path from specified entry to root` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
+- L177 `returns empty array for empty session` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L182 `returns single root for linear session` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L201 `returns tree with branches after branch` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L228 `handles multiple branches at same point` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L255 `handles deep branching` → **UNVERIFIED** —
+- L288 `moves leaf pointer to specified entry` → **UNVERIFIED** —
+- L301 `throws for non-existent entry` → **UNVERIFIED** —
+- L308 `new appends become children of branch point` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
+- L324 `inserts branch summary with the source and destination and advances leaf` → **UNVERIFIED** —
+- L354 `throws for non-existent entry` → **UNVERIFIED** —
+- L363 `returns undefined for empty session` → **UNVERIFIED** —
+- L368 `returns current leaf entry` → **UNVERIFIED** —
+- L381 `returns undefined for non-existent id` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
+- L386 `returns entry by id` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
+- L408 `returns messages from current branch only` → **UNVERIFIED** —
+- L431 `throws for non-existent entry` → **UNVERIFIED** —
+- L438 `creates new session with path to specified leaf (in-memory)` → **UNVERIFIED** —
+- L462 `extracts correct path from branched tree` → **UNVERIFIED** —
+- L483 `does not duplicate entries when forking from before the first user message` → **UNVERIFIED** —
+- L515 `preserves tool and summary usage across a file-backed reload` → **REVIEWED** src/session.rs::file_backed_load_preserves_tool_and_summary_usage
+- L561 `writes file immediately when forking at a user message` → **REVIEWED** src/session.rs::forking_at_a_user_message_writes_only_that_branch_immediately
+
 | `session-selector-path-delete.test.ts` | 8 | RUST | 0/0/0/0/8 |
 
 Cases in `packages/coding-agent/test/session-selector-path-delete.test.ts`:
@@ -4100,10 +4169,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 59
+- REVIEWED: 90
 - RUST: 55
 - DIFF: 404
 - TS-ONLY: 37
-- UNVERIFIED: 4489
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4985 entries)
+- UNVERIFIED: 4458
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4954 entries)
 

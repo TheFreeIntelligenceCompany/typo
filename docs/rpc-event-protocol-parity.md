@@ -10,7 +10,7 @@ Executable evidence: [rpc-event-protocol.py](../tests/reference/rpc-event-protoc
 runs the same assertions against each binary supplied on its command line,
 and the Rust tests `rpc_protocol_malformed_frames_preserve_ids_and_stay_open`,
 `rpc_protocol_every_command_responds_once_with_matching_id`, and
-`rpc_eof_flushes_final_line_and_exits_cleanly` in
+`rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line` in
 [tests/rpc.rs](../tests/rpc.rs) pin the same invariants without a live
 provider (curl-shim fixture). Status key: **RUST** = named Rust test asserts
 it; **DIFF** = reference script asserts it against both binaries;
@@ -73,7 +73,7 @@ it; **DIFF** = reference script asserts it against both binaries;
 | Upstream file (cases) | Mapping |
 | --- | --- |
 | `rpc.test.ts` (18, live-Anthropic, skipped without a key upstream) | Each case projects to the Rust/DIFF rows above: state, session file, compaction, bash ×3, thinking ×3, models, stats, new session, HTML export, last-assistant text, entries-since, tree, retained entries, session name — see `rpc_lifecycle_and_transcript_queries`, `rpc_html_export_*`, compaction and bash suites in [tests/rpc.rs](../tests/rpc.rs), plus DIFF phases |
-| `rpc-jsonl.test.ts` (4) | All four (no Unicode escaping, LF-only U+2028/U+2029, CRLF, final line without LF) in DIFF framing phase and RUST `parse_errors_leave_connection_open` / `rpc_eof_flushes_final_line_and_exits_cleanly` |
+| `rpc-jsonl.test.ts` (4) | All four (no Unicode escaping, LF-only U+2028/U+2029, CRLF, final line without LF) in DIFF framing phase and RUST `parse_errors_leave_connection_open` / `rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line` |
 | `rpc-prompt-response-semantics.test.ts` (9 with `it.each`) | Preflight reject/started, handled command+input, queued-while-streaming, handled-vs-queued for `steer`/`follow_up`, transformed-to-queued, clear-queue return: RUST `preflight_failure…`, `startup_extension…`, `input_hooks…`, `follows_queued_input…`, `rpc_queue_modes…`; DIFF covers the wire counts in streaming phase |
 | `suite/regressions/5868-rpc-unknown-command-id.test.ts` (1) | DIFF + RUST malformed test (id preserved verbatim) |
 | `suite/regressions/7150-rpc-prompt-during-compaction.test.ts` (1) | RUST `manual_compaction_hook_reports_rejected_prompt…`, `manual_compaction_can_be_cancelled…` |

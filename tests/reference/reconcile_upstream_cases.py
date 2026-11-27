@@ -102,6 +102,43 @@ for title in ("backward skips word then stops before atomic marker",
               "forward skips atomic marker as one unit"):
     REVIEWED[WORD_FILE, title] = "src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments"
 
+TREE_FILE = "packages/coding-agent/test/session-manager/tree-traversal.test.ts"
+FILE_OPS = "packages/coding-agent/test/session-manager/file-operations.test.ts"
+FRAMING = "packages/coding-agent/test/rpc-jsonl.test.ts"
+PROMPT_SEMANTICS = "packages/coding-agent/test/rpc-prompt-response-semantics.test.ts"
+for title in ("returns full path from root to leaf", "returns path from specified entry to root",
+              "returns single entry path", "returns entry by id", "returns undefined for non-existent id"):
+    REVIEWED[TREE_FILE, title] = "tests/reference/session-storage.py::case_extension_branch"
+for title in ("returns empty array for empty session", "returns single root for linear session",
+              "returns tree with branches after branch", "handles multiple branches at same point",
+              "leaf pointer advances after each append", "new appends become children of branch point"):
+    REVIEWED[TREE_FILE, title] = "src/session.rs::tree_appends_navigation_and_effective_branch_match_pi"
+for title in ("returns null for empty directory", "returns null for non-existent directory",
+              "ignores non-jsonl files", "ignores jsonl files without valid session header",
+              "returns single valid session file", "returns most recently modified session",
+              "skips invalid files and returns valid one", "filters most recent session by cwd"):
+    REVIEWED[FILE_OPS, title] = "src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates"
+for title in ("serializes strict JSONL records without escaping Unicode separators",
+              "splits on LF only and preserves U+2028/U+2029 inside payloads",
+              "handles CRLF-delimited input", "emits a final line without trailing LF"):
+    REVIEWED[FRAMING, title] = "tests/rpc.rs::rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line"
+REVIEWED.update({
+    (TREE_FILE, "preserves tool and summary usage across a file-backed reload"):
+        "src/session.rs::file_backed_load_preserves_tool_and_summary_usage",
+    (TREE_FILE, "writes file immediately when forking at a user message"):
+        "src/session.rs::forking_at_a_user_message_writes_only_that_branch_immediately",
+    (FILE_OPS, "does not create a file for a session with only setup entries"):
+        "src/session.rs::setup_entries_wait_for_the_first_user_message_before_creating_a_file",
+    (FILE_OPS, "throws and preserves non-empty file without valid header"):
+        "tests/sessions.rs::invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes",
+    (FILE_OPS, "throws and preserves non-session JSONL files"):
+        "tests/sessions.rs::invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes",
+    (PROMPT_SEMANTICS, "emits one success response when prompt is queued during streaming"):
+        "tests/rpc.rs::rpc_prompt_queued_during_streaming_gets_one_success_response",
+    (PROMPT_SEMANTICS, "emits one failure response when prompt preflight rejects"):
+        "tests/rpc.rs::preflight_failure_returns_a_prompt_error_without_starting_generation",
+})
+
 CASE_RE = re.compile(
     r"""\b(?:test|it)(?:\.(?:skip|only|todo|concurrent|sequential))?\s*\(\s*(['"`])((?:\\.|(?!\1).)*)\1"""
 )

@@ -1,6 +1,7 @@
 //! Prepare the provider index and extension worker assets at build time.
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::path::PathBuf;
 use std::{env, fs, path::Path};
 
 fn index(source: &str, name: &str, out: &Path, index: &mut String) {
@@ -44,8 +45,48 @@ fn index(source: &str, name: &str, out: &Path, index: &mut String) {
     writeln!(index, "];").unwrap();
 }
 
+// The extension module bundle embeds the pinned static model catalog. Keeping
+// it here, rather than in the initialize request, avoids duplicating ~850 KB of
+// JSON on the wire and keeps the generated module separate from runtime auth.
+fn pack_builtin_catalog(out: &Path) -> PathBuf {
+    let mut groups: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    for source in ["data/chat-models.jsonl", "data/additional-models.jsonl"] {
+        println!("cargo:rerun-if-changed={source}");
+        let input = fs::read_to_string(source).expect("read bundled models");
+        for line in input.lines() {
+            let model = json::parse(line).expect("valid bundled model");
+            let kind = model["type"].as_str().expect("model type").to_owned();
+            let provider = model["provider"]
+                .as_str()
+                .expect("model provider")
+                .to_owned();
+            groups
+                .entry(kind)
+                .or_default()
+                .entry(provider)
+                .or_default()
+                .push(line.to_owned());
+        }
+    }
+    let mut data = json::JsonValue::new_object();
+    for (kind, providers) in groups {
+        let mut by_provider = json::JsonValue::new_object();
+        for (provider, lines) in providers {
+            by_provider[&provider] = lines.join("\n").into();
+        }
+        data[&kind] = by_provider;
+    }
+    let path = out.join("builtin-catalog-data.mjs");
+    fs::write(
+        &path,
+        format!("const __PI_BUILTIN_CATALOG_DATA__ = {};\n", data.dump()),
+    )
+    .expect("write builtin catalog data");
+    path
+}
+
 // The Node worker receives its embedded modules together in its first request.
-fn pack_extension_modules(out: &Path) {
+fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
     let modules: &[(&str, &[&str])] = &[
         ("themeApi", &["src/extensions/theme-api.mjs"]),
         ("customUi", &["src/extensions/custom-ui.mjs"]),
@@ -84,13 +125,21 @@ fn pack_extension_modules(out: &Path) {
         }
         sources[name] = source.into();
     }
+    let builtin_catalog = "src/extensions/builtin-catalog.mjs";
+    println!("cargo:rerun-if-changed={builtin_catalog}");
+    let mut source =
+        fs::read_to_string(builtin_catalog_data).expect("read generated builtin catalog");
+    source.push_str(&fs::read_to_string(builtin_catalog).expect("read builtin catalog module"));
+    source.push('\n');
+    sources["builtinCatalog"] = source.into();
     let compressed = miniz_oxide::deflate::compress_to_vec(sources.dump().as_bytes(), 6);
     fs::write(out.join("extension-modules.deflate"), compressed).expect("write extension modules");
 }
 
 fn main() {
-    let out = std::path::PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
-    pack_extension_modules(&out);
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    let builtin_catalog_data = pack_builtin_catalog(&out);
+    pack_extension_modules(&out, &builtin_catalog_data);
     let mut generated = String::new();
     index("data/chat-models.jsonl", "CHAT", &out, &mut generated);
     index(

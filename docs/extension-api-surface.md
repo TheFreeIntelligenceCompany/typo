@@ -108,6 +108,15 @@ extension command API.
 
 Extensions can call `getProvider`, `getRegisteredNativeProvider`, `registerProvider`, `unregisterProvider`, `registerVirtualModel` and `unregisterVirtualModel` through the context registry. The differential checks returned objects, model lookup and removal. With a configured API key, Pi exposes an `auth.apiKey` object on the named provider. Rust returns an empty auth object. Assignment C8 covers the caller-visible authentication operations.
 
+The separate package-owned static catalog (`builtinProviders`/`builtinModels`
+from `pi-ai/providers/all`) is checked by
+[package-sdk-surface.py](../tests/reference/package-sdk-surface.py). After the
+fixture registers a named provider and virtual model, both operations remain
+the 42-provider, 1,532-chat-model (1,604 total) static catalog and contain no
+extension-owned provider or model. Its authentication-gated collection methods
+are static stubs; runtime auth continues to go through `ctx.modelRegistry` and
+C8.
+
 ### 4. Native provider objects
 
 The registration fixture accepts a provider object in both executables. The registry comparison also registers a native provider, checks its identity and streams a request to a loopback server. Both executables return the same text events, terminal message and registration state after removal.

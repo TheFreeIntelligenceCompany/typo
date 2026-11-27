@@ -135,26 +135,54 @@ receive normalized model context. The ten built-in API factories
 `streamAnthropic`/`streamSimpleAnthropic`-style aliases delegate to the Rust
 provider stream through the host bridge.
 
-`pi-ai/providers/all` exposes `getBuiltinModel`, `getBuiltinImageModel`,
-`getBuiltinClassifierModel`, `getBuiltinProviders`, `getBuiltinModels`,
-`getBuiltinImageModels`, `getBuiltinClassifierModels`, and
-`getAllBuiltinModels`. The list is a static built-in provider list (sorted,
-excluding dynamically registered providers); model reads come from the live
-Rust catalog snapshot. `getBuiltinModelDataGeneratedAt()` returns the official
-Pi binary's value, `1790880788962`. `builtinProviders()` and `builtinModels()`
-throw a documented unsupported error because their generated data bundle is
-not shipped; callers can use the getters or `ctx.modelRegistry`.
+`pi-ai/providers/all` exposes the complete upstream export set:
+`builtinProviders`, `builtinModels`, `radiusProvider`, `getBuiltinModel`,
+`getBuiltinImageModel`, `getBuiltinClassifierModel`, `getBuiltinProviders`,
+`getBuiltinModels`, `getBuiltinImageModels`, `getBuiltinClassifierModels`,
+`getAllBuiltinModels`, and `getBuiltinModelDataGeneratedAt`. The legacy
+`@mariozechner/pi-ai/providers/all` alias re-exports the canonical module, so
+function identity matches upstream.
+
+The catalog is the pinned generated model data from `data/chat-models.jsonl`
+and `data/additional-models.jsonl`, grouped by model type and provider at build
+time by [build.rs](../build.rs) and implemented in
+[builtin-catalog.mjs](../src/extensions/builtin-catalog.mjs). It does not read
+the extension registry. Consequently:
+
+- `builtinProviders()` constructs 42 fresh provider objects in the official
+  order on every call, with the same names, base URLs, auth key sets, model
+  counts, filter/refresh/image/classifier method presence, and Radius special
+  shape as Pi 1.0.0.
+- `builtinModels()` returns a new `Models` collection with those providers and
+  the official static counts: 1,532 chat models and 1,604 total models across
+  chat, image, and classifier catalogs. Unknown providers and models return
+  the same empty/undefined values as Pi.
+- Provider arrays are fresh on each `getModels()` call, while individual model
+  objects are shared and stable, matching upstream identity behavior.
+- The `getBuiltin*` getters and `radiusProvider()` read the same static model
+  objects, so `getBuiltinModelDataGeneratedAt()` remains the official value
+  `1790880788962`.
+- Registering a custom provider or virtual model does not change the built-in
+  provider IDs, model counts, or lookups; the static catalog deliberately
+  excludes extension-owned entries.
+
+`builtinModels().stream()`/`streamSimple()` delegate to the Rust provider
+bridge. Authentication-gated collection methods (`getAuth`, `checkAuth`,
+`getAvailable*`, `login`, `logout`, deferred streams, image generation, and
+classification) are stubs in the static facade; runtime credentials and those
+operations remain owned by `ctx.modelRegistry` and the C8 authentication lane.
 
 ## Verification
 
 Executable differential added at
 [tests/reference/package-sdk-surface.py](../tests/reference/package-sdk-surface.py).
 It imports every supported alias/subpath, exercises TypeBox
-compile/value/`Code`, `StringEnum`, `uuidv7`, catalog reads, custom-provider
-streaming, built-in factory presence, legacy aliases, TUI/coding helpers,
-empty OAuth exports, RPC command discovery, and loads the real GitLab Duo
-custom-provider example with `--list-models`. No network or credentials are
-used.
+compile/value/`Code`, `StringEnum`, `uuidv7`, both builtin catalog operations
+and every builtin getter, custom-provider streaming, built-in factory presence,
+legacy aliases, TUI/coding helpers, empty OAuth exports, RPC command discovery,
+and loads the real GitLab Duo custom-provider example with `--list-models`. It
+records the builtin catalog again after registering an extension provider and
+virtual model. No network or credentials are used.
 
 ```sh
 cargo build --locked --offline
@@ -171,7 +199,14 @@ The fixture confirms, by value, rather than by symbol presence alone:
   `["system","user"]` roles, and unregisters by `sourceId`.
 - All ten built-in API factory names and legacy stream aliases exist.
 - `getBuiltinProviders()` is exactly equal to Pi's list (42 providers), and
-  `getBuiltinModels("anthropic")` has the same ordered model IDs.
+  `getBuiltinModels("anthropic")` has the same ordered model IDs and complete
+  model objects for representative chat, image, classifier, and Radius rows.
+- `builtinProviders()` and `builtinModels()` match Pi's provider names, base
+  URLs, auth key sets, per-provider model counts, method kinds, identity
+  behavior, collection keys, and unknown-provider behavior.
+- `builtinModels()` reports 1,532 chat models and 1,604 total models; custom
+  providers and virtual models are absent before, during, and after
+  registration.
 - `getBuiltinModelDataGeneratedAt()` is `1790880788962`.
 - The Pi examples' TUI and coding-agent helper imports resolve.
 - OAuth modules have the same empty runtime key set as Pi.
@@ -202,9 +237,12 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
   are not complete. `pi-ai/models`, `./api/*`, `./utils/*`,
   `./bedrock-provider`, and `./bun-oauth` are not extension virtual modules
   in Pi either, so extensions cannot rely on them here.
-- **`providers/all` generated data**: `builtinProviders()` / `builtinModels()`
-  throw; the getter list excludes dynamic providers, while model contents are
-  the live Rust catalog (a superset for providers extended at runtime).
+- **`providers/all` authentication-gated collection methods**:
+  `builtinModels().getAuth`, `checkAuth`, `getAvailable*`, `login`, `logout`,
+  deferred streams, image generation, and classification are intentionally
+  static stubs. They do not resolve credentials or call provider APIs; use
+  `ctx.modelRegistry` for runtime auth and those operations. The C8 lane owns
+  caller-visible provider authentication.
 - **TUI rendering**: module and argument behavior are present, but exact cell
   painting is outside this assignment. Known differences remain in
   `Text.render()` padding, ANSI-aware `truncateToWidth()`, and an extra Rust

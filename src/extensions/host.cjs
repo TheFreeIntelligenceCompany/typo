@@ -21,7 +21,7 @@ const toolSources = new Map();
 const toolRenderState = new Map();
 const markdownTransformers = [];
 let rendererSession;
-let themeApi, customUi, componentTools, transcriptApi, validationUrl;
+let themeApi, customUi, componentTools, transcriptApi, validationUrl, builtinCatalogApi;
 let componentBindings;
 let editorFactory, editorComponent, submittedEditorText, nativeEditorDraft;
 let embeddedWorking;
@@ -850,27 +850,25 @@ export default exports_value;
         export const getProviders = () => modelCatalog?.providers() ?? [];
     `;
     const providersAll = `
-        // Static catalog reads backed by the Rust host's current registry snapshot.
-        const catalog = globalThis[Symbol.for("pi-port.model-catalog")];
-        const read = (type,provider,id) => catalog?.model(type,provider,id);
-        const readAll = (type,provider) => catalog?.models(type,provider) ?? [];
-        export const getBuiltinModel = (provider,id) => read("chat",provider,id);
-        export const getBuiltinImageModel = (provider,id) => read("image",provider,id);
-        export const getBuiltinClassifierModel = (provider,id) => read("classifier",provider,id);
-        export const getBuiltinProviders = () => catalog?.providers() ?? [];
-        export const getBuiltinModels = provider => readAll("chat",provider);
-        export const getBuiltinImageModels = provider => readAll("image",provider);
-        export const getBuiltinClassifierModels = provider => readAll("classifier",provider);
-        export const getAllBuiltinModels = provider => [
-            ...getBuiltinModels(provider),...getBuiltinImageModels(provider),...getBuiltinClassifierModels(provider)
-        ];
+        // The pinned built-in package catalog, independent of the runtime model
+        // registry: extension providers and virtual models never appear here.
+        const builtin = globalThis[Symbol.for("pi-port.builtin-catalog")];
+        const requireBuiltin = () => {
+            if (!builtin) throw new Error("built-in package catalog is unavailable");
+            return builtin;
+        };
+        export const getBuiltinModel = (provider,id) => builtin?.builtinModel("chat",provider,id);
+        export const getBuiltinImageModel = (provider,id) => builtin?.builtinModel("image",provider,id);
+        export const getBuiltinClassifierModel = (provider,id) => builtin?.builtinModel("classifier",provider,id);
+        export const getBuiltinProviders = () => builtin?.builtinProviderIds() ?? [];
+        export const getBuiltinModels = provider => requireBuiltin().builtinModelsOfType("chat",provider);
+        export const getBuiltinImageModels = provider => requireBuiltin().builtinModelsOfType("image",provider);
+        export const getBuiltinClassifierModels = provider => requireBuiltin().builtinModelsOfType("classifier",provider);
+        export const getAllBuiltinModels = provider => requireBuiltin().allBuiltinModels(provider);
         export const getBuiltinModelDataGeneratedAt = () => 1790880788962;
-        export function builtinProviders() {
-            throw new Error("builtinProviders() is unavailable in the pi-port extension host; use ctx.modelRegistry");
-        }
-        export function builtinModels() {
-            throw new Error("builtinModels() is unavailable in the pi-port extension host; use ctx.modelRegistry");
-        }
+        export const builtinProviders = () => requireBuiltin().builtinProviders();
+        export const builtinModels = () => requireBuiltin().builtinModels();
+        export const radiusProvider = options => requireBuiltin().radiusProvider(options);
     `;
     const modules = new Map([
         ["typebox", request.typebox],
@@ -924,7 +922,7 @@ export default exports_value;
         ["@earendil-works/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@mariozechner/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@earendil-works/pi-ai/providers/all", providersAll],
-        ["@mariozechner/pi-ai/providers/all", providersAll],
+        ["@mariozechner/pi-ai/providers/all", `export * from "@earendil-works/pi-ai/providers/all";`],
     ]);
     registerHooks({
         resolve(name, context, next) {
@@ -1738,6 +1736,8 @@ async function initialize(request) {
         transcriptApi=await import(transcriptUrl);
         modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));
         validationUrl="data:text/javascript;base64,"+Buffer.from(request.toolValidation).toString("base64");
+        builtinCatalogApi=await import("data:text/javascript;base64,"+Buffer.from(request.builtinCatalog).toString("base64"));
+        globalThis[Symbol.for("pi-port.builtin-catalog")]=builtinCatalogApi;
         globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
         globalThis[Symbol.for("pi-port.model-catalog")]={
             model:(type,provider,id) => registryGroup(type,provider)?.get(id),

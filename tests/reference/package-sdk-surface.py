@@ -86,6 +86,93 @@ export default function (pi) {
       compatGetProviders: compat.getProviders().includes("anthropic"),
     });
 
+    const builtin1 = providersAll.builtinProviders();
+    const builtin2 = providersAll.builtinProviders();
+    const collection1 = providersAll.builtinModels();
+    const collection2 = providersAll.builtinModels();
+    const anthropic = builtin1.find(provider => provider.id === "anthropic");
+    const radius = builtin1.find(provider => provider.id === "radius");
+    record("builtinCatalog", {
+      providerIds: builtin1.map(provider => provider.id),
+      providerNames: builtin1.map(provider => provider.name),
+      providerCount: builtin1.length,
+      providerKeys: Object.keys(anthropic).sort(),
+      radiusKeys: Object.keys(radius).sort(),
+      baseUrls: builtin1.filter(provider => provider.baseUrl).map(provider => [provider.id, provider.baseUrl]),
+      authKeys: builtin1.map(provider => [provider.id, Object.keys(provider.auth).sort()]),
+      modelCounts: builtin1.map(provider => [provider.id, provider.getModels().length,
+        typeof provider.getAllModels === "function" ? provider.getAllModels().length : null]),
+      firstModels: builtin1.map(provider => [provider.id, provider.getModels()[0]?.id ?? null,
+        provider.getModels()[0]?.provider ?? null]),
+      methodKinds: builtin1.map(provider => [provider.id, typeof provider.filterModels,
+        typeof provider.refreshModels, typeof provider.generateImages, typeof provider.classify]),
+      providerIdentity: [builtin1 !== builtin2, builtin1[0] !== builtin2[0],
+        anthropic.getModels() !== anthropic.getModels(), anthropic.getModels()[0] === anthropic.getModels()[0]],
+      collection: {
+        keys: Object.keys(collection1).sort(),
+        providerIds: collection1.getProviders().map(provider => provider.id),
+        providerCount: collection1.getProviders().length,
+        modelCount: collection1.getModels().length,
+        allModelCount: collection1.getAllModels().length,
+        anthropicCount: collection1.getModels("anthropic").length,
+        anthropicFirst: collection1.getModel("anthropic", "claude-haiku-4-5")?.name,
+        radius: [collection1.getModel("radius", "balanced")?.id, collection1.getModel("radius", "balanced")?.api],
+        unknown: [collection1.getProvider("not-builtin"), collection1.getModels("not-builtin"),
+          collection1.getModel("not-builtin", "x")],
+        identity: [collection1 !== collection2,
+          collection1.getProviders()[0] !== collection2.getProviders()[0],
+          collection1.getProviders()[0] !== builtin1[0],
+          collection1.getModel("anthropic", "claude-haiku-4-5") ===
+            builtin1.find(provider => provider.id === "anthropic").getModels()
+              .find(model => model.id === "claude-haiku-4-5")],
+      },
+      getters: {
+        providers: providersAll.getBuiltinProviders().map(id => [id,
+          providersAll.getBuiltinModels(id).length,
+          providersAll.getBuiltinImageModels(id).length,
+          providersAll.getBuiltinClassifierModels(id).length]),
+        anthropicSame: providersAll.getBuiltinModels("anthropic")[0] ===
+          providersAll.getBuiltinModels("anthropic")[0],
+        imageProviders: providersAll.getBuiltinProviders()
+          .filter(id => providersAll.getBuiltinImageModels(id).length > 0),
+        classifierProviders: providersAll.getBuiltinProviders()
+          .filter(id => providersAll.getBuiltinClassifierModels(id).length > 0),
+        unknown: [providersAll.getBuiltinModels("not-builtin"),
+          providersAll.getAllBuiltinModels("not-builtin")],
+        radiusExport: typeof providersAll.radiusProvider,
+        radiusModels: providersAll.radiusProvider().getModels().length,
+      },
+      modelObjects: {
+        anthropic: providersAll.getBuiltinModel("anthropic", "claude-haiku-4-5"),
+        radius: providersAll.getBuiltinModel("radius", "balanced"),
+        image: providersAll.getBuiltinImageModel("openrouter", "black-forest-labs/flux.2-flex"),
+        classifier: providersAll.getBuiltinClassifierModel("typesafe", "jev-latest"),
+      },
+    });
+
+    pi.registerProvider("surface-custom", {api: "openai-completions",
+      baseUrl: "http://127.0.0.1:1/v1", apiKey: "fixture", models: [{id: "sm", name: "SM"}]});
+    pi.registerVirtualModel({provider: "surface-virtual", id: "svm", name: "SVM",
+      route: async () => ({model: {provider: "anthropic", id: "claude-haiku-4-5"}})});
+    const afterProviders = providersAll.builtinProviders();
+    const afterModels = providersAll.builtinModels();
+    record("builtinAfterRegistration", {
+      providerIds: afterProviders.map(provider => provider.id),
+      providerCount: afterProviders.length,
+      modelProviderIds: afterModels.getProviders().map(provider => provider.id),
+      modelCount: afterModels.getModels().length,
+      allModelCount: afterModels.getAllModels().length,
+      customProvider: afterModels.getProvider("surface-custom"),
+      customModel: afterModels.getModel("surface-custom", "sm"),
+      virtualProvider: afterModels.getProvider("surface-virtual"),
+      virtualModel: afterModels.getModel("surface-virtual", "svm"),
+      staticCustom: providersAll.getBuiltinModels("surface-custom"),
+      staticVirtual: providersAll.getBuiltinModels("surface-virtual"),
+      staticProviderIds: providersAll.getBuiltinProviders().filter(id => id.startsWith("surface-")),
+      unchanged: JSON.stringify(afterProviders.map(provider => provider.id)) ===
+        JSON.stringify(builtin1.map(provider => provider.id)),
+    });
+
     const api = "fixture-compat-api";
     let normalized;
     compat.registerApiProvider({

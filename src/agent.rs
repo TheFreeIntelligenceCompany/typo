@@ -5063,8 +5063,11 @@ impl Agent {
             };
             let needs_start = !start.emitted();
             let mut assistant = initial;
-            stream.finish_message(&mut assistant, &conn.descriptor);
             let transport_failed = response.is_err();
+            if transport_failed && conn.descriptor["api"] == "pi-messages" {
+                stream.pi_messages.transport_failed();
+            }
+            stream.finish_message(&mut assistant, &conn.descriptor);
             let mut reply = match response {
                 Ok((reply, reason)) => {
                     assistant["stopReason"] = match reason.as_str() {

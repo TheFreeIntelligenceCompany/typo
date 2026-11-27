@@ -193,6 +193,13 @@ impl Response {
         events.update(packet.clone())?;
         Ok(None)
     }
+    pub(crate) fn transport_failed(&mut self) {
+        // A gateway error frame carries its partial answer. A broken stream
+        // produces a new, empty assistant error after any published deltas.
+        if !self.metadata.has_key("stopReason") {
+            self.content.clear();
+        }
+    }
     pub(crate) fn apply(self, message: &mut Value) {
         message["content"] = self.content.into();
         for (key, value) in self.metadata.entries() {
@@ -243,7 +250,7 @@ mod tests {
             .unwrap()
             .expect("terminal event completes the message");
         assert_eq!(stop, "stop");
-        assert_eq!(message["content"][0]["text"].as_str(), Some("lumen-68453"));
+        assert_eq!(message["content"].as_str(), Some("lumen-68453"));
     }
 
     #[test]
@@ -271,7 +278,7 @@ mod tests {
             .unwrap()
             .expect("terminal event completes the message");
         assert_eq!(stop, "tool_calls");
-        assert_eq!(message["content"][0]["name"].as_str(), Some("read"));
+        assert_eq!(message["tool_calls"][0]["function"]["name"].as_str(), Some("read"));
     }
 
     #[test]

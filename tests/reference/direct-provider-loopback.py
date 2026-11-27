@@ -349,6 +349,7 @@ RPC_APIS = [entry for entry in APIS if entry[1] != "bedrock-converse-stream"]
 FIXTURE_ENV = {
     "AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
     "AWS_REGION": "us-east-1", "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_BEDROCK_FORCE_HTTP1": "1",  # ThreadingHTTPServer serves HTTP/1.x.
 }
 
 def models_json(port):
@@ -464,7 +465,9 @@ def run_rpc_scenario(exe, base_models, provider, api, scenario, failures):
             # the abort below could never be sent while streaming/retrying.
             rpc.send({"type": "prompt", "id": "p1", "message": f"{prompt_word} please reply"})
             if scenario == "abort_stream":
-                rpc.wait_for(lambda f: f.get("type") == "message_update", "message_update")
+                rpc.wait_for(lambda f: f.get("type") == "message_update"
+                             and (f.get("assistantMessageEvent") or {}).get("delta") == "partial-",
+                             "delivery of partial text")
                 rpc.command({"type": "abort", "id": "a1"})
             elif scenario == "abort_retry":
                 rpc.wait_for(lambda f: f.get("type") == "auto_retry_start", "auto_retry_start")

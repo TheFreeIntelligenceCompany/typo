@@ -504,7 +504,7 @@ mod tests {
         response.event(&object! {id:"c1",choices:[{delta:{content:"lo"},finish_reason:"stop"}],usage:{prompt_tokens:5,completion_tokens:2,total_tokens:7}}, &model(), &events).unwrap();
         let (message, stop) = response.finish(&model(), &events).unwrap();
         assert_eq!(stop, "stop");
-        assert_eq!(message["content"][0]["text"].as_str(), Some("hello"));
+        assert_eq!(message["content"].as_str(), Some("hello"));
     }
 
     #[test]
@@ -515,8 +515,8 @@ mod tests {
         response.event(&object! {id:"c1",choices:[{delta:{tool_calls:[{index:0,function:{arguments:"\"marker.txt\"}"}}]},finish_reason:"tool_calls"}]}, &model(), &events).unwrap();
         let (message, stop) = response.finish(&model(), &events).unwrap();
         assert_eq!(stop, "tool_calls");
-        assert_eq!(message["content"][0]["name"].as_str(), Some("read"));
-        assert_eq!(message["content"][0]["arguments"]["path"].as_str(), Some("marker.txt"));
+        assert_eq!(message["tool_calls"][0]["function"]["name"].as_str(), Some("read"));
+        assert_eq!(json::parse(message["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap()["path"].as_str(), Some("marker.txt"));
     }
 
     #[test]

@@ -15,6 +15,54 @@ this worktree with `cargo build --locked --release` (first attempt failed
 with ENOSPC at 117 MiB free disk; retry succeeded in 2m06s after space was
 freed externally).
 
+## Revision pin — formal results describe only the measured revision
+
+Every number in this audit was measured at `ce40c76` (above). That pin does
+not transfer to later commits, including the integration base
+`d7255f7803da8ff4879358257d65eb878f119469` or any commit after it. Quoting a
+speed or memory ratio for a newer revision requires a fresh manifest from
+`benchmarks/verify_release.py` (see below) recorded at that revision, on a
+quiet machine. Do not edit the tables in this file to a new revision without
+re-measuring; add a new dated section instead.
+
+Coverage against the requested release evidence:
+
+| Requested evidence | Harness / gate | Status at the pinned revision |
+| --- | --- | --- |
+| Startup (version, RPC start + `get_state`) | `benchmarks/cli.py` | Measured, noisy (below) |
+| Peak memory | `benchmarks/cli.py --peak-rss`, `benchmarks/catalog.py` | cli.py measured; catalog not run |
+| Large-session resume | `benchmarks/extended.py` (20,000 messages, RPC) | Measured, noisy (below) |
+| End-to-end workload | `benchmarks/extended.py` loopback (read tool + reply) | One outside-sandbox smoke sample only |
+| Artifact / attribution | `benchmarks/verify_release.py` (new gate) | Gate added after the pin; run at measurement time |
+| GitHub verification | `.github/workflows/platform-matrix.yml` (`workflow_dispatch`) | Defined, first run still pending |
+
+`benchmarks/verify_release.py` binds a measured candidate to its source:
+it records full SHA-256, size, native format/architecture (Mach-O/ELF/PE
+magic, no `file` dependency), live `--version` for both binaries (run with
+the synthetic `fixture` credential only), Cargo name/version/license, the
+attribution files listed below, benchmark-harness parse checks, and the
+platform-workflow invariants. This port's binary embeds no git revision,
+so the manifest's `--candidate-revision` is operator-supplied provenance:
+with `--strict` the gate fails on a dirty tree or when HEAD differs from
+that revision. Formal rerun, before any claim:
+
+```sh
+cargo build --locked --release
+python3 benchmarks/verify_release.py /tmp/pi-v100-darwin-reference/pi/pi \
+  target/release/pi-port --candidate-revision "$(git rev-parse HEAD)" \
+  --strict --json /tmp/pi-release-manifest.json
+python3 benchmarks/cli.py /tmp/pi-v100-darwin-reference/pi/pi target/release/pi-port --runs 11 --peak-rss
+python3 benchmarks/extended.py /tmp/pi-v100-darwin-reference/pi/pi target/release/pi-port --runs 5 --peak-rss
+```
+
+In this hardening pass `benchmarks/extended.py` also stopped sharing state
+between measured runs: each invocation now gets a fresh workspace, a fresh
+copy of the 20,000-message fixture (opening a session may migrate it), and
+loopback `models.json` in its own isolated agent directory; `--runs` and
+`--peak-rss` platform are validated as in `cli.py`, and the resume workload
+now also requires a successful `get_state` reply. No number above was
+re-measured for these harness changes.
+
 ## Concurrent load — these numbers are NOT final
 
 `uptime` load averages during measurement ranged from ~45 to ~170 on a
@@ -126,6 +174,9 @@ in this worktree — the platform matrix is owned by the platforms worktree.
 All of the following must be rerun after the parallel worktrees integrate,
 on a quiet machine (load ≪ core count), before any speed/memory claim:
 
+0. `benchmarks/verify_release.py <reference> <candidate> --candidate-revision
+   "$(git rev-parse HEAD)" --strict --json <scratch>/pi-release-manifest.json`
+   first, so every number below is bound to the measured artifact hashes.
 1. `benchmarks/cli.py --runs 11 --peak-rss` (all three workloads).
 2. `benchmarks/extended.py --runs 5 --peak-rss`, including the loopback
    agent workload, which additionally needs a sandbox that permits

@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -77,6 +78,8 @@ def resume_workload(command, session, count, directory, env, peak_rss):
                                 directory, env, stdin, peak_rss)
     replies = {r["id"]: r for r in map(json.loads, stdout.splitlines())
                if r.get("type") == "response"}
+    if not replies.get("s", {}).get("success"):
+        raise ValueError(f"Resume get_state failed from {command}")
     messages = replies["m"]["data"]["messages"]
     if len(messages) != count or messages[-1]["content"][0]["text"] != f"Benchmark message {count - 1}":
         raise ValueError(f"Resume returned {len(messages)} messages from {command}")
@@ -110,12 +113,16 @@ class LoopbackProvider(http.server.BaseHTTPRequestHandler):
 
 
 def loopback_workload(command, directory, env, peak_rss):
+    # directory is a per-run workspace; the provider config belongs in the
+    # isolated agent dir named by env, never in a directory shared across runs.
+    agent_dir = Path(env["PI_CODING_AGENT_DIR"])
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    LoopbackProvider.calls = 0
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LoopbackProvider)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        LoopbackProvider.calls = 0
-        (directory / "models.json").write_text(json.dumps({"providers": {"local": {
+        (agent_dir / "models.json").write_text(json.dumps({"providers": {"local": {
             "api": "openai-completions",
             "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
             "apiKey": "fixture",
@@ -151,32 +158,45 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--peak-rss", action="store_true")
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be positive")
+    if args.peak_rss and sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        parser.error("--peak-rss requires macOS or Linux")
     commands = [args.reference.resolve(), args.candidate.resolve()]
+    for command in commands:
+        if not command.is_file():
+            parser.error(f"benchmark binary not found: {command}")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         session, count = large_session(directory)
+        # Each invocation gets a fresh workspace and its own copy of the
+        # session fixture: opening a session may migrate or checkpoint it,
+        # so reference and candidate must never share the measured file.
+        def run_resume(command, env, workspace):
+            copied = workspace / "large.jsonl"
+            shutil.copyfile(session, copied)
+            return resume_workload(command, copied, count, workspace, env, args.peak_rss)
+
+        def run_loopback(command, env, workspace):
+            return loopback_workload(command, workspace, env, args.peak_rss)
+
         workloads = [
-            ("Large-session resume + get_messages",
-             lambda c, env: resume_workload(c, session, count, directory, env, args.peak_rss)),
-            ("Loopback agent (read tool + final text)",
-             lambda c, env: loopback_workload(c, directory, env, args.peak_rss)),
+            ("Large-session resume + get_messages", run_resume),
+            ("Loopback agent (read tool + final text)", run_loopback),
         ]
         for label, workload in workloads:
             samples = [[], []]
             memory = [[], []]
+            slug = "resume" if "resume" in label else "loopback"
             for run in range(args.runs + 1):
                 for index in ([0, 1] if run % 2 == 0 else [1, 0]):
-                    profile = directory / f"profile-{index}"
-                    profile.mkdir(exist_ok=True)
+                    profile = directory / f"{slug}-{index}-run{run}"
+                    profile.mkdir(parents=True)
                     env = dict(PATH=os.environ["PATH"], HOME=str(profile),
                                PI_CODING_AGENT_DIR=str(profile / "agent"),
                                PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", NO_COLOR="1",
                                OPENROUTER_API_KEY="fixture")
-                    # Loopback provider config must live in the agent dir.
-                    if "Loopback" in label:
-                        env["PI_CODING_AGENT_DIR"] = str(directory)
-                        env["HOME"] = str(directory)
-                    ms, rss = workload(commands[index], env)
+                    ms, rss = workload(commands[index], env, profile)
                     if run:
                         samples[index].append(ms)
                         if rss is not None:

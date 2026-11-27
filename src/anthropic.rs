@@ -702,6 +702,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tool_streaming_compatibility_matches_anthropic_request_headers() {
+        let function = object! {name:"lookup",description:"Look up a value",parameters:{
+            "type":"object",properties:{value:{"type":"string"}}
+        }};
+        let eager_model = object! {};
+        let legacy_model = object! {compat:{supportsEagerToolInputStreaming:false}};
+        let eager_tool = tool_definition(&function, &eager_model);
+        let legacy_tool = tool_definition(&function, &legacy_model);
+        assert_eq!(eager_tool["eager_input_streaming"], true);
+        assert!(!legacy_tool.has_key("eager_input_streaming"));
+
+        let eager_request = object! {tools:json::array![eager_tool]};
+        let legacy_request = object! {tools:json::array![legacy_tool]};
+        let empty_request = object! {};
+        assert!(betas(&eager_model, &eager_request, &object! {}, false).is_empty());
+        assert_eq!(
+            betas(&legacy_model, &legacy_request, &object! {}, false),
+            ["fine-grained-tool-streaming-2025-05-14"]
+        );
+        assert!(betas(&legacy_model, &empty_request, &object! {}, false).is_empty());
+    }
+
+    #[test]
     fn fallback_usage_applies_tier_prices_and_long_cache_writes() {
         let model = object! {id:"requested",provider:"local",compat:object!{
             allowedFallbackModels:json::array![object!{provider:"local",model:"served",cost:object!{

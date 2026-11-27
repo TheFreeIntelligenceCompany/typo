@@ -648,16 +648,11 @@ pub fn overflow_error(error: &str, provider: &str) -> bool {
     {
         return false;
     }
-    PATTERN.is_match(error)
-        || (provider == "cerebras"
-            && [
-                "400 (no body)",
-                "413 (no body)",
-                "400 status code (no body)",
-                "413 status code (no body)",
-            ]
-            .iter()
-            .any(|p| lower.starts_with(p)))
+    static CEREBRAS_BODYLESS: std::sync::LazyLock<regex_lite::Regex> =
+        std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(r"(?i)^4(?:00|13)\s*(?:status code)?\s*\(no body\)").unwrap()
+        });
+    PATTERN.is_match(error) || (provider == "cerebras" && CEREBRAS_BODYLESS.is_match(error))
 }
 
 /// Match Pi's `isContextOverflow` for error messages, silent usage overflow, and
@@ -1167,7 +1162,12 @@ mod overflow_tests {
     // Overflow.test.ts:95
     #[test]
     fn overflow_only_treats_bodyless_400_and_413_errors_as_overflow_for_cerebras() {
-        for error in ["400 status code (no body)", "413 status code (no body)"] {
+        for error in [
+            "400 status code (no body)",
+            "413 status code (no body)",
+            "413\tSTATUS CODE  (no body)",
+            "400(no body)",
+        ] {
             assert!(is_context_overflow(
                 &error_message(error, "cerebras"),
                 Some(131072)
@@ -1176,6 +1176,13 @@ mod overflow_tests {
                 &error_message(error, "opencode-go"),
                 Some(1000000)
             ));
+        }
+        for error in [
+            "500 (no body)",
+            "prefix: 413 (no body)",
+            "400 status (no body)",
+        ] {
+            assert!(!overflow_error(error, "cerebras"), "{error}");
         }
     }
 

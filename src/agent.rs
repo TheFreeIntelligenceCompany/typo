@@ -1755,11 +1755,8 @@ impl Agent {
         if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(());
         }
-        let window = self.context_window().unwrap_or(0);
-        let reserve = self
-            .settings
-            .compaction
-            .tokens("reserveTokens", self.selected()?)?;
+        let selected = self.selected()?;
+        let reserve = self.settings.compaction.tokens("reserveTokens", selected)?;
         let session = self.session.as_ref().ok_or("Missing session")?;
         let assistant = session
             .branch_entries()
@@ -1768,6 +1765,36 @@ impl Agent {
         let Some(assistant) = assistant else {
             return Ok(());
         };
+        let message = &assistant["message"];
+        let routed = if selected.descriptor["api"] == "pi-virtual" {
+            crate::catalog::physical_model(
+                message["provider"].as_str().unwrap_or_default(),
+                message["model"].as_str().unwrap_or_default(),
+                &self.prompt_resources.providers,
+            )
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        let same_model = routed.is_some()
+            || (message["model"] == selected.model.as_str()
+                && message["provider"] == selected.provider.as_str()
+                && selected.descriptor["api"] != "pi-virtual");
+        let window = routed.as_ref().unwrap_or(&selected.descriptor)["contextWindow"]
+            .as_u64()
+            .unwrap_or(0);
+        if same_model
+            && message["stopReason"] == "stop"
+            && crate::compaction::is_context_overflow(message, Some(window))
+            && !session
+                .branch_entries()
+                .take_while(|entry| entry["id"] != assistant["id"])
+                .any(|entry| entry["type"] == "context_edit")
+        {
+            self.auto_compact(sink, "overflow", false, streaming)?;
+            return Ok(());
+        }
         let edited = session
             .branch_entries()
             .take_while(|e| e["type"] != "compaction")
@@ -1792,21 +1819,7 @@ impl Agent {
         if window == 0 || u128::from(tokens) + u128::from(reserve) <= u128::from(window) {
             return Ok(());
         }
-        let m = &assistant["message"];
-        let input = m["usage"]["input"]
-            .as_u64()
-            .unwrap_or(0)
-            .saturating_add(m["usage"]["cacheRead"].as_u64().unwrap_or(0));
-        let reason = if m["stopReason"] == "stop"
-            && input > window
-            && m["model"] == self.selected()?.model.as_str()
-            && m["provider"] == self.selected()?.provider.as_str()
-        {
-            "overflow"
-        } else {
-            "threshold"
-        };
-        self.auto_compact(sink, reason, false, streaming)?;
+        self.auto_compact(sink, "threshold", false, streaming)?;
         Ok(())
     }
 
@@ -4483,16 +4496,6 @@ impl Agent {
         Ok(text)
     }
 
-    fn emit_json_settled(&self, sink: &Events) -> Result<(), Error> {
-        // Pi forwards `agent_settled` to single-shot subscribers whether
-        // or not an extension listens for it; inference only emits it for
-        // listeners, so the compaction race emits the missing boundary.
-        if self.extensions.listens("agent_settled") {
-            return Ok(());
-        }
-        self.emit_lifecycle(object! {"type":"agent_settled"}, sink)
-    }
-
     fn wait_hook_outcome(
         &mut self,
         outcome: &std::sync::mpsc::Receiver<Result<Value, String>>,
@@ -4633,18 +4636,15 @@ impl Agent {
                     crate::rpc::StartedInput::ExtensionUser(followup, expand),
                     sink,
                 );
-                self.emit_json_settled(sink)?;
                 let before_start = self.wait_hook_outcome(&original_rx, &service_rx, sink)?;
                 let text = self.finish_user_prompt(original, &before_start, sink)?;
                 self.run_deferred_hooks(sink)?;
-                self.emit_json_settled(sink)?;
                 Ok(text)
             }
             Winner::Followup(Err(_)) => {
                 let before_start = self.wait_hook_outcome(&original_rx, &service_rx, sink)?;
                 let text = self.finish_user_prompt(original, &before_start, sink)?;
                 self.run_deferred_hooks(sink)?;
-                self.emit_json_settled(sink)?;
                 Ok(text)
             }
             Winner::Original(Err(error)) => Err(error.into()),
@@ -4652,7 +4652,6 @@ impl Agent {
                 let concurrent_followup = poll_loser(self, &followup_rx).is_some();
                 let text = self.finish_user_prompt(original, &result, sink)?;
                 self.run_deferred_hooks(sink)?;
-                self.emit_json_settled(sink)?;
                 if !concurrent_followup
                     && let Ok(value) = self.wait_hook_outcome(&followup_rx, &service_rx, sink)
                 {
@@ -5302,6 +5301,10 @@ impl Agent {
             let context = self.lifecycle_context(&event, sink)?;
             self.lifecycle_with_session_actions(event, context, sink)?;
         }
+        // RPC publishes settlement after applying the run's final state.
+        if sink.mode() == "json" {
+            sink.emit(object! {"type":"agent_settled"})?;
+        }
         result
     }
     fn run_boundary(&mut self, mut event: Value, sink: &Events) -> Result<bool, Error> {
@@ -5833,7 +5836,7 @@ impl Agent {
                     if self.recover_overflow(
                         sink,
                         &mut overflow_attempted,
-                        cut_short,
+                        !overflow,
                         &mut turn_index,
                         &mut new_messages,
                     )? {

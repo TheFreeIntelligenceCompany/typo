@@ -11,6 +11,21 @@ use std::{
     process::{Command, Stdio},
 };
 
+fn last_agent_end(output: impl AsRef<[u8]>) -> JsonValue {
+    std::str::from_utf8(output.as_ref())
+        .unwrap()
+        .lines()
+        .rev()
+        .map(|line| json::parse(line).unwrap())
+        .find(|event| event["type"] == "agent_end")
+        .expect("agent_end event")
+}
+
+fn agent_end_messages(events: &[JsonValue]) -> &JsonValue {
+    let end = events.iter().rfind(|event| event["type"] == "agent_end").expect("agent_end event");
+    &end["messages"]
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(label: &str, script: &str) -> Self {
@@ -98,7 +113,8 @@ printf 'data: {"model":"later-model","id":"later-id","choices":[{"delta":{"conte
             "message_update",
             "message_end",
             "turn_end",
-            "agent_end"
+            "agent_end",
+            "agent_settled"
         ]
     );
     for update in &events[8..12] {
@@ -409,14 +425,7 @@ fn incomplete_stream_reports_assistant_error_in_json_mode() {
     fs::write(f.0.join("settings.json"), r#"{"retry":{"baseDelayMs":0}}"#).unwrap();
     let output = f.command().output().unwrap();
     assert!(output.status.success());
-    let last = json::parse(
-        std::str::from_utf8(&output.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let last = last_agent_end(&output.stdout);
     assert_eq!(last["type"], "agent_end");
     assert_eq!(last["messages"][2]["stopReason"], "error");
     assert_eq!(last["messages"][2]["content"][0]["text"], "unfinished");
@@ -495,14 +504,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason"
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let end = json::parse(
-            std::str::from_utf8(&output.stdout)
-                .unwrap()
-                .lines()
-                .last()
-                .unwrap(),
-        )
-        .unwrap();
+        let end = last_agent_end(&output.stdout);
         let assistant = end["messages"].members().last().unwrap();
         assert_eq!(assistant["provider"], "local");
         assert_eq!(assistant["model"], "coder:7b");
@@ -615,7 +617,7 @@ DATA
         assert_eq!(kind.as_str(), Some(want_kind));
         assert_eq!(index.as_u32(), Some(want_index));
     }
-    let final_message = &events.last().unwrap()["messages"][2];
+    let final_message = &agent_end_messages(&events)[2];
     assert_eq!(final_message["content"][0]["thinking"], "considering");
     assert_eq!(final_message["content"][1]["text"], "reply");
 }
@@ -965,7 +967,7 @@ sys.exit(22)
             .lines()
             .map(|row| json::parse(row).unwrap())
             .collect();
-        let assistant = events.last().unwrap()["messages"].members().last().unwrap();
+        let assistant = agent_end_messages(&events).members().last().unwrap();
         let retries: Vec<_> = events
             .iter()
             .filter(|event| event["type"] == "auto_retry_start")
@@ -1426,7 +1428,7 @@ EOF
             String::from_utf8_lossy(&output.stderr)
         );
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["usage"]["totalTokens"], 20);
         assert_eq!(message["content"][0]["thinking"], "weighing options");
@@ -1467,12 +1469,7 @@ EOF
             .output()
             .unwrap();
         assert!(output.status.success());
-        let last = std::str::from_utf8(&output.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap();
-        let event = json::parse(last).unwrap();
+        let event = last_agent_end(&output.stdout);
         let message = &event["messages"][2];
         assert_eq!(message["usage"]["totalTokens"], 7);
         assert_eq!(message["content"][0]["thinking"], "weighing options");
@@ -1503,7 +1500,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"content_filter","delta":{"c
     let output = fixture.command().output().unwrap();
     assert!(output.status.success());
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let last = json::parse(stdout.lines().last().unwrap()).unwrap();
+    let last = last_agent_end(stdout);
     assert_eq!(last["type"], "agent_end");
     let msg = &last["messages"][2];
     assert_eq!(msg["content"][0]["text"], "partial");
@@ -1548,7 +1545,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
         r#"["error","max_tokens"]"#
     );
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+    let event = last_agent_end(stdout);
     let message = &event["messages"][2];
     assert_eq!(message["stopReason"], "error");
     assert_eq!(
@@ -1569,7 +1566,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"content_filter","delta":{"c
     let output = fixture.command().output().unwrap();
     assert!(output.status.success());
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let last = json::parse(stdout.lines().last().unwrap()).unwrap();
+    let last = last_agent_end(stdout);
     let message = &last["messages"][2];
     assert_eq!(message["content"][0]["text"], "partial text");
     assert_eq!(message["rawStopReason"], "stop");
@@ -1683,19 +1680,16 @@ fi
     };
     let first = run("first question");
     assert!(first.status.success());
-    let last =
-        |s: &[u8]| json::parse(std::str::from_utf8(s).unwrap().lines().last().unwrap()).unwrap();
-    let message = &last(&first.stdout)["messages"][2];
+    let message = &last_agent_end(&first.stdout)["messages"][2];
     assert_eq!(message["errorMessage"], "provider disconnected");
     assert_eq!(message["stopReason"], "error");
     assert_eq!(message["content"][0]["thinking"], "unfinished reasoning");
     assert_eq!(message["content"][1]["text"], "partial response");
     assert_eq!(message["content"][2]["arguments"]["path"], "unwritten");
     assert_eq!(message["usage"]["totalTokens"], 12);
-    assert_eq!(
-        &last(&fs::read(f.0.join("transcripts/chat.jsonl")).unwrap())["message"],
-        message
-    );
+    let transcript = fs::read_to_string(f.0.join("transcripts/chat.jsonl")).unwrap();
+    let entry = json::parse(transcript.lines().last().unwrap()).unwrap();
+    assert_eq!(&entry["message"], message);
     assert!(!f.0.join("unwritten").exists());
     let second = run("retry question");
     assert!(
@@ -1733,7 +1727,7 @@ DATA
         .lines()
         .map(|s| json::parse(s).unwrap())
         .collect();
-    let content = &events.last().unwrap()["messages"][2]["content"];
+    let content = &agent_end_messages(&events)[2]["content"];
     for event in &events {
         let update = &event["assistantMessageEvent"];
         if let Some(("text" | "thinking", index)) = update["type"]
@@ -1929,14 +1923,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let end = json::parse(
-            std::str::from_utf8(&out.stdout)
-                .unwrap()
-                .lines()
-                .last()
-                .unwrap(),
-        )
-        .unwrap();
+        let end = last_agent_end(&out.stdout);
         end["messages"][2]["model"].to_string()
     };
     let empty = run(&[]);
@@ -2068,14 +2055,7 @@ DATA
     assert_eq!(body["messages"][2]["role"], "user");
     assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "call_1");
     assert!(!body.dump().contains("_anthropic"));
-    let end = json::parse(
-        std::str::from_utf8(&result.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let end = last_agent_end(&result.stdout);
     let assistant = &end["messages"][2];
     assert_eq!(assistant["api"], "anthropic-messages");
     assert_eq!(assistant["content"][0]["thinkingSignature"], "sig");
@@ -2170,7 +2150,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
             String::from_utf8_lossy(&output.stderr)
         );
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["stopReason"], "error");
         assert_eq!(message["rawStopReason"], reason);
@@ -2272,7 +2252,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent: e
             expected
         );
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["stopReason"], "error");
         assert_eq!(message["content"][0]["arguments"].dump(), expected);
@@ -2309,14 +2289,7 @@ DATA
         .output()
         .unwrap();
     assert!(out.status.success());
-    let end = json::parse(
-        std::str::from_utf8(&out.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let end = last_agent_end(&out.stdout);
     let m = &end["messages"][2];
     assert_eq!(m["stopReason"], "error");
     assert_eq!(m["usage"]["input"], 20);
@@ -2501,7 +2474,7 @@ else:
                     .iter()
                     .any(|event| event["type"] == "auto_retry_start")
             );
-            let message = events.last().unwrap()["messages"].members().last().unwrap();
+            let message = agent_end_messages(&events).members().last().unwrap();
             if mode == "retry" {
                 assert_eq!(message["content"][0]["text"], expected);
             } else {
@@ -2785,7 +2758,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
             "{api}"
         );
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["stopReason"], "error");
         assert_eq!(message["errorMessage"], error, "{api}");
@@ -2811,14 +2784,7 @@ DATA
         .output()
         .unwrap();
     assert!(out.status.success());
-    let last = json::parse(
-        std::str::from_utf8(&out.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let last = last_agent_end(&out.stdout);
     let message = &last["messages"][2];
     assert_eq!(message["responseId"], "blocked");
     assert_eq!(message["stopReason"], "error");
@@ -4181,14 +4147,7 @@ emit("response.completed", response=dict(status="completed", model="physical", i
     assert_eq!(body["input"][3]["namespace"], "dynamic_tools");
     assert_eq!(body["input"][4]["call_id"], "call_1");
     assert_eq!(body["input"][4]["output"], "Successfully wrote to document");
-    let last = json::parse(
-        std::str::from_utf8(&out.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let last = last_agent_end(&out.stdout);
     assert_eq!(
         last["messages"][2]["content"][1]["namespace"],
         "dynamic_tools"
@@ -4456,7 +4415,7 @@ export default pi => pi.on("message_update", async ({assistantMessageEvent: even
         "provider"
     );
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+    let event = last_agent_end(stdout);
     let message = &event["messages"][2];
     assert_eq!(message["stopReason"], "error");
     assert_eq!(
@@ -4499,7 +4458,7 @@ printf 'data: %s\n\n' \
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+    let event = last_agent_end(stdout);
     let message = &event["messages"][2];
     assert_eq!(message["stopReason"], "error");
     assert_eq!(message["rawStopReason"], "future");
@@ -4583,7 +4542,7 @@ export default pi => pi.on("message_update", async ({assistantMessageEvent: even
             json::array!["error", raw_reason, error].dump()
         );
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["stopReason"], "error");
         assert_eq!(message["rawStopReason"], raw_reason);
@@ -4664,7 +4623,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
             expected_end
         );
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["stopReason"], "length");
         assert_eq!(message["rawStopReason"], "incomplete.max_output_tokens");
@@ -4748,11 +4707,11 @@ send("response.completed", response={"status":"completed","output":output})
         assert_eq!(fixture.0.join("marker").is_file(), mode == "done");
         assert!(!fixture.0.join("other").is_file());
         if mode == "terminal-only" {
-            let last = events.last().unwrap()["messages"].members().last().unwrap();
+            let last = agent_end_messages(&events).members().last().unwrap();
             assert_eq!(last["stopReason"], "stop");
             assert!(last["content"].is_empty());
         } else if mode != "done" {
-            let last = events.last().unwrap()["messages"].members().last().unwrap();
+            let last = agent_end_messages(&events).members().last().unwrap();
             assert_eq!(last["stopReason"], "error");
             assert_eq!(
                 last["errorMessage"],
@@ -5030,14 +4989,7 @@ printf 'data: {"type":"response.output_item.done","output_index":0,"item":{"id":
         assert_eq!(body["model"], deployment);
         assert!(!body.has_key("prompt_cache_retention"));
         assert_eq!(body["prompt_cache_key"], "event-test");
-        let end = json::parse(
-            std::str::from_utf8(&result.stdout)
-                .unwrap()
-                .lines()
-                .last()
-                .unwrap(),
-        )
-        .unwrap();
+        let end = last_agent_end(&result.stdout);
         let m = &end["messages"][2];
         assert_eq!(m["model"], "gpt-5.4");
         assert_eq!(m["api"], "azure-openai-responses");
@@ -5096,14 +5048,7 @@ esac
         );
         let request = fs::read_to_string(f.0.join("request")).unwrap();
         assert!(request.contains("x-opencode-session: event-test"));
-        let event = json::parse(
-            std::str::from_utf8(&out.stdout)
-                .unwrap()
-                .lines()
-                .last()
-                .unwrap(),
-        )
-        .unwrap();
+        let event = last_agent_end(&out.stdout);
         assert_eq!(event["messages"][2]["api"], api);
         assert_eq!(event["messages"][2]["content"][0]["text"], "answer");
     }
@@ -5809,7 +5754,7 @@ export default pi => {
         .unwrap();
     assert_eq!(nested["parentToolCallId"], "nested");
     assert_eq!(nested["result"]["content"][0]["text"], "replacement");
-    assert_eq!(events.last().unwrap()["type"], "agent_end");
+    assert_eq!(events.last().unwrap()["type"], "agent_settled");
 }
 
 #[test]
@@ -6369,7 +6314,7 @@ export default pi=>{
         .lines()
         .map(|l| json::parse(l).unwrap())
         .collect();
-    let end = &events.last().unwrap()["messages"];
+    let end = agent_end_messages(&events);
     assert_eq!(end[1]["content"][0]["text"], "updated user");
     assert_eq!(end[3]["content"][0]["text"], "updated result");
     assert_eq!(end[4]["content"], json::array![]);
@@ -6429,7 +6374,7 @@ fn message_end_can_recover_a_failed_provider_response() {
         .map(|s| json::parse(s).unwrap())
         .collect();
     assert_eq!(
-        events.last().unwrap()["messages"][2]["content"][0]["text"],
+        agent_end_messages(&events)[2]["content"][0]["text"],
         "local fallback"
     );
     assert!(!events.iter().any(|e| e["type"] == "auto_retry_start"));
@@ -6556,7 +6501,7 @@ export default pi=>{
         .lines()
         .map(|l| json::parse(l).unwrap())
         .collect();
-    let messages = &events.last().unwrap()["messages"];
+    let messages = agent_end_messages(&events);
     assert_eq!(messages.len(), 5);
     assert_eq!(messages[1]["content"][0]["text"], "hello");
     assert_ne!(messages[3]["content"][0]["text"], "edited result");
@@ -7124,7 +7069,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent: e
         "original"
     );
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+    let event = last_agent_end(stdout);
     let message = &event["messages"][2];
     assert_eq!(message["content"][0]["arguments"]["content"], "original");
     assert_eq!(message["stopReason"], "error");
@@ -7212,14 +7157,7 @@ export default pi=>{
         fs::read_to_string(f.0.join("seen")).unwrap(),
         "{\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n"
     );
-    let end = json::parse(
-        std::str::from_utf8(&out.stdout)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let end = last_agent_end(&out.stdout);
     let message = &end["messages"][2];
     assert_eq!(message["errorMessage"], "Invalid Mistral streaming event");
     assert_eq!(message["content"][0]["text"], "partial");
@@ -7492,7 +7430,7 @@ pi.on("context_with_system",({messages})=>{
             String::from_utf8_lossy(&out.stderr)
         );
         let rows = String::from_utf8(out.stdout).unwrap();
-        let end = json::parse(rows.lines().last().unwrap()).unwrap();
+        let end = last_agent_end(&rows);
         assert_eq!(end["messages"][2]["providerThinkingLevel"], "medium");
         let diagnostic = &end["messages"][2]["diagnostics"][0];
         assert_eq!(diagnostic["type"], "anthropic_input_transformations");
@@ -7649,7 +7587,7 @@ if mode == "complete":
             .lines()
             .map(|l| json::parse(l).unwrap())
             .collect::<Vec<_>>();
-        let msg = &events.last().unwrap()["messages"][2];
+        let msg = &agent_end_messages(&events)[2];
         assert_eq!(msg["content"].len(), 2);
         assert_eq!(msg["content"][0]["text"], "working");
         assert_eq!(msg["content"][1]["arguments"]["content"], "part");
@@ -7680,7 +7618,7 @@ if mode == "complete":
             f.0.join("write-result").exists(),
             complete,
             "{}",
-            events.last().unwrap()["messages"]
+            agent_end_messages(&events)
         );
     }
 }
@@ -7961,7 +7899,7 @@ export default pi => pi.on("message_update", async ({assistantMessageEvent: even
             );
         }
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let event = json::parse(stdout.lines().last().unwrap()).unwrap();
+        let event = last_agent_end(stdout);
         let message = &event["messages"][2];
         assert_eq!(message["stopReason"], "error");
         assert_eq!(message["errorMessage"], error);
@@ -8092,7 +8030,7 @@ export default pi=>{
         "bedrock"
     );
     let rows = String::from_utf8(out.stdout).unwrap();
-    let end = json::parse(rows.lines().last().unwrap()).unwrap();
+    let end = last_agent_end(&rows);
     let msg = &end["messages"][4];
     assert_eq!(msg["api"], "bedrock-converse-stream");
     assert!(!msg.has_key("responseId"));
@@ -8244,7 +8182,7 @@ export default pi=>{
         r#"[403,"permission-1"]"#
     );
     let rows = String::from_utf8(out.stdout).unwrap();
-    let end = json::parse(rows.lines().last().unwrap()).unwrap();
+    let end = last_agent_end(&rows);
     let msg = &end["messages"][2];
     assert_eq!(msg["stopReason"], "error");
     assert!(
@@ -8334,7 +8272,7 @@ export default pi=>{
         "from codex"
     );
     let rows = String::from_utf8(out.stdout).unwrap();
-    let end = json::parse(rows.lines().last().unwrap()).unwrap();
+    let end = last_agent_end(&rows);
     let msg = &end["messages"][4];
     assert_eq!(msg["api"], "openai-codex-responses");
     assert_eq!(msg["content"][0]["text"], "done");
@@ -8376,7 +8314,7 @@ printf 'data: {"type":"response.done","response":{"id":"fallback","status":"comp
         String::from_utf8_lossy(&run.stderr)
     );
     let output = String::from_utf8(run.stdout).unwrap();
-    let end = json::parse(output.lines().last().unwrap()).unwrap();
+    let end = last_agent_end(&output);
     let message = &end["messages"][2];
     assert_eq!(message["content"][0]["text"], "SSE reply");
     assert_eq!(
@@ -8437,7 +8375,7 @@ else:
             "{rows}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let end = json::parse(rows.lines().last().unwrap()).unwrap();
+        let end = last_agent_end(&rows);
         let message = &end["messages"][4];
         assert_eq!(
             message["content"][1]["textSignature"], "text-signature",
@@ -8476,7 +8414,7 @@ print('HTTP/1.1 403 Forbidden\r\n\r\n{"error":{"message":"policy rejected","code
         .output()
         .unwrap();
     let rows = String::from_utf8(o.stdout).unwrap();
-    let end = json::parse(rows.lines().last().unwrap()).unwrap();
+    let end = last_agent_end(&rows);
     let msg = &end["messages"][2];
     assert_eq!(msg["stopReason"], "error", "{rows}");
     assert_eq!(

@@ -818,7 +818,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `openrouter-images.test.ts` | 3 | PARTIAL | [tests/terminal.rs::openrouter_permanent_keys_and_loopback_login](../tests/terminal.rs) |
 | `openrouter-oauth.test.ts` | 13 | PARTIAL | [tests/terminal.rs::xai_oauth_device_flow_refresh_and_inference](../tests/terminal.rs) |
 | `openrouter-reasoning-options.test.ts` | 7 | PARTIAL | [tests/terminal.rs::openrouter_permanent_keys_and_loopback_login](../tests/terminal.rs) |
-| `overflow.test.ts` | 20 | PARTIAL | [tests/rpc.rs::context_overflow_recovers_a_single_oversized_turn_and_retries_only_once](../tests/rpc.rs) + Provider behavior exercised via Rust loopback integration: [tests/events.rs](../tests/events.rs), [src/responses.rs](../src/responses.rs), [src/anthropic.rs](../src/anthropic.rs); no 1:1 case mapping asserted |
+| `overflow.test.ts` | 20 | RUST | All 20 original Vitest cases and their corresponding native [detector assertions](../src/compaction.rs) pass in the [paired suite](../tests/reference/upstream-suites/S272681e521.json). |
 | `pi-messages.test.ts` | 9 | PARTIAL | [tests/terminal.rs::renders_streaming_and_saved_tool_and_assistant_messages](../tests/terminal.rs) + Provider behavior exercised via Rust loopback integration: [tests/events.rs](../tests/events.rs), [src/responses.rs](../src/responses.rs), [src/anthropic.rs](../src/anthropic.rs); no 1:1 case mapping asserted |
 | `pre-generation-error.test.ts` | 1 | RUST | [tests/rpc.rs::preflight_failure_returns_a_prompt_error_without_starting_generation](../tests/rpc.rs) |
 | `provider-error-body-passthrough.test.ts` | 1 | RUST | [tests/rpc.rs::assistant_start_follows_provider_acceptance_or_final_error](../tests/rpc.rs) |

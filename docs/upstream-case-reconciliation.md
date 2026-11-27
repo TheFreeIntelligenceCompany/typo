@@ -3485,7 +3485,24 @@ Cases in `packages/ai/test/node-http-proxy.test.ts`:
 - L68 `rejects SOCKS and PAC proxy URLs explicitly` → **UNVERIFIED** —
 - L77 `handles subdomain wildcards, IPv6, and ports in NO_PROXY` → **UNVERIFIED** —
 
-| `oauth-auth.test.ts` | 13 | PARTIAL | 0/0/0/0/13 |
+| `oauth-auth.test.ts` | 13 | PARTIAL | 10/0/0/0/3 |
+
+Cases in `packages/ai/test/oauth-auth.test.ts`:
+
+- L23 `keeps the extension OAuth barrel free of built-in flow implementations` → **UNVERIFIED** —
+- L32 `identifies only subscription-backed OAuth flows as subscriptions` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (authShapes)
+- L46 `anthropic toAuth derives the api key from the access token` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:anthropic)
+- L51 `OpenAI exposes ChatGPT OAuth alongside API-key auth` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (authShapes, oauth:openai)
+- L61 `openai-codex toAuth derives the api key from the access token` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:openai-codex)
+- L66 `openrouter derives the api key and keeps the permanent credential on refresh` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (openrouterPermanentCredential)
+- L72 `xAI toAuth derives the api key from the access token` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:xai)
+- L77 `github-copilot toAuth derives baseUrl from the token proxy endpoint` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:github-copilot)
+- L83 `github-copilot toAuth falls back to the enterprise domain, then the individual endpoint` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:github-copilot)
+- L102 `anthropic refresh exchanges the refresh token and returns a typed credential` → **UNVERIFIED** —
+- L120 `github-copilot refresh preserves the enterprise domain` → **UNVERIFIED** —
+- L149 `resolves stored anthropic oauth credentials via the lazy flow import` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:anthropic stored)
+- L167 `resolves stored github-copilot oauth credentials including per-credential baseUrl` → **REVIEWED** tests/reference/package-sdk-provider-callbacks.py (oauth:github-copilot stored)
+
 | `oauth-callback-server.test.ts` | 12 | PARTIAL | 0/0/0/0/12 |
 
 Cases in `packages/ai/test/oauth-callback-server.test.ts`:
@@ -4349,10 +4366,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 263
+- REVIEWED: 273
 - RUST: 0
 - DIFF: 311
 - TS-ONLY: 37
-- UNVERIFIED: 4433
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4781 entries)
+- UNVERIFIED: 4423
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4771 entries)
 

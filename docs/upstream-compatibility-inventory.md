@@ -779,7 +779,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `models-entry.test.ts` | 0 | PARTIAL | [tests/terminal.rs::startup_lists_the_loaded_resources_and_scoped_models](../tests/terminal.rs) |
 | `models-runtime.test.ts` | 40 | PARTIAL | [tests/terminal.rs::startup_lists_the_loaded_resources_and_scoped_models](../tests/terminal.rs) |
 | `node-http-proxy.test.ts` | 5 | RUST | [src/codex_responses/socket/proxy.rs::failed_connect_returns_http_status_and_keeps_proxy_credentials_out_of_errors](../src/codex_responses/socket/proxy.rs) |
-| `oauth-auth.test.ts` | 13 | PARTIAL | [tests/terminal.rs::xai_oauth_device_flow_refresh_and_inference](../tests/terminal.rs) |
+| `oauth-auth.test.ts` | 13 | PARTIAL | [SDK provider callbacks](../tests/reference/package-sdk-provider-callbacks.py) compares ten literal cases, including OpenRouter object identity, token conversion and stored credential resolution. |
 | `oauth-callback-server.test.ts` | 12 | PARTIAL | [tests/terminal.rs::xai_oauth_device_flow_refresh_and_inference](../tests/terminal.rs) |
 | `oauth-device-code.test.ts` | 5 | RUST | [tests/terminal.rs::xai_oauth_device_flow_refresh_and_inference](../tests/terminal.rs) |
 | `oauth.ts` (non-test) | — | TS-ONLY / N-A | Shared TS OAuth test helper, not a suite. |

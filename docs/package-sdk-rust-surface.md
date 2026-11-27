@@ -186,17 +186,9 @@ Built-in providers implement the same observable callbacks as Pi 1.0.0:
   native refresh transports but are not loopback-verified here.
 - Radius persisted-catalog restore, legacy `gatewayConfig` import, network
   refresh at a custom gateway, abort handling, and config error messages.
-- Image generation and classifier dispatch, including the unconfigured,
-  unknown-provider, unsupported-api, and aborted result shapes. Successful
-  catalog image/classifier requests remain unverified because the native
-  operation re-resolves the built-in model rather than honoring a JavaScript
-  base-URL override.
+- The image and classifier comparison checks successful calls through the SDK's resolved models, explicit API keys, model headers, per-call overrides and removed headers. Both binaries post to a loopback OpenRouter image endpoint, a TypeSafe classifier endpoint, and a Cloudflare Workers AI endpoint with an account placeholder. Their request contents, authentication, answers, image blocks, and usage agree. The fixture also covers unconfigured, unsupported and cancelled operations.
 
-OAuth `login` through the catalog (`auth.oauth.login`) is the one deliberately
-unimplemented callback: Pi's flows own an interactive terminal or callback
-server, so the catalog throws a documented CLI-only message instead. API-key
-login, stored OAuth resolution, and refresh work normally. The separate
-`ctx.modelRegistry` facade remains C8's scope.
+Catalog OAuth login remains a parity gap. Pi exposes interactive OAuth login through each provider object. The Rust CLI has login flows, but its package SDK still returns an error from this callback. The SDK comparison exercises API-key login, stored OAuth resolution and the refresh flows listed above.
 
 To reproduce [the SDK bundle](../vendor/pi-ai/models.mjs), run esbuild from
 the pinned upstream checkout's `packages/ai` directory using its installed dependencies.
@@ -216,7 +208,7 @@ It uses synthetic credential and model stores, fake environment readers, and
 `127.0.0.1` loopback servers only (no ambient credentials or live providers).
 It compares every built-in provider's auth shape and resolve matrix, Anthropic,
 Bedrock, Vertex, and Cloudflare fallback branches, OAuth metadata and `toAuth`,
-Copilot filtering, login prompts and cancellation, image/classifier dispatch
+Copilot filtering, login prompts and cancellation, successful image and classifier requests, error
 and aborted results, Radius restore/legacy/network/error/abort/OAuth refresh,
 and Kimi and OpenRouter refresh. Node's abort `DOMException` wording differs
 between the two runtimes, so both sides normalize it to one canonical message.
@@ -297,12 +289,8 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
   Interactive browser/device flows stay in the CLI. `logout` is provided by
   the bundled collection. The C8 lane still owns the separate
   `ctx.modelRegistry` provider-authentication facade.
-- **Successful catalog image generation and classification**: dispatch,
-  argument/error results, and cancellation match Pi, but requests execute
-  through the native provider transport. That transport re-resolves the
-  built-in model, so a fixture cannot redirect it to loopback without a live
-  provider call. Anthropic, Copilot, OpenAI, Codex, xAI, and Meta refresh
-  transports have the same limitation and are not loopback-verified.
+- Successful SDK media calls have loopback coverage for three APIs. JavaScript fetch overrides, payload and response hooks, retry timing, and in-flight cancellation still need direct comparisons.
+- Native OAuth refresh for Anthropic, Copilot, OpenAI, Codex, xAI and Meta still needs package-SDK verification.
 - **TUI rendering**: module and argument behavior are present, but exact cell
   painting is outside this assignment. Known differences remain in
   `Text.render()` padding, ANSI-aware `truncateToWidth()`, and an extra Rust

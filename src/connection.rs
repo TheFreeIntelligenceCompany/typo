@@ -430,7 +430,7 @@ impl Connection {
         fallback_template: Option<&str>,
         extensions: &crate::catalog::ProviderRegistrations,
     ) -> Result<Self, Error> {
-        Self::load_entry(provider, model, None, fallback_template, extensions)
+        Self::load_entry(provider, model, None, fallback_template, extensions, None)
     }
     pub(crate) fn catalog_model(
         entry: &Value,
@@ -442,6 +442,21 @@ impl Connection {
             Some(entry),
             None,
             extensions,
+            None,
+        )
+    }
+    pub(crate) fn sdk_media_model(
+        entry: &Value,
+        providers: &crate::catalog::ProviderRegistrations,
+        options: &Value,
+    ) -> Result<Self, Error> {
+        Self::load_entry(
+            entry["provider"].as_str().ok_or("Missing provider")?,
+            entry["id"].as_str().ok_or("Missing model id")?,
+            Some(entry),
+            None,
+            providers,
+            Some(options),
         )
     }
     fn load_entry(
@@ -450,11 +465,20 @@ impl Connection {
         catalog_entry: Option<&Value>,
         fallback_template: Option<&str>,
         extensions: &crate::catalog::ProviderRegistrations,
+        sdk_options: Option<&Value>,
     ) -> Result<Self, Error> {
-        let dir = crate::resources::agent_dir()?;
-        let (models, registrations) = extensions.config(&dir)?;
-        let settings = crate::resources::runtime_settings(&dir);
-        let auth = crate::resources::config(&dir, "auth.json")?;
+        let (models, registrations, settings, auth) = if sdk_options.is_some() {
+            (Value::Null, Value::Null, Value::Null, Value::Null)
+        } else {
+            let dir = crate::resources::agent_dir()?;
+            let (models, registrations) = extensions.config(&dir)?;
+            (
+                models,
+                registrations,
+                crate::resources::runtime_settings(&dir),
+                crate::resources::config(&dir, "auth.json")?,
+            )
+        };
         let available = &models["providers"];
         let descriptor = &available[provider];
         let source_id = fallback_template.unwrap_or(model);
@@ -477,7 +501,9 @@ impl Connection {
         }
         let api = entry["api"].as_str().unwrap_or("openai-completions");
         let stored = &auth[provider];
-        let key = extensions.api_key(provider);
+        let key = sdk_options
+            .map(|options| options["apiKey"].as_str().unwrap_or_default())
+            .or_else(|| extensions.api_key(provider));
         let (key_spec, key_source) = if api == "pi-virtual" {
             (String::new(), KeySource::Literal)
         } else {
@@ -543,7 +569,17 @@ impl Connection {
             }
             format!("{}{endpoint}", base.trim_end_matches('/'))
         };
-        let url = if api != "pi-virtual"
+        let url = if let Some(options) = sdk_options {
+            let mut url = url;
+            if provider == "cloudflare-workers-ai" || provider == "cloudflare-ai-gateway" {
+                for key in ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] {
+                    if let Some(value) = options["env"][key].as_str() {
+                        url = url.replace(&format!("{{{key}}}"), value);
+                    }
+                }
+            }
+            url
+        } else if api != "pi-virtual"
             && let Some(route) = crate::cloudflare::Route::load(provider, &stored["env"])?
         {
             route.endpoint(&url)
@@ -553,7 +589,11 @@ impl Connection {
         let definition = descriptor["models"].members().find(|m| m["id"] == model);
         let mut headers = BTreeMap::new();
         for src in [
-            &entry["headers"],
+            if sdk_options.is_some() {
+                &Value::Null
+            } else {
+                &entry["headers"]
+            },
             &descriptor["headers"],
             &descriptor["modelOverrides"][model]["headers"],
             definition.map_or(&Value::Null, |m| &m["headers"]),
@@ -580,7 +620,7 @@ impl Connection {
                 .or(global_thinking.as_deref())
                 .unwrap_or("medium"),
         );
-        Ok(Self {
+        let mut connection = Self {
             codex_socket: (api == "openai-codex-responses").then(Default::default),
             http_timeouts: crate::provider::http_idle::Timeouts::load(&settings)?,
             provider_retries: crate::provider::RetrySettings::load(&settings),
@@ -617,7 +657,28 @@ impl Connection {
             operation_service_tier: None,
             headers: headers.into_values().collect(),
             operation_headers: Value::Null,
-        })
+        };
+        if let Some(options) = sdk_options {
+            // Headers in SDK model objects are already literal, including values
+            // beginning with a dollar sign. Configuration-file expansion applies
+            // only to configured harness providers.
+            for source in [&entry["headers"], &options["headers"]] {
+                for (name, value) in source.entries() {
+                    if !value.is_string() && !value.is_null() {
+                        return Err("Expected string header".into());
+                    }
+                    let key = name.to_ascii_lowercase();
+                    // OpenRouter's SDK adds its own authorization after merging
+                    // the model and per-call headers. System One merges it first.
+                    if value.is_null() && api == "openrouter-images" {
+                        connection.operation_headers.remove(&key);
+                    } else {
+                        connection.operation_headers[&key] = value.clone();
+                    }
+                }
+            }
+        }
+        Ok(connection)
     }
     pub fn refresh_registration(
         &mut self,

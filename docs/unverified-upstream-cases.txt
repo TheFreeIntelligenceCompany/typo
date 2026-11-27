@@ -3061,18 +3061,8 @@ packages/ai/test/node-http-proxy.test.ts:57 :: prefers scoped proxy env aliases 
 packages/ai/test/node-http-proxy.test.ts:68 :: rejects SOCKS and PAC proxy URLs explicitly
 packages/ai/test/node-http-proxy.test.ts:77 :: handles subdomain wildcards, IPv6, and ports in NO_PROXY
 packages/ai/test/oauth-auth.test.ts:23 :: keeps the extension OAuth barrel free of built-in flow implementations
-packages/ai/test/oauth-auth.test.ts:32 :: identifies only subscription-backed OAuth flows as subscriptions
-packages/ai/test/oauth-auth.test.ts:46 :: anthropic toAuth derives the api key from the access token
-packages/ai/test/oauth-auth.test.ts:51 :: OpenAI exposes ChatGPT OAuth alongside API-key auth
-packages/ai/test/oauth-auth.test.ts:61 :: openai-codex toAuth derives the api key from the access token
-packages/ai/test/oauth-auth.test.ts:66 :: openrouter derives the api key and keeps the permanent credential on refresh
-packages/ai/test/oauth-auth.test.ts:72 :: xAI toAuth derives the api key from the access token
-packages/ai/test/oauth-auth.test.ts:77 :: github-copilot toAuth derives baseUrl from the token proxy endpoint
-packages/ai/test/oauth-auth.test.ts:83 :: github-copilot toAuth falls back to the enterprise domain, then the individual endpoint
 packages/ai/test/oauth-auth.test.ts:102 :: anthropic refresh exchanges the refresh token and returns a typed credential
 packages/ai/test/oauth-auth.test.ts:120 :: github-copilot refresh preserves the enterprise domain
-packages/ai/test/oauth-auth.test.ts:149 :: resolves stored anthropic oauth credentials via the lazy flow import
-packages/ai/test/oauth-auth.test.ts:167 :: resolves stored github-copilot oauth credentials including per-credential baseUrl
 packages/ai/test/oauth-callback-server.test.ts:52 :: ignores stray requests and resolves with the completed code
 packages/ai/test/oauth-callback-server.test.ts:80 :: uses the redirect host and skips the state check when none is expected
 packages/ai/test/oauth-callback-server.test.ts:88 :: shows completion failures on the page and rejects the wait

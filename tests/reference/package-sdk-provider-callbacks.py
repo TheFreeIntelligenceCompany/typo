@@ -7,8 +7,7 @@ Exercises @earendil-works/pi-ai/providers/all after createModels(): synthetic
 credential/model stores, fake auth contexts, and loopback HTTP endpoints only.
 No real credentials, ambient environment or provider hosts are used, and the
 fixture never makes a live provider call. OAuth login (browser/device flows) and
-successful image/classifier requests are out of scope; those paths are listed in
-docs/unverified-upstream-cases.txt.
+additional real providers remain open. The image and classifier fixtures use loopback servers.
 """
 import json, os, re, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -607,6 +606,37 @@ export default function (pi) {
     record("classifierAborted", await classifierEnvModels.classify(classifierModel, { text: "fixture" }, { signal: classifierAbort.signal }));
 
     // ------------------------------------------------------------------
+    await withServer((request, response, body, entry) => {
+      entry.payload = JSON.parse(body);
+      delete entry.form;
+      entry.modelHeader = request.headers["x-model"] ?? null;
+      entry.optionHeader = request.headers["x-option"] ?? null;
+      entry.removed = request.headers["x-remove"] ?? null;
+      entry.profileHeader = request.headers["x-profile-only"] ?? null;
+      response.setHeader("Content-Type", "application/json");
+      const classification = {answers:{check:{type:"noul", noul:0.875}}, usage:{input_tokens:4, output_tokens:2}};
+      let result = classification;
+      if (request.url.endsWith("/run")) {
+        result = {success:true, result:{state:"Completed", result:classification}};
+      } else if (request.url.endsWith("/chat/completions")) {
+        result = {id:"image-fixture", choices:[{message:{content:"preview",images:[{image_url:{url:"data:image/png;base64,YQ=="}}]}}],
+                  usage:{prompt_tokens:4,completion_tokens:2}};
+      }
+      response.end(JSON.stringify(result));
+    }, async (baseUrl, requests) => {
+      const route = model => ({...model, baseUrl:baseUrl + "/v1",
+        headers:{"X-Model":"literal-model", "X-Option":"default", "X-Remove":"remove-me"}});
+      const options = {apiKey:"fixture-explicit", headers:{"x-option":"per-call", "x-remove":null}};
+      const images = await imageProvider.generateImages(route(imageModel), {input:[{type:"text",text:"preview"}]}, options);
+      const context = {state:{text:"hi"}, questions:{check:{type:"bool",instructions:"A greeting?",criteria:{true:"yes", false:"no"}}}};
+      const answers = await classifierProvider.classify(route(classifierModel), context, options);
+      const cloudflare = byId.get("cloudflare-workers-ai");
+      const cfModel = route(cloudflare.getAllModels().find(model => model.type === "classifier"));
+      cfModel.baseUrl = baseUrl + "/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai";
+      const workersAI = await cloudflare.classify(cfModel, context, {...options,env:{CLOUDFLARE_ACCOUNT_ID:"acct-fixture"}});
+      record("successfulMedia", {images, answers, workersAI, requests});
+    });
+
     // Radius persisted restore, legacy import, gateway network, abort, and OAuth.
     const radiusModelId = byId.get("radius").getModels()[0].id;
     const restoredProvider = providersAll.radiusProvider();
@@ -915,6 +945,10 @@ def scenario(binary):
     try:
         (root / "agent").mkdir()
         (root / "work").mkdir()
+        (root / "agent" / "models.json").write_text(json.dumps({"providers": {
+            name: {"apiKey": "fixture-profile", "headers": {"x-profile-only": "profile-header"}}
+            for name in ("openrouter", "typesafe", "cloudflare-workers-ai")
+        }}))
         (root / "callbacks.ts").write_text(EXT)
         code, stdout, stderr = run(binary, root, kimi_port)
         records = {}
@@ -942,6 +976,25 @@ def main():
         FAIL.append("pi fixture incomplete")
     if results["rust"]["records"].get("done") is not True:
         FAIL.append("rust fixture incomplete")
+    for label, result in results.items():
+        records = result["records"]
+        if records.get("openrouterPermanentCredential") != {"sameObject": True, "auth": {"apiKey": "permanent"}}:
+            FAIL.append(f"{label} OpenRouter permanent credential")
+        for provider in ("anthropic", "openai", "openai-codex", "openrouter", "xai", "github-copilot"):
+            if not records.get(f"oauth:{provider}", {}).get("toAuth"):
+                FAIL.append(f"{label} missing OAuth observations for {provider}")
+        media = records.get("successfulMedia", {})
+        paths = [r["url"] for r in media.get("requests", [])]
+        if paths != ["/v1/chat/completions", "/v1/systemone", "/accounts/acct-fixture/ai/run"]:
+            FAIL.append(f"{label} SDK media endpoints: {paths}")
+        for key in ("images", "answers", "workersAI"):
+            if media.get(key, {}).get("stopReason") != "stop":
+                FAIL.append(f"{label} SDK {key} result")
+        for request in media.get("requests", []):
+            if (request.get("authorization"), request.get("modelHeader"), request.get("optionHeader"), request.get("removed"), request.get("profileHeader")) != (
+                "Bearer fixture-explicit", "literal-model", "per-call", None, None
+            ):
+                FAIL.append(f"{label} SDK media request headers")
     keys = sorted(set(results["pi"]["records"]) | set(results["rust"]["records"]))
     for key in keys:
         left = results["pi"]["records"].get(key)

@@ -141,10 +141,7 @@ Built-in catalog callbacks are checked separately by
 (C13). It compares ordinary, stored, explicit and multi-key auth, provider-
 specific Anthropic/Bedrock/Vertex/Cloudflare resolvers, OAuth `toAuth` and
 Copilot filtering, login prompts and cancellation, Radius refresh, and
-image/classifier dispatch on both executables. OAuth interactive `login` is
-intentionally CLI-only, and successful catalog image/classifier requests reuse
-the native transports and are not loopback-verified. The context registry's
-named-provider authentication remains C8's separate facade.
+image and classifier requests on both executables. Loopback comparisons cover OpenRouter images, TypeSafe classification and Cloudflare Workers AI classification. Catalog OAuth login and JavaScript transport callbacks remain open. Named-provider authentication through the context model registry has its own comparison above.
 
 ### 4. Native provider objects
 

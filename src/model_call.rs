@@ -18,6 +18,7 @@ pub struct Request {
     timeout_ms: Option<u64>,
     max_retry_delay: u64,
     providers: crate::catalog::ProviderRegistrations,
+    sdk_options: Option<Value>,
 }
 
 pub(crate) fn failed_operation(name: &str, model: &Value, error: &str, aborted: bool) -> Value {
@@ -58,6 +59,34 @@ impl Request {
             crate::catalog::script_models(kind, Some(provider), Some(id), false, providers)?
                 .pop()
                 .ok_or_else(|| format!("Unknown {kind} model \"{provider}/{id}\". {hint}"))?;
+        Self::from_model(classifier, model, args, providers.clone(), None)
+    }
+
+    /// The JS package SDK passes a fully resolved model and authentication.
+    /// Code Mode resolves its model reference against the host catalog in prepare().
+    pub(crate) fn from_sdk_provider(name: &str, args: &Value) -> Result<Self, Error> {
+        let model = &args[0];
+        let provider = model["provider"].as_str().ok_or("Missing provider")?;
+        let key = args[2]["apiKey"].as_str().unwrap_or_default();
+        if key.is_empty() && model["api"] != "llama-cpp-classify" {
+            return Err(format!("No API key for provider: {provider}").into());
+        }
+        Self::from_model(
+            name == "models.classify",
+            model.clone(),
+            args,
+            Default::default(),
+            Some(args[2].clone()),
+        )
+    }
+
+    fn from_model(
+        classifier: bool,
+        model: Value,
+        args: &Value,
+        providers: crate::catalog::ProviderRegistrations,
+        sdk_options: Option<Value>,
+    ) -> Result<Self, Error> {
         let body = if classifier {
             classifier::payload(&model, &args[1])?
         } else {
@@ -71,7 +100,8 @@ impl Request {
             timeout_ms: args[2]["timeoutMs"].as_u64(),
             retries: args[2]["maxRetries"].as_u32().unwrap_or(2),
             max_retry_delay: args[2]["maxRetryDelayMs"].as_u64().unwrap_or(60000),
-            providers: providers.clone(),
+            providers,
+            sdk_options,
         })
     }
 
@@ -86,39 +116,42 @@ impl Request {
         } else {
             result["output"] = Value::new_array()
         }
-        let outcome =
-            Connection::catalog_model(&self.model, &self.providers).and_then(|mut connection| {
-                if let Some(ms) = self.timeout_ms {
-                    connection.http_timeouts.provider = Some(ms);
-                }
-                if self.model["api"] == "llama-cpp-classify" {
-                    let base = connection.url.trim_end_matches('/');
-                    let root = base.strip_suffix("/v1").unwrap_or(base).to_owned();
-                    result["answers"] = classifier::llama::classify(
-                        &root,
-                        &connection.model,
-                        &self.body,
-                        self.temperature,
-                        |path, payload| {
-                            provider::classifier_http::post(
-                                &connection,
-                                &format!("{root}/{path}"),
-                                payload,
-                                cancel,
-                                self.retries,
-                                self.max_retry_delay,
-                            )
-                        },
-                    )?;
-                    return Ok(());
-                }
-                let response = post(&connection, &self.body, cancel)?;
-                if self.classifier {
-                    classifier::unpack(&mut result, &self.model, &self.body, &response)
-                } else {
-                    image_generation::unpack(&mut result, &self.model, &response)
-                }
-            });
+        let connection = match &self.sdk_options {
+            Some(options) => Connection::sdk_media_model(&self.model, &self.providers, options),
+            None => Connection::catalog_model(&self.model, &self.providers),
+        };
+        let outcome = connection.and_then(|mut connection| {
+            if let Some(ms) = self.timeout_ms {
+                connection.http_timeouts.provider = Some(ms);
+            }
+            if self.model["api"] == "llama-cpp-classify" {
+                let base = connection.url.trim_end_matches('/');
+                let root = base.strip_suffix("/v1").unwrap_or(base).to_owned();
+                result["answers"] = classifier::llama::classify(
+                    &root,
+                    &connection.model,
+                    &self.body,
+                    self.temperature,
+                    |path, payload| {
+                        provider::classifier_http::post(
+                            &connection,
+                            &format!("{root}/{path}"),
+                            payload,
+                            cancel,
+                            self.retries,
+                            self.max_retry_delay,
+                        )
+                    },
+                )?;
+                return Ok(());
+            }
+            let response = post(&connection, &self.body, cancel)?;
+            if self.classifier {
+                classifier::unpack(&mut result, &self.model, &self.body, &response)
+            } else {
+                image_generation::unpack(&mut result, &self.model, &response)
+            }
+        });
         if let Err(error) = outcome {
             result["stopReason"] = if cancel.aborted() { "aborted" } else { "error" }.into();
             result["errorMessage"] = error.to_string().into();

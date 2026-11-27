@@ -170,6 +170,23 @@ REVIEWED["packages/ai/test/azure-openai-base-url.test.ts", "clamps prompt_cache_
     "tests/reference/direct-provider-loopback.py::cache_requests (local-azure, long session ID)"
 )
 
+OAUTH_CASES = {
+    "identifies only subscription-backed OAuth flows as subscriptions": "authShapes",
+    "anthropic toAuth derives the api key from the access token": "oauth:anthropic",
+    "OpenAI exposes ChatGPT OAuth alongside API-key auth": "authShapes, oauth:openai",
+    "openai-codex toAuth derives the api key from the access token": "oauth:openai-codex",
+    "openrouter derives the api key and keeps the permanent credential on refresh": "openrouterPermanentCredential",
+    "xAI toAuth derives the api key from the access token": "oauth:xai",
+    "github-copilot toAuth derives baseUrl from the token proxy endpoint": "oauth:github-copilot",
+    "github-copilot toAuth falls back to the enterprise domain, then the individual endpoint": "oauth:github-copilot",
+    "resolves stored anthropic oauth credentials via the lazy flow import": "oauth:anthropic stored",
+    "resolves stored github-copilot oauth credentials including per-credential baseUrl": "oauth:github-copilot stored",
+}
+for title, record in OAUTH_CASES.items():
+    REVIEWED["packages/ai/test/oauth-auth.test.ts", title] = (
+        f"tests/reference/package-sdk-provider-callbacks.py ({record})"
+    )
+
 # The first seven titles occur in both directional suites. Each Rust table
 # row checks the complete forward and backward cursor sequences.
 WORD_FILE = "packages/tui/test/word-navigation.test.ts"

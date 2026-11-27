@@ -739,7 +739,11 @@ eval(source.toString('utf8'));"#,
                     .as_str()
                     .ok_or_else(|| "Missing model operation".into())
                     .and_then(|name| {
-                        crate::model_call::Request::prepare(name, &operation["args"], &providers)
+                        if operation["sdkProvider"] == true {
+                            crate::model_call::Request::from_sdk_provider(name, &operation["args"])
+                        } else {
+                            crate::model_call::Request::prepare(name, &operation["args"], &providers)
+                        }
                     });
                 match result {
                     Ok(request) => reply["result"] = request.execute(&cancel),

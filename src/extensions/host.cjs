@@ -1115,7 +1115,7 @@ function updateModelRegistry(snapshot) {
 }
 const modelOperations = new Map();
 let nextModelOperation = 0;
-function registryOperation(name, model, context, options = {}, onEvent) {
+function registryOperation(name, model, context, options = {}, onEvent, sdkProvider = false) {
     const {requestId} = extensionContext.getStore() ?? {};
     if (!controllers.has(requestId)) return Promise.reject(Error("Extension context is no longer active"));
     const {signal,...settings} = options;
@@ -1124,7 +1124,7 @@ function registryOperation(name, model, context, options = {}, onEvent) {
     return new Promise((resolve, reject) => {
         const abort = () => write(JSON.stringify({requestId,cancelModelOperation:id})+"\n");
         const cleanup = () => signal?.removeEventListener("abort",abort);
-        const message = JSON.stringify({requestId,modelOperation:{id,name,args:[model,context,settings]}});
+        const message = JSON.stringify({requestId,modelOperation:{id,name,sdkProvider,args:[model,context,settings]}});
         modelOperations.set(id,{resolve,reject,cleanup,onEvent,requestId});
         signal?.addEventListener("abort",abort,{once:true});
         write(message+"\n");
@@ -2000,7 +2000,8 @@ async function initialize(request) {
         builtinCatalogApi=await import("data:text/javascript;base64,"+Buffer.from(request.builtinCatalog).toString("base64"));
         globalThis[Symbol.for("pi-port.builtin-catalog")]=builtinCatalogApi;
         globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
-        globalThis[Symbol.for("pi-port.registry-operation")]=registryOperation;
+        globalThis[Symbol.for("pi-port.registry-operation")] = (name, model, context, options) =>
+            registryOperation(name, model, context, options, undefined, true);
         globalThis[Symbol.for("pi-port.model-catalog")]={
             model:(type,provider,id) => registryGroup(type,provider)?.get(id),
             models:(type,provider) => [...(registryGroup(type,provider)?.values() ?? [])],

@@ -67,6 +67,8 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 
 - HTTP response resumption also matches Pi for repeated 405 or 503 responses and a nonretryable 403. Both try five resume GETs for 405 or 503 and one for 403, preserve the last HTTP diagnostic where applicable, and leave the parallel sibling's result intact.
 
+- A resume GET that receives 404 reports an expired session only when a session ID was established. Without an ID, both CLIs report the HTTP 404 status and body. Both retry 501 during response resumption. Automatic recovery of an expired session on a new tool POST remains to be compared.
+
 - The HTTP variants of `tests/reference/mcp-dynamic-batch.py` match Pi when a paginated refresh finishes before the last tool result or waits until after the next model request. Both keep the HTTP session ID through pagination and subsequent requests. The refresh runs independently of tool calls and inference. Completed pages publish together at the next request boundary.
 
 - The upstream Pi 1.0.0 `packages/coding-agent/test/suite/agent-session-mcp.test.ts` suite passed all 44 tests. It covers resource listing, templates, reads, errors, and Code Mode exposure alongside the broader MCP session behavior.

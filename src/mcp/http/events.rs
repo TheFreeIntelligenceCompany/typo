@@ -262,6 +262,9 @@ impl Listener {
                     if response.status == 405 {
                         return Ok(false);
                     }
+                    if response.status == 404 && endpoint.session.lock().unwrap().is_some() {
+                        return Err("MCP session expired".into());
+                    }
                     endpoint.check_post(&mut response, false)?;
                     if response.content_type() != "text/event-stream" {
                         return Err("Expected text/event-stream for MCP GET".into());
@@ -286,7 +289,7 @@ impl Listener {
                         if (!opening_post || cursor.id.is_some())
                             && (e
                                 .downcast_ref::<HttpError>()
-                                .is_some_and(HttpError::transient)
+                                .is_some_and(|http| http.transient() || http.status == Some(501))
                                 || e.downcast_ref::<io::Error>().is_some_and(|e| {
                                     matches!(
                                         e.kind(),

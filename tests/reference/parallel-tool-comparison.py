@@ -41,9 +41,13 @@ def run(binary, scenario):
         http_timeout = scenario == "mcp-http-timeout"
         http_resume = scenario.startswith("mcp-http-resume")
         http_resume_single = scenario == "mcp-http-resume-no-id-single"
+        resume_session = None if scenario == "mcp-http-resume-404-anonymous" else "resume-fixture"
         resume_id = None if "-no-id" in scenario else "" if scenario.endswith("-empty") else "incomplete"
-        resume_status = {"mcp-http-resume-405": 405, "mcp-http-resume-503": 503,
-                         "mcp-http-resume-403": 403}.get(scenario)
+        resume_status = {
+            "mcp-http-resume-403": 403, "mcp-http-resume-404": 404,
+            "mcp-http-resume-404-anonymous": 404, "mcp-http-resume-405": 405,
+            "mcp-http-resume-501": 501, "mcp-http-resume-503": 503,
+        }.get(scenario)
         expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
         cancellation_seen = threading.Event()
@@ -319,7 +323,7 @@ def run(binary, scenario):
                     body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in (progress, message)).encode()
                 else:
                     body = json.dumps(message).encode()
-                session = "resume-fixture" if http_resume and method == "initialize" else None
+                session = resume_session if http_resume and method == "initialize" else None
                 self.reply_mcp_http(content_type, body, session)
                 if label == "fast":
                     fast_finished.set()
@@ -334,7 +338,7 @@ def run(binary, scenario):
                 self.wfile.write(body)
 
             def do_DELETE(self):
-                assert http_resume and self.headers.get("Mcp-Session-Id") == "resume-fixture"
+                assert http_resume and self.headers.get("Mcp-Session-Id") == resume_session
                 self.send_response(204)
                 self.end_headers()
 
@@ -601,7 +605,9 @@ export default pi => { %s pi.registerTool({
                 assert results == [("slow", False, "slow"), ("fast", False, "fast")], results
                 assert updates == [("fast", "fast")], updates
             if http_resume:
-                if resume_status in (403, 503):
+                if resume_status == 404 and resume_session:
+                    error = "MCP session expired"
+                elif resume_status in (403, 404, 501, 503):
                     error = f"MCP HTTP request failed with status {resume_status}: fixture resume failure"
                 elif resume_id is None or resume_status == 405:
                     error = "stream ended without a response"
@@ -613,8 +619,8 @@ export default pi => { %s pi.registerTool({
                     expected.append(("fast", False, "fast"))
                 assert results == expected, results
                 assert updates == [("slow", "before disconnect")], updates
-                resumes = 0 if resume_id is None else 5 if resume_status in (405, 503) else 1
-                assert resumed_from == [(resume_id, "resume-fixture")] * resumes, resumed_from
+                resumes = 0 if resume_id is None else 5 if resume_status in (405, 501, 503) else 1
+                assert resumed_from == [(resume_id, resume_session)] * resumes, resumed_from
                 assert slow_posts == 1, slow_posts
                 return execution, results, updates, resumed_from
             if scenario == "mcp-result-hooks-slow":
@@ -647,6 +653,7 @@ if __name__ == "__main__":
         "mcp-http-resume", "mcp-http-resume-empty", "mcp-http-resume-no-id",
         "mcp-http-resume-no-id-single",
         "mcp-http-resume-405", "mcp-http-resume-503", "mcp-http-resume-403",
+        "mcp-http-resume-404", "mcp-http-resume-404-anonymous", "mcp-http-resume-501",
         "codemode-nested",
         "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
         "codemode-parallel-mcp-cancel",

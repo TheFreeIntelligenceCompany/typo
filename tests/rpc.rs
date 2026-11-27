@@ -5282,6 +5282,145 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","
 }
 
 #[test]
+fn abort_during_parallel_tool_preparation_finalizes_results_in_source_order() {
+    let mut c = Client::configured(
+        "parallel-preparation-abort",
+        r#"
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+        |dir| {
+            command_test_node(dir);
+            fs::create_dir_all(dir.join("extensions")).unwrap();
+            fs::write(
+                dir.join("extensions/stress.js"),
+                include_str!("fixtures/tool_scheduler_stress.mjs"),
+            )
+            .unwrap();
+            let prep = dir.join("prep-hold");
+            let calls = vec![
+                object! {id:"w0",function:{name:"stress",arguments:"{}"}},
+                object! {id:"w1",function:{name:"stress",arguments:"{}"}},
+                object! {id:"w2",function:{name:"stress",arguments:object!{label:"w2"}.dump()}},
+                object! {id:"w3",function:{name:"stress",arguments:object!{label:"w3"}.dump()}},
+                object! {id:"hold",function:{name:"stress",arguments:object!{label:"hold",prep:prep.display().to_string()}.dump()}},
+                object! {id:"w6",function:{name:"stress",arguments:object!{label:"w6"}.dump()}},
+                object! {id:"w7",function:{name:"stress",arguments:object!{label:"w7"}.dump()}},
+            ];
+            fs::write(dir.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+        },
+    );
+    c.send(object! {"type":"prompt",message:"go"});
+    let mut events = Vec::new();
+    loop {
+        let event = c.next();
+        let started_hold = event["type"] == "tool_execution_start" && event["toolCallId"] == "hold";
+        events.push(event);
+        if started_hold {
+            break;
+        }
+    }
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    while !c.dir.join("prep-hold").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "tool_call preparation hook did not start"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    c.send(object! {"type":"abort",id:"cancel"});
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    let mut acknowledged = false;
+    let mut settled = false;
+    while !acknowledged || !settled {
+        let event = c.read_before(deadline, "parallel preparation cancellation");
+        if event["id"] == "cancel" {
+            assert_eq!(event["success"], true);
+            acknowledged = true;
+        }
+        if event["type"] == "agent_settled" {
+            settled = true;
+        }
+        events.push(event);
+    }
+
+    let starts: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_start")
+        .map(|event| event["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(starts, ["w0", "w1", "w2", "w3", "hold"]);
+
+    let mut ends: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_end")
+        .map(|event| {
+            (
+                event["toolCallId"].as_str().unwrap().to_owned(),
+                event["isError"].as_bool().unwrap(),
+                event["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    ends.sort_unstable();
+    assert_eq!(
+        ends.iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["hold", "w0", "w1", "w2", "w3"]
+    );
+    for (id, is_error, text) in &ends {
+        assert!(is_error, "{id}: {text}");
+        if id.starts_with('w') && id != "w0" && id != "w1" {
+            assert_eq!(text, "Operation aborted", "{id}");
+        } else if id == "w0" || id == "w1" {
+            assert!(text.starts_with("Validation failed"), "{id}: {text}");
+        } else {
+            assert_eq!(text, "Operation aborted");
+        }
+    }
+
+    let results: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .map(|event| {
+            (
+                event["message"]["toolCallId"].as_str().unwrap().to_owned(),
+                event["message"]["isError"].as_bool().unwrap(),
+                event["message"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        results
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["w0", "w1", "w2", "w3", "hold"]
+    );
+    assert!(results.iter().all(|(_, is_error, _)| *is_error));
+    for (id, _, text) in &results {
+        if id == "w0" || id == "w1" {
+            assert!(text.starts_with("Validation failed"), "{id}: {text}");
+        } else {
+            assert_eq!(text, "Operation aborted", "{id}");
+        }
+    }
+    assert!(!c.dir.join("ready-w6").exists());
+    assert!(!c.dir.join("ready-w7").exists());
+}
+
+#[test]
 fn abort_mixed_parallel_batch_ends_nested_calls_before_their_codemode_parent() {
     let mut c = Client::with_args(
         "parallel-mixed-abort",

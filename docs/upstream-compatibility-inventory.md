@@ -81,7 +81,8 @@ credentials were used or printed; live-provider tests were not run.
 Differential scripts under [tests/reference/](../tests/reference/) (HANDOFF-recorded
 Pi-vs-Rust matches, not all re-run in this pass): `between-turn-compaction.py`
 (7 cases), `post-error-compaction.py` (6 cases), `parallel-tool-comparison.py`
-(44 concurrency cases incl. MCP/Code Mode), `mcp-dynamic-batch.py` (stdio + HTTP),
+(44 concurrency cases incl. MCP/Code Mode), `tool-scheduler-stress.py` (6 barrier-driven
+scheduling, error, and cancellation races), `mcp-dynamic-batch.py` (stdio + HTTP),
 `provider-tool-sampling.py` (7 Chat Completions + 13 Anthropic cases),
 `abort-tool-preparation.py`, and the **known-failing**
 `preprompt-compaction-followup.py` (see Unresolved).
@@ -96,7 +97,8 @@ Upstream: `rpc.test.ts`, `rpc-jsonl.test.ts` (passed in U1), `rpc-client-*.test.
 Rust: [tests/rpc.rs](../tests/rpc.rs) (133 passed in R1) — e.g.
 `rpc_lifecycle_and_transcript_queries`, `parse_errors_leave_connection_open`
 (file-level), `rpc_replays_numeric_session_parents`, `second_rpc_compaction_cancels_and_replaces_running_compaction`,
-`rpc_abort_delivers_cancelled_turn_end_before_agent_settles`. Differential:
+`rpc_abort_delivers_cancelled_turn_end_before_agent_settles`,
+`abort_during_parallel_tool_preparation_finalizes_results_in_source_order`. Differential:
 `preprompt-compaction-followup.py` is the documented exception — Pi sends only the
 follow-up after a checkpoint with synchronous `before_agent_start` hooks, while the
 Rust comparison currently acknowledges the original first; and in JSON mode Pi
@@ -148,6 +150,8 @@ Upstream: `extensions-{discovery,input-event,runner}.test.ts`,
 `suite/regressions/{8423,8964,9540,6260,6162,5080,5433,…}.test.ts`.
 Rust: [tests/events.rs](../tests/events.rs) (`extension_hooks_control_direct_and_nested_tools_and_terminate_a_turn`,
 `parallel_extension_tools_deliver_updates_and_session_actions`,
+`parallel_extension_barriers_complete_out_of_order_and_keep_transcript_order`,
+`parallel_extension_simultaneous_errors_keep_transcript_order`,
 `extension_packages_run_pi_typescript_tools_and_stream_updates`),
 [tests/resources.rs](../tests/resources.rs) (`extension_arguments_are_prepared_once_and_validated_before_hooks_or_execution`,
 `extension_turn_end_*`, `extension_before_settle_*`, `extension_provider_*`),
@@ -620,7 +624,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `suite/regressions/8537-custom-message-tool-result-ordering.test.ts` | 3 | RUST | [tests/rpc.rs::rpc_html_export_preserves_custom_tool_renderers](../tests/rpc.rs) |
 | `suite/regressions/8611-thinking-toggle-pending-bash-output.test.ts` | 1 | RUST | [tests/rpc.rs::rpc_bash_spills_large_raw_output_even_when_sanitized_output_fits](../tests/rpc.rs) |
 | `suite/regressions/8724-in-memory-fork-active-tool.test.ts` | 1 | RUST | [tests/rpc.rs::active_session_clone_and_fork_select_history_before_the_abort](../tests/rpc.rs) |
-| `suite/regressions/8935-parallel-preflight-abort.test.ts` | 1 | RUST | [tests/rpc.rs::abort_cancels_all_parallel_shell_calls](../tests/rpc.rs) + DIFF: [parallel-tool-comparison.py](../tests/reference/parallel-tool-comparison.py) |
+| `suite/regressions/8935-parallel-preflight-abort.test.ts` | 1 | RUST | [tests/rpc.rs::abort_cancels_all_parallel_shell_calls](../tests/rpc.rs), [tests/rpc.rs::abort_during_parallel_tool_preparation_finalizes_results_in_source_order](../tests/rpc.rs) + DIFF: [parallel-tool-comparison.py](../tests/reference/parallel-tool-comparison.py), [tool-scheduler-stress.py](../tests/reference/tool-scheduler-stress.py) |
 | `suite/regressions/8964-extension-provider-streaming.test.ts` | 0 | RUST | [tests/rpc.rs::turn_end_extension_saves_provider_capture_as_a_custom_entry](../tests/rpc.rs) |
 | `suite/regressions/8989-fork-compaction-label-boundary.test.ts` | 1 | RUST | [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved) |
 | `suite/regressions/9068-user-bash-fail-closed.test.ts` | 0 | RUST | [tests/rpc.rs::rpc_user_bash_hooks_select_local_results_or_custom_operations](../tests/rpc.rs) |
@@ -670,7 +674,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 
 | Upstream file | Cases | Status | Rust / differential evidence |
 | --- | ---: | --- | --- |
-| `agent-loop.test.ts` | 33 | DIFF | DIFF: HANDOFF: 37 upstream agent-loop tests passed; Rust agent loop in [events.rs](../tests/events.rs) |
+| `agent-loop.test.ts` | 33 | DIFF | DIFF: HANDOFF: 37 upstream agent-loop tests passed; Rust agent loop in [events.rs](../tests/events.rs); barrier-driven event and transcript ordering in [tool-scheduler-stress.py](../tests/reference/tool-scheduler-stress.py) |
 | `agent.test.ts` | 30 | PARTIAL | [tests/sessions.rs::startup_moves_legacy_agent_root_sessions_into_their_project](../tests/sessions.rs) + Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
 | `e2e.test.ts` | 10 | PARTIAL | Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
 | `proxy.test.ts` | 3 | PARTIAL | [tests/events.rs::global_proxy_fills_unset_environment_and_preserves_process_overrides](../tests/events.rs) + Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
@@ -926,6 +930,7 @@ cargo test --locked --offline --test terminal   # needs free PTY devices
 
 # differentials (official binary first, Rust candidate second)
 python3 tests/reference/parallel-tool-comparison.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+python3 tests/reference/tool-scheduler-stress.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
 python3 tests/reference/mcp-dynamic-batch.py /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
 ```
 

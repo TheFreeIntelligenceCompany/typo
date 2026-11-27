@@ -3680,6 +3680,247 @@ pi.registerTool({
     }
 }
 
+fn scheduler_stress_fixture(label: &str, calls: Vec<JsonValue>) -> Fixture {
+    let f = Fixture::new(
+        label,
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+    );
+    f.enable_node();
+    fs::write(
+        f.0.join("stress.mjs"),
+        include_str!("fixtures/tool_scheduler_stress.mjs"),
+    )
+    .unwrap();
+    fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+    f
+}
+
+#[test]
+fn parallel_extension_barriers_complete_out_of_order_and_keep_transcript_order() {
+    let labels = ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"];
+    let order = ["w5", "w2", "w7", "w0", "w3", "w1", "w6", "w4"];
+    let paths = |names: &[&str], prefix: &str| {
+        JsonValue::Array(
+            names
+                .iter()
+                .map(|name| JsonValue::String(format!("{prefix}-{name}")))
+                .collect(),
+        )
+    };
+    let mut calls = vec![json::object! {
+        id:"gate",
+        function:{
+            name:"stress",
+            arguments:json::object! {
+                label:"gate",
+                waitFor:paths(&labels, "ready"),
+                releases:paths(&order, "release"),
+                gatePauseMs:100,
+                settleMs:100,
+            }.dump()
+        }
+    }];
+    for label in labels {
+        calls.push(json::object! {
+            id:label,
+            function:{
+                name:"stress",
+                arguments:json::object! {
+                    label:label,
+                    ready:format!("ready-{label}"),
+                    release:format!("release-{label}"),
+                    delay:10,
+                    announceStart:false,
+                }.dump()
+            }
+        });
+    }
+    let f = scheduler_stress_fixture("scheduler-stress-many", calls);
+    let output = f.command().args(["-e", "stress.mjs"]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let starts: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_start")
+        .map(|event| event["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        ["gate", "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
+    );
+    let updates: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_update")
+        .map(|event| {
+            (
+                event["toolCallId"].as_str().unwrap().to_owned(),
+                event["partialResult"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let expected_updates: Vec<_> = order
+        .iter()
+        .map(|label| (label.to_string(), format!("unlocked:{label}")))
+        .collect();
+    assert_eq!(updates, expected_updates);
+    let ends: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_end")
+        .map(|event| {
+            (
+                event["toolCallId"].as_str().unwrap().to_owned(),
+                event["isError"].as_bool().unwrap(),
+                event["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let expected_ends: Vec<_> = order
+        .iter()
+        .map(|label| (label.to_string(), false, format!("done:{label}")))
+        .chain(std::iter::once((
+            "gate".to_owned(),
+            false,
+            "gate".to_owned(),
+        )))
+        .collect();
+    assert_eq!(ends, expected_ends);
+    let results: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .map(|event| {
+            (
+                event["message"]["toolCallId"].as_str().unwrap().to_owned(),
+                event["message"]["isError"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let expected_results: Vec<_> = std::iter::once(("gate".to_owned(), false))
+        .chain(labels.iter().map(|label| (label.to_string(), false)))
+        .collect();
+    assert_eq!(results, expected_results);
+}
+
+#[test]
+fn parallel_extension_simultaneous_errors_keep_transcript_order() {
+    let labels = ["w0", "w1", "w2", "w3", "w4", "w5"];
+    let mut calls = vec![json::object! {
+        id:"gate",
+        function:{
+            name:"stress",
+            arguments:json::object! {
+                label:"gate",
+                waitFor:JsonValue::Array(labels.iter().map(|label| JsonValue::String(format!("ready-{label}"))).collect()),
+                releases:JsonValue::Array(labels.iter().map(|label| JsonValue::String(format!("release-{label}"))).collect()),
+                settleMs:200,
+            }.dump()
+        }
+    }];
+    for label in labels {
+        calls.push(json::object! {
+            id:label,
+            function:{
+                name:"stress",
+                arguments:json::object! {
+                    label:label,
+                    ready:format!("ready-{label}"),
+                    release:format!("release-{label}"),
+                    mode:"error",
+                    delay:0,
+                    announceStart:false,
+                }.dump()
+            }
+        });
+    }
+    let f = scheduler_stress_fixture("scheduler-stress-errors", calls);
+    let output = f.command().args(["-e", "stress.mjs"]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let starts: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_start")
+        .map(|event| event["toolCallId"].as_str().unwrap())
+        .collect();
+    assert_eq!(starts, ["gate", "w0", "w1", "w2", "w3", "w4", "w5"]);
+    let mut ends: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "tool_execution_end")
+        .map(|event| {
+            (
+                event["toolCallId"].as_str().unwrap().to_owned(),
+                event["isError"].as_bool().unwrap(),
+                event["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ends.pop().unwrap(),
+        ("gate".to_owned(), false, "gate".to_owned())
+    );
+    ends.sort_unstable();
+    let mut expected: Vec<_> = labels
+        .iter()
+        .map(|label| (label.to_string(), true, format!("stress failure: {label}")))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(ends, expected);
+    let results: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .map(|event| {
+            (
+                event["message"]["toolCallId"].as_str().unwrap().to_owned(),
+                event["message"]["isError"].as_bool().unwrap(),
+                event["message"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let expected_results: Vec<_> = std::iter::once(("gate".to_owned(), false, "gate".to_owned()))
+        .chain(
+            labels
+                .iter()
+                .map(|label| (label.to_string(), true, format!("stress failure: {label}"))),
+        )
+        .collect();
+    assert_eq!(results, expected_results);
+}
+
 #[test]
 fn builtin_tool_batches_complete_concurrently_but_record_results_in_call_order() {
     for kind in ["shell", "ls", "read", "image"] {

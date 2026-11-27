@@ -3039,6 +3039,58 @@ esac
 }
 
 #[test]
+fn truncated_tool_calls_are_not_executed_and_the_model_can_retry() {
+    let f = Fixture::new(
+        "truncated-tool-calls",
+        r#"#!/bin/sh
+set -eu
+if [ -e first ]; then
+    cat > second-request
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"recovered"},"finish_reason":"stop"}]}'
+else
+    cat > first-request
+    touch first
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"partial","type":"function","function":{"name":"write","arguments":"{\"path\":\"must-not-exist\",\"content\":\"truncated\"}"}}]},"finish_reason":"length"}]}'
+fi
+printf 'data: [DONE]\n\n'
+"#,
+    );
+    let output = f.command().output().unwrap();
+    assert!(output.status.success());
+    assert!(!f.0.join("must-not-exist").exists());
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let end = events
+        .iter()
+        .find(|e| e["type"] == "tool_execution_end" && e["toolCallId"] == "partial")
+        .unwrap();
+    assert_eq!(end["isError"], true);
+    assert!(
+        end["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("output token limit")
+    );
+    let config = fs::read_to_string(f.0.join("second-request")).unwrap();
+    let data = config
+        .lines()
+        .find_map(|line| line.strip_prefix("data-binary = "))
+        .unwrap();
+    let second = json::parse(json::parse(data).unwrap().as_str().unwrap()).unwrap();
+    assert!(
+        second["messages"]
+            .members()
+            .any(|m| m["role"] == "tool" && m["tool_call_id"] == "partial")
+    );
+    assert!(events.iter().any(|e| e["type"] == "message_end"
+        && e["message"]["role"] == "assistant"
+        && e["message"]["content"][0]["text"] == "recovered"));
+}
+
+#[test]
 fn tool_calls_validate_before_writing_and_preserve_original_event_arguments() {
     let f = Fixture::new(
         "tool-validation",

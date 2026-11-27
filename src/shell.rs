@@ -758,27 +758,65 @@ pub(crate) fn tool_with_updates(
     mut update: impl FnMut(Value) + Send + 'static,
 ) -> Result<Value, Error> {
     let started = std::time::Instant::now();
-    update(object! {content:[]});
-    let mut accumulated = String::new();
+    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    let reporter = std::thread::spawn(move || {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        const THROTTLE: Duration = Duration::from_millis(100);
+        update(object! {content:[]});
+        let mut accumulated = String::new();
+        let mut last_update: Option<Instant> = None;
+        let mut dirty = false;
+        loop {
+            let wait = if dirty {
+                last_update.map_or(Duration::ZERO, |last| {
+                    THROTTLE.saturating_sub(last.elapsed())
+                })
+            } else {
+                Duration::from_secs(3600)
+            };
+            let received = receiver.recv_timeout(wait);
+            match &received {
+                Ok(chunk) => {
+                    accumulated.push_str(chunk);
+                    if accumulated.len() > MAX_BYTES {
+                        let mut start = accumulated.len() - MAX_BYTES;
+                        while !accumulated.is_char_boundary(start) {
+                            start += 1;
+                        }
+                        accumulated.drain(..start);
+                    }
+                    dirty = true;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {}
+            }
+            if dirty
+                && (last_update.is_none_or(|last| last.elapsed() >= THROTTLE)
+                    || matches!(received, Err(RecvTimeoutError::Disconnected)))
+            {
+                let text = accumulated.as_str();
+                update(object! {content:[{"type":"text",text:text}]});
+                last_update = Some(Instant::now());
+                dirty = false;
+            }
+            if matches!(received, Err(RecvTimeoutError::Disconnected)) {
+                break;
+            }
+        }
+    });
     let result = run_command(
         settings,
         script,
         timeout,
         cancel,
         move |chunk| {
-            accumulated.push_str(chunk);
-            if accumulated.len() > MAX_BYTES {
-                let mut start = accumulated.len() - MAX_BYTES;
-                while !accumulated.is_char_boundary(start) {
-                    start += 1;
-                }
-                accumulated.drain(..start);
-            }
-            let text = accumulated.as_str();
-            update(object! {content:[{"type":"text",text:text}]});
+            let _ = sender.send(chunk.to_owned());
         },
         Some(if powershell { "powershell" } else { "bash" }),
-    )?;
+    );
+    let _ = reporter.join();
+    let result = result?;
     if result["cancelled"] == true {
         return Err(
             format!("{}\n\nCommand aborted", display_tool_output(&result, ""))

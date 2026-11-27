@@ -5,10 +5,10 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 ## Verified so far
 
 - The full macOS Cargo suite passed 681 tests after fresh-profile auth initialization, including all 125 RPC tests. The expanded repeat-start migration regression passed separately. The opt-in live OpenRouter smoke test passed earlier. After the migration, both the Rust port and the standalone Pi 1.0.0 reference passed a live OpenRouter run with `openai/gpt-4o-mini` covering streaming, a read-tool round trip, and resume. The streaming and resume scenario is an opt-in Rust integration test, and the default Cargo suite skips live calls.
-- The full Linux arm64 Cargo suite passed 675 tests in a Debian Bookworm container with Node.js 24.11.1 and ripgrep, before the prompt-directory change. All 95 resource and session tests passed after that change.
+- The full Linux arm64 Cargo suite passed 681 tests at revision `0f49246` in a Debian Bookworm container with Rust 1.92, Node.js 24.11.1, and ripgrep. Two live-provider tests were ignored by design.
 - The Windows build passed all 191 unit tests under Wine after the session migration change. Windows console and runtime checks performed under Wine cover individual behaviors. Native Windows still needs its own run.
 - Direct Pi 1.0.0 comparisons verified OpenAI-compatible fresh text prompts, seven image cases, and resumed sessions with both legacy string messages and arrays of text blocks. The image checks covered transcript records and provider request bodies. Four upstream OpenAI Completions test files passed 21 tests on the TypeScript reference.
-- The macOS release benchmark after the session migration measured medians of 329.09 ms → 10.44 ms for the version command (31.5×), 342.28 ms → 16.65 ms for a validated HTML export (20.6×), and 327.35 ms → 11.50 ms for RPC startup, get_state, and exit (28.5×). The benchmark sampled each workload 11 times on one machine.
+- With the startup compatibility changes, the macOS release benchmark measured medians of 307.64 ms → 9.57 ms for the version command (32.2×), 347.17 ms → 18.31 ms for validated HTML export (19.0×), and 345.47 ms → 11.52 ms for RPC startup, get_state, and exit (30.0×). The separate peak RSS pass measured 121.50 → 7.06 MiB, 128.62 → 10.80 MiB, and 133.00 → 13.09 MiB, respectively. Each workload used 11 measured samples per CLI.
 - The apparent difference with opening an explicit session path comes from a Pi startup migration. Pi moves legacy JSONL directly under the agent directory into the default per-project sessions folder. Files outside the agent directory reopen normally. A macOS comparison confirmed that the port moves the old transcript intact and matches Pi when opening the now-vacant old path. The Node build of Pi under Wine leaves the original file in place because upstream constructs an invalid Windows destination. A comparison under Wine confirmed the Rust implementation follows that behavior. The standalone Windows Pi binary hit a Bun startup failure under Wine.
 - The global and project legacy `commands/` directories now migrate to `prompts/` and work with normal prompt discovery. The Rust regression verified migration, symlinks, and preservation when a destination exists. Reference comparisons verified the migrations on macOS and under Wine.
 
@@ -21,6 +21,7 @@ The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mar
 - The legacy extension-directory warnings and single-key acknowledgment matched Pi in a macOS pseudoterminal. The Rust regression verifies terminal input flags after exit. All 42 terminal tests and 66 resource tests passed, and the Windows target cross-built.
 
 - Fresh-profile auth storage matched Pi in ten macOS command scenarios, including a failed session lookup and read-only auth checks. Both Windows CLIs created the same empty auth file under Wine. The Rust implementation uses its existing locked writer to publish the file without replacing credentials.
+- Five upstream TypeScript test files passed 45 tests. These covered auth storage, auth checks, keybinding names, configuration values, and session migration. The Rust CLI coverage in those areas includes credential and startup tests in `tests/auth_command.rs`, transcript upgrades in `tests/sessions.rs`, and the keybinding migration regression in `src/keybinding_config.rs`. Upstream API-level lock cancellation and shared-read semantics still need a case-by-case compatibility audit.
 
 ## Remaining verification
 
@@ -38,6 +39,8 @@ cargo build --locked --release
 python3 benchmarks/cli.py /path/to/pi-v1.0.0 target/release/pi-port
 cargo test --locked --test openrouter_live -- --ignored
 ```
+
+Pass `--peak-rss` to the CLI benchmark for an instrumented memory run. Linux requires GNU time at `/usr/bin/time`. Run without the flag for wall-time measurements without the timing wrapper.
 
 The live test reads `OPENROUTER_API_KEY` from the environment. Use an isolated Pi agent directory and throwaway transcripts for reference comparisons. Install Node.js and ripgrep for the full Linux fixture run, along with the build and HTTP dependencies. On Windows, use the native executable from a Windows terminal and record the terminal and shell used.
 

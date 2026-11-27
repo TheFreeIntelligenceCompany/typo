@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -28,13 +29,20 @@ def fixture(directory):
     return rows
 
 
-def measure(command, arguments, directory, env, expected):
+def measure(command, arguments, directory, env, expected, peak_rss=False):
+    invocation = [command, *arguments]
+    if peak_rss:
+        if sys.platform == "darwin":
+            invocation = ["/usr/bin/time", "-l", *invocation]
+        else:
+            invocation = ["/usr/bin/time", "-f", "pi-benchmark-peak-kib %M", "--", *invocation]
+        env = dict(env, LC_ALL="C")
     output = directory / "export.html"
     output.unlink(missing_ok=True)
     start = time.perf_counter_ns()
     rpc = arguments[0] == "--mode"
     stdin = b'{"type":"get_state","id":"benchmark"}\n' if rpc else None
-    result = subprocess.run([command, *arguments], cwd=directory, env=env,
+    result = subprocess.run(invocation, cwd=directory, env=env,
                             input=stdin, capture_output=True, check=True, timeout=30)
     elapsed = (time.perf_counter_ns() - start) / 1e6
     if arguments[0] == "--version":
@@ -58,7 +66,16 @@ def measure(command, arguments, directory, env, expected):
         if ([data["header"], *data["entries"]] != expected
                 or data["leafId"] != expected[-1]["id"]):
             raise ValueError(f"Exported transcript differs from input for {command}")
-    return elapsed
+    if not peak_rss:
+        return elapsed
+    if sys.platform == "darwin":
+        pattern, divisor = rb"^\s*(\d+)\s+maximum resident set size", 1048576
+    else:
+        pattern, divisor = rb"^pi-benchmark-peak-kib (\d+)$", 1024
+    match = re.search(pattern, result.stderr, re.M)
+    if match is None:
+        raise ValueError(f"Missing peak RSS from /usr/bin/time for {command}")
+    return elapsed, int(match[1]) / divisor
 
 
 def main():
@@ -66,7 +83,11 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--runs", type=int, default=11)
+    parser.add_argument("--peak-rss", action="store_true",
+                        help="also record peak resident memory using /usr/bin/time")
     args = parser.parse_args()
+    if args.peak_rss and sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        parser.error("--peak-rss requires macOS or Linux")
     if args.runs < 1:
         parser.error("--runs must be positive")
     commands = [args.reference.resolve(), args.candidate.resolve()]
@@ -81,6 +102,7 @@ def main():
         ]
         for label, arguments in workloads:
             samples = [[], []]
+            memory = [[], []]
             for run in range(args.runs + 1):
                 for index in ([0, 1] if run % 2 == 0 else [1, 0]):
                     profile = directory / str(index)
@@ -89,12 +111,22 @@ def main():
                                PI_CODING_AGENT_DIR=str(profile / "agent"),
                                PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", NO_COLOR="1",
                                OPENROUTER_API_KEY="fixture")
-                    ms = measure(commands[index], arguments, directory, env, expected)
+                    measurement = measure(commands[index], arguments, directory, env, expected,
+                                          peak_rss=args.peak_rss)
                     if run:
+                        if args.peak_rss:
+                            ms, rss = measurement
+                            memory[index].append(rss)
+                        else:
+                            ms = measurement
                         samples[index].append(ms)
             ref, rust = map(statistics.median, samples)
             print(f"{label} median of {args.runs}: reference {ref:.2f} ms, "
                   f"candidate {rust:.2f} ms ({ref / rust:.1f}x)", flush=True)
+            if args.peak_rss:
+                ref_rss, rust_rss = map(statistics.median, memory)
+                print(f"{label} peak RSS median: reference {ref_rss:.2f} MiB, "
+                      f"candidate {rust_rss:.2f} MiB", flush=True)
 
 
 if __name__ == "__main__":

@@ -2186,6 +2186,36 @@ fn mcp_notification_replaces_declarations_and_revokes_queued_calls() {
 }
 
 #[test]
+fn stdio_mcp_reconnects_after_a_crash_and_publishes_the_new_catalog() {
+    let p = Project::new("mcp-restart");
+    fs::write(
+        p.dir.join("curl"),
+        include_str!("fixtures/mcp_restart_provider.py"),
+    )
+    .unwrap();
+    let peer = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/mcp_stdio_lifecycle.py"
+    );
+    let cfg = json::object! {mcpServers:{peer:{command:"python3",args:[peer],env:{MCP_LIFECYCLE_MODE:"crash-restart",MCP_LIFECYCLE_DIR:p.dir.to_str().unwrap()},exposure:"direct"}}};
+    fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
+    let req = p.request(&["--no-builtin-tools", "restart after crash"]);
+    assert_eq!(req["tools"].len(), 1);
+    assert_eq!(req["tools"][0]["function"]["name"], "mcp__peer__revived");
+    assert_eq!(
+        req["messages"].members().last().unwrap()["content"],
+        "ok:after-crash"
+    );
+    assert_eq!(
+        fs::read_to_string(p.dir.join("peer-starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn idle_mcp_server_can_publish_its_first_tool_during_a_model_request() {
     let p = Project::new("mcp-idle");
     fs::write(

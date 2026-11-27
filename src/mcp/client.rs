@@ -215,7 +215,6 @@ pub(super) struct Client {
     established: bool,
     recovering_session: bool,
     closed: bool,
-    current_tools: Vec<Value>,
 }
 fn workspace_root(cwd: &Path) -> Value {
     let name = cwd.file_name().unwrap_or_default().to_string_lossy();
@@ -605,7 +604,6 @@ impl Client {
             established: false,
             recovering_session: false,
             closed: false,
-            current_tools: Vec::new(),
         };
         let setup = (|| -> Result<_, Error> {
             let caps = client.initialize()?["capabilities"].clone();
@@ -961,7 +959,6 @@ impl Client {
                 established: true,
                 recovering_session: false,
                 closed: false,
-                current_tools: Vec::new(),
             };
             let (send, result) = mpsc::sync_channel(1);
             let cancel = crate::provider::Cancellation::default();
@@ -1077,12 +1074,11 @@ impl Client {
         self.closed
     }
 
-    pub(super) fn tools_snapshot(&self) -> Vec<Value> {
-        self.current_tools.clone()
+    pub(super) fn publish_reconnected_tools(&mut self, tools: Vec<Value>) {
+        self.refreshed_tools = Some(tools);
     }
 
     fn remember_offered_tools(&mut self, tools: &[Value]) {
-        self.current_tools = tools.to_vec();
         self.offered_tools = tools
             .iter()
             .filter_map(|tool| tool["name"].as_str().map(str::to_owned))

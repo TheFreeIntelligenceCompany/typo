@@ -634,9 +634,10 @@ impl Registry {
             Some(&self.providers),
             &self.cwd,
         )
-        .and_then(|(client, caps, tools)| {
-            self.entries(&server, &client.instructions, tools)
-                .map(|_| (client, caps))
+        .and_then(|(mut client, caps, tools)| {
+            self.entries(&server, &client.instructions, tools.clone())?;
+            client.publish_reconnected_tools(tools);
+            Ok((client, caps))
         });
         match connected {
             Ok((client, caps)) => {

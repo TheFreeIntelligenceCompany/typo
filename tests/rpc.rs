@@ -854,6 +854,20 @@ fn rpc_replays_numeric_session_parents() {
     let messages = c.cmd("get_messages");
     assert_eq!(messages["data"]["messages"][0]["content"], "numeric parent");
     assert_eq!(messages["data"]["messages"][1]["content"], "child");
+    c.send(object! {"type":"fork",entryId:"child",id:"fork-child"});
+    let fork = c.until("id", "fork-child");
+    assert_eq!(fork["success"], true);
+    assert_eq!(fork["data"]["text"], "child");
+    let messages = c.cmd("get_messages");
+    assert_eq!(messages["data"]["messages"][0]["content"], "numeric parent");
+    c.send(
+        object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"reopen"},
+    );
+    assert_eq!(c.until("id", "reopen")["success"], true);
+    c.send(object! {"type":"fork",entryId:42,id:"fork-numeric"});
+    let fork = c.until("id", "fork-numeric");
+    assert_eq!(fork["success"], true);
+    assert_eq!(fork["data"]["text"], "numeric parent");
 }
 
 #[test]

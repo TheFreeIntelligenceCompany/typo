@@ -485,13 +485,20 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
     let mut skipped = Vec::new();
     let mut replacements = HashMap::new();
     for entry in path.into_iter().rev() {
-        let id = entry["id"].as_str().ok_or("Missing session entry id")?;
+        let id = &entry["id"];
+        if !entry.has_key("id") {
+            return Err("Missing session entry id".into());
+        }
         if entry["type"] == "label" {
-            skipped.push(id);
+            if let Some(id) = id.as_str() {
+                skipped.push(id);
+            }
             continue;
         }
         for old in skipped.drain(..) {
-            replacements.insert(old, id);
+            if let Some(id) = id.as_str() {
+                replacements.insert(old, id);
+            }
         }
         let mut copy = entry.clone();
         copy["parentId"] = parent;
@@ -501,8 +508,10 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
         {
             copy["firstKeptEntryId"] = replacement.into();
         }
-        ids.insert(id.to_owned());
-        parent = id.into();
+        if let Some(id) = id.as_str() {
+            ids.insert(id.to_owned());
+        }
+        parent = id.clone();
         result.push(copy);
     }
 
@@ -780,6 +789,21 @@ impl Session {
         target: Option<&str>,
         directory: Option<&Path>,
     ) -> Result<Self, Error> {
+        Self::branch_from_value(
+            cwd,
+            transcript,
+            source_file,
+            target.map(Value::from),
+            directory,
+        )
+    }
+    pub(crate) fn branch_from_value(
+        cwd: &Path,
+        transcript: &[Value],
+        source_file: Option<&Path>,
+        target: Option<Value>,
+        directory: Option<&Path>,
+    ) -> Result<Self, Error> {
         if target.is_some()
             && let Some(path) = source_file
             && !path.try_exists()?
@@ -798,7 +822,7 @@ impl Session {
         }
         let mut raw = header.dump();
         raw.push('\n');
-        let parents: Vec<_> = branch_entries(transcript, target).collect();
+        let parents: Vec<_> = branch_entries_value(transcript, target.clone()).collect();
         if parents.is_empty()
             && let Some(id) = target
         {

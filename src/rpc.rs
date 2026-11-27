@@ -1231,25 +1231,37 @@ impl Server {
         let entry_id = if clone {
             self.entries
                 .last()
-                .and_then(|e| e["id"].as_str())
+                .map(|e| e["id"].clone())
+                .filter(|id| !id.is_null() && *id != false && *id != "" && id.as_f64() != Some(0.0))
                 .ok_or("Cannot clone session: no current entry selected")?
         } else {
-            cmd["entryId"].as_str().unwrap_or("")
-        }
-        .to_owned();
-        if self.before_fork_hook
-            && self.dispatch_session_hook(Agent::before_fork(&entry_id, clone))?["cancel"] == true
-        {
+            cmd["entryId"].clone()
+        };
+        let mut event = Agent::before_fork(entry_id.as_str().unwrap_or(""), clone);
+        event["entryId"] = entry_id.clone();
+        if self.before_fork_hook && self.dispatch_session_hook(event)?["cancel"] == true {
             return Ok(None);
         }
         let (target, selected_text) = if clone {
-            (Some(entry_id.as_str()), None)
+            (Some(entry_id), None)
         } else {
-            let (parent, text) = crate::session_message::fork_point(&self.entries, &entry_id)?;
+            let entry = self
+                .entries
+                .iter()
+                .rfind(|entry| entry.has_key("id") && entry["id"] == entry_id)
+                .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+                .ok_or("Invalid entry ID for forking")?;
+            let parent = entry["parentId"].clone();
+            let parent = (!parent.is_null()
+                && parent != false
+                && parent != ""
+                && parent.as_f64() != Some(0.0))
+            .then_some(parent);
+            let text = crate::session_message::user_text(&entry["message"]);
             (parent, Some(text))
         };
         let file = self.state["sessionFile"].as_str().map(std::path::Path::new);
-        let session = Session::branch_from(
+        let session = Session::branch_from_value(
             &self.shell.cwd,
             &self.entries,
             file,

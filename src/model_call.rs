@@ -260,8 +260,21 @@ pub(crate) fn chat(
         &mut stream,
         events,
     );
-    let discard_partial = stream.discards_partial_on_failure(&descriptor);
-    stream.finish_message(&mut reply, &descriptor);
+    finish_chat_reply(stream, &mut reply, &descriptor, connection.thinking, result, events.cancel.aborted());
+    Ok(reply)
+}
+
+/// Finalize the assistant message returned by SDK chat operations.
+pub(crate) fn finish_chat_reply(
+    stream: crate::stream::Stream,
+    reply: &mut Value,
+    descriptor: &Value,
+    thinking: &str,
+    result: Result<(Value, String), Error>,
+    aborted: bool,
+) {
+    let discard_partial = stream.discards_partial_on_failure(descriptor);
+    stream.finish_message(reply, descriptor);
     match result {
         Ok((_, reason)) => {
             reply["stopReason"] = match reason.as_str() {
@@ -273,7 +286,7 @@ pub(crate) fn chat(
             .into();
         }
         Err(error) => {
-            reply["stopReason"] = if events.cancel.aborted() {
+            reply["stopReason"] = if aborted {
                 "aborted"
             } else {
                 "error"
@@ -285,6 +298,5 @@ pub(crate) fn chat(
     if discard_partial && matches!(reply["stopReason"].as_str(), Some("aborted" | "error")) {
         reply["content"] = Value::new_array();
     }
-    reply["thinkingLevel"] = connection.thinking.into();
-    Ok(reply)
+    reply["thinkingLevel"] = thinking.into();
 }

@@ -1108,6 +1108,56 @@ impl Connection {
     }
 }
 
+#[cfg(test)]
+impl Connection {
+    /// A credential- and configuration-free connection for provider tests that
+    /// exercise request construction without touching a real endpoint.
+    pub(crate) fn for_upstream_test(
+        entry: Value,
+        thinking: &'static str,
+        operation_tool_choice: Option<Value>,
+    ) -> Self {
+        let provider = entry["provider"].as_str().unwrap_or("test").to_owned();
+        let model = entry["id"].as_str().unwrap_or("test").to_owned();
+        let base = entry["baseUrl"]
+            .as_str()
+            .unwrap_or("https://example.invalid/v1")
+            .trim_end_matches('/');
+        Self {
+            codex_socket: None,
+            stream_host: None,
+            registration: Value::Null,
+            extension: false,
+            supplied_key: true,
+            fallback_template: None,
+            copilot_oauth: false,
+            copilot_enterprise: None,
+            native: false,
+            oauth: None,
+            provider,
+            model,
+            url: format!("{base}/chat/completions"),
+            descriptor: entry,
+            thinking,
+            transport: "auto".into(),
+            http_timeouts: crate::provider::http_idle::Timeouts::load(&Value::Null).unwrap(),
+            provider_retries: crate::provider::RetrySettings::load(&Value::Null),
+            model_default_thinking: None,
+            global_thinking: None,
+            thinking_budgets: Value::Null,
+            key: "test".into(),
+            key_source: KeySource::Literal,
+            auth_header: false,
+            credential_env: Value::Null,
+            operation_tool_choice,
+            operation_service_tier: None,
+            vertex_credentials: None,
+            headers: Vec::new(),
+            operation_headers: Value::Null,
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

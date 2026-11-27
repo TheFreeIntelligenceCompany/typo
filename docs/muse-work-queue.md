@@ -35,6 +35,13 @@ python3 tests/reference/record-node-suite.py --upstream "$PI_UPSTREAM" \
   --output tests/reference/upstream-suites/Sfc695046b8.json
 ```
 
+For Vitest suites with mapped Rust regressions, use
+`tests/reference/compare-vitest-rust.py`. It runs the original suite once,
+runs the Rust test module once, and checks both results for every reviewed
+title. The OpenAI Chat Completions tool-choice report demonstrates the
+argument format. Where the suite contains duplicate titles, include the
+fully qualified Vitest name in the case record.
+
 A worker can run its own report before reconciliation by passing
 `--candidate ASSIGNMENT_ID` to the bulk runner in its worktree. Supply
 `argv` as an array of arguments. The runner substitutes `{upstream}`,

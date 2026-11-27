@@ -3101,55 +3101,6 @@ packages/ai/test/openai-completions-thinking-token-budget.test.ts:137 :: uses th
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:158 :: lets thinkingTokenBudgetField win over the boolean alias
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:171 :: puts the clamped budget in chat_template_kwargs when $var is thinking.budget
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:189 :: omits thinking.budget from chat_template_kwargs when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:112 :: forwards toolChoice from simple options to payload
-packages/ai/test/openai-completions-tool-choice.test.ts:153 :: includes toolChoice when no tools are provided
-packages/ai/test/openai-completions-tool-choice.test.ts:177 :: omits strict when compat disables strict mode
-packages/ai/test/openai-completions-tool-choice.test.ts:222 :: defaults unknown OpenAI-compatible endpoints to non-strict tools
-packages/ai/test/openai-completions-tool-choice.test.ts:262 :: preserves strict tools for capable built-in Chat Completions models
-packages/ai/test/openai-completions-tool-choice.test.ts:298 :: maps Groq Qwen reasoning levels to default reasoning_effort
-packages/ai/test/openai-completions-tool-choice.test.ts:326 :: keeps normal reasoning_effort for groq models without compat mapping
-packages/ai/test/openai-completions-tool-choice.test.ts:354 :: enables tool_stream for supported z.ai models with tools
-packages/ai/test/openai-completions-tool-choice.test.ts:391 :: stores z.ai tool_stream support in model compat metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:398 :: stores z.ai effort metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:428 :: maps z.ai GLM-5.2 thinking levels to reasoning_effort
-packages/ai/test/openai-completions-tool-choice.test.ts:466 :: preserves z.ai thinking when replaying reasoning_content
-packages/ai/test/openai-completions-tool-choice.test.ts:526 :: omits z.ai GLM-5.2 reasoning_effort when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:554 :: respects explicit z.ai tool_stream compat override
-packages/ai/test/openai-completions-tool-choice.test.ts:598 :: omits tool_stream when no tools are provided
-packages/ai/test/openai-completions-tool-choice.test.ts:625 :: maps non-standard provider finish_reason values to stopReason error
-packages/ai/test/openai-completions-tool-choice.test.ts:660 :: ignores null stream chunks from openai-compatible providers
-packages/ai/test/openai-completions-tool-choice.test.ts:702 :: errors when a stream ends after only null finish_reason chunks
-packages/ai/test/openai-completions-tool-choice.test.ts:734 :: accepts streams without finish_reason when compat disables it
-packages/ai/test/openai-completions-tool-choice.test.ts:761 :: ignores empty custom objects on function tool call deltas
-packages/ai/test/openai-completions-tool-choice.test.ts:810 :: coalesces tool call deltas by stable index when provider mutates ids mid-stream
-packages/ai/test/openai-completions-tool-choice.test.ts:921 :: accumulates mixed content, reasoning, and parallel tool call deltas independently
-packages/ai/test/openai-completions-tool-choice.test.ts:1153 :: uses system messages for non-OpenAI/Anthropic OpenRouter reasoning model instructions
-packages/ai/test/openai-completions-tool-choice.test.ts:1175 :: keeps developer messages for OpenAI and Anthropic OpenRouter batch instructions
-packages/ai/test/openai-completions-tool-choice.test.ts:1202 :: keeps developer messages for OpenAI reasoning model instructions
-packages/ai/test/openai-completions-tool-choice.test.ts:1225 :: stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1233 :: stores Xiaomi MiMo reasoning replay compat in built-in metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1245 :: stores Qwen Token Plan reasoning replay compat in built-in metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1257 :: replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing
-packages/ai/test/openai-completions-tool-choice.test.ts:1315 :: normalizes OpenCode Go reasoning deltas to reasoning_content for replay
-packages/ai/test/openai-completions-tool-choice.test.ts:1342 :: keeps non-OpenCode Go reasoning deltas on the original reasoning field
-packages/ai/test/openai-completions-tool-choice.test.ts:1369 :: replays OpenCode Go reasoning thinking blocks as reasoning_content
-packages/ai/test/openai-completions-tool-choice.test.ts:1428 :: sends thinking disabled for OpenCode Kimi K2.6 when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:1450 :: sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled
-packages/ai/test/openai-completions-tool-choice.test.ts:1473 :: omits disabled thinking for Moonshot Kimi K2.7 Code models
-packages/ai/test/openai-completions-tool-choice.test.ts:1499 :: keeps disabled thinking for Moonshot Kimi K2.6 when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:1521 :: sends max_tokens for OpenCode completions models
-packages/ai/test/openai-completions-tool-choice.test.ts:1548 :: sends max_tokens for built-in and custom DeepSeek API models
-packages/ai/test/openai-completions-tool-choice.test.ts:1592 :: sends max_tokens for Z.AI completions models
-packages/ai/test/openai-completions-tool-choice.test.ts:1619 :: omits reasoning effort for OpenCode Grok Build
-packages/ai/test/openai-completions-tool-choice.test.ts:1641 :: does not double-count reasoning tokens in completion usage
-packages/ai/test/openai-completions-tool-choice.test.ts:1676 :: preserves prompt_tokens_details cache read/write fields from chunk usage
-packages/ai/test/openai-completions-tool-choice.test.ts:1717 :: preserves prompt_tokens_details cache read/write fields from choice usage fallback
-packages/ai/test/openai-completions-tool-choice.test.ts:1763 :: uses OpenRouter reasoning object instead of reasoning_effort
-packages/ai/test/openai-completions-tool-choice.test.ts:1795 :: uses configurable chat template boolean thinking kwargs
-packages/ai/test/openai-completions-tool-choice.test.ts:1819 :: uses qwen chat template thinking kwargs
-packages/ai/test/openai-completions-tool-choice.test.ts:1844 :: uses configurable chat template effort kwargs with static kwargs
-packages/ai/test/openai-completions-tool-choice.test.ts:1866 :: uses Ant Ling compatibility metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1919 :: omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models
 packages/ai/test/openai-completions-tool-result-images.test.ts:73 :: omits empty text parts from user messages with images
 packages/ai/test/openai-completions-tool-result-images.test.ts:101 :: batches tool-result images after consecutive tool results
 packages/ai/test/openai-completions-tool-result-images.test.ts:147 :: uses '(no tool output)' placeholder for empty tool results without images

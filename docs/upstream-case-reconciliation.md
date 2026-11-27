@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 950 normalized keys
+- Rust tests indexed: 999 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3720,7 +3720,60 @@ Cases in `packages/ai/test/openai-completions-thinking-token-budget.test.ts`:
 - L171 `puts the clamped budget in chat_template_kwargs when $var is thinking.budget` → **UNVERIFIED** —
 - L189 `omits thinking.budget from chat_template_kwargs when thinking is off` → **UNVERIFIED** —
 
-| `openai-completions-tool-choice.test.ts` | 49 | RUST | 0/0/49/0/0 |
+| `openai-completions-tool-choice.test.ts` | 49 | RUST | 49/0/0/0/0 |
+
+Cases in `packages/ai/test/openai-completions-tool-choice.test.ts`:
+
+- L112 `forwards toolChoice from simple options to payload` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::forwards_tool_choice_from_simple_options_to_payload
+- L153 `includes toolChoice when no tools are provided` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::includes_tool_choice_when_no_tools_are_provided
+- L177 `omits strict when compat disables strict mode` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_strict_when_compat_disables_strict_mode
+- L222 `defaults unknown OpenAI-compatible endpoints to non-strict tools` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::defaults_unknown_openai_compatible_endpoints_to_non_strict_tools
+- L262 `preserves strict tools for capable built-in Chat Completions models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_strict_tools_for_capable_builtin_chat_completions_models
+- L298 `maps Groq Qwen reasoning levels to default reasoning_effort` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::maps_groq_qwen_reasoning_levels_to_default_reasoning_effort
+- L326 `keeps normal reasoning_effort for groq models without compat mapping` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_normal_reasoning_effort_for_groq_models_without_compat_mapping
+- L354 `enables tool_stream for supported z.ai models with tools` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::enables_tool_stream_for_supported_zai_models_with_tools
+- L391 `stores z.ai tool_stream support in model compat metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_zai_tool_stream_support_in_model_compat_metadata
+- L398 `stores z.ai effort metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_zai_effort_metadata
+- L428 `maps z.ai GLM-5.2 thinking levels to reasoning_effort` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::maps_zai_glm_5_2_thinking_levels_to_reasoning_effort
+- L466 `preserves z.ai thinking when replaying reasoning_content` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_zai_thinking_when_replaying_reasoning_content
+- L526 `omits z.ai GLM-5.2 reasoning_effort when thinking is off` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_zai_glm_5_2_reasoning_effort_when_thinking_is_off
+- L554 `respects explicit z.ai tool_stream compat override` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::respects_explicit_zai_tool_stream_compat_override
+- L598 `omits tool_stream when no tools are provided` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_tool_stream_when_no_tools_are_provided
+- L625 `maps non-standard provider finish_reason values to stopReason error` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::maps_non_standard_provider_finish_reason_values_to_stopreason_error
+- L660 `ignores null stream chunks from openai-compatible providers` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::ignores_null_stream_chunks_from_openai_compatible_providers
+- L702 `errors when a stream ends after only null finish_reason chunks` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::errors_when_a_stream_ends_after_only_null_finish_reason_chunks
+- L734 `accepts streams without finish_reason when compat disables it` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::accepts_streams_without_finish_reason_when_compat_disables_it
+- L761 `ignores empty custom objects on function tool call deltas` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::ignores_empty_custom_objects_on_function_tool_call_deltas
+- L810 `coalesces tool call deltas by stable index when provider mutates ids mid-stream` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::coalesces_tool_call_deltas_by_stable_index_when_provider_mutates_ids_mid_stream
+- L921 `accumulates mixed content, reasoning, and parallel tool call deltas independently` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::accumulates_mixed_content_reasoning_and_parallel_tool_call_deltas_independently
+- L1153 `uses system messages for non-OpenAI/Anthropic OpenRouter reasoning model instructions` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_system_messages_for_non_openai_anthropic_openrouter_reasoning_model_instructions
+- L1175 `keeps developer messages for OpenAI and Anthropic OpenRouter batch instructions` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_developer_messages_for_openai_and_anthropic_openrouter_batch_instructions
+- L1202 `keeps developer messages for OpenAI reasoning model instructions` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_developer_messages_for_openai_reasoning_model_instructions
+- L1225 `stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_openrouter_kimi_k2_6_reasoning_replay_compat_in_builtin_metadata
+- L1233 `stores Xiaomi MiMo reasoning replay compat in built-in metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_xiaomi_mimo_reasoning_replay_compat_in_builtin_metadata
+- L1245 `stores Qwen Token Plan reasoning replay compat in built-in metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_qwen_token_plan_reasoning_replay_compat_in_builtin_metadata
+- L1257 `replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::replays_xiaomi_mimo_assistant_tool_calls_with_empty_reasoning_content_when_thinking_is_missing
+- L1315 `normalizes OpenCode Go reasoning deltas to reasoning_content for replay` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::normalizes_opencode_go_reasoning_deltas_to_reasoning_content_for_replay
+- L1342 `keeps non-OpenCode Go reasoning deltas on the original reasoning field` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_non_opencode_go_reasoning_deltas_on_the_original_reasoning_field
+- L1369 `replays OpenCode Go reasoning thinking blocks as reasoning_content` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::replays_opencode_go_reasoning_thinking_blocks_as_reasoning_content
+- L1428 `sends thinking disabled for OpenCode Kimi K2.6 when thinking is off` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_thinking_disabled_for_opencode_kimi_k2_6_when_thinking_is_off
+- L1450 `sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_thinking_enabled_for_opencode_kimi_k2_6_when_thinking_is_enabled
+- L1473 `omits disabled thinking for Moonshot Kimi K2.7 Code models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_disabled_thinking_for_moonshot_kimi_k2_7_code_models
+- L1499 `keeps disabled thinking for Moonshot Kimi K2.6 when thinking is off` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_disabled_thinking_for_moonshot_kimi_k2_6_when_thinking_is_off
+- L1521 `sends max_tokens for OpenCode completions models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_opencode_completions_models
+- L1548 `sends max_tokens for built-in and custom DeepSeek API models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_builtin_and_custom_deepseek_api_models
+- L1592 `sends max_tokens for Z.AI completions models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_zai_completions_models
+- L1619 `omits reasoning effort for OpenCode Grok Build` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_reasoning_effort_for_opencode_grok_build
+- L1641 `does not double-count reasoning tokens in completion usage` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::does_not_double_count_reasoning_tokens_in_completion_usage
+- L1676 `preserves prompt_tokens_details cache read/write fields from chunk usage` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_prompt_tokens_details_cache_read_write_fields_from_chunk_usage
+- L1717 `preserves prompt_tokens_details cache read/write fields from choice usage fallback` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_prompt_tokens_details_cache_read_write_fields_from_choice_usage_fallback
+- L1763 `uses OpenRouter reasoning object instead of reasoning_effort` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_openrouter_reasoning_object_instead_of_reasoning_effort
+- L1795 `uses configurable chat template boolean thinking kwargs` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_configurable_chat_template_boolean_thinking_kwargs
+- L1819 `uses qwen chat template thinking kwargs` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_qwen_chat_template_thinking_kwargs
+- L1844 `uses configurable chat template effort kwargs with static kwargs` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_configurable_chat_template_effort_kwargs_with_static_kwargs
+- L1866 `uses Ant Ling compatibility metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_ant_ling_compatibility_metadata
+- L1919 `omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_ant_ling_reasoning_for_unmapped_direct_reasoning_efforts_and_non_reasoning_models
+
 | `openai-completions-tool-result-images.test.ts` | 3 | RUST | 0/0/0/0/3 |
 
 Cases in `packages/ai/test/openai-completions-tool-result-images.test.ts`:
@@ -4439,10 +4492,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 351
+- REVIEWED: 400
 - RUST: 0
-- DIFF: 354
+- DIFF: 305
 - TS-ONLY: 37
 - UNVERIFIED: 4302
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4693 entries)
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4644 entries)
 

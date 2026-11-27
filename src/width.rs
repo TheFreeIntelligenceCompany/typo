@@ -1,0 +1,114 @@
+//! Terminal cell widths matching Pi 1.0.0 `graphemeWidth`/`visibleWidth`
+//! (`packages/tui/src/utils.ts`), built on the vendored `unicode-width`.
+//!
+//! Pi differences from a plain `unicode_width` sum, reproduced here:
+//! - a tab occupies 3 cells (editor text expands tabs to spaces before this
+//!   point; raw tabs survive in transcript and widget text);
+//! - an isolated regional indicator (half a flag, seen mid-stream) is 2
+//!   cells, not 1, so wrapping does not drift when the pair completes;
+//! - trailing terminal spacing marks that `unicode-width` scores as 0
+//!   (notably Myanmar vowel signs) still allocate a cell in terminals.
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+fn is_regional_indicator(c: char) -> bool {
+    ('\u{1f1e6}'..='\u{1f1ff}').contains(&c)
+}
+
+/// Pi `terminalSpacingMarkRegex`: Unicode spacing marks except
+/// U+1734/U+302E/U+302F, plus the listed legacy-wcwidth exceptions.
+fn is_terminal_spacing(c: char) -> bool {
+    if matches!(c, '\u{1734}' | '\u{302e}' | '\u{302f}') {
+        return false;
+    }
+    if matches!(
+        c,
+        '\u{065f}'
+            | '\u{0f7f}'
+            | '\u{102b}'
+            | '\u{102c}'
+            | '\u{1031}'
+            | '\u{1033}'..='\u{1035}'
+            | '\u{1038}'
+            | '\u{103a}'..='\u{103e}'
+    ) {
+        return true;
+    }
+    use icu_properties::{CodePointMapData, props::GeneralCategory};
+    static MAP: std::sync::LazyLock<CodePointMapData<GeneralCategory>> =
+        std::sync::LazyLock::new(CodePointMapData::new);
+    MAP.get(c) == GeneralCategory::SpacingMark
+}
+
+/// Width of one grapheme cluster in terminal cells, as Pi measures it.
+pub(crate) fn grapheme_width(segment: &str) -> usize {
+    if segment == "\t" {
+        return 3;
+    }
+    if segment.is_empty() {
+        return 0;
+    }
+    // A cluster made only of spacing marks: Pi counts its code points.
+    if segment.chars().all(is_terminal_spacing) {
+        return segment.chars().count();
+    }
+    let mut width = UnicodeWidthStr::width(segment);
+    // Isolated regional indicator: unicode-width scores 1, terminals 2.
+    // A complete flag pair already scores 2, so this only lifts singles.
+    if segment.chars().next().is_some_and(is_regional_indicator) {
+        width = width.max(2);
+    }
+    // Terminal spacing marks scored 0 by unicode-width still take a cell
+    // when they trail a base character (Pi's trailing-mark rule).
+    for c in segment.chars().skip(1) {
+        if is_terminal_spacing(c) && UnicodeWidthChar::width(c) == Some(0) {
+            width += 1;
+        }
+    }
+    width
+}
+
+/// Visible width of plain text (no escape sequences), as Pi measures it.
+pub(crate) fn visible_width(text: &str) -> usize {
+    text.graphemes(true).map(grapheme_width).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected values are Pi 1.0.0 `visibleWidth` results, re-verified with
+    // the pinned tree's `packages/tui/src/utils.ts` (see width oracle in
+    // docs/upstream-tui-extension-parity.md).
+    #[test]
+    fn pi_visible_width_cases() {
+        let cases: &[(&str, usize)] = &[
+            ("🇨", 2),
+            ("🇨🇳", 2),
+            ("      - 🇨", 10),
+            ("ab🇨cd", 6),
+            ("\t", 3),
+            ("a\tb", 5),
+            ("र्क", 2),
+            ("नेटवर्क", 5),
+            ("e\u{301}", 1),
+            ("ကာ", 2),
+            ("ကို", 1),
+            ("ကဳ", 2),
+            ("က်", 2),
+            ("กำ", 2),
+            ("ำ", 1),
+            ("✈", 1),
+            ("✈️", 2),
+            ("ネットワーク", 12),
+            ("가〮", 2),
+            ("─→", 2),
+            ("ＡＢＣ", 6),
+            ("ｱｲｳ", 3),
+            ("👩🏽\u{200d}🔬", 2),
+        ];
+        for &(text, expected) in cases {
+            assert_eq!(visible_width(text), expected, "{text:?}");
+        }
+    }
+}

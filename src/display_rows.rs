@@ -1,7 +1,6 @@
 //! Word wrapping by terminal cells, preserving grapheme clusters, SGR styles and hyperlinks.
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 pub(crate) fn wrap_line<'a>(
     rows: &mut Vec<Range<usize>>,
@@ -16,7 +15,7 @@ pub(crate) fn wrap_line<'a>(
     let mut previous_space = false;
     for (pos, segment) in units {
         let pos = offset + pos;
-        let w = UnicodeWidthStr::width(segment);
+        let w = crate::width::grapheme_width(segment);
         let space = segment.chars().all(char::is_whitespace);
         if previous_space && !space {
             last_space = Some((pos, cells));
@@ -42,7 +41,7 @@ pub(crate) fn wrap_line<'a>(
                 &mut segment.grapheme_indices(true),
             );
             start = rows.pop().expect("wrap_line always emits a row").start;
-            cells = UnicodeWidthStr::width(&segment[start - pos..]);
+            cells = crate::width::visible_width(&segment[start - pos..]);
             last_space = None;
         } else {
             cells += w;
@@ -71,15 +70,21 @@ impl DisplayRow {
 struct Styles(std::collections::BTreeMap<u16, String>);
 impl Styles {
     fn apply(&mut self, sequence: &str) {
-        if let Some(url) = sequence
-            .strip_prefix("\x1b]8;;")
-            .and_then(|s| s.strip_suffix("\x1b\\"))
-        {
+        if let Some(rest) = sequence.strip_prefix("\x1b]8;;") {
+            let url = rest
+                .strip_suffix("\x1b\\")
+                .or_else(|| rest.strip_suffix('\x07'))
+                .unwrap_or(rest);
             if url.is_empty() {
                 self.0.remove(&u16::MAX);
             } else {
                 self.0.insert(u16::MAX, sequence.to_owned());
             }
+            return;
+        }
+        // Other OSC/APC sequences (titles, OSC 133 markers, graphics
+        // responses) are zero-width and carry no SGR state.
+        if sequence.starts_with("\x1b]") || sequence.starts_with("\x1b_") {
             return;
         }
         let params = &sequence[2..sequence.len() - 1];
@@ -144,7 +149,10 @@ impl Styles {
 }
 pub(crate) fn display_controls() -> &'static regex_lite::Regex {
     static CONTROLS: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(r"\x1b\[[0-9;:]*m|\x1b\]8;;[^\x00-\x1f\x7f]*\x1b\\").unwrap()
+        regex_lite::Regex::new(
+            r"\x1b\]8;;[^\x00-\x1f\x7f]*\x1b\\|\x1b\]8;;[^\x00-\x1f\x7f]*\x07|\x1b\][^\x00-\x1f\x7f]*\x1b\\|\x1b\][^\x00-\x1f\x7f]*\x07|\x1b_[^\x00-\x1f\x7f]*\x1b\\|\x1b_[^\x00-\x1f\x7f]*\x07|\x1b\[[0-9;:]*m",
+        )
+        .unwrap()
     });
     &CONTROLS
 }
@@ -199,8 +207,14 @@ pub fn display_rows(text: &str, width: usize) -> Vec<DisplayRow> {
             controls.next();
         }
         row.push_str(&plain[pos..range.end]);
-        if style.0.contains_key(&u16::MAX) {
-            row.push_str("\x1b]8;;\x1b\\");
+        if let Some(open) = style.0.get(&u16::MAX) {
+            // Close with the same terminator the link opened with (Pi
+            // preserves BEL vs ST when re-emitting wrapped links).
+            if open.ends_with('\x07') {
+                row.push_str("\x1b]8;;\x07");
+            } else {
+                row.push_str("\x1b]8;;\x1b\\");
+            }
         }
         if style.0.keys().any(|key| *key != u16::MAX) {
             row.push_str("\x1b[0m");
@@ -220,6 +234,60 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].text(text), "\x1b[38;2;1;2;3mAB界\x1b[0m");
         assert_eq!(rows[1].text(text), "\x1b[38;2;1;2;3mC\x1b[39mD");
+    }
+
+    // Pi regression-regional-indicator-width.test.ts: an isolated flag
+    // half is 2 cells, so this 10-cell line wraps at width 9.
+    #[test]
+    fn isolated_regional_indicator_wraps_as_two_cells() {
+        let text = "      - 🇨";
+        let rows = display_rows(text, 9);
+        assert_eq!(rows.len(), 2);
+        assert!(crate::width::visible_width(rows[0].text(text)) <= 9);
+        assert_eq!(rows[1].text(text), "🇨");
+        assert_eq!(crate::width::visible_width("🇨🇳"), 2);
+    }
+
+    // Pi tab-width.test.ts / visible-width cases: a raw tab is 3 cells.
+    #[test]
+    fn raw_tab_counts_three_cells_when_wrapping() {
+        let text = "out 192M\t.pi";
+        let rows = display_rows(text, 10);
+        assert!(rows.len() > 1);
+        for row in &rows {
+            assert!(crate::width::visible_width(row.text(text)) <= 10);
+        }
+        assert_eq!(crate::width::visible_width("\ta"), 4);
+    }
+
+    // Pi wrap-ansi.test.ts OSC 8 cases with BEL terminators (OAuth style):
+    // each wrapped row reopens and closes with BEL, never ST.
+    #[test]
+    fn bel_hyperlink_reopens_and_closes_with_bel_on_each_row() {
+        let url = "https://example.com";
+        let open = format!("\x1b]8;;{url}\x07");
+        let text = format!("{open}0123456789\x1b]8;;\x07");
+        let rows = display_rows(&text, 6);
+        assert!(rows.len() > 1);
+        for row in &rows {
+            let rendered = row.text(&text);
+            assert!(rendered.contains(&open), "{rendered:?}");
+            assert!(!rendered.contains("\x1b]8;;\x1b\\"), "{rendered:?}");
+        }
+        for row in &rows[..rows.len() - 1] {
+            assert!(row.text(&text).ends_with("\x1b]8;;\x07"));
+        }
+    }
+
+    // Pi visible-width cases: OSC 133 / APC sequences are zero-width.
+    #[test]
+    fn osc_and_apc_sequences_do_not_count_toward_row_width() {
+        let text = "\x1b]133;A\x07hello\x1b]133;B\x07";
+        let rows = display_rows(text, 80);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text(text), text);
+        let wrapped = display_rows("\x1b_pi:c\x07cursor0123", 6);
+        assert_eq!(wrapped.len(), 2);
     }
 
     #[test]

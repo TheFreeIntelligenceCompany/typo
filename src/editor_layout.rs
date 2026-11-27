@@ -6,7 +6,6 @@ use std::{
     ops::Range,
 };
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Default)]
 pub struct Widgets {
@@ -82,7 +81,7 @@ impl Widgets {
 
 pub(crate) fn status_line(text: &str, width: usize) -> String {
     let styles = crate::interactive::transcript::styles();
-    if styles.replace_all(text, "").width() <= width {
+    if crate::width::visible_width(&styles.replace_all(text, "")) <= width {
         return text.to_owned();
     }
     let limit = width.saturating_sub(3);
@@ -96,7 +95,7 @@ pub(crate) fn status_line(text: &str, width: usize) -> String {
     {
         let end = style.as_ref().map_or(text.len(), |span| span.start());
         for grapheme in text[from..end].graphemes(true) {
-            cells += grapheme.width();
+            cells += crate::width::grapheme_width(grapheme);
             if cells > limit {
                 if result.contains('\x1b') {
                     result.push_str("\x1b[0m");
@@ -296,7 +295,7 @@ impl Layout {
         if up > 0 {
             write!(out, "\x1b[{up}A")?;
         }
-        let col = 2 + UnicodeWidthStr::width(&text[self.rows[self.cursor_row].start..cursor]);
+        let col = 2 + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);
         write!(out, "\r\x1b[{col}C")?;
         frame.cursor_row = local + above.len();
         frame.rows = count + above.len() + below.len() + suggestions.len();

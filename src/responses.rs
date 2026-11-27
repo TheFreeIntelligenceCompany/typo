@@ -1074,6 +1074,24 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_tool_results_keep_a_provider_compatible_placeholder() {
+        let model = object! {api:"openai-responses",provider:"openai",id:"fixture"};
+        let messages = json::array![
+            object! {role:"tool",name:"bash",tool_call_id:"call_1",content:""},
+            object! {role:"tool",name:"bash",tool_call_id:"call_2",content:"output"}
+        ];
+        let input = replay_input(&model, &messages, false, &GrammarTools::default()).unwrap();
+        assert_eq!(
+            input[0],
+            object! {type:"function_call_output",call_id:"call_1",output:"(no tool output)"}
+        );
+        assert_eq!(
+            input[1],
+            object! {type:"function_call_output",call_id:"call_2",output:"output"}
+        );
+    }
     #[test]
     fn deferred_tool_search_replays_at_the_position_it_was_discovered() {
         let model = object! {api:"openai-responses",compat:{supportsToolSearch:true}};

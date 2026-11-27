@@ -2886,6 +2886,57 @@ fi
 }
 
 #[test]
+fn bash_tool_timeout_kills_the_command_and_reports_partial_output() {
+    // Upstream tools.test.ts: "should respect timeout".
+    let f = Fixture::new(
+        "bash-tool-timeout",
+        r#"#!/bin/sh
+cat >/dev/null
+if [ -e called ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch called
+    cat call
+fi
+"#,
+    );
+    let args = json::object! {command:"printf ready; sleep 30",timeout:0.2};
+    fs::write(
+        f.0.join("call"),
+        chat_sse::tool_calls(vec![
+            json::object! {id:"t",function:json::object!{name:"bash",arguments:args.dump()}},
+        ]),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let out = f.command().output().unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "timed-out shell was not killed"
+    );
+    assert!(out.status.success());
+    let events: Vec<_> = std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| json::parse(l).unwrap())
+        .collect();
+    let end = events
+        .iter()
+        .find(|e| e["type"] == "tool_execution_end")
+        .unwrap();
+    assert_eq!(end["isError"], true);
+    assert_eq!(
+        end["result"]["content"][0]["text"],
+        "ready\n\nCommand timed out after 0.2 seconds"
+    );
+    let msg = &events
+        .iter()
+        .find(|e| e["type"] == "message_end" && e["message"]["role"] == "toolResult")
+        .unwrap()["message"];
+    assert_eq!(msg["isError"], true);
+}
+
+#[test]
 fn grep_preserves_file_basenames_and_reports_silent_ripgrep_errors() {
     let fixture = Fixture::new(
         "grep-file-and-error",

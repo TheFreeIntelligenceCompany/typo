@@ -1691,6 +1691,45 @@ fn rpc_bash_releases_idle_pipes_held_by_descendants() {
 }
 
 #[test]
+fn rpc_bash_captures_output_written_by_descendants_after_shell_exit() {
+    // Upstream regression #5303: output written after the shell exits, while a
+    // descendant holds the pipe open, must be captured as long as it keeps
+    // arriving; the wait re-arms its idle grace on every chunk.
+    let mut c = Client::new("shell-descendant-ticks", ANSWER);
+    c.send(object! {"type":"bash",id:"shell",command:"(i=1; while [ $i -le 6 ]; do sleep 0.03; echo tick$i; i=$((i+1)); done) & printf 'head\n'"});
+    let result = c.until("type", "response");
+    assert_eq!(result["data"]["exitCode"], 0);
+    assert_eq!(
+        result["data"]["output"],
+        "head\ntick1\ntick2\ntick3\ntick4\ntick5\ntick6\n"
+    );
+}
+
+#[test]
+fn rpc_bash_releases_quiet_descendants_and_drops_output_after_the_grace() {
+    // The quiet-descendant half of #5303: an idle inherited pipe releases the
+    // caller after the grace period, and output written after that is dropped
+    // (upstream regression #5208 keeps late callbacks out of the result).
+    let mut c = Client::new("shell-descendant-late", ANSWER);
+    assert_eq!(c.cmd("get_state")["success"], true);
+    let started = Instant::now();
+    c.send(object! {"type":"bash",id:"shell",command:"(sleep 1; echo late) & printf 'early\n'"});
+    let result = c.until_before("type", "response", started + RESPONSIVE_WAIT);
+    assert!(started.elapsed() < Duration::from_secs(1), "{result}");
+    assert_eq!(result["data"]["exitCode"], 0);
+    assert_eq!(result["data"]["output"], "early\n");
+}
+
+#[test]
+fn rpc_bash_gives_commands_an_immediate_stdin_eof() {
+    let mut c = Client::new("shell-stdin-eof", ANSWER);
+    c.send(object! {"type":"bash",id:"shell",command:"read value; printf 'got:%s' \"$value\""});
+    let result = c.until("type", "response");
+    assert_eq!(result["data"]["exitCode"], 0);
+    assert_eq!(result["data"]["output"], "got:");
+}
+
+#[test]
 fn rpc_bash_decodes_utf8_like_pi() {
     let mut c = Client::new("shell-utf8", ANSWER);
     c.send(object! {

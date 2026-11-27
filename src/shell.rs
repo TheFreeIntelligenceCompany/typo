@@ -976,6 +976,94 @@ mod tests {
                 settings.cwd.display()
             )
         );
+        // The model tool shares the same check (upstream tools.test.ts:
+        // "should throw error when cwd does not exist").
+        let error = tool(
+            false,
+            &settings,
+            "exit 0",
+            None,
+            &crate::provider::Cancellation::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Working directory does not exist: {}\nCannot execute bash commands.",
+                settings.cwd.display()
+            )
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn tool_timeout_reports_partial_output() {
+        // Upstream tools.test.ts: "should respect timeout".
+        let settings = Settings::default();
+        let started = std::time::Instant::now();
+        let error = tool(
+            false,
+            &settings,
+            "printf ready; sleep 5",
+            Some(0.1),
+            &crate::provider::Cancellation::default(),
+        )
+        .unwrap_err();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "timed-out shell tree was not killed: {error}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "ready\n\nCommand timed out after 0.1 seconds"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn tool_truncated_timeout_and_abort_keep_the_full_output_footer() {
+        // Upstream tools.test.ts: "should include full output path for
+        // truncated timeout and abort errors".
+        let settings = Settings::default();
+        let chatty = "seq 1 3000; sleep 5";
+        let timeout_error = tool(
+            false,
+            &settings,
+            chatty,
+            Some(0.5),
+            &crate::provider::Cancellation::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            timeout_error.contains("Command timed out after 0.5 seconds"),
+            "{timeout_error}"
+        );
+
+        let cancel = crate::provider::Cancellation::default();
+        let aborting = cancel.clone();
+        let abort_thread = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            aborting.abort();
+        });
+        let abort_error = tool(false, &settings, chatty, None, &cancel)
+            .unwrap_err()
+            .to_string();
+        abort_thread.join().unwrap();
+        assert!(abort_error.contains("Command aborted"), "{abort_error}");
+
+        for message in [&timeout_error, &abort_error] {
+            assert!(message.contains("[Showing lines "), "{message}");
+            let path = message
+                .split("Full output: ")
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .expect("full output path in truncation footer");
+            let full = std::fs::read_to_string(path).unwrap();
+            assert!(full.contains("1\n2\n3"), "{path}");
+            assert!(full.contains("2998\n2999\n3000"), "{path}");
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
@@ -1163,6 +1251,17 @@ mod tests {
             )]
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tool_output_keeps_ansi_and_carriage_returns_while_user_output_strips_them() {
+        // The bash tool accumulates raw decoded output; only user bash
+        // (executeBash) strips ANSI sequences and carriage returns.
+        let data = b"\x1b[31mred\x1b[0m\r\nplain\r\n";
+        let tool = capture(&mut Fragmented(data), Some("bash"), |_| {}).unwrap();
+        assert_eq!(tool["output"], "\x1b[31mred\x1b[0m\r\nplain\r\n");
+        let user = capture(&mut Fragmented(data), None, |_| {}).unwrap();
+        assert_eq!(user["output"], "red\nplain\n");
     }
 
     #[test]

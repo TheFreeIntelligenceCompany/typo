@@ -650,13 +650,7 @@ impl Session {
         let cwd = env::current_dir()?;
         let path = crate::path_input::resolve(&cwd, &crate::path_input::normalize(path)?)?;
         match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => Self::load(path.clone()).map_err(|error| {
-                if error.is::<InvalidSessionHeader>() {
-                    format!("Session file is not a valid pi session: {}", path.display()).into()
-                } else {
-                    error
-                }
-            }),
+            Ok(metadata) if metadata.is_file() => Self::load(path),
             Ok(metadata) if metadata.is_dir() => {
                 Err("EISDIR: illegal operation on a directory, read".into())
             }
@@ -1071,13 +1065,7 @@ impl Session {
             if p.is_dir() {
                 return Err("EISDIR: illegal operation on a directory, read".into());
             }
-            Self::load(p.clone()).map_err(|error| {
-                if error.is::<InvalidSessionHeader>() {
-                    format!("Session file is not a valid pi session: {}", p.display()).into()
-                } else {
-                    error
-                }
-            })?
+            Self::load(p)?
         } else {
             Self::fresh(args.session_id.as_deref(), cwd_path, Some(&dir), explicit)?
         };

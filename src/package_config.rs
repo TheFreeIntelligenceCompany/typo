@@ -138,7 +138,7 @@ fn list(r: &Resources) -> Vec<Item> {
                 output.push(item)
             }
         }
-        for root in resource_paths::top_level_roots(r, kind, false, &[]) {
+        for root in resource_paths::top_level_roots(r, kind, false) {
             let info = root.info(&root.path);
             let base = info["baseDir"]
                 .as_str()

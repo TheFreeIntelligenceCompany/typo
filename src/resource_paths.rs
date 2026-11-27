@@ -160,7 +160,7 @@ pub fn roots<'a>(r: &'a Resources, kind: &str, disabled: bool, extra: &[String])
         .filter(|entry| entry.enabled)
         .map(&to_root)
         .collect();
-    roots.extend(top_level_roots(r, kind, disabled, &[]));
+    roots.extend(top_level_roots(r, kind, disabled));
     if !disabled {
         roots.extend(
             configured
@@ -188,7 +188,6 @@ pub(crate) fn top_level_roots<'a>(
     r: &'a Resources,
     kind: &str,
     disabled: bool,
-    extra: &[String],
 ) -> Vec<Root<'a>> {
     let mut roots = Vec::new();
     let home_agents = crate::path_input::home_dir().map(|home| home.join(".agents"));
@@ -267,18 +266,6 @@ pub(crate) fn top_level_roots<'a>(
                 }
             }
         }
-    }
-    for entry in extra {
-        roots.push(Root {
-            path: resolve(&r.cwd, entry),
-            source: "local".into(),
-            package_origin: false,
-            scope: "temporary",
-            base: r.cwd.clone(),
-            patterns: &Value::Null,
-            project_overrides: &Value::Null,
-            agents: false,
-        });
     }
     roots
 }

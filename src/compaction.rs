@@ -340,6 +340,16 @@ pub fn checkpoint(
     let keep = settings.model_tokens("keepRecentTokens", model)?;
     let reserve = settings.model_tokens("reserveTokens", model)?;
     let tokens_before = context::projected_usage(&branch, &projection).tokens;
+    // Projected entries in context order, for the cut-point scan over
+    // context-invisible entries (upstream findProjectedCutPoint).
+    let context_entries = session_message::context_entries(branch.clone());
+    let mut projected_counts: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::new();
+    for (source, _) in &projection {
+        *projected_counts
+            .entry(std::ptr::from_ref(*source) as usize)
+            .or_insert(0) += 1;
+    }
     let previous = projection
         .first()
         .map(|r| r.0)
@@ -416,12 +426,45 @@ pub fn checkpoint(
             Some("compaction") => false,
             _ => true,
         });
-    let first_kept = if closed {
+    let kept_entry: &Value = if closed { suffix[0] } else { rows[cut].0 };
+    let original_cut = cut;
+    if closed {
         cut += 1;
-        &suffix[0]["id"]
-    } else {
-        &rows[cut].0["id"]
-    };
+    }
+    let mut first_kept = kept_entry["id"].clone();
+    // Scan backwards over adjacent context-invisible entries, as upstream
+    // findProjectedCutPoint does, so a label or other metadata entry directly
+    // before the first kept message becomes the boundary (regression #8989).
+    let mut boundary_moved = false;
+    if let Some(mut context_index) = context_entries
+        .iter()
+        .position(|entry| std::ptr::eq(*entry, kept_entry))
+    {
+        let boundary = previous
+            .and_then(|entry| {
+                context_entries
+                    .iter()
+                    .position(|candidate| std::ptr::eq(*candidate, entry))
+            })
+            .map_or(0, |index| index + 1);
+        while context_index > boundary {
+            let prev = context_entries[context_index - 1];
+            if prev["type"] == "compaction"
+                || projected_counts
+                    .get(&(std::ptr::from_ref(prev) as usize))
+                    .copied()
+                    .unwrap_or(0)
+                    > 0
+            {
+                break;
+            }
+            context_index -= 1;
+            boundary_moved = true;
+        }
+        if boundary_moved {
+            first_kept = context_entries[context_index]["id"].clone();
+        }
+    }
     if cut == 0 {
         return Err("Nothing to compact (session too small)".into());
     }
@@ -429,7 +472,7 @@ pub fn checkpoint(
     if cancel.aborted() {
         return Err("Compaction cancelled".into());
     }
-    let prefix = if closed || rows.get(cut).is_some_and(|r| r.1["role"] == "assistant") {
+    let mut prefix = if closed || rows.get(cut).is_some_and(|r| r.1["role"] == "assistant") {
         rows[..cut]
             .iter()
             .rposition(|(_, m)| {
@@ -444,6 +487,18 @@ pub fn checkpoint(
     } else {
         cut
     };
+    if boundary_moved && !closed {
+        // The entry now kept first is context-invisible, so upstream treats the
+        // cut as splitting the turn that starts before it.
+        if let Some(earlier) = rows[..original_cut].iter().rposition(|(_, m)| {
+            matches!(
+                m["role"].as_str(),
+                Some("user" | "custom" | "bashExecution" | "branchSummary" | "compactionSummary")
+            )
+        }) {
+            prefix = earlier;
+        }
+    }
     let mut read = BTreeSet::new();
     let mut written = BTreeSet::new();
     let mut edited = BTreeSet::new();
@@ -654,6 +709,241 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.to_string(), "Compaction cancelled");
+    }
+
+    fn appended(session: &mut Session, entry: Value) -> String {
+        session.append_entry(entry).unwrap();
+        session.branch_entries().next().unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn appended_message(session: &mut Session, message: Value) -> String {
+        appended(session, object! {"type":"message",message:message})
+    }
+
+    fn user(session: &mut Session, content: &str) -> String {
+        appended_message(session, object! {role:"user",content:content})
+    }
+
+    fn assistant(session: &mut Session, content: &str) -> String {
+        appended_message(
+            session,
+            object! {role:"assistant",content:json::array![object!{"type":"text",text:content}],stopReason:"stop"},
+        )
+    }
+
+    fn capture(session: &Session, keep: u64) -> Value {
+        let captured = std::cell::RefCell::new(None);
+        let cancel = provider::Cancellation::default();
+        checkpoint(
+            session,
+            None,
+            &Settings(object! {keepRecentTokens:keep,reserveTokens:16}),
+            "",
+            &cancel,
+            Hooks {
+                on_start: || Ok(()),
+                before: Some(|preparation: Value, _: &[&Value]| {
+                    *captured.borrow_mut() = Some(preparation.clone());
+                    Ok(Some(object! {summary:"captured",firstKeptEntryId:preparation["firstKeptEntryId"].clone(),tokensBefore:preparation["tokensBefore"].clone()}))
+                }),
+                route: |_: &Connection, _: &Value| panic!("routed model during capture"),
+            },
+        )
+        .unwrap();
+        captured.into_inner().unwrap()
+    }
+
+    // Upstream: compaction.test.ts findCutPoint scans back over context-invisible
+    // entries; suite/regressions/8989 notes a label can become the boundary.
+    #[test]
+    fn cut_moves_back_over_context_invisible_label() {
+        let mut session = Session::memory(None).unwrap();
+        let old = user(&mut session, "old request");
+        assistant(&mut session, "old answer");
+        let label = appended(
+            &mut session,
+            object! {"type":"label",targetId:old.as_str(),label:"checkpoint"},
+        );
+        appended(
+            &mut session,
+            object! {"type":"model_change",provider:"fixture",modelId:"small"},
+        );
+        user(&mut session, "kept request");
+        assistant(&mut session, "kept answer");
+        let preparation = capture(&session, 5);
+        assert_eq!(preparation["firstKeptEntryId"], label);
+        assert_eq!(preparation["isSplitTurn"], true);
+        assert!(preparation["messagesToSummarize"].is_empty());
+        let prefix = preparation["turnPrefixMessages"].dump();
+        assert!(
+            prefix.contains("old request") && prefix.contains("old answer"),
+            "{prefix}"
+        );
+        assert!(!prefix.contains("kept request"), "{prefix}");
+    }
+
+    // Upstream: compaction.test.ts "should budget context-visible custom message entries".
+    #[test]
+    fn cut_budgets_custom_messages() {
+        let build = || {
+            let mut session = Session::memory(None).unwrap();
+            user(&mut session, "hi");
+            assistant(&mut session, "hello");
+            let custom = appended(
+                &mut session,
+                object! {"type":"custom_message",customType:"test",content:"x".repeat(4000),display:true},
+            );
+            let last = assistant(&mut session, "ok");
+            (session, custom, last)
+        };
+        let (session, _, last) = build();
+        let preparation = capture(&session, 1);
+        assert_eq!(preparation["firstKeptEntryId"], last);
+        assert_eq!(preparation["isSplitTurn"], true);
+        assert_eq!(preparation["turnPrefixMessages"].len(), 1);
+        let (session, custom, _) = build();
+        let preparation = capture(&session, 2);
+        assert_eq!(preparation["firstKeptEntryId"], custom);
+        assert_eq!(preparation["isSplitTurn"], false);
+        assert!(preparation["turnPrefixMessages"].is_empty());
+    }
+
+    // Upstream: compaction.test.ts regression #9740 oversized trailing tool results.
+    #[test]
+    fn cut_keeps_tool_call_before_oversized_tool_result() {
+        let mut session = Session::memory(None).unwrap();
+        user(&mut session, "old history");
+        assistant(&mut session, "old answer");
+        user(&mut session, "read the large file");
+        let call = appended_message(
+            &mut session,
+            object! {role:"assistant",content:json::array![object!{"type":"toolCall",id:"call-1",name:"read",arguments:object!{path:"big.txt"}}],stopReason:"toolUse"},
+        );
+        appended_message(
+            &mut session,
+            object! {role:"toolResult",toolCallId:"call-1",toolName:"read",content:json::array![object!{"type":"text",text:"x".repeat(8000)}],isError:false},
+        );
+        let preparation = capture(&session, 1000);
+        assert_eq!(preparation["firstKeptEntryId"], call);
+        assert_eq!(preparation["isSplitTurn"], true);
+        assert_eq!(preparation["messagesToSummarize"].len(), 2);
+        assert_eq!(preparation["turnPrefixMessages"].len(), 1);
+        assert!(
+            preparation["turnPrefixMessages"]
+                .dump()
+                .contains("read the large file")
+        );
+    }
+
+    // Upstream: session-context-edit.test.ts omitted-assistant recovery suffix.
+    #[test]
+    fn cut_advances_past_input_for_omitted_assistant_suffix() {
+        let mut session = Session::memory(None).unwrap();
+        user(&mut session, &"recovery input ".repeat(100));
+        let attempt = assistant(&mut session, "failed attempt");
+        appended(
+            &mut session,
+            object! {"type":"context_edit",targetId:attempt.as_str(),replacement:Value::Null},
+        );
+        appended(
+            &mut session,
+            object! {"type":"custom",customType:"bookkeeping",data:object!{source:"test"}},
+        );
+        let preparation = capture(&session, 1);
+        assert_eq!(preparation["firstKeptEntryId"], attempt);
+        assert_eq!(preparation["tokensBefore"], 375);
+        assert!(preparation["messagesToSummarize"].is_empty());
+        assert_eq!(preparation["turnPrefixMessages"].len(), 1);
+        assert!(
+            preparation["turnPrefixMessages"]
+                .dump()
+                .contains("recovery input")
+        );
+    }
+
+    // Upstream: session-context-edit.test.ts boundary replacement and unsent input.
+    #[test]
+    fn cut_does_not_advance_past_replaced_or_unsent_input() {
+        let mut session = Session::memory(None).unwrap();
+        user(&mut session, "old request");
+        assistant(&mut session, "old answer");
+        let replaced = user(&mut session, "original input");
+        let attempt = assistant(&mut session, "answered original input");
+        appended(
+            &mut session,
+            object! {"type":"context_edit",targetId:replaced.as_str(),replacement:object!{content:"NEW-INSTRUCTION ".repeat(100)}},
+        );
+        appended(
+            &mut session,
+            object! {"type":"context_edit",targetId:attempt.as_str(),replacement:Value::Null},
+        );
+        appended(
+            &mut session,
+            object! {"type":"custom",customType:"bookkeeping",data:object!{source:"test"}},
+        );
+        let preparation = capture(&session, 1);
+        assert_eq!(preparation["firstKeptEntryId"], replaced);
+        let summarized = format!(
+            "{}{}",
+            preparation["messagesToSummarize"].dump(),
+            preparation["turnPrefixMessages"].dump()
+        );
+        assert!(!summarized.contains("NEW-INSTRUCTION"), "{summarized}");
+
+        let mut session = Session::memory(None).unwrap();
+        user(&mut session, "old request");
+        assistant(&mut session, "old answer");
+        let instruction = appended(
+            &mut session,
+            object! {"type":"custom_message",customType:"next-work",content:"UNSENT-INSTRUCTION ".repeat(100),display:false},
+        );
+        appended(
+            &mut session,
+            object! {"type":"custom",customType:"bookkeeping",data:object!{source:"test"}},
+        );
+        let preparation = capture(&session, 1);
+        assert_eq!(preparation["firstKeptEntryId"], instruction);
+        let summarized = format!(
+            "{}{}",
+            preparation["messagesToSummarize"].dump(),
+            preparation["turnPrefixMessages"].dump()
+        );
+        assert!(!summarized.contains("UNSENT-INSTRUCTION"), "{summarized}");
+    }
+
+    // Upstream: session-context-edit.test.ts omitted custom is not a recovery attempt.
+    #[test]
+    fn omitted_custom_message_alone_has_nothing_to_compact() {
+        let mut session = Session::memory(None).unwrap();
+        user(&mut session, &"unanswered input ".repeat(100));
+        let custom = appended(
+            &mut session,
+            object! {"type":"custom_message",customType:"temporary",content:"temporary context",display:false},
+        );
+        appended(
+            &mut session,
+            object! {"type":"context_edit",targetId:custom.as_str(),replacement:Value::Null},
+        );
+        let cancel = provider::Cancellation::default();
+        let error = checkpoint(
+            &session,
+            None,
+            &Settings(object! {keepRecentTokens:1}),
+            "",
+            &cancel,
+            Hooks {
+                on_start: || Ok(()),
+                before: Some(|_: Value, _: &[&Value]| {
+                    panic!("called hook with nothing to compact")
+                }),
+                route: |_: &Connection, _: &Value| panic!("routed model with nothing to compact"),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Nothing to compact (session too small)");
     }
 
     #[test]

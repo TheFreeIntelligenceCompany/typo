@@ -3280,6 +3280,73 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"summary text"},"finish_r
     assert!(prefix.contains("current task") && !prefix.contains("old task"));
 }
 
+// Upstream findProjectedCutPoint moves the boundary back over a label entry
+// (compaction.test.ts; regression #8989 for firstKeptEntryId on the label).
+#[test]
+fn compaction_boundary_moves_back_over_label_using_captured_requests() {
+    let mut c = Client::configured(
+        "label-boundary-compaction",
+        r#"
+cp request "summary-$(wc -l < calls | tr -d ' ')"
+echo call >> calls
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"summary text"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2}}'
+"#,
+        |dir| {
+            fs::write(dir.join("calls"), "").unwrap();
+            fs::write(
+                dir.join("settings.json"),
+                r#"{"compaction":{"keepRecentTokens":5,"reserveTokens":100}}"#,
+            )
+            .unwrap();
+            let entries = [
+                object! {"type":"session",version:3,id:"label-boundary",cwd:dir.to_str().unwrap()},
+                object! {"type":"message",id:"a",parentId:Value::Null,message:object!{role:"user",content:"old request"}},
+                object! {"type":"message",id:"b",parentId:"a",message:object!{role:"assistant",content:"old answer",stopReason:"stop"}},
+                object! {"type":"label",id:"label1",parentId:"b",targetId:"a",label:"checkpoint"},
+                object! {"type":"message",id:"c",parentId:"label1",message:object!{role:"user",content:"kept request"}},
+                object! {"type":"message",id:"d",parentId:"c",message:object!{role:"assistant",content:"kept answer",stopReason:"stop"}},
+            ];
+            fs::write(
+                dir.join("fixture-sessions/label.jsonl"),
+                entries
+                    .iter()
+                    .map(Value::dump)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .unwrap();
+        },
+    );
+    c.send(
+        object! {"type":"switch_session",sessionPath:"fixture-sessions/label.jsonl",id:"switch"},
+    );
+    assert_eq!(c.until("id", "switch")["success"], true);
+    let response = c.cmd("compact");
+    assert_eq!(response["success"], true, "{response}");
+    let data = &response["data"];
+    assert_eq!(data["firstKeptEntryId"], "label1");
+    assert!(
+        data["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Turn Context (split turn)"),
+        "{data}"
+    );
+    let summary_request = fs::read_to_string(c.dir.join("summary-0")).unwrap();
+    assert!(summary_request.contains("old request"), "{summary_request}");
+    assert!(summary_request.contains("old answer"), "{summary_request}");
+    assert!(
+        !summary_request.contains("kept request"),
+        "{summary_request}"
+    );
+    c.send(object! {"type":"prompt",message:"continue"});
+    c.until("type", "agent_settled");
+    let request = fs::read_to_string(c.dir.join("request")).unwrap();
+    assert!(request.contains("summary text"), "{request}");
+    assert!(request.contains("kept request"), "{request}");
+    assert!(!request.contains("old request"), "{request}");
+}
+
 #[test]
 fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
     let mut c = Client::configured("compact-hook-prompt", ANSWER, |dir| {

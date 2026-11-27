@@ -268,6 +268,69 @@ mod tests {
         );
     }
 
+    fn projected_tokens(entries: &[Value]) -> u64 {
+        let mut branch: Vec<_> =
+            crate::session::branch_entries(entries, entries.last().and_then(|e| e["id"].as_str()))
+                .collect();
+        branch.reverse();
+        let projected = crate::session_message::project_with_sources(branch.clone());
+        projected_usage(&branch, &projected).tokens
+    }
+
+    // Upstream: packages/ai/test/context-estimate.test.ts.
+    #[test]
+    fn stale_usage_after_inserted_summary_is_ignored_until_next_response() {
+        let mut size = Estimate::system("system", &Value::Null);
+        size.observe(&object! {role:"user",content:"summary"}, 200);
+        size.observe(
+            &object! {role:"assistant",content:json::array![object!{"type":"text",text:"kept"}],usage:object!{totalTokens:9500}},
+            100,
+        );
+        size.observe(&object! {role:"user",content:"x".repeat(4000)}, 300);
+        assert_eq!(size.tokens, 1005);
+        let mut size = Estimate::default();
+        size.observe(&object! {role:"user",content:"summary"}, 200);
+        size.observe(
+            &object! {role:"assistant",content:json::array![object!{"type":"text",text:"kept"}],usage:object!{totalTokens:9500}},
+            100,
+        );
+        size.observe(&object! {role:"user",content:"new prompt"}, 300);
+        size.observe(
+            &object! {role:"assistant",content:json::array![object!{"type":"text",text:"kept"}],usage:object!{totalTokens:2000}},
+            400,
+        );
+        size.observe(&object! {role:"user",content:"tail"}, 500);
+        assert_eq!(size.tokens, 2001);
+    }
+
+    // Upstream: session-context-edit.test.ts projected estimate cases.
+    #[test]
+    fn projected_usage_respects_latest_context_edit_and_compaction() {
+        let large = "discarded input ".repeat(2000);
+        let entries = vec![
+            object! {"type":"message",id:"u",parentId:Value::Null,message:object!{role:"user",content:large.as_str()}},
+            object! {"type":"message",id:"a",parentId:"u",message:object!{role:"assistant",content:"small answer",stopReason:"stop",usage:object!{totalTokens:10001}}},
+            object! {"type":"context_edit",id:"e",parentId:"a",targetId:"u",replacement:Value::Null},
+        ];
+        assert_eq!(projected_tokens(&entries), 3);
+
+        let entries = vec![
+            object! {"type":"message",id:"u",parentId:Value::Null,message:object!{role:"user",content:"original"}},
+            object! {"type":"context_edit",id:"e",parentId:"u",targetId:"u",replacement:object!{content:"edited"}},
+            object! {"type":"message",id:"a",parentId:"e",message:object!{role:"assistant",content:"answer",stopReason:"stop",usage:object!{input:4000,output:100,totalTokens:4100}}},
+            object! {"type":"message",id:"n",parentId:"a",message:object!{role:"user",content:"next"}},
+        ];
+        assert_eq!(projected_tokens(&entries), 4101);
+
+        let entries = vec![
+            object! {"type":"message",id:"u",parentId:Value::Null,message:object!{role:"user",content:"small input"}},
+            object! {"type":"context_edit",id:"e",parentId:"u",targetId:"u",replacement:object!{content:"edited input"}},
+            object! {"type":"message",id:"a",parentId:"e",message:object!{role:"assistant",content:"answer",stopReason:"stop",usage:object!{totalTokens:50001}}},
+            object! {"type":"compaction",id:"c",parentId:"a",firstKeptEntryId:"u",summary:"small summary"},
+        ];
+        assert_eq!(projected_tokens(&entries), 9);
+    }
+
     #[test]
     fn counts_utf16_images_thinking_and_tool_arguments() {
         let mut size = Estimate::system("😀😀a", &Value::Null);

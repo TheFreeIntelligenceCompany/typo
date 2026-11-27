@@ -241,6 +241,33 @@ impl Terminal {
         }
         Ok(String::from_utf8(result.stdout)?.trim().to_owned())
     }
+    pub(crate) fn acknowledge_startup(prompt: &str) -> Result<(), Error> {
+        #[cfg(unix)]
+        {
+            let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+            let restore = Self::command(&input, &["-g"])?;
+            Self::command(&input, &["raw", "-echo", "min", "1", "time", "0"])?;
+            let result = (|| -> io::Result<()> {
+                writeln!(io::stdout(), "{prompt}\r")?;
+                io::stdout().flush()?;
+                input.read(&mut [0; 1024])?;
+                Ok(())
+            })();
+            let restored = Self::command(&input, &[&restore]);
+            result?;
+            restored?;
+        }
+        #[cfg(windows)]
+        {
+            let _raw = crate::windows_console::RawInput::enter()?;
+            writeln!(io::stdout(), "{prompt}")?;
+            io::stdout().flush()?;
+            crate::windows_console::read_input(&mut [0; 1024])?;
+        }
+        println!();
+        Ok(())
+    }
+
     #[cfg(unix)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
         let (file, output) = if !mode.is_selector() {

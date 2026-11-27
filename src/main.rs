@@ -404,6 +404,11 @@ fn run(mut args: Args) -> Result<(), Error> {
         extensions::Extensions::prepare_providers(&mut resources, &args)?;
         return catalog::list(query.as_deref(), &resources.providers());
     }
+    let deprecation_warnings = if interactive {
+        resources::deprecated_extension_directories()
+    } else {
+        Vec::new()
+    };
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
     };
@@ -424,6 +429,21 @@ fn run(mut args: Args) -> Result<(), Error> {
         std::mem::take(&mut args.messages),
     );
     if interactive {
+        #[cfg(any(unix, windows))]
+        if !deprecation_warnings.is_empty() {
+            for warning in deprecation_warnings {
+                println!("Warning: {warning}");
+            }
+            println!("\nMove your extensions to the extensions/ directory.");
+            println!(
+                "Migration guide: https://github.com/earendil-works/pi/blob/main/packages/coding-agent/CHANGELOG.md#extensions-migration"
+            );
+            println!(
+                "Documentation: https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md"
+            );
+            println!();
+            terminal::Terminal::acknowledge_startup("Press any key to continue...")?;
+        }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
     if json_mode {

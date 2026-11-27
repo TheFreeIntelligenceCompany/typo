@@ -143,6 +143,39 @@ pub(crate) fn migrate_managed_binaries(report: impl Fn(&str)) {
     }
 }
 
+pub(crate) fn deprecated_extension_directories() -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (label, root) in [
+        ("Global", agent_dir().ok()),
+        (
+            "Project",
+            env::current_dir().ok().map(|cwd| cwd.join(".pi")),
+        ),
+    ] {
+        let Some(root) = root else { continue };
+        if root.join("hooks").exists() {
+            warnings.push(format!(
+                "{label} hooks/ directory found. Hooks have been renamed to extensions."
+            ));
+        }
+        if let Ok(mut tools) = fs::read_dir(root.join("tools"))
+            && tools.any(|entry| {
+                let Ok(entry) = entry else { return false };
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                !name.starts_with('.')
+                    && !matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "fd" | "rg" | "fd.exe" | "rg.exe"
+                    )
+            })
+        {
+            warnings.push(format!("{label} tools/ directory contains custom tools. Custom tools have been merged into extensions."));
+        }
+    }
+    warnings
+}
+
 fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     return rustix::fs::renameat_with(

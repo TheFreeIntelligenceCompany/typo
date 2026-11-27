@@ -565,3 +565,16 @@ fn saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabil
             .success()
     );
 }
+
+#[test]
+fn legacy_extension_warning_requires_one_key_before_startup() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/deprecated_extensions.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

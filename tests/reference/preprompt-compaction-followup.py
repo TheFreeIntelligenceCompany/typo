@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Verify the compaction follow-up race. Pass the Pi binary and optionally the Rust binary."""
+
+import http.server
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+SEED = "seed fixture history"
+ORIGINAL = "original RPC prompt"
+FOLLOWUP = "hook queued followup"
+SUMMARY = "fixture checkpoint summary"
+BOUNDARIES = {"agent_start", "agent_end", "agent_settled"}
+EXTENSION = '''
+import { appendFileSync, existsSync } from "node:fs";
+
+export default function(pi) {
+    pi.on("session_compact", () => {
+        pi.sendUserMessage("hook queued followup", { deliverAs: "followUp" });
+    });
+    if (DELAYED !== "none") {
+        pi.on("before_agent_start", async event => {
+            appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\\n");
+            if (event.prompt === DELAYED) {
+                while (!existsSync("release-hook")) {
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                }
+            }
+        });
+    }
+}
+'''
+
+
+def run(binary, delayed):
+    requests = []
+    original_ack = threading.Event()
+
+    class Provider(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            messages = json.dumps(data["messages"])
+            prompts = tuple(prompt for prompt in (ORIGINAL, FOLLOWUP) if prompt in messages)
+            if "context summarization assistant" in messages:
+                requests.append(("summary", prompts, SUMMARY in messages))
+                tokens, answer = 20, SUMMARY
+            elif prompts:
+                requests.append(("turn", prompts, SUMMARY in messages))
+                tokens, answer = 20, "turn answer"
+                if delayed in ("", "none") and prompts == (FOLLOWUP,):
+                    assert original_ack.wait(timeout=10), "Original prompt did not acknowledge during follow-up"
+            else:
+                assert SEED in messages
+                requests.append(("seed", (), False))
+                tokens, answer = 19995, "seed answer"
+            chunk = {
+                "id": "fixture",
+                "choices": [{"index": 0, "delta": {"content": answer}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": tokens - 1, "completion_tokens": 1, "total_tokens": tokens},
+            }
+            body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        agent = root / "agent"
+        agent.mkdir()
+        extension = root / "followup.mjs"
+        extension.write_text(EXTENSION.replace("DELAYED", json.dumps(delayed)))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                (agent / "models.json").write_text(json.dumps({"providers": {"local": {
+                    "api": "openai-completions", "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
+                    "apiKey": "fixture", "models": [{"id": "small", "contextWindow": 20000, "maxTokens": 1024}],
+                }}}))
+                (agent / "settings.json").write_text(json.dumps({
+                    "compaction": {"enabled": False, "keepRecentTokens": 3, "reserveTokens": 10},
+                    "retry": {"enabled": False},
+                }))
+                env = dict(os.environ, HOME=directory, PI_CODING_AGENT_DIR=str(agent),
+                           PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+                command = [str(Path(binary).resolve()), "--mode", "rpc", "--provider", "local",
+                           "--model", "small", "--session", str(root / "session.jsonl"),
+                           "--extension", str(extension)]
+                with subprocess.Popen(command, env=env, cwd=root, text=True, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rpc:
+                    frames = queue.Queue()
+
+                    def read_frames():
+                        try:
+                            for line in rpc.stdout:
+                                frames.put(json.loads(line))
+                        finally:
+                            frames.put(None)
+
+                    reader = threading.Thread(target=read_frames)
+                    reader.start()
+
+                    def send(kind, request_id, **fields):
+                        rpc.stdin.write(json.dumps({"type": kind, "id": request_id, **fields}) + "\n")
+                        rpc.stdin.flush()
+
+                    def receive():
+                        frame = frames.get(timeout=10)
+                        assert frame is not None, "RPC exited before the expected event"
+                        return frame
+
+                    def wait_for(predicate):
+                        while not predicate(receive()):
+                            pass
+
+                    try:
+                        send("prompt", "seed", message=SEED)
+                        wait_for(lambda f: f["type"] == "agent_settled")
+                        send("set_auto_compaction", "enable", enabled=True)
+                        wait_for(lambda f: f.get("id") == "enable" and f["success"])
+                        send("prompt", "original", message=ORIGINAL)
+                        events = []
+                        expected_events = expected(delayed)[1]
+                        while len(events) < len(expected_events):
+                            frame = receive()
+                            kind = frame["type"]
+                            if kind == "response" and frame.get("id") == "original":
+                                assert frame["success"] and frame["data"]["disposition"] == "started", frame
+                                events.append("ack")
+                                original_ack.set()
+                            elif kind in BOUNDARIES or kind in ("compaction_start", "compaction_end"):
+                                events.append(kind)
+                                if kind == "agent_settled":
+                                    (root / "release-hook").touch()
+                            elif kind == "extension_error":
+                                raise AssertionError(frame)
+                            assert events == expected_events[:len(events)], (binary, delayed, events)
+                        rpc.stdin.close()
+                        assert rpc.wait(timeout=10) == 0
+                        assert not rpc.stderr.read()
+                        hooks = root / "hook-prompts.jsonl"
+                        prompts = [json.loads(line) for line in hooks.read_text().splitlines()] if hooks.exists() else []
+                        return requests, events, prompts
+                    finally:
+                        (root / "release-hook").touch()
+                        if rpc.poll() is None:
+                            rpc.kill()
+                        reader.join(timeout=5)
+            finally:
+                original_ack.set()
+                server.shutdown()
+                thread.join()
+
+
+def expected(delayed):
+    requests = [("seed", (), False), ("summary", (), False)]
+    events = ["compaction_start", "compaction_end"]
+    full_turn = ["agent_start", "agent_end", "agent_settled"]
+    hooks = [] if delayed == "none" else [SEED, FOLLOWUP, ORIGINAL]
+    if delayed == ORIGINAL:
+        requests.extend([("turn", (FOLLOWUP,), True), ("turn", (ORIGINAL, FOLLOWUP), True)])
+        events.extend([*full_turn, "ack", *full_turn])
+    elif delayed == FOLLOWUP:
+        requests.extend([("turn", (ORIGINAL,), True), ("turn", (ORIGINAL, FOLLOWUP), True)])
+        events.extend(["ack", *full_turn, *full_turn])
+    else:
+        requests.append(("turn", (FOLLOWUP,), True))
+        events.extend(["agent_start", "ack", "agent_settled", "agent_end", "agent_settled"])
+    return requests, events, hooks
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    for delayed in ("", ORIGINAL, FOLLOWUP, "none"):
+        for binary in sys.argv[1:]:
+            result = run(binary, delayed)
+            assert result == expected(delayed), (binary, delayed, result)
+            print(f"{binary}: passed with delayed hook {delayed or '(neither)'}", flush=True)

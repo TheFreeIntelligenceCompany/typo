@@ -455,7 +455,9 @@ class ConPty:
             self.process.hProcess = wintypes.HANDLE()
 
     def _close_handle(self, handle):
-        if handle and handle.value:
+        # HANDLE fields read from PROCESS_INFORMATION are Python integers.
+        # Both those and standalone ctypes handles are false when null.
+        if handle:
             kernel32.CloseHandle(handle)
 
     def _close_pipe_handles(self):

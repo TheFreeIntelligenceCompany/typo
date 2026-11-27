@@ -2,7 +2,7 @@
 use crate::{Error, provider::Cancellation};
 use json::{JsonValue as Value, object};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     process::Stdio,
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
@@ -286,13 +286,86 @@ pub struct Bindings {
     pub store: Value,
     pub providers: crate::catalog::ProviderRegistrations,
 }
+pub(crate) struct ToolCompletion {
+    events: Option<mpsc::Sender<WorkerEvent>>,
+    reply: u64,
+}
+
+impl ToolCompletion {
+    pub(crate) fn finish(mut self, result: Result<Value, String>) {
+        if let Some(events) = self.events.take() {
+            let _ = events.send(WorkerEvent::Tool {
+                reply: self.reply,
+                result,
+            });
+        }
+    }
+}
+
+impl Drop for ToolCompletion {
+    fn drop(&mut self) {
+        if let Some(events) = self.events.take() {
+            let _ = events.send(WorkerEvent::Tool {
+                reply: self.reply,
+                result: Err("Nested tool dispatch closed".into()),
+            });
+        }
+    }
+}
+
+enum WorkerEvent {
+    Frame(io::Result<String>),
+    Closed,
+    Tool {
+        reply: u64,
+        result: Result<Value, String>,
+    },
+    Model {
+        reply: u64,
+        result: Value,
+    },
+    Global {
+        reply: u64,
+        response: Value,
+    },
+}
+
+struct RunningCall {
+    index: usize,
+    id: Value,
+    started: Instant,
+}
+
+fn send_reply(stdin: &mut impl Write, id: u64, mut response: Value) -> Result<(), Error> {
+    response["id"] = id.into();
+    match frame(stdin, response.dump().as_bytes()) {
+        // A script can settle before an unawaited call returns. The stdout
+        // reader still reports whether the guest completed or crashed.
+        Err(error)
+            if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe) =>
+        {
+            Ok(())
+        }
+        outcome => outcome,
+    }
+}
+
 pub fn execute(
     args: Value,
     bindings: Bindings,
     id: &str,
     cancel: &Cancellation,
     mut update: impl FnMut(&[Value]) -> Result<(), Error>,
-    mut call: impl FnMut(&Value, &Value, Value, &Cancellation, &[Value]) -> Result<Value, Error>,
+    mut call: impl FnMut(
+        &Value,
+        &Value,
+        Value,
+        &Cancellation,
+        &[Value],
+        ToolCompletion,
+    ) -> Result<(), Error>,
 ) -> Result<(Value, Value), Error> {
     let Bindings {
         tools: available,
@@ -317,12 +390,14 @@ pub fn execute(
     let child = Mutex::new(child);
     let nested = Cancellation::default();
     let mut items = Vec::new();
-    let mut calls = Vec::new();
+    let mut calls: Vec<Value> = Vec::new();
     let mut writes = Value::Null;
     let mut model_usage = Value::Null;
     let mut generated_images = 0;
     let mut model_calls = 0;
     let mut tool_calls = 0;
+    let mut running = std::collections::HashMap::<u64, RunningCall>::new();
+    let mut timed_out = false;
     let result = std::thread::scope(|scope| {
         let (finished, rx) = mpsc::channel::<()>();
         let nested = &nested;
@@ -338,6 +413,16 @@ pub fn execute(
                     break;
                 }
             }
+        });
+        let (events, incoming) = mpsc::channel();
+        let output = events.clone();
+        scope.spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                if output.send(WorkerEvent::Frame(line)).is_err() {
+                    return;
+                }
+            }
+            let _ = output.send(WorkerEvent::Closed);
         });
         let result = (|| -> Result<(), Error> {
             frame(
@@ -355,88 +440,143 @@ pub fn execute(
                     .dump()
                     .as_bytes(),
             )?;
-            for line in BufReader::new(stdout).lines() {
-                let event = json::parse(&line?)?;
-                match event["method"].as_str() {
-                    Some("text") => items.push(object!{"type":"text",text:event["text"].clone()}),
-                    Some("image") => items.push(object!{"type":"image",data:event["data"].clone(),mimeType:event["mimeType"].clone()}),
-                    Some("global") if matches!(event["name"].as_str(),Some("models.classify" | "models.generateImages")) => {
-                        let name = event["name"].as_str().unwrap();
-                        let response = match crate::model_call::Request::prepare(name,&event["args"], &providers) {
-                            Err(e) => object!{error:e.to_string()},
-                            Ok(request) => {
-                                model_calls += 1;
-                                let index = calls.len();
-                                calls.push(object!{id:format!("{id}/{name}/{model_calls}"), name:name, args:request.reference(), status:"running"});
-                                update(&calls)?;
-                                let start = Instant::now();
-                                let result = request.execute(nested);
-                                generated_images += result["output"].members().filter(|b| b["type"]=="image").count();
-                                let record = &mut calls[index];
-                                record["durationMs"] = (start.elapsed().as_secs_f64()*1000.).into();
-                                record["status"] = match result["stopReason"].as_str() {
-                                    Some("stop") => "ok", Some("aborted") => "cancelled", _ => "error"
-                                }.into();
-                                if let Some(e) = result["errorMessage"].as_str() { record["error"]=preview(e,500).into(); }
-                                if result["usage"].is_object() {
-                                    record["cost"]=result["usage"]["cost"]["total"].clone();
-                                    add_model_usage(&mut model_usage,&result["usage"]);
-                                }
-                                update(&calls)?;
-                                object!{value:result}
-                            }
-                        };
-                        frame(&mut stdin,response.dump().as_bytes())?;
+            loop {
+                let event = match incoming.recv()? {
+                    WorkerEvent::Frame(line) => json::parse(&line?)?,
+                    WorkerEvent::Closed => {
+                        return Err("Code Mode worker ended before the script completed".into());
                     }
-                    Some("global") => {
-                        let response = match discover(event["name"].as_str().unwrap_or(""),&event["args"],&available, &providers, nested) {
-                            Ok(Some(v)) => object!{value:v}, Ok(None) => Value::new_object(), Err(e) => object!{error:e.to_string()},
-                        };
-                        frame(&mut stdin,response.dump().as_bytes())?;
-                    }
-                    Some("done") => { writes = event["writes"].clone(); return Ok(()); },
-                    Some("error") => return Err(event["error"].to_string().into()),
-                    Some("call") => {
-                        let name = event["name"].as_str().unwrap_or("");
-                        let args = &event["args"];
-                        let index = calls.len();
-                        calls.push(object! {id:format!("{id}/?"),name:name,args:preview(&args.dump(),200),status:"running"});
-                        let start = Instant::now();
-                        tool_calls += 1;
-                        let nested_id = Value::from(format!("{id}/{tool_calls}"));
-                        let result = if let Some(function)=available.iter().find(|f| f["name"] == name) {
-                            call(function,&nested_id, args.clone(), nested, &calls)
-                        } else {
-                            update(&calls)?;
-                            Err(format!("Tool {name} not found").into())
-                        };
-                        let (response, error) = call_outcome(name, result);
-                        let record = &mut calls[index];
-                        record["id"] = nested_id;
-                        record["durationMs"] = (start.elapsed().as_secs_f64() * 1000.).into();
+                    WorkerEvent::Tool { reply, result } => {
+                        let pending = running
+                            .remove(&reply)
+                            .ok_or("Unknown Code Mode tool reply")?;
+                        let record = &mut calls[pending.index];
+                        let name = record["name"].as_str().unwrap_or("");
+                        let (response, error) = call_outcome(name, result.map_err(Into::into));
+                        record["id"] = pending.id;
+                        record["durationMs"] =
+                            (pending.started.elapsed().as_secs_f64() * 1000.).into();
                         record["status"] = match &error {
                             Some(_) if nested.aborted() => "cancelled",
                             Some(_) => "error",
                             None => "ok",
-                        }.into();
-                        if let Some(message) = error { record["error"] = preview(&message,500).into(); }
+                        }
+                        .into();
+                        if let Some(message) = error {
+                            record["error"] = preview(&message, 500).into();
+                        }
                         update(&calls)?;
-                        frame(&mut stdin,response.dump().as_bytes())?;
+                        send_reply(&mut stdin, reply, response)?;
+                        continue;
+                    }
+                    WorkerEvent::Model { reply, result } => {
+                        let pending = running
+                            .remove(&reply)
+                            .ok_or("Unknown Code Mode model reply")?;
+                        generated_images += result["output"]
+                            .members()
+                            .filter(|b| b["type"] == "image")
+                            .count();
+                        let record = &mut calls[pending.index];
+                        record["durationMs"] =
+                            (pending.started.elapsed().as_secs_f64() * 1000.).into();
+                        record["status"] = match result["stopReason"].as_str() {
+                            Some("stop") => "ok",
+                            Some("aborted") => "cancelled",
+                            _ => "error",
+                        }
+                        .into();
+                        if let Some(e) = result["errorMessage"].as_str() {
+                            record["error"] = preview(e, 500).into();
+                        }
+                        if result["usage"].is_object() {
+                            record["cost"] = result["usage"]["cost"]["total"].clone();
+                            add_model_usage(&mut model_usage, &result["usage"]);
+                        }
+                        update(&calls)?;
+                        send_reply(&mut stdin, reply, object! {value:result})?;
+                        continue;
+                    }
+                    WorkerEvent::Global { reply, response } => {
+                        send_reply(&mut stdin, reply, response)?;
+                        continue;
+                    }
+                };
+                match event["method"].as_str() {
+                    Some("text") => items.push(object! {"type":"text",text:event["text"].clone()}),
+                    Some("image") => items.push(object! {"type":"image",data:event["data"].clone(),mimeType:event["mimeType"].clone()}),
+                    Some("done") => { writes = event["writes"].clone(); return Ok(()); }
+                    Some("error") => return Err(event["error"].to_string().into()),
+                    Some("global" | "call") => {
+                        let name = event["name"].as_str().unwrap_or("");
+                        let args = &event["args"];
+                        let reply = event["id"].as_u64().ok_or("Missing Code Mode request ID")?;
+                        if event["method"] == "call" {
+                            tool_calls += 1;
+                            let nested_id = Value::from(format!("{id}/{tool_calls}"));
+                            let index = calls.len();
+                            calls.push(object! {id:format!("{id}/?"),name:name,args:preview(&args.dump(),200),status:"running"});
+                            running.insert(reply, RunningCall { index, id:nested_id.clone(), started:Instant::now() });
+                            if let Some(function) = available.iter().find(|tool| tool["name"] == name) {
+                                let complete = ToolCompletion { events: Some(events.clone()), reply };
+                                call(function, &nested_id, args.clone(), nested, &calls, complete)?;
+                            } else {
+                                update(&calls)?;
+                                events.send(WorkerEvent::Tool { reply, result:Err(format!("Tool {name} not found")) })?;
+                            }
+                        } else if matches!(name, "models.classify" | "models.generateImages") {
+                            match crate::model_call::Request::prepare(name, args, &providers) {
+                                Err(error) => send_reply(&mut stdin, reply, object! {error:error.to_string()})?,
+                                Ok(request) => {
+                                    model_calls += 1;
+                                    let index = calls.len();
+                                    let id = Value::from(format!("{id}/{name}/{model_calls}"));
+                                    calls.push(object! {id:id.clone(),name:name,args:request.reference(),status:"running"});
+                                    running.insert(reply, RunningCall { index, id, started:Instant::now() });
+                                    update(&calls)?;
+                                    let complete = events.clone();
+                                    scope.spawn(move || {
+                                        let result = request.execute(nested);
+                                        let _ = complete.send(WorkerEvent::Model { reply, result });
+                                    });
+                                }
+                            }
+                        } else {
+                            let name = name.to_owned();
+                            let args = args.clone();
+                            let providers = &providers;
+                            let available = &available;
+                            let complete = events.clone();
+                            scope.spawn(move || {
+                                let response = match discover(&name, &args, available, providers, nested) {
+                                    Ok(Some(value)) => object! {value:value},
+                                    Ok(None) => Value::new_object(),
+                                    Err(error) => object! {error:error.to_string()},
+                                };
+                                let _ = complete.send(WorkerEvent::Global { reply, response });
+                            });
+                        }
                     }
                     _ => return Err("Invalid Code Mode worker event".into()),
                 }
             }
-            Err("Code Mode worker ended before the script completed".into())
         })();
         drop(finished);
+        timed_out = nested.aborted();
+        nested.abort();
+        for pending in running.values() {
+            let record = &mut calls[pending.index];
+            record["status"] = "cancelled".into();
+            record["durationMs"] = (pending.started.elapsed().as_secs_f64() * 1000.).into();
+        }
+        let _ = child.lock().unwrap().kill();
         result
     });
     let mut child = child.into_inner().unwrap();
-    let _ = child.kill();
     child.wait()?;
     let result = if cancel.aborted() {
         Err("Script aborted: Execution aborted".into())
-    } else if nested.aborted() {
+    } else if timed_out {
         Err(format!(
             "Script timed out: Execution timed out after {} ms",
             source.timeout.unwrap().as_millis()
@@ -535,7 +675,7 @@ mod tests {
             "script",
             &Cancellation::default(),
             |_| Ok(()),
-            |_, _, _, _, _| panic!("unexpected tool call"),
+            |_, _, _, _, _, _| panic!("unexpected tool call"),
         )
         .unwrap()
         .0

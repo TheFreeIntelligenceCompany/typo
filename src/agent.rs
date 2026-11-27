@@ -38,8 +38,6 @@ enum ParallelToolKind {
     CodeMode,
 }
 
-type ToolReply = std::sync::mpsc::SyncSender<Result<Value, String>>;
-
 struct NestedToolRequest {
     parent_index: usize,
     function: Value,
@@ -48,7 +46,7 @@ struct NestedToolRequest {
     cancel: provider::Cancellation,
     running: Vec<Value>,
     started: bool,
-    reply: ToolReply,
+    reply: crate::codemode::ToolCompletion,
 }
 
 struct ParallelNestedTool {
@@ -58,7 +56,7 @@ struct ParallelNestedTool {
     args: Value,
     cancel: provider::Cancellation,
     result_event: Option<Value>,
-    reply: ToolReply,
+    reply: crate::codemode::ToolCompletion,
 }
 
 enum ParallelExtensionMessage {
@@ -1512,8 +1510,11 @@ impl Agent {
         calls: &Value,
         stop: &str,
         sink: &Events,
+        already_started: bool,
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
-        if stop == "length" || calls.len() < 2 {
+        let single_script =
+            calls.len() == 1 && calls[0]["function"]["name"] == "codemode" && self.mcp.codemode;
+        if stop == "length" || (calls.len() < 2 && !single_script) {
             return Ok(None);
         }
         self.sync_rpc_selection();
@@ -1563,8 +1564,15 @@ impl Agent {
         let has_hooks =
             self.extensions.listens("tool_call") || self.extensions.listens("tool_result");
         for (index, (call, name, args, kind)) in jobs.iter().enumerate() {
-            self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
-            let validation = if has_hooks {
+            if !already_started {
+                self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
+            }
+            let validation = if already_started {
+                Ok(PreparedToolCall::Ready {
+                    input: args.clone(),
+                    result_event: None,
+                })
+            } else if has_hooks {
                 self.prepare_tool_call(
                     ToolInvocation {
                         name,
@@ -1720,8 +1728,7 @@ impl Agent {
                                 ))?;
                                 Ok(())
                             },
-                            |function, id, args, cancel, calls| {
-                                let (reply, response) = std::sync::mpsc::sync_channel(1);
+                            |function, id, args, cancel, calls, reply| {
                                 sender.send(ParallelExtensionMessage::RunNested(
                                     NestedToolRequest {
                                         parent_index: index,
@@ -1734,7 +1741,7 @@ impl Agent {
                                         reply,
                                     },
                                 ))?;
-                                response.recv()?.map_err(Into::into)
+                                Ok(())
                             },
                         )
                         .map_err(|error| error.to_string());
@@ -1802,7 +1809,11 @@ impl Agent {
             }
             let mut completed = ordered.iter().filter(|result| result.is_some()).count();
             let mut failure: Option<String> = None;
-            while completed < jobs.len() {
+            while completed < jobs.len()
+                || !nested.is_empty()
+                || !deferred_sequential.is_empty()
+                || !deferred_resources.is_empty()
+            {
                 let message = if sequential_nested.is_none()
                     && let Some(request) = deferred_sequential.pop_front()
                 {
@@ -1850,7 +1861,7 @@ impl Agent {
                     ParallelExtensionMessage::CodeModeDone(_, _) => unreachable!(),
                     ParallelExtensionMessage::RunNested(mut request) => {
                         let Some(name) = request.function["name"].as_str() else {
-                            let _ = request.reply.send(Err("Missing nested tool name".into()));
+                            request.reply.finish(Err("Missing nested tool name".into()));
                             continue;
                         };
                         let (parent, _, arguments, _) = &jobs[request.parent_index];
@@ -1878,9 +1889,9 @@ impl Agent {
                                 sink,
                                 report_running,
                             );
-                            let _ = request
+                            request
                                 .reply
-                                .send(result.map_err(|error| error.to_string()));
+                                .finish(result.map_err(|error| error.to_string()));
                             continue;
                         }
 
@@ -1930,9 +1941,9 @@ impl Agent {
                                     result,
                                     sink,
                                 );
-                                let _ = request
+                                request
                                     .reply
-                                    .send(result.map_err(|error| error.to_string()));
+                                    .finish(result.map_err(|error| error.to_string()));
                                 continue;
                             }
                         };
@@ -2139,7 +2150,9 @@ impl Agent {
                                 result.map_err(Into::into),
                                 sink,
                             );
-                            let _ = child.reply.send(result.map_err(|error| error.to_string()));
+                            child
+                                .reply
+                                .finish(result.map_err(|error| error.to_string()));
                             continue;
                         }
                         let is_error = result
@@ -2147,7 +2160,11 @@ impl Agent {
                             .map_or(true, |value| value["isError"] == true);
                         let payload = result.unwrap_or_else(|error| object! {content:[{"type":"text",text:error.as_str()}],details:{}});
                         let (call, name, _, _) = &jobs[index];
-                        if let Err(error) = self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error}, sink) { failure.get_or_insert_with(|| error.to_string()); }
+                        if !already_started
+                            && let Err(error) = self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error}, sink)
+                        {
+                            failure.get_or_insert_with(|| error.to_string());
+                        }
                         ordered[index] = Some((payload, is_error));
                         completed += 1;
                     }
@@ -2446,25 +2463,16 @@ impl Agent {
             return Err(format!("Tool {name} not found").into());
         }
         if name == "codemode" && self.mcp.codemode {
-            let (result, writes) = crate::codemode::execute(
-                arguments.clone(),
-                self.codemode_bindings(),
-                call["id"].as_str().unwrap_or(""),
-                &sink.cancel,
-                |calls| sink.tool_update(call, &arguments, calls),
-                |function, nested_id, args, cancel, calls| {
-                    self.execute_codemode_call(
-                        &call["id"],
-                        function,
-                        nested_id,
-                        args,
-                        cancel,
-                        sink,
-                        || sink.tool_update(call, &arguments, calls),
-                    )
-                },
-            )?;
-            self.commit_codemode_writes(writes, sink)?;
+            let mut call = call.clone();
+            call["function"]["arguments"] = arguments.dump().into();
+            let calls = json::array![call];
+            let mut outcomes = self
+                .parallel_tool_batch(&calls, "", sink, true)?
+                .ok_or("Code Mode could not schedule a script")?;
+            let (mut result, is_error) = outcomes.pop().ok_or("Missing Code Mode result")?;
+            if is_error {
+                result["isError"] = true.into();
+            }
             return Ok(result);
         }
         if self.extensions.contains(name) {
@@ -4578,7 +4586,7 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            let parallel = self.parallel_tool_batch(&reply["tool_calls"], stop, sink)?;
+            let parallel = self.parallel_tool_batch(&reply["tool_calls"], stop, sink, false)?;
             for (index, call) in reply["tool_calls"]
                 .members()
                 .take(parallel.as_ref().map_or(usize::MAX, Vec::len))

@@ -17,15 +17,18 @@ async function main() {
     const vm = await library.exports.QuickJS.create({ wasm: frame(), memoryLimit: 256 * 1024 * 1024 });
     const guest = frame().toString();
     const request = JSON.parse(frame());
-    const pending = [];
+    const inFlight = new Set();
     let done = false;
     const bridge = vm.newFunction("bridge", (kind, a, b, c) => {
         switch (kind.toString()) {
             case "call":
-            case "global":
-                pending.push({ method: kind.toString(), id: a.toNumber(), name: b.toString(),
+            case "global": {
+                const id = a.toNumber();
+                inFlight.add(id);
+                send({ method: kind.toString(), id, name: b.toString(),
                     args: c.typeof === "undefined" ? {} : JSON.parse(c.toString()) });
                 break;
+            }
             case "output":
                 if (a.toString() === "image") send({ method: "image", data: b.toString(), mimeType: c.toString() });
                 else send({ method: "text", text: b.toString() });
@@ -69,16 +72,15 @@ async function main() {
     while (!done) {
         vm.executePendingJobs();
         if (done) break;
-        if (!pending.length) {
+        if (!inFlight.size) {
             vm.callFunction(api.getProp("stalled"), api).dispose();
             break;
         }
-        const call = pending.shift();
-        send(call);
         const reply = JSON.parse(frame());
+        if (!inFlight.delete(reply.id)) throw Error("Unexpected Code Mode reply ID");
         const ok = reply.error === undefined;
         const payload = ok ? JSON.stringify(reply.value) : reply.error;
-        vm.callFunction(settle, api, vm.newNumber(call.id), ok ? vm.true : vm.false,
+        vm.callFunction(settle, api, vm.newNumber(reply.id), ok ? vm.true : vm.false,
             payload === undefined ? vm.undefined : vm.newString(payload)).dispose();
     }
 }

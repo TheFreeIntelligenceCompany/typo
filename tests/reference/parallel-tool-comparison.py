@@ -29,6 +29,9 @@ def run(binary, scenario):
         http_mcp = scenario.startswith("mcp-http")
         parallel_script = scenario.startswith("codemode-parallel")
         parallel_script_mcp = scenario.startswith("codemode-parallel-mcp")
+        intrascript = scenario.startswith("codemode-intrascript")
+        intrascript_mcp = scenario == "codemode-intrascript-mcp"
+        intrascript_sequential = scenario == "codemode-intrascript-sequential"
         script_cancel = scenario == "codemode-parallel-mcp-cancel"
         http_timeout = scenario == "mcp-http-timeout"
         expect_recovery = scenario == "mcp-timeout" or http_timeout
@@ -68,7 +71,7 @@ def run(binary, scenario):
                             {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 0.7; printf slow"})}},
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "target.txt", "content": "written"})}},
                         ]
-                    if scenario == "codemode-nested" or parallel_script:
+                    if scenario == "codemode-nested" or parallel_script or intrascript:
                         if scenario == "codemode-nested":
                             source = ('text(await tools.read({path:"sample.txt"})); '
                                       'text(await tools.bash({command:"printf one; sleep 0.3; printf two"})); '
@@ -77,11 +80,21 @@ def run(binary, scenario):
                             source = 'text(await tools.mcp__docs__probe({label:"slow"})); text("overlapped");'
                             if script_cancel:
                                 source = '// @options: {"timeout_ms":800}\n' + source
+                        elif intrascript_mcp:
+                            source = ('const results = await Promise.all([tools.mcp__docs__probe({label:"slow"}), '
+                                      'tools.mcp__docs__probe({label:"fast"})]); text(results.map(r => r.content[0].text).join(","));')
                         else:
                             command = ('i=0; while [ "$i" -lt 40 ]; do '
                                        'if [ -f sibling-called ]; then sleep 0.15; printf overlapped; exit; fi; '
                                        'sleep 0.05; i=$((i+1)); done; printf sibling-missing')
-                            source = f'text((await tools.bash({json.dumps({"command": command})})).output);'
+                            if intrascript:
+                                source = (f'const slow = tools.bash({json.dumps({"command": command})}); '
+                                          'await tools.bash({command:"printf ready"}); '
+                                          'const output = await Promise.all([slow, '
+                                          'tools.bash({command:"touch sibling-called; printf released"})]); '
+                                          'text(output[0].output);')
+                            else:
+                                source = f'text((await tools.bash({json.dumps({"command": command})})).output);'
                         calls = [{"index": 0, "id": "script", "type": "function", "function": {
                             "name": "codemode", "arguments": json.dumps({"code": source}),
                         }}]
@@ -96,6 +109,10 @@ def run(binary, scenario):
                                 sibling_args = {"label": "fast"}
                             calls.append({"index": 1, "id": "sibling", "type": "function", "function": {
                                 "name": sibling_name, "arguments": json.dumps(sibling_args),
+                            }})
+                        elif intrascript_sequential:
+                            calls.append({"index": 1, "id": "sibling", "type": "function", "function": {
+                                "name": "sequential_probe", "arguments": "{}",
                             }})
                     if scenario.startswith("mcp"):
                         tool_inputs = [("slow", {"label": "slow"}), ("fast", {"label": "fast"})]
@@ -223,7 +240,7 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
-            if scenario.startswith("mcp") or parallel_script_mcp:
+            if scenario.startswith("mcp") or parallel_script_mcp or intrascript_mcp:
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 servers = {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
@@ -251,14 +268,24 @@ def run(binary, scenario):
                 elif script_cancel:
                     servers["docs"]["env"]["MCP_NESTED_CANCEL"] = "1"
                     servers["docs"]["timeout"] = 3
+                elif intrascript_mcp:
+                    servers["docs"]["timeout"] = 3
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario == "codemode-nested" or parallel_script:
-                extension_args = ["--tools", "codemode,mcp__docs__probe" if parallel_script_mcp else "codemode,read,bash"]
+            elif scenario == "codemode-nested" or parallel_script or intrascript:
+                extension_args = ["--tools", "codemode,mcp__docs__probe" if parallel_script_mcp or intrascript_mcp else "codemode,read,bash"]
+                if intrascript_sequential:
+                    extension = root / "sequential.mjs"
+                    extension.write_text('''export default pi => pi.registerTool({
+                        name: "sequential_probe", label: "Probe", description: "Sequential fixture",
+                        parameters: {type: "object"}, executionMode: "sequential",
+                        async execute() { return {content: [{type: "text", text: "sibling"}], details: {}}; }
+                    });''')
+                    extension_args = ["--extension", str(extension), "--tools", "codemode,bash,sequential_probe"]
             elif scenario in ("mcp-cross-extension", "mcp-cross-sequential"):
                 sequential = str(scenario == "mcp-cross-sequential").lower()
                 extension = root / "mixed.mjs"
@@ -348,6 +375,25 @@ export default pi => { %s pi.registerTool({
                 cwd=root, env=env, capture_output=True, text=True, timeout=20, check=True,
             )
             events = [json.loads(line) for line in process.stdout.splitlines()]
+            if intrascript:
+                execution = [(e["toolCallId"], e["isError"]) for e in events
+                             if e["type"] == "tool_execution_end" and e.get("parentToolCallId")]
+                expected = "slow,fast" if intrascript_mcp else "overlapped"
+                results = [(m["toolCallId"], m["isError"],
+                            any(expected in block.get("text", "") for block in m["content"]))
+                           for e in events if e["type"] == "message_end"
+                           and (m := e["message"]).get("role") == "toolResult"]
+                if intrascript_sequential:
+                    outer = [(e["type"], e["toolCallId"]) for e in events
+                             if e["type"] in ("tool_execution_start", "tool_execution_end")
+                             and not e.get("parentToolCallId")]
+                    assert outer == [("tool_execution_start", "script"), ("tool_execution_end", "script"),
+                                     ("tool_execution_start", "sibling"), ("tool_execution_end", "sibling")], outer
+                    expected_results = [("script", False, True), ("sibling", False, False)]
+                else:
+                    expected_results = [("script", False, True)]
+                assert results == expected_results, results
+                return execution, results
             if scenario == "codemode-nested":
                 timeline = []
                 for event in events:
@@ -433,6 +479,7 @@ if __name__ == "__main__":
         "codemode-nested",
         "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
         "codemode-parallel-mcp-cancel",
+        "codemode-intrascript", "codemode-intrascript-mcp", "codemode-intrascript-sequential",
     )
     for scenario in scenarios:
         reference = run(reference_path, scenario)

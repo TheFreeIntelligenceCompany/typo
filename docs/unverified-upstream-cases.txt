@@ -4738,10 +4738,6 @@ packages/tui/test/tui-render.test.ts:845 :: full re-renders when deleted lines m
 packages/tui/test/tui-render.test.ts:867 :: appends after a shrink without another full redraw once the viewport is reset
 packages/tui/test/tui-render.test.ts:896 :: clears stale content when maxLinesRendered was inflated by a transient component
 packages/tui/test/tui-shrink.test.ts:22 :: clears all rendered lines when content shrinks to zero
-packages/tui/test/visible-width.test.ts:6 :: measures styled ASCII without counting escape sequences
-packages/tui/test/visible-width.test.ts:13 :: counts tabs as three columns in styled text
-packages/tui/test/visible-width.test.ts:17 :: measures styled non-ASCII text
-packages/tui/test/visible-width.test.ts:22 :: treats unterminated escape sequences as zero-width control characters
 packages/tui/test/wheel-scroll.test.ts:11 :: uses fixed line counts regardless of timing
 packages/tui/test/wheel-scroll.test.ts:18 :: keeps one line per event in auto mode when the terminal already accelerates
 packages/tui/test/wheel-scroll.test.ts:23 :: scales auto mode with wheel velocity

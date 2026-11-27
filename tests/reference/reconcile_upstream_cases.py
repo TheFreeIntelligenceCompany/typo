@@ -37,6 +37,14 @@ REVIEWED = {
                      "keeps common streaming emoji intermediates at stable width")},
 }
 
+for title in ("measures styled ASCII without counting escape sequences",
+              "counts tabs as three columns in styled text", "measures styled non-ASCII text",
+              "treats unterminated escape sequences as zero-width control characters"):
+    REVIEWED["packages/tui/test/visible-width.test.ts", title] = (
+        "tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter "
+        "(original Pi assertions replayed on Rust outputs)"
+    )
+
 # Pinned input vectors and field assertions verified against the Rust parser tests.
 ARGUMENT_CASES = {
     "parses --version flag": "parses_version_flag_1",

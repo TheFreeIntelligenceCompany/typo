@@ -14,6 +14,14 @@ The inventory contains 519 suites. Its stable assignment IDs survive a dispatche
 
 Each worker runs the upstream suite, then reuses the original assertions on the Rust implementation or replays their inputs and expected outputs in a batched test. Return the exact suite and revision, all literal and generated case identities and source locations, per-case verdict and evidence, commands and elapsed time. Distinguish verified behavior, divergence, TypeScript-only assertions, and blocked cases. Record skips and preserve failing comparisons. For the automatic queue, save the case report under `tests/reference/upstream-suites/<assignment-id>.json` on the worker branch. The coordinator reruns the comparison and merges the evidence before updating the reviewed count.
 
+For synchronous functions with JSON-safe inputs and outputs in `node:test` suites, reuse `tests/reference/run-node-suite.mjs`. It runs the original test file with Pi, submits all observed calls to a Rust adapter once, then runs the same original assertions with Pi's target module replaced entirely by the Rust results. A skipped test, unsupported operation, empty case, missing result, or failing assertion fails the run. For example, using the built pinned checkout:
+
+```sh
+node tests/reference/run-node-suite.mjs "$PI_UPSTREAM/packages/tui/test/visible-width.test.ts" \
+  ../src/utils.ts visibleWidth -- cargo test --locked --bin pi-port \
+  width::tests::upstream_suite_adapter -- --ignored --exact
+```
+
 Ten local worker slots are shared with the outstanding compatibility fixes. The dispatcher starts the next suite when a slot becomes available. Its workspace manifest and log are `upstream-suites.jsonl` and `whole-suite-dispatch.log` next to the worker worktrees.
 
 ## Batch A — focused compatibility gaps

@@ -81,7 +81,7 @@ impl Widgets {
 
 pub(crate) fn status_line(text: &str, width: usize) -> String {
     let styles = crate::interactive::transcript::styles();
-    if crate::width::visible_width(&styles.replace_all(text, "")) <= width {
+    if crate::width::visible_width(text) <= width {
         return text.to_owned();
     }
     let limit = width.saturating_sub(3);

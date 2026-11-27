@@ -1,14 +1,10 @@
 //! Terminal table layout. Each cell wraps independently at its assigned width.
 use crate::display_rows::{display_controls, display_rows};
-use unicode_width::UnicodeWidthStr;
+use crate::width::visible_width;
 
 pub(super) struct Table {
     raw: String,
     pub rows: Vec<Vec<String>>,
-}
-
-fn visible_width(text: &str) -> usize {
-    display_controls().replace_all(text, "").width()
 }
 
 // Allocate a bounded number of cells in proportion to each column's need.
@@ -53,10 +49,10 @@ impl Table {
         for row in &self.rows {
             for (i, cell) in row.iter().enumerate().take(columns) {
                 let text = display_controls().replace_all(cell, "");
-                natural[i] = natural[i].max(text.width());
+                natural[i] = natural[i].max(visible_width(&text));
                 let longest = text
                     .split_whitespace()
-                    .map(UnicodeWidthStr::width)
+                    .map(visible_width)
                     .max()
                     .unwrap_or(1);
                 words[i] = words[i].max(longest.min(30));

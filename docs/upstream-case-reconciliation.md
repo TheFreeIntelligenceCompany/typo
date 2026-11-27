@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 915 normalized keys
+- Rust tests indexed: 926 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -231,22 +231,22 @@ Cases in `packages/coding-agent/test/assistant-message.test.ts`:
 - L245 `transforms text and thinking Markdown without mutating the original message` → **UNVERIFIED** —
 - L266 `uses configured output padding for user messages` → **UNVERIFIED** —
 
-| `auth-check.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
+| `auth-check.test.ts` | 10 | DIFF | 0/0/10/0/0 |
 
 Cases in `packages/coding-agent/test/auth-check.test.ts`:
 
-- L34 `reports a configured provider as ready` → **UNVERIFIED** —
-- L44 `resolves the provider from --model` → **UNVERIFIED** —
-- L57 `reads credentials without refreshing OAuth when requested` → **UNVERIFIED** —
-- L79 `refreshes OAuth by default` → **UNVERIFIED** —
-- L102 `reports an unknown provider as not ready` → **UNVERIFIED** —
-- L112 `does not treat an unresolved stored environment reference as configured` → **UNVERIFIED** —
-- L124 `reports malformed auth state as invalid` → **UNVERIFIED** —
-- L136 `does not create an auth file or its parent directory` → **UNVERIFIED** —
-- L148 `accepts optional JSON output, credential output, and --no-refresh` → **UNVERIFIED** —
-- L167 `creates an auth-check runtime without catalog storage` → **UNVERIFIED** —
+- L34 `reports a configured provider as ready` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L44 `resolves the provider from --model` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L57 `reads credentials without refreshing OAuth when requested` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L79 `refreshes OAuth by default` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L102 `reports an unknown provider as not ready` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L112 `does not treat an unresolved stored environment reference as configured` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L124 `reports malformed auth state as invalid` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L136 `does not create an auth file or its parent directory` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L148 `accepts optional JSON output, credential output, and --no-refresh` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L167 `creates an auth-check runtime without catalog storage` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
-| `auth-storage.test.ts` | 24 | RUST | 0/0/0/0/24 |
+| `auth-storage.test.ts` | 24 | DIFF | 0/0/24/0/0 |
 | `bash-close-hang-windows.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/coding-agent/test/bash-close-hang-windows.test.ts`:
@@ -467,15 +467,15 @@ Cases in `packages/coding-agent/test/crash-log.test.ts`:
 - L65 `ignores extension paths in the error message` → **UNVERIFIED** —
 - L72 `decodes frame paths independently from malformed error text` → **UNVERIFIED** —
 
-| `credential-print.test.ts` | 5 | RUST | 0/0/0/0/5 |
+| `credential-print.test.ts` | 5 | DIFF | 0/0/5/0/0 |
 
 Cases in `packages/coding-agent/test/credential-print.test.ts`:
 
-- L20 `prints a resolved API key` → **UNVERIFIED** —
-- L27 `prints bearer tokens resolved from an Authorization header` → **UNVERIFIED** —
-- L43 `refreshes an expired OAuth token before printing it` → **UNVERIFIED** —
-- L69 `reports unknown auth options like package commands` → **UNVERIFIED** —
-- L87 `parses credential commands and rejects invalid arguments or credential types` → **UNVERIFIED** —
+- L20 `prints a resolved API key` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L27 `prints bearer tokens resolved from an Authorization header` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L43 `refreshes an expired OAuth token before printing it` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L69 `reports unknown auth options like package commands` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L87 `parses credential commands and rejects invalid arguments or credential types` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
 | `custom-editor-history-keybindings.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -3860,14 +3860,14 @@ Cases in `packages/ai/test/qwen-token-plan-models.test.ts`:
 - L122 `exposes exactly the documented Individual text models` → **UNVERIFIED** —
 - L130 `reuses the international Token Plan environment variable` → **UNVERIFIED** —
 
-| `radius-oauth.test.ts` | 4 | RUST | 0/0/0/0/4 |
+| `radius-oauth.test.ts` | 4 | RUST | 0/0/4/0/0 |
 
 Cases in `packages/ai/test/radius-oauth.test.ts`:
 
-- L37 `uses gateway endpoints directly for device login` → **UNVERIFIED** —
-- L94 `refreshes directly through the gateway without discovery` → **UNVERIFIED** —
-- L119 `discovers only the interactive browser authorization endpoint` → **UNVERIFIED** —
-- L131 `exchanges the browser callback code before showing the sign-in page` → **UNVERIFIED** —
+- L37 `uses gateway endpoints directly for device login` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L94 `refreshes directly through the gateway without discovery` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L119 `discovers only the interactive browser authorization endpoint` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L131 `exchanges the browser callback code before showing the sign-in page` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
 | `radius-provider.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
@@ -4312,14 +4312,14 @@ Cases in `packages/tui/test/tui-shrink.test.ts`:
 
 - L22 `clears all rendered lines when content shrinks to zero` → **UNVERIFIED** —
 
-| `visible-width.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `visible-width.test.ts` | 4 | PARTIAL | 4/0/0/0/0 |
 
 Cases in `packages/tui/test/visible-width.test.ts`:
 
-- L6 `measures styled ASCII without counting escape sequences` → **UNVERIFIED** —
-- L13 `counts tabs as three columns in styled text` → **UNVERIFIED** —
-- L17 `measures styled non-ASCII text` → **UNVERIFIED** —
-- L22 `treats unterminated escape sequences as zero-width control characters` → **UNVERIFIED** —
+- L6 `measures styled ASCII without counting escape sequences` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
+- L13 `counts tabs as three columns in styled text` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
+- L17 `measures styled non-ASCII text` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
+- L22 `treats unterminated escape sequences as zero-width control characters` → **REVIEWED** tests/reference/run-node-suite.mjs + src/width.rs::upstream_suite_adapter (original Pi assertions replayed on Rust outputs)
 
 | `wheel-scroll.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
 
@@ -4366,10 +4366,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 275
+- REVIEWED: 279
 - RUST: 0
-- DIFF: 311
+- DIFF: 354
 - TS-ONLY: 37
-- UNVERIFIED: 4421
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4769 entries)
+- UNVERIFIED: 4374
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4765 entries)
 

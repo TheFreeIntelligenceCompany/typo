@@ -4310,7 +4310,7 @@ fn abort_cancels_all_parallel_shell_calls() {
     let mut c = Client::configured(
         "parallel-shell-abort",
         r#"
-printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"sleep 10; touch a-done\"}"}},{"index":1,"id":"b","function":{"name":"bash","arguments":"{\"command\":\"sleep 10; touch b-done\"}"}}]},"finish_reason":"tool_calls"}]}'
+printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"printf ready; sleep 10; touch a-done\"}"}},{"index":1,"id":"b","function":{"name":"bash","arguments":"{\"command\":\"printf ready; sleep 10; touch b-done\"}"}}]},"finish_reason":"tool_calls"}]}'
 "#,
         |_| {},
     );
@@ -4319,6 +4319,18 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","
     let second = c.until("type", "tool_execution_start");
     assert_eq!(first["toolCallId"], "a");
     assert_eq!(second["toolCallId"], "b");
+    let mut ready = Vec::new();
+    while ready.len() < 2 {
+        let event = c.next();
+        if event["type"] == "tool_execution_update"
+            && event["partialResult"]["content"][0]["text"] == "ready"
+        {
+            let id = event["toolCallId"].as_str().unwrap().to_owned();
+            if !ready.contains(&id) {
+                ready.push(id);
+            }
+        }
+    }
     c.send(object! {"type":"abort",id:"cancel"});
     let deadline = Instant::now() + RESPONSIVE_WAIT;
     let mut ends = Vec::new();
@@ -4327,6 +4339,10 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","
         let event = c.read_before(deadline, "parallel shell cancellation");
         if event["type"] == "tool_execution_end" {
             assert_eq!(event["isError"], true);
+            assert_eq!(
+                event["result"]["content"][0]["text"],
+                "ready\n\nCommand aborted"
+            );
             ends.push(event["toolCallId"].as_str().unwrap().to_owned());
         }
         if event["id"] == "cancel" {

@@ -3779,11 +3779,11 @@ impl Agent {
     fn prompt_ready_with_expansion(
         &mut self,
         prompt: String,
-        mut images: Vec<Value>,
+        images: Vec<Value>,
         expand: bool,
         sink: &mut Events,
     ) -> Result<String, Error> {
-        let mut prompt = if expand {
+        let prompt = if expand {
             self.expand_prompt(prompt, sink)?
         } else {
             prompt
@@ -3796,72 +3796,95 @@ impl Agent {
             self.check_threshold(sink, false)?;
         }
         self.apply_pending_loadout()?;
-        let before_start = if self.extensions.listens("before_agent_start") {
-            let mut base = self.prompt_resources.system_message["sections"].clone();
-            self.mcp.append_servers_section(&mut base);
-            let mut available: Vec<_> = self
-                .definitions
-                .members()
-                .filter_map(|tool| tool["function"]["name"].as_str())
-                .collect();
-            let selected = available.clone();
-            available.extend(self.prompt_resources.available_builtins.iter().copied());
-            available.extend(self.extensions.direct_names());
-            let mcp_active = self.mcp.active_names();
-            available.extend(mcp_active.iter().map(String::as_str));
-            let mut snippets = Value::new_object();
-            let mut guidelines = Value::new_object();
-            for name in &available {
-                if let Some(prompt) = self.extensions.prompt.get(*name) {
-                    snippets[*name] = prompt["snippet"].clone();
-                    guidelines[*name] = prompt["guidelines"].clone();
-                } else if let Some((snippet, rules)) = system_prompt::builtin_prompt(name) {
-                    snippets[*name] = snippet.into();
-                    guidelines[*name] = rules.to_vec().into();
-                }
-            }
-            let mut event = object! {"type":"before_agent_start",prompt:prompt.as_str(),systemPromptOptions:object!{
-                cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
-                selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
-            },baseSections:base,availableTools:available};
-            if !images.is_empty() {
-                event["images"] = session_message::blocks(&Value::from(images.clone()))?;
-            }
-            let context = self.extension_context(sink)?;
-            if let (Some(turns), Some(channel)) = (&sink.preflight_turns, &sink.channel) {
-                use std::sync::{
-                    Arc,
-                    atomic::{AtomicBool, Ordering},
-                };
-                let discarded = Arc::new(AtomicBool::new(false));
-                let watch = crate::extensions::PreflightWatch::new(
-                    channel.clone(),
-                    crate::rpc::PreflightCompletion {
-                        nested: sink.preflight_turn,
-                        request: sink.preflight_request.clone(),
-                        discarded: discarded.clone(),
-                    },
-                    sink.cancel.clone(),
-                );
-                let commands = self.extension_commands().clone();
-                let result = commands.lifecycle_with_preflight(
-                    event,
-                    context,
-                    &sink.cancel,
-                    |update| sink.emit(update),
-                    &mut |selection| self.handle_extension_action(selection, sink),
-                    Some((turns, watch)),
-                )?;
-                if discarded.load(Ordering::Acquire) {
-                    return Ok(String::new());
-                }
-                result
-            } else {
-                self.lifecycle_with_session_actions(event, context, sink)?
-            }
-        } else {
-            Value::Null
+        let Some(before_start) = self.run_before_agent_start(&prompt, &images, sink)? else {
+            return Ok(String::new());
         };
+        self.finish_user_prompt((prompt, images), &before_start, sink)
+    }
+
+    fn before_agent_start_event(&mut self, prompt: &str, images: &[Value]) -> Result<Value, Error> {
+        let mut base = self.prompt_resources.system_message["sections"].clone();
+        self.mcp.append_servers_section(&mut base);
+        let mut available: Vec<_> = self
+            .definitions
+            .members()
+            .filter_map(|tool| tool["function"]["name"].as_str())
+            .collect();
+        let selected = available.clone();
+        available.extend(self.prompt_resources.available_builtins.iter().copied());
+        available.extend(self.extensions.direct_names());
+        let mcp_active = self.mcp.active_names();
+        available.extend(mcp_active.iter().map(String::as_str));
+        let mut snippets = Value::new_object();
+        let mut guidelines = Value::new_object();
+        for name in &available {
+            if let Some(prompt) = self.extensions.prompt.get(*name) {
+                snippets[*name] = prompt["snippet"].clone();
+                guidelines[*name] = prompt["guidelines"].clone();
+            } else if let Some((snippet, rules)) = system_prompt::builtin_prompt(name) {
+                snippets[*name] = snippet.into();
+                guidelines[*name] = rules.to_vec().into();
+            }
+        }
+        let mut event = object! {"type":"before_agent_start",prompt:prompt,systemPromptOptions:object!{
+            cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
+            selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
+        },baseSections:base,availableTools:available};
+        if !images.is_empty() {
+            event["images"] = session_message::blocks(&Value::from(images.to_vec()))?;
+        }
+        Ok(event)
+    }
+
+    fn run_before_agent_start(
+        &mut self,
+        prompt: &str,
+        images: &[Value],
+        sink: &Events,
+    ) -> Result<Option<Value>, Error> {
+        if !self.extensions.listens("before_agent_start") {
+            return Ok(Some(Value::Null));
+        }
+        let event = self.before_agent_start_event(prompt, images)?;
+        let context = self.extension_context(sink)?;
+        let (Some(turns), Some(channel)) = (&sink.preflight_turns, &sink.channel) else {
+            return self
+                .lifecycle_with_session_actions(event, context, sink)
+                .map(Some);
+        };
+
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let discarded = Arc::new(AtomicBool::new(false));
+        let watch = crate::extensions::PreflightWatch::new(
+            channel.clone(),
+            crate::rpc::PreflightCompletion {
+                nested: sink.preflight_turn,
+                request: sink.preflight_request.clone(),
+                discarded: discarded.clone(),
+            },
+            sink.cancel.clone(),
+        );
+        let commands = self.extension_commands().clone();
+        let result = commands.lifecycle_with_preflight(
+            event,
+            context,
+            &sink.cancel,
+            |update| sink.emit(update),
+            &mut |selection| self.handle_extension_action(selection, sink),
+            Some((turns, watch)),
+        )?;
+        Ok((!discarded.load(Ordering::Acquire)).then_some(result))
+    }
+
+    fn finish_user_prompt(
+        &mut self,
+        (mut prompt, mut images): crate::rpc::Prompt,
+        before_start: &Value,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
         if !images.is_empty() {
             let selected = &self.selected()?.descriptor;
             let routed = crate::context::routed_model(
@@ -3881,7 +3904,7 @@ impl Agent {
         }
         self.run_inference(
             crate::rpc::TurnInput::User((prompt, images)),
-            &before_start,
+            before_start,
             sink,
         )
     }

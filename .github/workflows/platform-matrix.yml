@@ -1,0 +1,105 @@
+name: platform-matrix
+
+# Native platform gates for the Pi 1.0.0 Rust port.
+# Every job runs on a native runner for its OS/architecture; no emulation.
+# See docs/platform-verification.md for the inventory, evidence, and the
+# native-Windows checks that still require a real terminal.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  test:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64-native
+            os: macos-15
+            arch: ARM64
+          - label: linux-arm64-native
+            os: ubuntu-24.04-arm
+            arch: ARM64
+          - label: linux-x86-64-native
+            os: ubuntu-24.04
+            arch: X64
+          - label: windows-x86-64-native
+            os: windows-2025
+            arch: X64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check runner architecture
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+
+      - name: Install Rust (stable, locked toolchain file if present)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install fixture prerequisites (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Install fixture prerequisites (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ripgrep
+
+      - name: Set up Node.js for TypeScript fixtures
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Cargo test (full suite)
+        run: cargo test --locked --no-fail-fast
+
+      - name: Release build
+        run: cargo build --locked --release
+
+      - name: Run release binary (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: ./target/release/pi-port --version
+
+      - name: Run release binary (Windows)
+        if: runner.os == 'Windows'
+        run: ./target/release/pi-port.exe --version
+
+  windows-gnu-cross-check:
+    name: windows-gnu-cross-check (compile only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust with Windows GNU target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Install MinGW linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+
+      # Compile-only gate: catches cfg(windows) breakage without a Windows
+      # host. It is not a native Windows run and must not be reported as one.
+      - name: Cargo check for Windows GNU
+        run: cargo check --locked --target x86_64-pc-windows-gnu

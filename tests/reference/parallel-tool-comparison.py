@@ -42,6 +42,8 @@ def run(binary, scenario):
         http_resume = scenario.startswith("mcp-http-resume")
         http_resume_single = scenario == "mcp-http-resume-no-id-single"
         resume_id = None if "-no-id" in scenario else "" if scenario.endswith("-empty") else "incomplete"
+        resume_status = {"mcp-http-resume-405": 405, "mcp-http-resume-503": 503,
+                         "mcp-http-resume-403": 403}.get(scenario)
         expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
         cancellation_seen = threading.Event()
@@ -206,6 +208,14 @@ def run(binary, scenario):
                     resumed_from.append((cursor, self.headers.get("Mcp-Session-Id")))
                     assert fast_finished.wait(timeout=3)
                     time.sleep(0.1)
+                    if resume_status is not None:
+                        body = b"fixture resume failure"
+                        self.send_response(resume_status)
+                        self.send_header("Content-Type", "text/plain")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     response = {"jsonrpc": "2.0", "id": slow_request_id,
                                 "result": {"content": [{"type": "text", "text": "slow resumed"}]}}
                     self.reply_mcp_http("text/event-stream", f"data: {json.dumps(response)}\n\n".encode())
@@ -591,14 +601,20 @@ export default pi => { %s pi.registerTool({
                 assert results == [("slow", False, "slow"), ("fast", False, "fast")], results
                 assert updates == [("fast", "fast")], updates
             if http_resume:
-                expected = [("slow", False, "slow resumed")] if resume_id is not None else [
-                    ("slow", True, "MCP response stream failed: stream ended without a response"),
-                ]
+                if resume_status in (403, 503):
+                    error = f"MCP HTTP request failed with status {resume_status}: fixture resume failure"
+                elif resume_id is None or resume_status == 405:
+                    error = "stream ended without a response"
+                else:
+                    error = None
+                expected = [("slow", error is not None,
+                             f"MCP response stream failed: {error}" if error else "slow resumed")]
                 if not http_resume_single:
                     expected.append(("fast", False, "fast"))
                 assert results == expected, results
                 assert updates == [("slow", "before disconnect")], updates
-                assert resumed_from == ([] if resume_id is None else [(resume_id, "resume-fixture")]), resumed_from
+                resumes = 0 if resume_id is None else 5 if resume_status in (405, 503) else 1
+                assert resumed_from == [(resume_id, "resume-fixture")] * resumes, resumed_from
                 assert slow_posts == 1, slow_posts
                 return execution, results, updates, resumed_from
             if scenario == "mcp-result-hooks-slow":
@@ -630,6 +646,7 @@ if __name__ == "__main__":
         "mcp-http", "mcp-http-sse", "mcp-http-timeout", "mcp-http-error",
         "mcp-http-resume", "mcp-http-resume-empty", "mcp-http-resume-no-id",
         "mcp-http-resume-no-id-single",
+        "mcp-http-resume-405", "mcp-http-resume-503", "mcp-http-resume-403",
         "codemode-nested",
         "codemode-parallel", "codemode-parallel-scripts", "codemode-parallel-mcp",
         "codemode-parallel-mcp-cancel",

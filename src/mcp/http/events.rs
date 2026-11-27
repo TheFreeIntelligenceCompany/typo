@@ -214,6 +214,8 @@ impl Listener {
         let (stop, stopped) = std::sync::mpsc::channel();
         let join_on_drop = !matches!(initial, Some(InitialResponse::Post { .. }));
         let worker = thread::spawn(move || {
+            let mut response_stream = false;
+            let mut failure = None;
             let mut cursor = Cursor {
                 request_id,
                 ..Cursor::default()
@@ -225,6 +227,7 @@ impl Listener {
                 let result = (|| -> Result<bool, Error> {
                     match initial.take() {
                         Some(InitialResponse::Stream(mut body)) => {
+                            response_stream = true;
                             read_events(&mut body, &send, &mut cursor)?;
                             return Ok(true);
                         }
@@ -248,6 +251,7 @@ impl Listener {
                                 read_messages(&mut response.body, &send)?;
                                 return Ok(false);
                             }
+                            response_stream = true;
                             read_events(&mut response.body, &send, &mut cursor)?;
                             return Ok(true);
                         }
@@ -258,14 +262,7 @@ impl Listener {
                     if response.status == 405 {
                         return Ok(false);
                     }
-                    if !(200..300).contains(&response.status) {
-                        return Err(HttpError {
-                            status: Some(response.status),
-                            message: "MCP server event stream failed".into(),
-                        }
-                        .into());
-                    }
-                    endpoint.capture_session(&response)?;
+                    endpoint.check_post(&mut response, false)?;
                     if response.content_type() != "text/event-stream" {
                         return Err("Expected text/event-stream for MCP GET".into());
                     }
@@ -282,8 +279,9 @@ impl Listener {
                     return;
                 }
                 match result {
-                    Ok(false) => return,
-                    Ok(true) => {}
+                    Ok(false) if !response_stream => return,
+                    Ok(false) => {}
+                    Ok(true) => failure = None,
                     Err(e)
                         if (!opening_post || cursor.id.is_some())
                             && (e
@@ -296,9 +294,11 @@ impl Listener {
                                             | io::ErrorKind::ConnectionReset
                                             | io::ErrorKind::Interrupted
                                     )
-                                })) => {}
+                                })) => failure = Some(e.to_string()),
                     Err(e) => {
-                        if request_id.is_some() {
+                        if response_stream {
+                            send_response_stream_failure(&send, Some(&e.to_string()));
+                        } else if request_id.is_some() {
                             let _ = send.send(Err(io::Error::other(e.to_string())));
                         } else {
                             eprintln!("Warning: MCP server event stream: {e}");
@@ -306,10 +306,8 @@ impl Listener {
                         return;
                     }
                 }
-                if request_id.is_some() && cursor.id.is_none() {
-                    let _ = send.send(Err(io::Error::other(
-                        "MCP response stream failed: stream ended without a response",
-                    )));
+                if response_stream && (cursor.id.is_none() || attempt >= 5) {
+                    send_response_stream_failure(&send, failure.as_deref());
                     return;
                 }
                 if cursor.received || opened.elapsed() > Duration::from_secs(30) {
@@ -337,6 +335,13 @@ impl Listener {
             join_on_drop,
         }
     }
+}
+
+fn send_response_stream_failure(send: &SyncSender<Message>, reason: Option<&str>) {
+    let reason = reason.unwrap_or("stream ended without a response");
+    let _ = send.send(Err(io::Error::other(format!(
+        "MCP response stream failed: {reason}"
+    ))));
 }
 
 fn open(

@@ -787,7 +787,7 @@ impl<'a> Document<'a> {
                 line.replace("\x1b[0m", &format!("\x1b[0m{quote_style}"))
             );
         }
-        let reset = if self.theme.styled { "\x1b[0m" } else { "" };
+        let reset = if line.contains("\x1b[") { "\x1b[0m" } else { "" };
         let marker_before_quote = self
             .item_quotes
             .last()

@@ -22,6 +22,12 @@ node tests/reference/run-node-suite.mjs "$PI_UPSTREAM/packages/tui/test/visible-
   width::tests::upstream_suite_adapter -- --ignored --exact
 ```
 
+A worker can run its own report before reconciliation by passing
+`--candidate ASSIGNMENT_ID` to the bulk runner in its worktree. Supply
+`argv` as an array of arguments. The runner substitutes `{upstream}`,
+`{suite}`, `{pi}`, `{rust}`, `{rust_tests}`, and `{python}` where needed.
+A candidate run records its case count separately from the reviewed ledger.
+
 Ten local worker slots are shared with the outstanding compatibility fixes. The dispatcher starts the next suite when a slot becomes available. Its workspace manifest and log are `upstream-suites.jsonl` and `whole-suite-dispatch.log` next to the worker worktrees.
 
 Each suite owns a JSON report under `tests/reference/upstream-suites/`. Use

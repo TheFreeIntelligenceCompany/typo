@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +32,7 @@ def main():
     parser.add_argument("--upstream", required=True, type=Path, help="built pinned Pi checkout")
     parser.add_argument("--pi", required=True, type=Path, help="official Pi executable")
     parser.add_argument("--output", required=True, type=Path, help="directory for logs and summary.json")
+    parser.add_argument("--candidate", action="store_true", help="test explicitly named reports in the worker checkout before coordinator review")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("suites", nargs="*", help="reviewed IDs (default: all)")
     args = parser.parse_args()
@@ -39,8 +41,13 @@ def main():
     start = time.monotonic()
     approved = (REPORTS / "reviewed.txt").read_text().splitlines()
     ids = args.suites or approved
-    if set(ids) - set(approved) or len(ids) != len(set(ids)):
-        parser.error("use distinct suite IDs present in reviewed.txt")
+    if args.candidate and not args.suites:
+        parser.error("--candidate requires one or more explicit suite IDs")
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]+", label) for label in ids) or len(ids) != len(set(ids)):
+        parser.error("invalid or duplicate suite ID")
+    if not args.candidate and set(ids) - set(approved):
+        parser.error("unreviewed suite ID: use --candidate in the worker checkout")
+    count_key = "candidate_literals" if args.candidate else "verified_literals"
     reports = {label: json.loads((REPORTS / f"{label}.json").read_text()) for label in ids}
     upstream = args.upstream.resolve(strict=True)
     revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
@@ -67,7 +74,7 @@ def main():
                 print(error, file=output)
                 code = 1
         count = sum(c["status"] == "verified" for c in report["cases"]) if code == 0 else 0
-        return {"id": label, "suite": report["suite"], "exit": code, "verified_literals": count,
+        return {"id": label, "suite": report["suite"], "exit": code, count_key: count,
                 "seconds": round(time.monotonic() - began, 3), "log": log.name}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -75,7 +82,8 @@ def main():
     summary = {"pi_revision": revision, "rust_revision": subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "setup_seconds": round(setup, 3),
         "wall_seconds": round(time.monotonic() - start, 3), "suites": results,
-        "verified_literals": sum(r["verified_literals"] for r in results)}
+        "review_state": "candidate" if args.candidate else "reviewed",
+        count_key: sum(r[count_key] for r in results)}
     body = json.dumps(summary, indent=2) + "\n"
     report_path = args.output / "summary.json"
     temporary = report_path.with_suffix(f".{os.getpid()}.tmp")

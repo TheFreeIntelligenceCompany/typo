@@ -104,6 +104,9 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
     if (!adapter || separator !== "--") {
         throw Error("Usage: node run-node-suite.mjs SUITE.ts MODULE-SPECIFIER EXPORTS -- ADAPTER [ARGS...]");
     }
+    const env = { ...process.env };
+    // A new node:test invocation must emit its own TAP even inside another test.
+    delete env.NODE_TEST_CONTEXT;
     const ops = names.split(",");
     assert.ok(ops.every(name => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)), "invalid export name");
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-upstream-suite-"));
@@ -114,7 +117,7 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
         const run = phase => {
             const start = performance.now();
             const result = execute(process.execPath, ["--import", script, "--test", "--test-reporter=tap", config.suite],
-                { ...process.env, PI_SUITE_BATCH_CONFIG: JSON.stringify({ ...config, phase }) }, phase === "rust");
+                { ...env, PI_SUITE_BATCH_CONFIG: JSON.stringify({ ...config, phase }) }, phase === "rust");
             times[phase] += Math.round(performance.now() - start);
             if (phase === "rust" && fs.existsSync(config.missing)) {
                 const missing = JSON.parse(fs.readFileSync(config.missing, "utf8"));
@@ -138,7 +141,7 @@ function main([suite, specifier, names, separator, adapter, ...args]) {
         const expectedCases = run("pi");
         for (let round = 1; ; round++) {
             const start = performance.now();
-            execute(adapter, args, { ...process.env, PI_UPSTREAM_INPUTS: config.inputs, PI_UPSTREAM_OUTPUTS: config.outputs });
+            execute(adapter, args, { ...env, PI_UPSTREAM_INPUTS: config.inputs, PI_UPSTREAM_OUTPUTS: config.outputs });
             times.adapter += Math.round(performance.now() - start);
             fs.rmSync(config.missing, { force: true });
             const cases = run("rust");

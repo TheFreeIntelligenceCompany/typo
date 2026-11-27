@@ -16,8 +16,10 @@ import argparse
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
+PI_REVISION = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
 TREES = ["coding-agent/test", "agent/test", "ai/test", "tui/test"]
 PKG_OF = {
     "coding-agent/test": "packages/coding-agent/test",
@@ -294,7 +296,7 @@ def reviewed_suite_cases(repo: pathlib.Path, upstream: pathlib.Path):
             raise ValueError(f"invalid reviewed suite ID {label!r}")
         report = json.loads((reports / f"{label}.json").read_text())
         suite = report["suite"]
-        if (report["pin"] != "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
+        if (report["pin"] != PI_REVISION
                 or not suite.endswith(".test.ts") or ".." in pathlib.Path(suite).parts
                 or not any(suite.startswith(f"packages/{tree}/") for tree in TREES)):
             raise ValueError(f"{label}: unexpected suite or upstream revision")
@@ -368,6 +370,9 @@ def main() -> int:
     args = ap.parse_args()
 
     upstream = pathlib.Path(args.upstream)
+    revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
+    if revision != PI_REVISION:
+        ap.error(f"expected upstream Pi at {PI_REVISION}, found {revision}")
     repo = pathlib.Path(args.repo)
     inv = parse_inventory(repo / args.inventory)
     rust = parse_rust_tests(repo)

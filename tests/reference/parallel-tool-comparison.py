@@ -72,7 +72,11 @@ def run(binary, scenario):
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
                 hooks = '''pi.on("tool_call", event => { if (event.toolCallId === "fast") event.input.delay = 20; });
 pi.on("tool_result", event => { if (event.toolName === "probe") return {content:[{type:"text",text:"hooked:"+event.content[0].text}]}; });''' if scenario in ("hook", "cross-hook") else ""
-                extension.write_text('''export default pi => { %s pi.registerTool({
+                if scenario == "lifecycle":
+                    hooks = '''pi.on("tool_execution_start", event => appendFileSync("lifecycle", "start:"+event.toolCallId+"\\n"));
+pi.on("tool_execution_end", event => appendFileSync("lifecycle", "end:"+event.toolCallId+"\\n"));'''
+                extension.write_text('''import {appendFileSync} from "node:fs";
+export default pi => { %s pi.registerTool({
   name: "probe", label: "Probe", description: "Wait before returning",
   parameters: {type: "object", properties: {delay: {type: "number"}}, required: ["delay"]},
   %s
@@ -94,7 +98,8 @@ pi.on("tool_result", event => { if (event.toolName === "probe") return {content:
                        if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
             if len(requests) != 2:
                 raise RuntimeError(f"expected two provider requests, got {len(requests)}")
-            return execution, results
+            log = root / "lifecycle"
+            return execution, results, log.read_text().splitlines() if log.exists() else []
         finally:
             server.shutdown()
             server.server_close()
@@ -105,7 +110,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
     differences = []
-    for scenario in ("builtin", "mixed", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook"):
+    for scenario in ("builtin", "mixed", "extension", "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle"):
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

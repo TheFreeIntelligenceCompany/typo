@@ -3056,8 +3056,11 @@ fi
     f.enable_node();
     fs::create_dir(f.0.join("extensions")).unwrap();
     fs::write(f.0.join("extensions/probe.js"), r#"
+import {appendFileSync} from "node:fs";
 let preparations = 0;
 export default pi => {
+pi.on("tool_execution_start", event => appendFileSync("lifecycle", "start:"+event.toolCallId+"\n"));
+pi.on("tool_execution_end", event => appendFileSync("lifecycle", "end:"+event.toolCallId+"\n"));
 pi.on("tool_call", event => {
   if (event.toolCallId === "blocked") return {block:true,reason:"blocked by hook"};
   if (event.toolCallId === "fast") event.input.delay = 20;
@@ -3132,6 +3135,21 @@ pi.registerTool({
             ("tool_execution_end", "shell")
         ]
     );
+    let lifecycle = fs::read_to_string(f.0.join("lifecycle")).unwrap();
+    let expected: Vec<_> = execution
+        .iter()
+        .map(|(kind, id)| {
+            format!(
+                "{}:{id}",
+                if *kind == "tool_execution_start" {
+                    "start"
+                } else {
+                    "end"
+                }
+            )
+        })
+        .collect();
+    assert_eq!(lifecycle.lines().collect::<Vec<_>>(), expected);
     assert!(
         events
             .iter()

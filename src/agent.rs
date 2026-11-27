@@ -1570,13 +1570,7 @@ impl Agent {
         stop: &str,
         sink: &Events,
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
-        if stop == "length"
-            || calls.len() < 2
-            || sink.fullscreen()
-            || ["tool_execution_start", "tool_execution_end"]
-                .iter()
-                .any(|name| self.extensions.listens(name))
-        {
+        if stop == "length" || calls.len() < 2 || sink.fullscreen() {
             return Ok(None);
         }
         let mut jobs = Vec::new();

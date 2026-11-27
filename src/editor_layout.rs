@@ -1,0 +1,419 @@
+//! Word-wrapped input rows. Text positions are UTF-8 offsets, screen widths are cells.
+use crate::display_rows::{display_rows, wrap_line};
+use crate::editor::Pastes;
+use std::{
+    io::{self, Write},
+    ops::Range,
+};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+#[derive(Default)]
+pub struct Widgets {
+    pub suggestions: Vec<String>,
+    pub editor: Option<Vec<String>>,
+    editor_cursor: Option<(usize, usize)>,
+    above: Vec<String>,
+    below: Vec<String>,
+}
+impl Widgets {
+    pub fn new(layout: &json::JsonValue, width: usize) -> Self {
+        let rows = |key: &str| {
+            layout[key]
+                .members()
+                .filter_map(|v| v.as_str())
+                .flat_map(|line| {
+                    let text =
+                        crate::interactive::transcript::renderer_text(line).replace('\t', "    ");
+                    display_rows(&text, width.max(1))
+                        .into_iter()
+                        .map(|row| row.text(&text).to_owned())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut above = rows("above");
+        if !above.is_empty() {
+            above.insert(0, String::new());
+        }
+        let mut below = rows("below");
+        below.extend(rows("footer"));
+        if let Some(status) = layout["status"].as_str() {
+            let status = crate::interactive::transcript::renderer_text(status);
+            below.push(status_line(&status, width));
+        }
+        Self {
+            suggestions: Vec::new(),
+            editor: layout["editor"].is_array().then(|| rows("editor")),
+            editor_cursor: layout["editorCursor"]["row"]
+                .as_usize()
+                .zip(layout["editorCursor"]["col"].as_usize()),
+            above,
+            below,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.editor.is_none()
+            && self.suggestions.is_empty()
+            && self.above.is_empty()
+            && self.below.is_empty()
+    }
+    fn visible(&self, height: usize) -> (&[String], &[String]) {
+        let budget = height.saturating_sub(3);
+        let above = self.above.len().min(budget);
+        (
+            &self.above[..above],
+            &self.below[..self
+                .below
+                .len()
+                .min((budget - above).saturating_sub(self.suggestions.len()))],
+        )
+    }
+    pub fn height(&self, height: usize) -> usize {
+        let (above, below) = self.visible(height);
+        above.len()
+            + below.len()
+            + self
+                .suggestions
+                .len()
+                .min(height.saturating_sub(3 + above.len()))
+    }
+}
+
+pub(crate) fn status_line(text: &str, width: usize) -> String {
+    let styles = crate::interactive::transcript::styles();
+    if styles.replace_all(text, "").width() <= width {
+        return text.to_owned();
+    }
+    let limit = width.saturating_sub(3);
+    let mut cells = 0;
+    let mut from = 0;
+    let mut result = String::new();
+    for style in styles
+        .find_iter(text)
+        .map(Some)
+        .chain(std::iter::once(None))
+    {
+        let end = style.as_ref().map_or(text.len(), |span| span.start());
+        for grapheme in text[from..end].graphemes(true) {
+            cells += grapheme.width();
+            if cells > limit {
+                if result.contains('\x1b') {
+                    result.push_str("\x1b[0m");
+                }
+                result.push_str(&".".repeat(width.min(3)));
+                return result;
+            }
+            result.push_str(grapheme);
+        }
+        if let Some(style) = style {
+            result.push_str(style.as_str());
+            from = style.end();
+        }
+    }
+    result
+}
+
+pub struct Layout {
+    rows: Vec<Range<usize>>,
+    cursor_row: usize,
+}
+
+// Retain the unsnapped position as a byte boundary plus a UTF-16 offset
+// within that grapheme. A resize can move this position to a different row.
+#[derive(Default)]
+pub struct VerticalPosition {
+    preferred: Option<usize>,
+    snapped_from: Option<(usize, usize)>,
+}
+
+impl Layout {
+    pub fn new(text: &str, cursor: usize, width: usize, pastes: &Pastes) -> Self {
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        for line in text.split('\n') {
+            wrap_line(&mut rows, line, offset, width, &mut pastes.units(line));
+            offset += line.len() + 1;
+        }
+        let cursor_row = rows
+            .partition_point(|row| row.start <= cursor)
+            .saturating_sub(1);
+        Self { rows, cursor_row }
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn at_top(&self) -> bool {
+        self.cursor_row == 0
+    }
+    pub fn at_bottom(&self) -> bool {
+        self.cursor_row + 1 == self.rows.len()
+    }
+
+    fn max_column(&self, text: &str, index: usize) -> usize {
+        let row = &self.rows[index];
+        let wrapped = self
+            .rows
+            .get(index + 1)
+            .is_some_and(|next| next.start == row.end);
+        text[row.clone()]
+            .encode_utf16()
+            .count()
+            .saturating_sub(usize::from(wrapped))
+    }
+
+    pub fn vertical(
+        &self,
+        text: &str,
+        cursor: usize,
+        rows: isize,
+        position: &mut Option<VerticalPosition>,
+        pastes: &Pastes,
+    ) -> usize {
+        let state = position.get_or_insert_with(VerticalPosition::default);
+        let (byte, within) = state.snapped_from.unwrap_or((cursor, 0));
+        let source = self
+            .rows
+            .partition_point(|row| row.start <= byte)
+            .saturating_sub(1);
+        let current = text[self.rows[source].start..byte].encode_utf16().count() + within;
+        // Reflow can put a previously clamped cursor in the middle of a wider row.
+        let col = if current < self.max_column(text, self.cursor_row) {
+            current
+        } else {
+            state.preferred.unwrap_or(current)
+        };
+        let mut index = self
+            .cursor_row
+            .saturating_add_signed(rows)
+            .min(self.rows.len() - 1);
+        if index == self.cursor_row {
+            return cursor;
+        }
+        loop {
+            let target = &self.rows[index];
+            let target_col = col.min(self.max_column(text, index));
+            let mut pos = target.start;
+            let mut remaining = target_col;
+            for g in text[target.clone()].graphemes(true) {
+                let units = g.encode_utf16().count();
+                if remaining < units {
+                    break;
+                }
+                remaining -= units;
+                pos += g.len();
+            }
+            let snapped = pastes.snap(text, pos);
+            if rows > 0 && snapped < target.start {
+                let end = snapped + pastes.motion(&text[snapped..], false, false);
+                let next = self.rows.partition_point(|row| row.start < end);
+                if next < self.rows.len() {
+                    index = next;
+                    continue;
+                }
+            }
+            state.preferred = (col > target_col).then_some(col);
+            state.snapped_from = (snapped != pos || remaining > 0).then_some((pos, remaining));
+            return snapped;
+        }
+    }
+
+    pub fn draw(
+        &self,
+        text: &str,
+        cursor: usize,
+        height: usize,
+        widgets: &Widgets,
+        frame: &mut Frame,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let (above, below) = widgets.visible(height);
+        let suggestions = &widgets.suggestions[..widgets
+            .suggestions
+            .len()
+            .min(height.saturating_sub(3 + above.len()))];
+        if let Some(custom) = &widgets.editor {
+            let budget = height
+                .saturating_sub(1 + above.len() + below.len() + suggestions.len())
+                .max(1);
+            let custom = &custom[..custom.len().min(budget)];
+            frame.clear(out)?;
+            for line in above {
+                write!(out, "{line}\r\n")?;
+            }
+            for (i, line) in custom.iter().enumerate() {
+                if i > 0 {
+                    write!(out, "\r\n")?;
+                }
+                write!(out, "{line}")?;
+            }
+            for line in suggestions.iter().chain(below) {
+                write!(out, "\r\n{line}")?;
+            }
+            let last_row = custom.len().saturating_sub(1);
+            let cursor = widgets.editor_cursor.filter(|(row, _)| *row <= last_row);
+            let cursor_row = cursor.map_or(last_row, |(row, _)| row);
+            let down = below.len() + suggestions.len() + last_row - cursor_row;
+            if down > 0 {
+                write!(out, "\x1b[{down}A")?;
+            }
+            if let Some((_, col)) = cursor {
+                write!(out, "\r")?;
+                if col > 0 {
+                    write!(out, "\x1b[{col}C")?;
+                }
+            }
+            frame.rows = above.len() + custom.len().max(1) + below.len() + suggestions.len();
+            frame.cursor_row = above.len() + cursor_row;
+            return Ok(());
+        }
+        let count = height
+            .saturating_sub(1 + above.len() + below.len() + suggestions.len())
+            .max(1)
+            .min(self.rows.len());
+        let first = self
+            .cursor_row
+            .saturating_sub(count - 1)
+            .min(self.rows.len() - count);
+        let local = self.cursor_row - first;
+        frame.clear(out)?;
+        for line in above {
+            write!(out, "{line}\r\n")?;
+        }
+        for (i, row) in self.rows[first..first + count].iter().enumerate() {
+            if i > 0 {
+                write!(out, "\r\n")?;
+            }
+            let prefix = if first + i == 0 { "> " } else { "  " };
+            write!(out, "{prefix}{}", &text[row.clone()])?;
+        }
+        for line in suggestions.iter().chain(below) {
+            write!(out, "\r\n{line}")?;
+        }
+        let up = count - local - 1 + below.len() + suggestions.len();
+        if up > 0 {
+            write!(out, "\x1b[{up}A")?;
+        }
+        let col = 2 + UnicodeWidthStr::width(&text[self.rows[self.cursor_row].start..cursor]);
+        write!(out, "\r\x1b[{col}C")?;
+        frame.cursor_row = local + above.len();
+        frame.rows = count + above.len() + below.len() + suggestions.len();
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Frame {
+    cursor_row: usize,
+    rows: usize,
+}
+impl Frame {
+    pub fn clear(&self, out: &mut impl Write) -> io::Result<()> {
+        write!(out, "\r")?;
+        if self.cursor_row > 0 {
+            write!(out, "\x1b[{}A", self.cursor_row)?;
+        }
+        write!(out, "\x1b[J")
+    }
+    pub fn finish(&self, out: &mut impl Write) -> io::Result<()> {
+        let down = self.rows.saturating_sub(self.cursor_row + 1);
+        if down > 0 {
+            write!(out, "\x1b[{down}B")?;
+        }
+        writeln!(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_footer_truncates_one_line_at_grapheme_boundaries() {
+        assert_eq!(status_line("a bcdefghij", 8), "a bcd...");
+        assert_eq!(status_line("界界界", 4), "...");
+        assert_eq!(
+            status_line("\x1b[31m界ABCD\x1b[0m", 5),
+            "\x1b[31m界\x1b[0m..."
+        );
+        assert_eq!(status_line("A", 1), "A");
+    }
+
+    #[test]
+    fn wraps_at_word_boundaries_and_counts_display_cells() {
+        let text = "a 界界\ne\u{301}🐈x";
+        let layout = Layout::new(text, 0, 4, &Pastes::default());
+        assert_eq!(
+            layout
+                .rows
+                .iter()
+                .map(|r| &text[r.clone()])
+                .collect::<Vec<_>>(),
+            ["a ", "界界", "e\u{301}🐈x"]
+        );
+    }
+
+    #[test]
+    fn vertical_column_tracks_clamping_across_resizes() {
+        // Derived from the same-line, different-line, and rewrapped-line cases in Pi 1.0.
+        let pastes = Pastes::default();
+        let check = |text: &str, mut cursor: usize, steps: &[(usize, bool, usize)]| {
+            let mut preferred = None;
+            for &(width, up, expected) in steps {
+                cursor = Layout::new(text, cursor, width, &pastes).vertical(
+                    text,
+                    cursor,
+                    if up { -1 } else { 1 },
+                    &mut preferred,
+                    &pastes,
+                );
+                assert_eq!(cursor, expected, "width {width}, up {up}");
+            }
+        };
+        check(
+            "12345678901234567890\n\n12345678901234567890",
+            37,
+            &[
+                (79, true, 21),
+                (79, true, 15),
+                (11, false, 21),
+                (11, false, 26),
+            ],
+        );
+        check(
+            "short\n12345678901234567890",
+            21,
+            &[(79, true, 5), (9, false, 14), (9, true, 5), (79, false, 21)],
+        );
+        check(
+            "abcdefghijklmnopqr\n123456789012345678",
+            18,
+            &[(9, false, 27), (79, true, 8), (79, false, 27)],
+        );
+    }
+
+    // Pi 1.0's editor.test.ts exercises repeated Up across a wrapped second line.
+    #[test]
+    fn moves_through_every_wrapped_row_and_clamps_across_empty_rows() {
+        let pastes = Pastes::default();
+        for (text, width, positions) in [
+            ("short\n123456789012345678901234567890", 14, vec![22, 8, 2]),
+            ("abcdefghij\n\nabcdefghij", 14, vec![11, 10]),
+        ] {
+            let mut cursor = text.len();
+            let mut preferred = None;
+            for expected in positions {
+                cursor = Layout::new(text, cursor, width, &pastes).vertical(
+                    text,
+                    cursor,
+                    -1,
+                    &mut preferred,
+                    &pastes,
+                );
+                assert_eq!(cursor, expected);
+            }
+        }
+    }
+}

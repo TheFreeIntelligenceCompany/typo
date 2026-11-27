@@ -1,0 +1,212 @@
+use super::*;
+use std::sync::{Arc, Mutex};
+pub(super) struct Selection<'a> {
+    pub connection: &'a mut Option<Connection>,
+    pub session: Option<&'a mut session::Session>,
+    pub extensions: &'a crate::extensions::Extensions,
+    pub providers: &'a crate::catalog::ProviderRegistrations,
+}
+impl Selection<'_> {
+    pub(super) fn describe(connection: Option<&Connection>) -> Value {
+        connection.map_or_else(
+            || {
+                object! {
+                    id:"unknown",name:"unknown",api:"unknown",provider:"unknown",baseUrl:"",
+                    reasoning:false,input:Value::new_array(),
+                    cost:object! {input:0,output:0,cacheRead:0,cacheWrite:0},
+                    contextWindow:0,maxTokens:0
+                }
+            },
+            Connection::description,
+        )
+    }
+    pub fn thinking(&self) -> &'static str {
+        self.connection.as_ref().map_or("off", |c| c.thinking)
+    }
+    pub fn set_thinking(&mut self, requested: &str) -> Result<Option<Value>, Error> {
+        let level = self
+            .connection
+            .as_ref()
+            .map_or("off", |c| crate::thinking::clamp(&c.descriptor, requested));
+        let previous = self.thinking();
+        if previous == level {
+            return Ok(None);
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.record_thinking(level)?;
+        }
+        if let Some(connection) = self.connection.as_mut() {
+            connection.thinking = level;
+        }
+        self.extensions.update_thinking(level)?;
+        Ok(Some(
+            object! {"type":"thinking_level_select",level:level,previousLevel:previous},
+        ))
+    }
+    pub fn switch_model(
+        &mut self,
+        model: &Value,
+        level: Option<&str>,
+        source: &str,
+    ) -> Result<Vec<Value>, Error> {
+        let next = Connection::load(
+            model["provider"].as_str().ok_or("Missing provider")?,
+            model["id"].as_str().ok_or("Missing model id")?,
+            None,
+            self.providers,
+        )?;
+        self.switch_connection(next, level, source)
+    }
+    pub(super) fn switch_extension_model(
+        &mut self,
+        model: &Value,
+    ) -> Result<Option<Vec<Value>>, Error> {
+        let next = Connection::catalog_model(model, self.providers)?;
+        if next.preflight().is_err() {
+            return Ok(None);
+        }
+        self.switch_connection(next, None, "set").map(Some)
+    }
+    pub(super) fn switch_connection(
+        &mut self,
+        mut next: Connection,
+        level: Option<&str>,
+        source: &str,
+    ) -> Result<Vec<Value>, Error> {
+        next.thinking = crate::thinking::clamp(
+            &next.descriptor,
+            level
+                .or(next.model_default_thinking.as_deref())
+                .or(next.global_thinking.as_deref())
+                .unwrap_or(self.thinking()),
+        );
+        let old_level = self.thinking();
+        let session = self.session.as_mut().ok_or("Missing session")?;
+        session.select_model(&next.provider, &next.model)?;
+        if next.thinking != old_level {
+            session.record_thinking(next.thinking)?;
+        }
+        let mut events = Vec::new();
+        if next.thinking != old_level {
+            events.push(object! {"type":"thinking_level_select",level:next.thinking,previousLevel:old_level});
+        }
+        if self
+            .connection
+            .as_ref()
+            .is_none_or(|c| c.provider != next.provider || c.model != next.model)
+        {
+            events.push(object! {"type":"model_select",model:next.description(),source:source,previousModel:Self::describe(self.connection.as_ref())});
+        }
+        *self.connection = Some(next);
+        self.extensions.update_thinking(self.thinking())?;
+        Ok(events)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PendingSelection {
+    pub model: Option<Connection>,
+    pub thinking: Option<&'static str>,
+}
+
+/// The server changes the durable session and publishes the latest selection while
+/// the worker retains the connection it used to start the current request.
+pub(crate) struct ActiveRun {
+    pub(crate) journal: session::RunJournal,
+    pub(crate) preflight_turns: Option<crate::rpc::PreflightTurns>,
+    connection: Option<Connection>,
+    warmer: Arc<crate::cache_warmer::CacheWarmer>,
+    changes: Arc<Mutex<PendingSelection>>,
+    extensions: crate::extensions::Extensions,
+    resources: Arc<PromptResources>,
+}
+impl ActiveRun {
+    pub(crate) fn begin(agent: &mut Agent) -> Self {
+        let changes = Arc::new(Mutex::new(PendingSelection::default()));
+        agent.rpc_selection = Some(changes.clone());
+        Self {
+            journal: agent.session.as_mut().unwrap().begin_run_journal(),
+            preflight_turns: None,
+            connection: agent.connection.clone(),
+            warmer: agent.cache_warmer.clone(),
+            changes,
+            extensions: agent.extensions.clone(),
+            resources: agent.prompt_resources.clone(),
+        }
+    }
+    pub(crate) fn listens(&self, event: &str) -> bool {
+        self.extensions.listens(event)
+    }
+    pub(crate) fn rename(&self, name: &str) -> Result<Value, Error> {
+        let mut session = self.journal.writer.lock().unwrap();
+        session.rename(name)?;
+        self.extensions.update_session_name(&session)?;
+        Ok(session.transcript.last().unwrap()["name"].clone())
+    }
+    pub(crate) fn append_extension_entry(&self, entry: Value) -> Result<(), Error> {
+        let update_name = entry["type"] == "session_info";
+        let mut writer = self.journal.writer.lock().unwrap();
+        writer.append_extension_entry(entry)?;
+        if update_name {
+            self.extensions.update_session_name(&writer)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn set_thinking(&mut self, level: &str) -> Result<Option<Value>, Error> {
+        let event = self.change(|selection| selection.set_thinking(level))?;
+        if event.is_some() {
+            self.changes.lock().unwrap().thinking = Some(self.thinking());
+        }
+        Ok(event)
+    }
+    pub(crate) fn switch_model(
+        &mut self,
+        model: &Value,
+        level: Option<&str>,
+        source: &str,
+    ) -> Result<Vec<Value>, Error> {
+        let events = self.change(|selection| selection.switch_model(model, level, source))?;
+        self.publish_model_change(&events);
+        Ok(events)
+    }
+    pub(crate) fn apply_extension_model(
+        &mut self,
+        model: &Value,
+    ) -> Result<Option<(Value, Vec<Value>)>, Error> {
+        let Some(events) = self.change(|selection| selection.switch_extension_model(model))? else {
+            return Ok(None);
+        };
+        self.publish_model_change(&events);
+        Ok(Some((
+            Selection::describe(self.connection.as_ref()),
+            events,
+        )))
+    }
+    fn publish_model_change(&self, events: &[Value]) {
+        if events.iter().any(|e| e["type"] == "model_select") {
+            self.warmer.cancel("conversation context changed");
+        }
+        *self.changes.lock().unwrap() = PendingSelection {
+            model: self.connection.clone(),
+            thinking: None,
+        };
+    }
+    fn change<T>(
+        &mut self,
+        apply: impl FnOnce(&mut Selection<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut writer = self.journal.writer.lock().unwrap();
+        apply(&mut Selection {
+            connection: &mut self.connection,
+            session: Some(&mut writer),
+            extensions: &self.extensions,
+            providers: &self.resources.providers,
+        })
+    }
+    pub(crate) fn thinking(&self) -> &'static str {
+        self.connection.as_ref().map_or("off", |c| c.thinking)
+    }
+    pub(crate) fn sync_extension_model(&mut self, connection: Connection) {
+        self.connection = Some(connection);
+    }
+}

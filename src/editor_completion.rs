@@ -1,0 +1,566 @@
+//! Slash-command suggestions for the interactive prompt.
+mod paths;
+use crate::{Error, extensions::Host};
+use crate::{agent::Agent, fuzzy::score_word};
+use json::{JsonValue as Value, object};
+use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+const BUILTINS: &[(&str, &str)] = &[
+    ("settings", "Open settings menu"),
+    (
+        "model",
+        "<provider/model> — Select model (opens selector UI)",
+    ),
+    ("tree", "Navigate session tree (switch branches)"),
+    ("thinking", "<level> — Set thinking level"),
+    ("scoped-models", "Enable/disable models for Ctrl+P cycling"),
+    (
+        "export",
+        "Export session (HTML default, or specify path: .html/.jsonl)",
+    ),
+    ("import", "Import and resume a session from a JSONL file"),
+    ("share", "Share session as a secret GitHub gist"),
+    ("bug", "<description> — Report a bug to the Pi developers"),
+    ("copy", "Copy last agent message to clipboard"),
+    ("name", "Set session display name"),
+    ("session", "Show session info and stats"),
+    ("changelog", "Show changelog entries"),
+    ("hotkeys", "Show all keyboard shortcuts"),
+    ("fork", "Create a new fork from a previous user message"),
+    (
+        "clone",
+        "Duplicate the current session at the current position",
+    ),
+    ("trust", "Save project trust decision for future sessions"),
+    ("login", "<provider> — Configure provider authentication"),
+    ("logout", "Remove provider authentication"),
+    ("new", "Start a new session"),
+    ("compact", "Manually compact the session context"),
+    ("resume", "Resume a different session"),
+    (
+        "reload",
+        "Reload keybindings, extensions, skills, prompts, themes, and context files",
+    ),
+    ("quit", "Quit pi"),
+];
+
+#[derive(Default)]
+pub struct Catalog {
+    entries: Vec<(String, String)>,
+    limit: usize,
+    cwd: std::path::PathBuf,
+    registry: Option<crate::catalog::ProviderRegistrations>,
+    scoped: Vec<Value>,
+    thinking: Vec<&'static str>,
+    models: std::cell::OnceCell<Vec<Value>>,
+    #[cfg(any(unix, windows))]
+    login: std::cell::OnceCell<Vec<(String, String, String)>>,
+}
+impl Catalog {
+    pub fn load(agent: &Agent) -> Self {
+        let mut entries: Vec<_> = BUILTINS
+            .iter()
+            .map(|&(n, d)| (n.to_string(), d.to_string()))
+            .collect();
+        let commands = agent.commands();
+        for source in ["prompt", "extension", "skill"] {
+            if source == "skill" && !agent.settings.skill_commands {
+                continue;
+            }
+            for cmd in commands.iter().filter(|cmd| cmd["source"] == source) {
+                let Some(name) = cmd["name"].as_str() else {
+                    continue;
+                };
+                if source == "extension" && BUILTINS.iter().any(|(n, _)| *n == name) {
+                    continue;
+                }
+                let info = &cmd["sourceInfo"];
+                let mut description = cmd["description"].as_str().unwrap_or("").to_string();
+                if let Some(origin) = info["source"].as_str().filter(|s| *s != "builtin") {
+                    let scope = match info["scope"].as_str() {
+                        Some("user") => "u",
+                        Some("project") => "p",
+                        _ => "t",
+                    };
+                    let origin = if origin.starts_with("npm:") {
+                        format!(":{origin}")
+                    } else {
+                        String::new()
+                    };
+                    description = format!("[{scope}{origin}] {description}");
+                }
+                entries.push((name.into(), description));
+            }
+        }
+        Self {
+            entries,
+            limit: agent.settings.autocomplete_max_visible,
+            cwd: agent.settings.shell.cwd.clone(),
+            registry: Some(agent.prompt_resources.providers.clone()),
+            thinking: crate::thinking::available(&agent.model_description()),
+            scoped: agent.scope.iter().map(|m| m.model.clone()).collect(),
+            ..Default::default()
+        }
+    }
+}
+
+fn ranked<T>(
+    entries: impl IntoIterator<Item = T>,
+    prefix: &str,
+    search: impl Fn(&T) -> String,
+    item: impl Fn(T) -> Value,
+) -> Vec<Value> {
+    let query = prefix.to_lowercase();
+    let mut rows = Vec::new();
+    for (index, entry) in entries.into_iter().enumerate() {
+        let text = search(&entry).to_lowercase();
+        if let Some(score) = query.split_whitespace().try_fold(0i64, |sum, word| {
+            score_word(&text, word).map(|score| sum + score)
+        }) {
+            rows.push((score, index, item(entry)));
+        }
+    }
+    rows.sort_by_key(|(score, index, _)| (*score, *index));
+    rows.into_iter().map(|(_, _, row)| row).collect()
+}
+impl Catalog {
+    fn slash(&self, line: &str) -> Value {
+        let Some(command) = line.trim_start().strip_prefix('/') else {
+            return Value::Null;
+        };
+        if let Some((name, prefix)) = command.split_once(' ') {
+            let items = match name {
+                "thinking" => ranked(
+                    &self.thinking,
+                    prefix,
+                    |v| v.to_string(),
+                    |v| object! {value:*v,label:*v},
+                ),
+                "model" => {
+                    let models = if self.scoped.is_empty() {
+                        self.models.get_or_init(|| {
+                            self.registry
+                                .as_ref()
+                                .and_then(|r| crate::catalog::available(r).ok())
+                                .unwrap_or_default()
+                        })
+                    } else {
+                        &self.scoped
+                    };
+                    ranked(
+                        models,
+                        prefix,
+                        |m| {
+                            let id = &m["id"];
+                            let provider = &m["provider"];
+                            format!(
+                                "{id} {provider} {provider}/{id} {provider} {id} {}",
+                                m["name"].as_str().unwrap_or("")
+                            )
+                        },
+                        |m| object! {value:format!("{}/{}",m["provider"],m["id"]),label:m["id"].clone(),description:m["provider"].clone()},
+                    )
+                }
+                #[cfg(any(unix, windows))]
+                "login" => {
+                    let providers = self.login.get_or_init(|| {
+                        self.registry
+                            .as_ref()
+                            .map(crate::interactive::auth::completion_rows)
+                            .unwrap_or_default()
+                    });
+                    ranked(
+                        providers,
+                        prefix,
+                        |v| v.0.clone(),
+                        |v| object! {value:v.1.as_str(),label:v.1.as_str(),description:v.2.as_str()},
+                    )
+                }
+                _ => Vec::new(),
+            };
+            return suggestions(prefix, items);
+        }
+        if command.contains('/') {
+            return Value::Null;
+        }
+        let mut ranked = Vec::new();
+        let query = command.to_lowercase();
+        for (index, (name, _)) in self.entries.iter().enumerate() {
+            let bare = name.strip_prefix("skill:").unwrap_or(name).to_lowercase();
+            if let Some(score) = score_word(&bare, &query) {
+                ranked.push((false, score, index));
+            } else if name.starts_with("skill:")
+                && let Some(score) = score_word(&name.to_lowercase(), &query)
+            {
+                ranked.push((true, score, index));
+            }
+        }
+        ranked.sort_unstable();
+        let items = ranked
+            .into_iter()
+            .map(|(_, _, i)| {
+                let (n, d) = &self.entries[i];
+                object! {value:n.as_str(),label:n.as_str(),description:d.as_str()}
+            })
+            .collect();
+        suggestions(line.trim_start(), items)
+    }
+}
+fn suggestions(prefix: &str, items: Vec<Value>) -> Value {
+    if items.is_empty() {
+        Value::Null
+    } else {
+        object! {prefix:prefix,items:items}
+    }
+}
+
+struct FileLookup {
+    receiver: Option<std::sync::mpsc::Receiver<Value>>,
+    scheduled: Option<(std::path::PathBuf, String)>,
+    due: std::time::Instant,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    delegate: Option<u64>,
+}
+impl FileLookup {
+    fn poll(&mut self) -> Option<Value> {
+        if self.due <= std::time::Instant::now()
+            && let Some((cwd, prefix)) = self.scheduled.take()
+        {
+            let (send, receiver) = std::sync::mpsc::channel();
+            self.receiver = Some(receiver);
+            let cancel = self.cancel.clone();
+            std::thread::spawn(move || {
+                let rows = paths::list(&cwd, &prefix, &cancel);
+                let _ = send.send(suggestions(&prefix, rows));
+            });
+        }
+        match self.receiver.as_ref()?.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Value::Null),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        }
+    }
+}
+impl Drop for FileLookup {
+    fn drop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub struct Menu {
+    result: Value,
+    selected: usize,
+    last: Option<(String, String)>,
+    request: Option<(Arc<Host>, u64)>,
+    files: Vec<FileLookup>,
+    generation: Option<u64>,
+    served: u64,
+    forced: bool,
+    auto_apply: bool,
+}
+impl Default for Menu {
+    fn default() -> Self {
+        Self {
+            result: Value::Null,
+            selected: 0,
+            last: None,
+            request: None,
+            files: Vec::new(),
+            generation: None,
+            served: 0,
+            forced: false,
+            auto_apply: false,
+        }
+    }
+}
+impl Drop for Menu {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+impl Menu {
+    fn cancel(&mut self) {
+        if let Some((host, id)) = self.request.take() {
+            host.cancel_completion(id);
+        }
+        self.files.clear();
+        self.result = Value::Null;
+        self.served = 0;
+        self.auto_apply = false;
+    }
+    pub fn pending(&self) -> bool {
+        !self.files.is_empty()
+    }
+    fn deliver(&mut self, result: Value, delegate: Option<u64>) -> Result<(), Error> {
+        if let Some(token) = delegate {
+            if let Some((host, id)) = &self.request {
+                host.reply_completion_base(*id, token, result)?;
+            }
+        } else {
+            let prefix = result["prefix"].as_str().unwrap_or("");
+            self.selected = result["items"]
+                .members()
+                .position(|i| i["value"].as_str() == Some(prefix))
+                .or_else(|| {
+                    result["items"]
+                        .members()
+                        .position(|i| i["value"].as_str().is_some_and(|v| v.starts_with(prefix)))
+                })
+                .unwrap_or(0);
+            self.result = result;
+        }
+        Ok(())
+    }
+    fn start_base(
+        &mut self,
+        catalog: &Catalog,
+        before: &str,
+        force: bool,
+        delegate: Option<u64>,
+    ) -> Result<(), Error> {
+        let line = before.rsplit('\n').next().unwrap_or("");
+        let prefix = paths::prefix(line);
+        let at = prefix.starts_with('@');
+        if !at && !force && line.trim_start().starts_with('/') {
+            return self.deliver(catalog.slash(line), delegate);
+        }
+        if !at
+            && !force
+            && !prefix.starts_with(['.', '"', '~'])
+            && !prefix.contains('/')
+            && !prefix.is_empty()
+        {
+            return self.deliver(Value::Null, delegate);
+        }
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if !at {
+            return self.deliver(
+                suggestions(prefix, paths::list(&catalog.cwd, prefix, &cancel)),
+                delegate,
+            );
+        }
+        self.files.push(FileLookup {
+            receiver: None,
+            scheduled: Some((catalog.cwd.clone(), prefix.to_owned())),
+            due: std::time::Instant::now() + std::time::Duration::from_millis(20),
+            cancel,
+            delegate,
+        });
+        Ok(())
+    }
+    fn poll(&mut self, catalog: &Catalog, data: &Value) -> Result<(), Error> {
+        if let Some((_, id)) = &self.request {
+            let id = *id;
+            if data["baseRequest"].as_u64() == Some(id) {
+                for delegate in data["delegates"].members() {
+                    if let Some(token) = delegate["token"].as_u64().filter(|n| *n > self.served) {
+                        self.start_base(
+                            catalog,
+                            delegate["before"].as_str().unwrap_or(""),
+                            delegate["force"] == true,
+                            Some(token),
+                        )?;
+                        self.served = token;
+                    }
+                }
+            }
+            if data["completion"]["id"].as_u64() == Some(id) && self.result.is_null() {
+                self.result = data["completion"].clone();
+                self.selected = self.result["selected"].as_usize().unwrap_or(0);
+            }
+        }
+        for index in (0..self.files.len()).rev() {
+            if let Some(result) = self.files[index].poll() {
+                let job = self.files.swap_remove(index);
+                self.deliver(result, job.delegate)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn update(
+        &mut self,
+        catalog: &Catalog,
+        before: &str,
+        after: &str,
+        explicit: bool,
+        data: &Value,
+        host: Option<&Arc<Host>>,
+    ) -> Result<(), Error> {
+        if catalog.limit == 0 {
+            return Ok(());
+        }
+        let generation = data["completionGeneration"].as_u64();
+        if self.generation != generation {
+            self.cancel();
+            self.last = None;
+            self.generation = generation;
+        }
+        if !explicit
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|(a, b)| a == before && b == after)
+        {
+            return self.poll(catalog, data);
+        }
+        let force = if explicit {
+            let slash = !before.contains('\n') && before.trim_start().starts_with('/');
+            !slash || before.trim_start().contains(' ')
+        } else {
+            self.forced && self.visible()
+        };
+        self.cancel();
+        self.forced = force;
+        self.auto_apply = force && explicit;
+        self.last = Some((before.into(), after.into()));
+        let line = before.rsplit('\n').next().unwrap_or("");
+        let slash = !before.contains('\n') && line.trim_start().starts_with('/');
+        let token = paths::prefix(line);
+        let trigger = token.starts_with('@')
+            || data["completionTriggers"]
+                .members()
+                .filter_map(Value::as_str)
+                .any(|s| token.starts_with(s));
+        if !force && !slash && !trigger {
+            return Ok(());
+        }
+        let extension_arg = slash
+            && line.trim_start().split_once(' ').is_some_and(|(cmd, _)| {
+                data["completionArguments"]
+                    .members()
+                    .any(|name| name == &cmd[1..])
+            });
+        if let Some(host) = host.filter(|_| data["completionTriggers"].is_array() || extension_arg)
+        {
+            let text = format!("{before}{after}");
+            let id=host.completion_query(object!{op:"completion_query",lines:text.split('\n').collect::<Vec<_>>(),cursorLine:before.bytes().filter(|b|*b==b'\n').count(),cursorCol:line.encode_utf16().count(),force:force,explicit:explicit})?;
+            self.request = Some((host.clone(), id));
+        } else {
+            self.start_base(catalog, before, force, None)?;
+        }
+        Ok(())
+    }
+    pub fn should_apply(&self) -> bool {
+        self.auto_apply && self.result["items"].len() == 1
+    }
+    pub fn submit_after_apply(&self) -> bool {
+        self.result["prefix"]
+            .as_str()
+            .is_some_and(|p| p.starts_with('/'))
+    }
+    pub fn visible(&self) -> bool {
+        !self.result["items"].is_empty()
+    }
+    pub fn dismiss(&mut self) {
+        self.cancel();
+        self.forced = false;
+    }
+    pub fn navigate(&mut self, up: bool) {
+        let n = self.result["items"].len();
+        self.selected = (self.selected + if up { n - 1 } else { 1 }) % n;
+    }
+    pub fn apply(
+        &mut self,
+        _: &Catalog,
+        before: &mut String,
+        after: &mut String,
+    ) -> Result<(), Error> {
+        if let Some((host, id)) = &self.request {
+            let result = host.apply_completion(*id, self.selected)?;
+            if let (Some(line), Some(col)) = (
+                result["cursorLine"].as_usize(),
+                result["cursorCol"].as_usize(),
+            ) {
+                let lines: Vec<_> = result["lines"]
+                    .members()
+                    .filter_map(Value::as_str)
+                    .collect();
+                if let Some(current) = lines.get(line) {
+                    let mut units = 0;
+                    let offset = current
+                        .char_indices()
+                        .find(|(_, c)| {
+                            units += c.len_utf16();
+                            units > col
+                        })
+                        .map_or(current.len(), |(i, _)| i);
+                    *before = lines[..line]
+                        .iter()
+                        .copied()
+                        .chain([&current[..offset]])
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    *after = [&current[offset..]]
+                        .into_iter()
+                        .chain(lines[line + 1..].iter().copied())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
+            }
+        } else {
+            let prefix = self.result["prefix"].as_str().unwrap_or("");
+            let item = &self.result["items"][self.selected];
+            let value = item["value"].as_str().unwrap_or("");
+            if !before.ends_with(prefix) {
+                return Ok(());
+            }
+            before.truncate(before.len() - prefix.len());
+            if (prefix.starts_with('"') || prefix.starts_with("@\""))
+                && value.ends_with('"')
+                && after.starts_with('"')
+            {
+                after.remove(0);
+            }
+            let slash = prefix.starts_with('/')
+                && before.rsplit('\n').next().unwrap_or("").trim().is_empty()
+                && !prefix[1..].contains('/');
+            let directory = item["label"].as_str().is_some_and(|s| s.ends_with('/'));
+            if slash {
+                before.push('/');
+            }
+            before.push_str(value);
+            if slash || prefix.starts_with('@') && !directory {
+                before.push(' ');
+            }
+            if directory && value.ends_with('"') {
+                before.pop();
+                after.insert(0, '"');
+            }
+        }
+        self.last = Some((before.clone(), after.clone()));
+        Ok(())
+    }
+    pub fn rows(&self, catalog: &Catalog, width: usize, height: usize) -> Vec<String> {
+        let items = &self.result["items"];
+        let count = catalog.limit.min(height.saturating_sub(3)).min(items.len());
+        let start = self
+            .selected
+            .saturating_sub(count / 2)
+            .min(items.len() - count);
+        items
+            .members()
+            .enumerate()
+            .skip(start)
+            .take(count)
+            .map(|(index, item)| {
+                let pointer = if index == self.selected { "→ " } else { "  " };
+                let text = format!(
+                    "{pointer}{}  {}",
+                    item["label"].as_str().unwrap_or(""),
+                    item["description"].as_str().unwrap_or("")
+                )
+                .replace(char::is_control, " ");
+                let mut cells = 0;
+                text.graphemes(true)
+                    .take_while(|g| {
+                        cells += UnicodeWidthStr::width(*g);
+                        cells < width
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}

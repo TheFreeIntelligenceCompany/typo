@@ -1,0 +1,91 @@
+"""Exercise ChatGPT public-client registration, PKCE, refresh, and the direct Responses request."""
+import base64, hashlib, json, os, pty, re, select, subprocess, sys, tempfile, time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+if sys.argv[1] == "curl":
+    args = sys.argv[2:]
+    cfg = sys.stdin.read()
+    values = dict(line.split(" = ", 1) for line in cfg.splitlines() if " = " in line)
+    data = json.loads(values["data-binary"])
+    if "url" in values:
+        assert json.loads(values["url"]) == "https://auth.openai.com/api/accounts/oauth/token"
+        form = parse_qs(data)
+        assert form["resource"] == ["https://api.openai.com/v1"] and form["client_id"] == ["issued-test"]
+        if form["grant_type"] == ["authorization_code"]:
+            assert form["code"] == ["browser-grant"] and form["redirect_uri"] == ["http://127.0.0.1:1455/auth/callback"]
+            challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"][0].encode()).digest()).decode().rstrip("=")
+            assert challenge == Path("challenge").read_text()
+            token = "first"
+        else:
+            assert form["refresh_token"] in (["refresh-first"], ["refresh-second"])
+            token = "second"
+        scope = "openid" if Path("missing-scope").exists() else "openid chatgpt.tokens.use.direct"
+        print(json.dumps(dict(access_token=token, refresh_token="refresh-"+token, expires_in=7200, id_token="unused", scope=scope)),200,sep="\n",end="")
+    else:
+        assert args[-1] == "https://api.openai.com/v1/responses"
+        assert "authorization: bearer second" in cfg.lower()
+        payload=json.loads(data)
+        assert not ({"max_output_tokens","prompt_cache_retention","prompt_cache_options"} & payload.keys())
+        Path("inferred").touch()
+        print('data: {"type":"response.completed","response":{"status":"completed","id":"r","usage":{"input_tokens":1,"output_tokens":0}}}\n')
+    sys.exit(0)
+
+with tempfile.TemporaryDirectory() as d:
+    root=Path(d)
+    for name,body in [("curl",f'exec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@"'),("open","exit 0"),("xdg-open","exit 0")]:
+        p=root/name
+        p.write_text("#!/bin/sh\n"+body+"\n")
+        p.chmod(0o700)
+    env=dict(HOME=d,PATH=d+":/bin:/usr/bin",PI_CODING_AGENT_DIR=d,TERM="xterm",PI_CACHE_RETENTION="long")
+    master,slave=pty.openpty()
+    proc=subprocess.Popen([sys.argv[1],"--no-session","--tui-mode","regular"],cwd=d,env=env,stdin=slave,stdout=slave,stderr=slave)
+    os.close(slave)
+    buf=bytearray()
+    def expect(needle):
+        end=time.monotonic()+45
+        while needle not in buf:
+            assert select.select([master],[],[],max(0,end-time.monotonic()))[0],(needle,buf[-500:])
+            buf.extend(os.read(master,32768))
+        n=buf.index(needle)+len(needle)
+        found=bytes(buf[:n]);del buf[:n]
+        return found
+    def send(line):
+        os.write(master,line.encode()+b"\r")
+    def login():
+        expect(b"> ")
+        send("/login openai\t")
+        expect(b"Select authentication method")
+        send("")
+        screen=expect(b"paste the final redirect URL here:")
+        uri=re.search(rb"https://auth.openai.com/api/accounts/authorize[^\r\n]+",screen).group().decode()
+        return parse_qs(urlsplit(uri).query)
+    try:
+        q=login()
+        send("http://127.0.0.1:1455/auth/callback?code=bad&state=wrong&client_id=issued-test")
+        expect(b"OAuth state mismatch")
+        assert not (root/"auth.json").exists()
+        again=login()
+        assert q["ext_agent_host_id"] == again["ext_agent_host_id"] == ["urn:uuid:"+json.loads((root/"settings.json").read_text())["deviceId"]]
+        assert again["state"]!=q["state"] and again["nonce"]!=again["state"] and again["client_id"]==["dynamic_agent_client"]
+        (root/"challenge").write_text(again["code_challenge"][0])
+        send("http://127.0.0.1:1455/auth/callback?code=browser-grant&client_id=issued-test&state="+again["state"][0])
+        expect(b"Logged in to OpenAI")
+        expect(b"> ")
+        auth=root/"auth.json"
+        doc=json.loads(auth.read_text())
+        assert doc["openai"]["clientId"]=="issued-test" and "id_token" not in doc["openai"]
+        doc["openai"]["expires"]=0
+        auth.write_text(json.dumps(doc))
+        send("hello")
+        expect(b"> ")
+        assert (root/"inferred").exists() and json.loads(auth.read_text())["openai"]["access"]=="second"
+        send("/quit")
+        assert proc.wait(timeout=15)==0
+        (root/"missing-scope").touch()
+        before=auth.read_bytes()
+        check=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","openai","--min-expiry","3h"],cwd=d,env=env,capture_output=True,timeout=45)
+        assert check.returncode==1 and not check.stdout and auth.read_bytes()==before
+    finally:
+        if proc.poll() is None: proc.kill();proc.wait()
+        os.close(master)

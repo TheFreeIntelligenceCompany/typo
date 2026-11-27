@@ -1,0 +1,265 @@
+//! Local resource precedence, filters, and RPC provenance.
+use crate::resources::Resources;
+use json::{JsonValue as Value, object};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+pub struct Root<'a> {
+    pub path: PathBuf,
+    pub source: String,
+    package_origin: bool,
+    scope: &'static str,
+    base: PathBuf,
+    patterns: &'a Value,
+    project_overrides: &'a Value,
+    pub agents: bool,
+}
+impl Root<'_> {
+    pub fn scope_is_discovered(&self) -> bool {
+        self.scope != "temporary"
+    }
+    pub fn info(&self, path: &Path) -> Value {
+        let mut info = object! {path:path.to_string_lossy().as_ref(),source:self.source.as_str(),scope:self.scope,origin:if self.package_origin {"package"} else {"top-level"}};
+        if self.source == "auto" || self.package_origin {
+            info["baseDir"] = self.base.to_string_lossy().as_ref().into();
+        } else if self.scope == "temporary"
+            && self.source != "cli"
+            && let Some(parent) = path.parent()
+        {
+            info["baseDir"] = parent.to_string_lossy().as_ref().into();
+        }
+        info
+    }
+    pub fn enabled(&self, path: &Path) -> bool {
+        if let Some(enabled) = exact_override(self.project_overrides, path) {
+            return enabled;
+        }
+        let mut include = false;
+        let mut included = false;
+        let mut excluded = false;
+        let mut forced = false;
+        for entry in self.patterns.members().filter_map(Value::as_str) {
+            let (op, pat) = if entry.starts_with(['!', '+', '-']) {
+                entry.split_at(1)
+            } else if self.source == "local" && entry.contains(['*', '?']) {
+                ("", entry)
+            } else {
+                continue;
+            };
+            let exact = op == "+" || op == "-";
+            let glob = glob::Pattern::new(pat).ok();
+            let matches = |candidate: &Path| {
+                let relative = candidate.strip_prefix(&self.base).unwrap_or(candidate);
+                if exact {
+                    let normalized = Path::new(pat.strip_prefix("./").unwrap_or(pat));
+                    return normalized == relative || normalized == candidate;
+                }
+                let options = glob::MatchOptions {
+                    case_sensitive: true,
+                    require_literal_separator: true,
+                    require_literal_leading_dot: true,
+                };
+                let name = candidate.file_name().map(Path::new);
+                glob.as_ref().is_some_and(|g| {
+                    [Some(relative), Some(candidate), name]
+                        .into_iter()
+                        .flatten()
+                        .any(|s| g.matches_path_with(s, options))
+                })
+            };
+            let hit =
+                matches(path) || (path.ends_with("SKILL.md") && path.parent().is_some_and(matches));
+            match op {
+                "-" if hit => return false,
+                "+" => forced |= hit,
+                "!" => excluded |= hit,
+                "" => {
+                    include = true;
+                    included |= hit;
+                }
+                _ => {}
+            }
+        }
+        forced || ((!include || included) && !excluded)
+    }
+}
+pub(crate) fn exact_override(entries: &Value, path: &Path) -> Option<bool> {
+    entries
+        .members()
+        .filter_map(Value::as_str)
+        .filter_map(|entry| {
+            let (enabled, target) = if let Some(s) = entry.strip_prefix('+') {
+                (true, s)
+            } else if let Some(s) = entry.strip_prefix('-').or_else(|| entry.strip_prefix('!')) {
+                (false, s)
+            } else {
+                return None;
+            };
+            (Path::new(target) == path).then_some(enabled)
+        })
+        .next_back()
+}
+pub(crate) fn builtin_enabled(r: &Resources, name: &str) -> bool {
+    let path = Path::new(name);
+    exact_override(&r.project_settings["extensions"], path)
+        .or_else(|| exact_override(&r.user_settings["extensions"], path))
+        .unwrap_or(true)
+}
+fn resolve(base: &Path, entry: &str) -> PathBuf {
+    if let Ok(tail) = Path::new(entry.trim()).strip_prefix("~")
+        && let Some(home) = env::var_os("HOME")
+    {
+        PathBuf::from(home).join(tail)
+    } else {
+        base.join(entry.trim())
+    }
+}
+
+pub fn roots<'a>(r: &'a Resources, kind: &str, disabled: bool, extra: &[String]) -> Vec<Root<'a>> {
+    let mut cli = crate::package_resources::temporary(r, kind);
+    let configured = if disabled && cli.is_empty() {
+        Vec::new()
+    } else {
+        crate::package_resources::list(r, kind)
+    };
+    if !cli.is_empty() {
+        let by_path: std::collections::HashMap<_, _> = configured
+            .iter()
+            .map(|entry| (&entry.path, entry))
+            .collect();
+        // CLI entries load first, while the configured source retains provenance for shared paths.
+        for entry in &mut cli {
+            if let Some(original) = by_path.get(&entry.path) {
+                entry.source = original.source.clone();
+                entry.scope = original.scope;
+                entry.base = original.base.clone();
+            }
+        }
+    }
+    let mut roots: Vec<_> = cli
+        .into_iter()
+        .chain(configured.into_iter().filter(|_| !disabled))
+        .filter(|entry| entry.enabled)
+        .map(|entry| {
+            let cli_override =
+                entry.scope == "temporary" && matches!(kind, "extensions" | "skills");
+            Root {
+                path: entry.path,
+                source: if cli_override {
+                    "cli".into()
+                } else {
+                    entry.source
+                },
+                scope: entry.scope,
+                package_origin: !cli_override,
+                base: entry.base,
+                patterns: &Value::Null,
+                project_overrides: &Value::Null,
+                agents: false,
+            }
+        })
+        .collect();
+    roots.extend(top_level_roots(r, kind, disabled, extra));
+    roots
+}
+
+pub(crate) fn top_level_roots<'a>(
+    r: &'a Resources,
+    kind: &str,
+    disabled: bool,
+    extra: &[String],
+) -> Vec<Root<'a>> {
+    let mut roots = Vec::new();
+    let home_agents = env::var_os("HOME").map(|s| PathBuf::from(s).join(".agents"));
+    let home_real = home_agents.as_ref().and_then(|p| p.canonicalize().ok());
+    if !disabled {
+        for (scope, base, patterns) in [
+            ("project", r.cwd.join(".pi"), &r.project_settings[kind]),
+            ("user", r.agent.clone(), &r.user_settings[kind]),
+        ] {
+            if scope == "project" && !r.trusted {
+                continue;
+            }
+            let project_overrides = if scope == "user" {
+                &r.project_settings[kind]
+            } else {
+                &Value::Null
+            };
+            for entry in patterns
+                .members()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.starts_with(['!', '+', '-']) && !s.contains(['*', '?']))
+            {
+                roots.push(Root {
+                    path: resolve(&base, entry),
+                    scope,
+                    source: "local".into(),
+                    package_origin: false,
+                    base: base.clone(),
+                    patterns,
+                    project_overrides,
+                    agents: false,
+                });
+            }
+            roots.push(Root {
+                path: base.join(kind),
+                base,
+                scope,
+                source: "auto".into(),
+                package_origin: false,
+                patterns,
+                project_overrides,
+                agents: false,
+            });
+            if kind != "skills" {
+                continue;
+            }
+            let mut add_agents = |base: PathBuf| {
+                roots.push(Root {
+                    path: base.join(kind),
+                    scope,
+                    source: "auto".into(),
+                    package_origin: false,
+                    base,
+                    patterns,
+                    project_overrides,
+                    agents: true,
+                })
+            };
+            if scope == "user" {
+                if let Some(p) = &home_agents {
+                    add_agents(p.clone());
+                }
+            } else {
+                for dir in r.cwd.ancestors() {
+                    let p = dir.join(".agents");
+                    if home_agents.as_ref() != Some(&p)
+                        && home_real
+                            .as_ref()
+                            .is_none_or(|home| p.canonicalize().ok().as_ref() != Some(home))
+                    {
+                        add_agents(p);
+                    }
+                    if dir.join(".git").exists() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    for entry in extra {
+        roots.push(Root {
+            path: resolve(&r.cwd, entry),
+            source: "local".into(),
+            package_origin: false,
+            scope: "temporary",
+            base: r.cwd.clone(),
+            patterns: &Value::Null,
+            project_overrides: &Value::Null,
+            agents: false,
+        });
+    }
+    roots
+}

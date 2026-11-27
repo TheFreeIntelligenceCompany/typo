@@ -1,0 +1,497 @@
+//! Match all edits against one snapshot and preserve untouched lines on fuzzy matches.
+use crate::{Error, provider::Cancellation};
+use json::{JsonValue as Value, object};
+use similar::{ChangeTag, group_diff_ops};
+
+mod diff;
+use std::{
+    fmt::Write as _,
+    fs::OpenOptions,
+    io::{Read, Seek, Write},
+    ops::Range,
+};
+use unicode_normalization::UnicodeNormalization;
+
+fn lf(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn fuzzy(s: &str) -> String {
+    let normalized = if s.is_ascii() {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        std::borrow::Cow::Owned(s.nfkc().collect::<String>())
+    };
+    let mut out = String::with_capacity(normalized.len());
+    for (i, line) in normalized.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.extend(
+            line.trim_end_matches(|c: char| {
+                (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+            })
+            .chars()
+            .map(|c| match c {
+                '\u{2018}'..='\u{201b}' => '\'',
+                '\u{201c}'..='\u{201f}' => '"',
+                '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+                c => c,
+            }),
+        );
+    }
+    out
+}
+struct Edit {
+    old: String,
+    new: String,
+}
+fn pair(v: &Value) -> Option<Edit> {
+    Some(Edit {
+        old: lf(v["oldText"].as_str()?),
+        new: lf(v["newText"].as_str()?),
+    })
+}
+fn arguments(args: &Value) -> Result<Vec<Edit>, Error> {
+    let edits = args["edits"]
+        .members()
+        .map(|v| pair(v).ok_or("Each edit must supply oldText and newText strings"))
+        .collect::<Result<Vec<_>, _>>()?;
+    if edits.is_empty() {
+        return Err(
+            "Edit tool input is invalid. edits must contain at least one replacement.".into(),
+        );
+    }
+    Ok(edits)
+}
+
+struct Match<'a> {
+    span: Range<usize>,
+    index: usize,
+    new: &'a str,
+}
+
+fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
+    let single = edits.len() == 1;
+    if let Some(index) = edits.iter().position(|edit| edit.old.is_empty()) {
+        let label = if single {
+            "oldText".into()
+        } else {
+            format!("edits[{index}].oldText")
+        };
+        return Err(format!("{label} must not be empty in {path}.").into());
+    }
+    let normalized = fuzzy(original);
+    let fuzzy_needed = edits
+        .iter()
+        .any(|e| !original.contains(&e.old) && normalized.contains(&fuzzy(&e.old)));
+    let base = if fuzzy_needed {
+        normalized.as_str()
+    } else {
+        original
+    };
+    let mut matches = Vec::new();
+    for (i, e) in edits.iter().enumerate() {
+        let needle = fuzzy(&e.old);
+        let (at,len)=base.find(&e.old).map(|a|(a,e.old.len())).or_else(||base.find(&needle).map(|a|(a,needle.len())))
+            .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
+        let count = if needle.is_empty() {
+            normalized.encode_utf16().count().saturating_sub(1)
+        } else {
+            normalized.matches(&needle).count()
+        };
+        if count > 1 {
+            return Err(if single{format!("Found {count} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique.")}else{format!("Found {count} occurrences of edits[{i}] in {path}. Each oldText must be unique. Please provide more context to make it unique.")}.into());
+        }
+        matches.push(Match {
+            span: at..at + len,
+            index: i,
+            new: &e.new,
+        });
+    }
+    matches.sort_by_key(|m| m.span.start);
+    for window in matches.windows(2) {
+        let (a, b) = (&window[0], &window[1]);
+        if a.span.end > b.span.start {
+            return Err(format!("edits[{}] and edits[{}] overlap in {path}. Merge them into one edit or target disjoint regions.",a.index,b.index).into());
+        }
+    }
+    let result = if fuzzy_needed {
+        apply_fuzzy_replacements(original, base, &matches)?
+    } else {
+        let mut result = String::with_capacity(original.len());
+        let mut cursor = 0;
+        for edit in matches {
+            result.push_str(&original[cursor..edit.span.start]);
+            result.push_str(edit.new);
+            cursor = edit.span.end;
+        }
+        result.push_str(&original[cursor..]);
+        result
+    };
+    if result == original {
+        return Err(if single{format!("No changes made to {path}. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.")}else{format!("No changes made to {path}. The replacements produced identical content.")}.into());
+    }
+    Ok(result)
+}
+
+fn apply_fuzzy_replacements(
+    original: &str,
+    base: &str,
+    matches: &[Match<'_>],
+) -> Result<String, Error> {
+    let original_lines: Vec<_> = original.split_inclusive('\n').collect();
+    if original_lines.len() != base.split_inclusive('\n').count() {
+        return Err(
+            "Cannot preserve unchanged lines because the base content has a different line count."
+                .into(),
+        );
+    }
+    let mut lines = base.split_inclusive('\n').enumerate();
+    let mut at = 0;
+    let mut matches = matches.iter().peekable();
+    let mut result = String::with_capacity(original.len());
+    while let Some((n, line)) = lines.next() {
+        let mut end = at + line.len();
+        if matches.peek().is_none_or(|m| m.span.start >= end) {
+            result.push_str(original_lines[n]);
+        } else {
+            let mut cursor = at;
+            while let Some(m) = matches.next_if(|m| m.span.start < end) {
+                result.push_str(&base[cursor..m.span.start]);
+                result.push_str(m.new);
+                cursor = m.span.end;
+                while end < cursor {
+                    end += lines
+                        .next()
+                        .ok_or("Replacement range is outside the base content.")?
+                        .1
+                        .len();
+                }
+            }
+            result.push_str(&base[cursor..end]);
+        }
+        at = end;
+    }
+    if matches.next().is_some() {
+        return Err("Replacement range is outside the base content.".into());
+    }
+    Ok(result)
+}
+
+fn details(path: &str, old: &str, new: &str) -> Value {
+    let old_lines: Vec<_> = old.split_inclusive('\n').collect();
+    let new_lines: Vec<_> = new.split_inclusive('\n').collect();
+    let operations = diff::line_operations(&old_lines, &new_lines);
+    let width = old
+        .split('\n')
+        .count()
+        .max(new.split('\n').count())
+        .to_string()
+        .len();
+    let marker = format!(" {:width$} ...", "");
+    let mut display = Vec::new();
+    let mut patch = format!("--- {path}\n+++ {path}\n");
+    let mut first = None;
+    let mut previous_end = 0;
+    for group in group_diff_ops(operations, 4) {
+        let first_op = group.first().unwrap();
+        let last_op = group.last().unwrap();
+        let old_start = first_op.old_range().start;
+        let new_start = first_op.new_range().start;
+        let old_end = last_op.old_range().end;
+        let new_end = last_op.new_range().end;
+        let old_count = old_end - old_start;
+        let new_count = new_end - new_start;
+        writeln!(
+            patch,
+            "@@ -{},{} +{},{} @@",
+            old_start + usize::from(old_count > 0),
+            old_count,
+            new_start + usize::from(new_count > 0),
+            new_count
+        )
+        .unwrap();
+        if old_start > previous_end {
+            display.push(marker.clone());
+        }
+        let mut next_new = new_start + 1;
+        for op in group {
+            for change in op.iter_changes(&old_lines, &new_lines) {
+                let (sign, line) = match change.tag() {
+                    ChangeTag::Equal => (' ', change.old_index().unwrap() + 1),
+                    ChangeTag::Delete => ('-', change.old_index().unwrap() + 1),
+                    ChangeTag::Insert => ('+', change.new_index().unwrap() + 1),
+                };
+                if sign != ' ' {
+                    first.get_or_insert(next_new);
+                }
+                if sign != '-' {
+                    next_new += 1;
+                }
+                let value = change.value();
+                display.push(format!(
+                    "{sign}{line:width$} {}",
+                    value.strip_suffix('\n').unwrap_or(value)
+                ));
+                patch.push(sign);
+                patch.push_str(value);
+                if !value.ends_with('\n') {
+                    patch.push_str("\n\\ No newline at end of file\n");
+                }
+            }
+        }
+        previous_end = old_end;
+    }
+    if previous_end < old_lines.len() {
+        display.push(marker);
+    }
+    object! {diff:display.join("\n"),patch:patch,firstChangedLine:first}
+}
+
+pub fn execute(cwd: &std::path::Path, args: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+    let path = args["path"].as_str().ok_or("Expected string field path")?;
+    let edits = arguments(args)?;
+    let target = crate::tools::resolve_path(cwd, path)?;
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    crate::tools::check_file_access(&target, true)
+        .map_err(|error| crate::tools::edit_access_error(error, path))?;
+    if target.is_dir() {
+        return Err(crate::tools::fs_error(
+            std::io::ErrorKind::IsADirectory.into(),
+            "read",
+            None,
+        ));
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .read(true)
+        .open(&target)
+        .map_err(|error| crate::tools::fs_error(error, "open", Some(&target)))?;
+    file.lock()?;
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw)
+        .map_err(|error| crate::tools::fs_error(error, "read", None))?;
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let (bom, text) = text
+        .strip_prefix('\u{feff}')
+        .map_or(("", text.as_ref()), |t| ("\u{feff}", t));
+    let crlf = text
+        .split_once('\n')
+        .is_some_and(|(s, _)| s.ends_with('\r'));
+    let old = lf(text);
+    let new = apply(&old, &edits, path)?;
+    let content = if crlf {
+        std::borrow::Cow::Owned(new.replace('\n', "\r\n"))
+    } else {
+        std::borrow::Cow::Borrowed(new.as_str())
+    };
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    file.rewind()?;
+    file.write_all(bom.as_bytes())
+        .and_then(|()| file.write_all(content.as_bytes()))
+        .map_err(|error| crate::tools::fs_error(error, "write", None))?;
+    file.set_len((bom.len() + content.len()) as u64)
+        .map_err(|error| crate::tools::fs_error(error, "ftruncate", None))?;
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    let details = details(path, &old, &new);
+    Ok(
+        object! {content:json::array![object!{"type":"text",text:format!("Successfully replaced {} block(s) in {path}.",edits.len())}],details:details},
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn replace(input: &str, pairs: &[(&str, &str)]) -> Result<String, Error> {
+        let edits = pairs
+            .iter()
+            .map(|(old, new)| Edit {
+                old: lf(old),
+                new: lf(new),
+            })
+            .collect::<Vec<_>>();
+        apply(input, &edits, "file")
+    }
+    #[test]
+    fn upstream_edits_all_match_the_original_snapshot() {
+        assert_eq!(
+            replace(
+                "foo\nbar\nbaz\n",
+                &[("foo\n", "foo bar\n"), ("bar\n", "BAR\n")]
+            )
+            .unwrap(),
+            "foo bar\nBAR\nbaz\n"
+        );
+        assert!(
+            replace(
+                "one\ntwo\nthree\n",
+                &[("two\nthree\n", "x"), ("one\ntwo\n", "y")]
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("edits[1] and edits[0] overlap")
+        );
+        assert!(
+            replace("one", &[("one", "one")])
+                .unwrap_err()
+                .to_string()
+                .contains("identical content")
+        );
+        assert!(
+            replace("a\nb\n", &[("a", "x"), ("x", "b")])
+                .unwrap_err()
+                .to_string()
+                .contains("Could not find edits[1]")
+        );
+    }
+    #[test]
+    fn fuzzy_edits_preserve_the_correct_original_lines() {
+        assert_eq!(
+            replace("replace me   \nafter   \n", &[("replace me\n", "after\n")]).unwrap(),
+            "after\nafter   \n"
+        );
+        assert_eq!(
+            replace(
+                "keep  \nfirst  \nafter\nmiddle   \nsecond   \nafter\nkeep  \n",
+                &[
+                    ("first\nafter", "FIRST\nONE"),
+                    ("second\nafter", "SECOND\nTWO")
+                ]
+            )
+            .unwrap(),
+            "keep  \nFIRST\nONE\nmiddle   \nSECOND\nTWO\nkeep  \n"
+        );
+        assert_eq!(
+            replace(
+                "  ﬁle “x” – α  \nnext\u{a0}row\n",
+                &[("file \"x\"", "A"), ("- α", "B")]
+            )
+            .unwrap(),
+            "  A B\nnext\u{a0}row\n"
+        );
+        assert!(
+            replace("alpha\nａｌｐｈａ\n", &[("alpha", "b")])
+                .unwrap_err()
+                .to_string()
+                .contains("Found 2 occurrences")
+        );
+    }
+    #[test]
+    fn fuzzy_edits_preserve_nel_and_validate_all_empty_old_texts_first() {
+        let nel = replace("before\u{85}\nafter\n", &[("before\nafter", "new")]).unwrap_err();
+        assert_eq!(
+            nel.to_string(),
+            "Could not find the exact text in file. The old text must match exactly including all whitespace and newlines."
+        );
+        let empty = replace("one\ntwo\n", &[("absent", "new"), ("", "unused")]).unwrap_err();
+        assert_eq!(
+            empty.to_string(),
+            "edits[1].oldText must not be empty in file."
+        );
+    }
+
+    #[test]
+    fn diff_keeps_the_same_repeated_line_as_pi() {
+        let info = details("file", "a\nb\nb\nc\n", "b\na\nb\nc\n");
+        assert_eq!(info["diff"], "+1 b\n 1 a\n 2 b\n-3 b\n 4 c");
+        assert_eq!(
+            info["patch"],
+            "--- file\n+++ file\n@@ -1,4 +1,4 @@\n+b\n a\n b\n-b\n c\n"
+        );
+        assert_eq!(info["firstChangedLine"], 1);
+    }
+
+    #[test]
+    fn generates_context_and_patch_for_distant_changes() {
+        let old = (1..=600)
+            .map(|n| format!("line {n:03}\n"))
+            .collect::<String>();
+        let new = replace(
+            &old,
+            &[
+                ("line 100\n", "LINE 100\n"),
+                ("line 300\n", "LINE 300\n"),
+                ("line 500\n", "LINE 500\n"),
+            ],
+        )
+        .unwrap();
+        let info = details("file", &old, &new);
+        assert_eq!(info["firstChangedLine"], 100);
+        let rendered = info["diff"].as_str().unwrap();
+        assert!(
+            rendered.contains("...")
+                && rendered.lines().count() < 50
+                && !rendered.contains("line 250")
+        );
+        assert!(
+            info["patch"]
+                .as_str()
+                .unwrap()
+                .contains("@@ -96,9 +96,9 @@")
+        );
+        assert_eq!(
+            details("file", "a", "b")["patch"],
+            "--- file\n+++ file\n@@ -1,1 +1,1 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n"
+        );
+    }
+    #[test]
+    fn concurrent_disjoint_edits_compose_without_losing_updates() {
+        let mut random = [0; 8];
+        getrandom::getrandom(&mut random).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "pi-port-concurrent-edit-{:016x}",
+            u64::from_be_bytes(random)
+        ));
+        let before = (0..12)
+            .map(|i| format!("before-{i:02}\n"))
+            .collect::<String>();
+        std::fs::write(&path, before).unwrap();
+        let gate = std::sync::Barrier::new(12);
+        std::thread::scope(|threads| {
+            for i in 0..12 {
+                let path = &path;
+                let gate = &gate;
+                threads.spawn(move || {
+                    let args=object!{path:path.to_string_lossy().as_ref(),oldText:format!("before-{i:02}"),newText:format!("after-{i:02}")};
+                    gate.wait();
+                    crate::tools::execute("edit",args,&Cancellation::default(),&Value::Null,false,&Default::default()).unwrap();
+                });
+            }
+        });
+        let expected = (0..12)
+            .map(|i| format!("after-{i:02}\n"))
+            .collect::<String>();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn accepts_wrapped_and_legacy_arguments() {
+        let prepared = |mut args: Value| {
+            args["path"] = "example".into();
+            crate::tools::validate("edit", args).unwrap()
+        };
+        for raw in [
+            object! {oldText:"a",newText:"b"},
+            object! {edits:object!{oldText:"a",newText:"b"}},
+            object! {edits:r#"[{"oldText":"a","newText":"b"}]"#},
+            object! {edits:r#"{"oldText":"a","newText":"b"}"#},
+        ] {
+            assert_eq!(arguments(&prepared(raw)).unwrap()[0].new, "b");
+        }
+        assert_eq!(arguments(&prepared(object!{edits:json::array![object!{oldText:"a",newText:"b"}],oldText:"c",newText:"d"})).unwrap().len(),2);
+        assert!(arguments(&object! {edits:Vec::<String>::new()}).is_err());
+    }
+}

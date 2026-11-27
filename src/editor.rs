@@ -1,0 +1,1372 @@
+//! Terminal prompt editing and history.
+use crate::{
+    Error,
+    events::EditorChange,
+    terminal::{EditKey, EditorEvent, Key, Terminal},
+};
+use regex_lite::Regex;
+use std::{io::Write, sync::LazyLock};
+use unicode_segmentation::UnicodeSegmentation;
+
+// Count the UTF-8 bytes traversed on one line by a word motion.
+fn word_bytes(text: &str, backward: bool) -> usize {
+    let line = if backward {
+        text.rsplit('\n').next()
+    } else {
+        text.split('\n').next()
+    }
+    .unwrap_or("");
+    if line.is_empty() {
+        return usize::from(!text.is_empty());
+    }
+    let segmenter = icu_segmenter::WordSegmenter::new_dictionary(Default::default());
+    let parts = segmenter.segment_str(line).skip(1).scan(0, |start, end| {
+        let segment = &line[*start..end];
+        *start = end;
+        Some(segment)
+    });
+    let mut parts: Box<dyn Iterator<Item = &str>> = if backward {
+        Box::new(parts.collect::<Vec<_>>().into_iter().rev())
+    } else {
+        Box::new(parts)
+    };
+    let mut bytes = 0;
+    for segment in parts.by_ref() {
+        if segment.chars().all(char::is_whitespace) {
+            bytes += segment.len();
+            continue;
+        }
+        if segment.unicode_words().next().is_some() {
+            let punctuation = |c: char| c.is_ascii_punctuation() && c != '_';
+            bytes += if backward {
+                segment.rsplit(punctuation).next().unwrap_or("").len()
+            } else {
+                segment.split(punctuation).next().unwrap_or("").len()
+            };
+        } else {
+            bytes += segment.len()
+                + parts
+                    .take_while(|s| {
+                        !s.chars().any(char::is_whitespace) && s.unicode_words().next().is_none()
+                    })
+                    .map(str::len)
+                    .sum::<usize>();
+        }
+        break;
+    }
+    bytes
+}
+
+static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[paste #([1-9][0-9]*)((?: (?:\+[0-9]+ lines|[0-9]+ chars))?)\]").unwrap()
+});
+
+#[derive(Default)]
+pub(crate) struct Pastes(Vec<String>);
+
+impl Pastes {
+    fn insert(&mut self, text: String) -> String {
+        let lines = text.split('\n').count();
+        let chars = text.encode_utf16().count();
+        let size = if lines > 10 {
+            format!("+{lines} lines")
+        } else if chars > 1000 {
+            format!("{chars} chars")
+        } else {
+            return text;
+        };
+        self.0.push(text);
+        format!("[paste #{} {size}]", self.0.len())
+    }
+
+    fn content(&self, captures: &regex_lite::Captures<'_>) -> Option<&str> {
+        let id = captures[1].parse::<usize>().ok()?;
+        self.0.get(id - 1).map(String::as_str)
+    }
+
+    pub fn units<'a>(&self, text: &'a str) -> Box<dyn Iterator<Item = (usize, &'a str)> + 'a> {
+        if self.0.is_empty() || !text.contains("[paste #") {
+            return Box::new(text.grapheme_indices(true));
+        }
+        let mut result = Vec::new();
+        let mut pos = 0;
+        for marker in MARKER
+            .captures_iter(text)
+            .filter(|c| self.content(c).is_some())
+            .map(|c| c.get(0).unwrap())
+        {
+            result.extend(
+                text[pos..marker.start()]
+                    .grapheme_indices(true)
+                    .map(|(i, g)| (pos + i, g)),
+            );
+            result.push((marker.start(), marker.as_str()));
+            pos = marker.end();
+        }
+        result.extend(
+            text[pos..]
+                .grapheme_indices(true)
+                .map(|(i, g)| (pos + i, g)),
+        );
+        Box::new(result.into_iter())
+    }
+
+    pub fn snap(&self, text: &str, pos: usize) -> usize {
+        if !self.0.is_empty()
+            && let Some(start) = text[..pos].rfind('[')
+            && let Some(c) = MARKER.captures(&text[start..])
+            && self.content(&c).is_some()
+            && let Some(m) = c.get(0)
+            && m.start() == 0
+            && start + m.end() > pos
+        {
+            return start;
+        }
+        pos
+    }
+
+    fn expand(&self, text: &str) -> String {
+        MARKER
+            .replace_all(text, |c: &regex_lite::Captures<'_>| {
+                self.content(c).unwrap_or(&c[0]).to_owned()
+            })
+            .into_owned()
+    }
+
+    fn renumber_after_removal(text: &mut String, removed: usize) {
+        if text.contains("[paste #") {
+            let updated = MARKER.replace_all(text, |c: &regex_lite::Captures<'_>| {
+                match c[1].parse::<usize>() {
+                    Ok(id) if id > removed => {
+                        format!("[paste #{}{}]", id - 1, &c[2])
+                    }
+                    _ => c[0].to_owned(),
+                }
+            });
+            *text = updated.into_owned();
+        }
+    }
+
+    pub(super) fn motion(&self, text: &str, back: bool, word: bool) -> usize {
+        let mut plain = text;
+        if !self.0.is_empty() && text.contains("[paste #") {
+            let mut spans = MARKER
+                .captures_iter(text)
+                .filter(|c| self.content(c).is_some())
+                .map(|c| c.get(0).unwrap());
+            let nearest = if back { spans.last() } else { spans.next() };
+            if let Some(marker) = nearest {
+                plain = if back {
+                    &text[marker.end()..]
+                } else {
+                    &text[..marker.start()]
+                };
+                if plain.is_empty()
+                    || (word && !plain.contains('\n') && plain.chars().all(char::is_whitespace))
+                {
+                    return plain.len() + marker.len();
+                }
+            }
+        }
+        if word {
+            return word_bytes(plain, back);
+        }
+        let mut graphemes = plain.graphemes(true);
+        if back {
+            graphemes.next_back()
+        } else {
+            graphemes.next()
+        }
+        .map_or(0, str::len)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Typing,
+    Other,
+    Kill,
+    Yank,
+}
+
+#[cfg(not(windows))]
+fn run_external_editor(
+    command: &str,
+    path: &std::path::Path,
+) -> std::io::Result<std::process::ExitStatus> {
+    let mut parts = command.split(' ');
+    crate::process_env::command(parts.next().unwrap_or_default())
+        .args(parts)
+        .arg(path)
+        .status()
+}
+
+#[cfg(windows)]
+fn run_external_editor(
+    command: &str,
+    path: &std::path::Path,
+) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::windows::process::CommandExt;
+
+    let shell = std::env::var_os("ComSpec")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "cmd.exe".into());
+    // cmd strips the outer quotes with /S. Expand the path once so its percent
+    // signs and shell metacharacters stay inside the quoted filename argument.
+    crate::process_env::command(shell)
+        .args(["/d", "/v:off", "/s", "/c"])
+        .env("PI_PORT_EXTERNAL_EDITOR_FILE", path)
+        .raw_arg(format!("\"{command} \"%PI_PORT_EXTERNAL_EDITOR_FILE%\"\""))
+        .status()
+}
+
+fn external_edit(command: &str, content: &str) -> Result<String, Error> {
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::DirBuilderExt;
+    let mut random = [0u8; 16];
+    getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
+    let directory =
+        std::env::temp_dir().join(format!("pi-editor-{:032x}", u128::from_ne_bytes(random)));
+    #[cfg(unix)]
+    fs::DirBuilder::new().mode(0o700).create(&directory)?;
+    #[cfg(windows)]
+    fs::create_dir(&directory)?;
+    let result = (|| {
+        let path = directory.join("prompt.md");
+        fs::write(&path, content)?;
+        println!(
+            "Launching external editor: {command}\npi-port will resume when the editor exits."
+        );
+        let status = run_external_editor(command, &path)?;
+        if !status.success() {
+            return Err(status.to_string().into());
+        }
+        let text = fs::read_to_string(path)?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        Ok(text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', "    ")
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\n')
+            .collect())
+    })();
+    let _ = fs::remove_dir_all(directory);
+    result
+}
+
+enum PasteUndo {
+    Truncate(usize),
+    Restore(Pastes),
+    Reinsert { index: usize, content: String },
+}
+
+fn apply_changes(
+    changes: Vec<EditorChange>,
+    before: &mut String,
+    after: &mut String,
+    pastes: &mut Pastes,
+    undo: &mut Vec<(String, String, PasteUndo)>,
+) {
+    for change in changes {
+        match change {
+            EditorChange::Set(text) => {
+                if text == *before && after.is_empty() && pastes.0.is_empty() {
+                    continue;
+                }
+                undo.push((
+                    std::mem::replace(before, text),
+                    std::mem::take(after),
+                    PasteUndo::Restore(std::mem::take(pastes)),
+                ));
+            }
+            EditorChange::Paste(text) if !text.is_empty() => {
+                undo.push((
+                    before.clone(),
+                    after.clone(),
+                    PasteUndo::Truncate(pastes.0.len()),
+                ));
+                before.push_str(&pastes.insert(text));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct Editor {
+    pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
+    term: Terminal,
+    pub commands: crate::editor_completion::Catalog,
+    widget_host: Option<std::sync::Arc<crate::extensions::Host>>,
+    widget_revision: u64,
+    completion_pending: bool,
+    header_changed: bool,
+    last_display: crate::interactive::transcript::Display,
+    widget_data: json::JsonValue,
+    widgets: crate::editor_layout::Widgets,
+    viewport: Option<crate::editor_viewport::Viewport>,
+    history: std::collections::VecDeque<String>,
+    kills: Vec<String>,
+    last_interrupt: Option<std::time::Instant>,
+    last_empty_escape: Option<std::time::Instant>,
+}
+
+impl Editor {
+    fn finish_prompt(
+        &mut self,
+        frame: &crate::editor_layout::Frame,
+        source: &str,
+    ) -> std::io::Result<()> {
+        if let Some(markdown) = &self.markdown
+            && !source.starts_with(['/', '!'])
+        {
+            let rendered =
+                markdown.render(source, crate::interactive::terminal_width(), "user", false);
+            frame.clear(&mut self.term.output)?;
+            return writeln!(self.term.output, "{rendered}");
+        }
+        frame.finish(&mut self.term.output)
+    }
+
+    pub fn open(mode: crate::terminal::Mode) -> Result<Self, Error> {
+        Ok(Self {
+            term: Terminal::open(mode)?,
+            commands: Default::default(),
+            markdown: None,
+            widget_host: None,
+            widget_revision: 0,
+            completion_pending: false,
+            header_changed: false,
+            last_display: Default::default(),
+            widget_data: json::JsonValue::Null,
+            widgets: Default::default(),
+            viewport: None,
+            history: Default::default(),
+            kills: Vec::new(),
+            last_interrupt: None,
+            last_empty_escape: None,
+        })
+    }
+
+    pub fn model_cycle_label(&self) -> &str {
+        self.term.key_label(
+            Key::Edit(EditKey::App(EditorEvent::CycleModel(
+                crate::model_scope::Direction::Forward,
+            ))),
+            "Ctrl+P",
+        )
+    }
+    pub fn set_widget_host(&mut self, host: Option<std::sync::Arc<crate::extensions::Host>>) {
+        if self
+            .widget_host
+            .as_ref()
+            .zip(host.as_ref())
+            .is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+        {
+            return;
+        }
+        self.header_changed |= self.widget_data["header"].is_array();
+        self.widget_host = host;
+        self.widget_revision = 0;
+        self.widget_data = json::JsonValue::Null;
+        self.widgets = Default::default();
+    }
+    fn refresh_widgets(&mut self) -> bool {
+        let Some((revision, data)) = self
+            .widget_host
+            .as_ref()
+            .and_then(|host| host.widget_layout(self.widget_revision))
+        else {
+            return false;
+        };
+        self.widget_revision = revision;
+        self.header_changed |= self.widget_data["header"] != data["header"];
+        self.widget_data = data;
+        self.widgets = crate::editor_layout::Widgets::new(&self.widget_data, self.term.width);
+        true
+    }
+    pub fn sync_header(&mut self) -> bool {
+        self.refresh_widgets();
+        std::mem::take(&mut self.header_changed)
+    }
+    pub fn update_header(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.replace_messages(messages);
+            Ok(())
+        } else {
+            self.redraw_transcript(messages)
+        }
+    }
+    pub fn show_initial_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        crate::editor_viewport::Viewport::new(messages).show_initial(
+            self.term.width,
+            self.term.height.saturating_sub(1),
+            &mut self.term.output,
+        )?;
+        Ok(())
+    }
+
+    pub fn redraw_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        if let Some(host) = &self.widget_host {
+            self.last_display = host.transcript_display.lock().unwrap().clone();
+        }
+        write!(self.term.output, "\x1b[H\x1b[2J")?;
+        self.show_initial_transcript(messages)
+    }
+    pub fn set_transcript(&mut self, messages: Vec<(bool, String)>) {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.replace_messages(messages);
+        } else {
+            self.viewport = Some(crate::editor_viewport::Viewport::new(messages));
+        }
+    }
+
+    pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
+        self.term.set_shortcuts(shortcuts);
+    }
+    pub fn print_hotkeys(&self) {
+        self.term.print_hotkeys();
+    }
+    pub fn reload_bindings(&mut self) {
+        self.term.reload_bindings();
+    }
+
+    pub fn add_history(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() || self.history.back().is_some_and(|last| last == text) {
+            return;
+        }
+        if self.history.len() == 100 {
+            self.history.pop_front();
+        }
+        self.history.push_back(text.to_owned());
+    }
+
+    pub fn read(
+        &mut self,
+        changes: Vec<EditorChange>,
+        external_editor: &str,
+        shutdown_requested: impl Fn() -> bool,
+        warm_status: impl Fn() -> (bool, bool),
+        mut on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
+    ) -> Result<Option<String>, Error> {
+        self.viewport = None;
+        self.read_with(
+            changes,
+            external_editor,
+            false,
+            |editor, event, before, after| Ok(on_event(editor, event, before, after)),
+            |editor| loop {
+                if shutdown_requested() {
+                    return Ok(Key::Eof);
+                }
+                if let Some(host) = &editor.widget_host {
+                    let display = host.transcript_display.lock().unwrap();
+                    if *display != editor.last_display {
+                        editor.last_display = display.clone();
+                        return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshTranscript)));
+                    }
+                }
+                let widgets_changed = editor.refresh_widgets();
+                if std::mem::take(&mut editor.header_changed) {
+                    return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
+                }
+                if widgets_changed {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                let (warming, pending) = warm_status();
+                if pending {
+                    return Ok(Key::Edit(EditKey::App(EditorEvent::CacheWarmed)));
+                }
+                if editor.widget_host.is_none() && !warming && !editor.completion_pending {
+                    return editor.term.key();
+                }
+                let interval = if editor.completion_pending { 20 } else { 80 };
+                if let Some(key) = editor
+                    .term
+                    .wait_key(std::time::Duration::from_millis(interval))?
+                {
+                    return Ok(key);
+                }
+                if editor.completion_pending {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+            },
+        )
+    }
+
+    pub fn read_dialog(
+        request: &json::JsonValue,
+        mut next_key: impl FnMut(&mut Terminal) -> Result<Key, Error>,
+    ) -> Result<Option<String>, Error> {
+        let input = request["method"] == "input";
+        let mut editor = Self::open(if input {
+            crate::terminal::Mode::DialogInput
+        } else {
+            crate::terminal::Mode::DialogEditor
+        })?;
+        let title: String = request["title"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let mut prefill = request["prefill"]
+            .as_str()
+            .unwrap_or("")
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', "    ");
+        prefill.retain(|c| c == '\n' || !c.is_control());
+        let draw_header = |term: &mut Terminal| -> std::io::Result<()> {
+            let hint = term.selection_hint("submit", false);
+            write!(term.output, "\x1b[H\x1b[2J{title}\r\n")?;
+            if let Some(description) = request["description"].as_str() {
+                term.description(description)?;
+            }
+            write!(term.output, "{hint}\r\n> ")
+        };
+        draw_header(&mut editor.term)?;
+        editor.read_with(
+            vec![EditorChange::Set(prefill)],
+            request["externalEditor"].as_str().unwrap_or("nano"),
+            input,
+            |editor, _, _, _| {
+                draw_header(&mut editor.term)?;
+                Ok(Vec::new())
+            },
+            |editor| loop {
+                match next_key(&mut editor.term)? {
+                    Key::Cancel | Key::Interrupt => return Ok(Key::Eof),
+                    Key::Edit(EditKey::App(_)) => continue,
+                    Key::Edit(EditKey::External) if input => continue,
+                    Key::Edit(EditKey::Newline) if input => continue,
+                    Key::Delete if input => return Ok(Key::Edit(EditKey::DeleteForward)),
+                    key => return Ok(key),
+                }
+            },
+        )
+    }
+
+    fn read_with(
+        &mut self,
+        changes: Vec<EditorChange>,
+        external_editor: &str,
+        single_line: bool,
+        mut on_event: impl FnMut(
+            &mut Self,
+            EditorEvent,
+            String,
+            String,
+        ) -> Result<Vec<EditorChange>, Error>,
+        mut next_key: impl FnMut(&mut Self) -> Result<Key, Error>,
+    ) -> Result<Option<String>, Error> {
+        let mut before = String::new();
+        let mut after = String::new();
+        let mut draft = (String::new(), String::new());
+        let mut preferred = None;
+        let mut jump_forward = None;
+        let mut frame = crate::editor_layout::Frame::default();
+        let mut index = self.history.len();
+        let mut action = Action::Other;
+        let mut synced_editor_text: Option<String> = None;
+        let mut undo = Vec::new();
+        let mut pastes = Pastes::default();
+        let mut menu = crate::editor_completion::Menu::default();
+        self.widgets.suggestions.clear();
+        apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
+        self.refresh_widgets();
+        if !before.is_empty() || !self.widgets.is_empty() {
+            let width = self.term.width.saturating_sub(3).max(1);
+            let layout = crate::editor_layout::Layout::new(&before, before.len(), width, &pastes);
+            layout.draw(
+                &before,
+                before.len(),
+                self.term.height,
+                &self.widgets,
+                &mut frame,
+                &mut self.term.output,
+            )?;
+        }
+        loop {
+            self.term.menu_visible = menu.visible();
+            self.completion_pending = menu.pending();
+            let mut captured_paste = None;
+            self.term.editor_input = self.widgets.editor.as_ref().map(|_| Vec::new());
+            // Windows console output uses buffered stdout.
+            self.term.output.flush()?;
+            let mut key = next_key(self)?;
+            let raw = self.term.editor_input.take();
+            if let Some(host) = self.widget_host.clone()
+                && self.widgets.editor.is_some()
+            {
+                let text = pastes.expand(&format!("{before}{after}"));
+                let mut data = raw.unwrap_or_default();
+                if key == Key::Paste {
+                    let bytes = self.term.paste_bytes()?;
+                    captured_paste = Some(Terminal::normalize_paste(&bytes));
+                    data.extend(bytes);
+                    data.extend_from_slice(b"\x1b[201~");
+                }
+                let input = (!data.is_empty()).then(|| String::from_utf8_lossy(&data));
+                if input.is_some() || synced_editor_text.as_ref() != Some(&text) {
+                    let reply = host.editor_event(&text, input.as_deref())?;
+                    self.refresh_widgets();
+                    if let Some(submit) = reply["submit"].as_str() {
+                        self.add_history(submit);
+                        self.finish_prompt(&frame, submit)?;
+                        return Ok(Some(submit.to_owned()));
+                    }
+                    if let Some(updated) = reply["text"].as_str()
+                        && updated != text
+                    {
+                        before = updated.to_owned();
+                        after.clear();
+                    }
+                    synced_editor_text = Some(reply["text"].as_str().unwrap_or(&text).to_owned());
+                    if input.is_some() && reply["native"] != true {
+                        self.term.menu_action = None;
+                        key = Key::Edit(EditKey::RefreshWidgets);
+                    }
+                }
+            } else {
+                synced_editor_text = None;
+            }
+            if key == Key::Release {
+                continue;
+            }
+
+            if let Some(menu_action) = self.term.menu_action.take() {
+                match menu_action {
+                    Key::Up | Key::Down => {
+                        menu.navigate(matches!(menu_action, Key::Up));
+                        key = Key::Edit(EditKey::RefreshWidgets);
+                    }
+                    Key::Scope | Key::Enter => {
+                        undo.push((
+                            before.clone(),
+                            after.clone(),
+                            PasteUndo::Truncate(pastes.0.len()),
+                        ));
+                        let submit = menu.submit_after_apply();
+                        menu.apply(&self.commands, &mut before, &mut after)?;
+                        menu.dismiss();
+                        key = if submit && menu_action == Key::Enter && key == Key::Enter {
+                            Key::Enter
+                        } else {
+                            Key::Edit(EditKey::RefreshWidgets)
+                        };
+                    }
+                    Key::Cancel => {
+                        menu.dismiss();
+                        key = Key::Edit(EditKey::RefreshWidgets);
+                    }
+                    _ => {}
+                }
+            } else if key == Key::Scope {
+                menu.update(
+                    &self.commands,
+                    &before,
+                    &after,
+                    true,
+                    &self.widget_data,
+                    self.widget_host.as_ref(),
+                )?;
+                key = Key::Edit(EditKey::RefreshWidgets);
+            }
+            if key == Key::Cancel && before.trim().is_empty() && after.trim().is_empty() {
+                let now = std::time::Instant::now();
+                if self.last_empty_escape.take().is_some_and(|last| {
+                    now.duration_since(last) < std::time::Duration::from_millis(500)
+                }) {
+                    key = Key::Edit(EditKey::App(EditorEvent::DoubleEscape));
+                } else {
+                    self.last_empty_escape = Some(now);
+                }
+            }
+            let mut movement = None;
+            let width = self.term.width.saturating_sub(3).max(1);
+            if !matches!(
+                key,
+                Key::Up
+                    | Key::Down
+                    | Key::PageUp
+                    | Key::PageDown
+                    | Key::Resize
+                    | Key::Edit(EditKey::RefreshWidgets)
+            ) {
+                preferred = None;
+            }
+            let previous = std::mem::replace(&mut action, Action::Other);
+            let mut remember = || {
+                undo.push((
+                    before.clone(),
+                    after.clone(),
+                    PasteUndo::Truncate(pastes.0.len()),
+                ));
+                index = self.history.len();
+            };
+            let pending_jump = if matches!(key, Key::Resize | Key::Edit(EditKey::RefreshWidgets)) {
+                None
+            } else {
+                jump_forward.take()
+            };
+            match key {
+                Key::Edit(EditKey::JumpForward | EditKey::JumpBackward) => {
+                    if pending_jump.is_none() {
+                        jump_forward = Some(matches!(key, Key::Edit(EditKey::JumpForward)));
+                    }
+                    continue;
+                }
+                Key::Text(c) if pending_jump.is_some() && !c.is_control() => {
+                    let position = if pending_jump == Some(true) {
+                        after
+                            .char_indices()
+                            .skip(1)
+                            .find(|&(_, ch)| ch == c)
+                            .map(|(i, _)| before.len() + i)
+                    } else {
+                        before.rfind(c)
+                    };
+                    if let Some(position) = position {
+                        let text = format!("{before}{after}");
+                        let offset = pastes.snap(&text, position);
+                        before = text[..offset].into();
+                        after = text[offset..].into();
+                    }
+                }
+                Key::Edit(EditKey::Scroll(scroll)) => {
+                    if self.viewport.is_none() {
+                        on_event(
+                            self,
+                            EditorEvent::LoadTranscript,
+                            pastes.expand(&before),
+                            pastes.expand(&after),
+                        )?;
+                    }
+                    movement = Some(scroll);
+                }
+                Key::Edit(EditKey::App(event)) => {
+                    if event != EditorEvent::RefreshHeader {
+                        self.viewport = None;
+                    }
+                    frame.clear(&mut self.term.output)?;
+                    let history_len = self.history.len();
+                    let changes =
+                        on_event(self, event, pastes.expand(&before), pastes.expand(&after))?;
+                    if history_len != self.history.len() {
+                        index = self.history.len();
+                    }
+                    if !changes.is_empty() {
+                        apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
+                        index = self.history.len();
+                        preferred = None;
+                    }
+                    frame = crate::editor_layout::Frame::default();
+                }
+                Key::Edit(EditKey::External) => {
+                    self.viewport = None;
+                    let original = pastes.expand(&format!("{before}{after}"));
+                    let edited = self
+                        .term
+                        .foreground(|| external_edit(external_editor, &original))?;
+                    on_event(
+                        self,
+                        EditorEvent::Redraw,
+                        pastes.expand(&before),
+                        pastes.expand(&after),
+                    )?;
+                    match edited {
+                        Ok(text) => {
+                            if !pastes.0.is_empty() || text != original {
+                                undo.push((
+                                    std::mem::take(&mut before),
+                                    std::mem::take(&mut after),
+                                    PasteUndo::Restore(std::mem::take(&mut pastes)),
+                                ));
+                            }
+                            index = self.history.len();
+                            before = text;
+                            after.clear();
+                        }
+                        Err(error) => {
+                            writeln!(self.term.output, "External editor failed: {error}")?
+                        }
+                    }
+                    frame = crate::editor_layout::Frame::default();
+                }
+                Key::Edit(EditKey::RefreshWidgets) => action = previous,
+                Key::Resize => {
+                    if self.viewport.is_some() {
+                        on_event(
+                            self,
+                            EditorEvent::LoadTranscript,
+                            pastes.expand(&before),
+                            pastes.expand(&after),
+                        )?;
+                    }
+                    if let Some(host) = &self.widget_host {
+                        host.resize_widgets(self.term.width, self.term.height)?;
+                        self.widgets =
+                            crate::editor_layout::Widgets::new(&self.widget_data, self.term.width);
+                    }
+                    action = previous;
+                }
+                Key::Enter if !single_line && before.ends_with('\\') => {
+                    remember();
+                    before.pop();
+                    undo.push((
+                        before.clone(),
+                        after.clone(),
+                        PasteUndo::Truncate(pastes.0.len()),
+                    ));
+                    before.push('\n');
+                }
+                Key::Edit(EditKey::FollowUp)
+                    if before.trim().is_empty() && after.trim().is_empty() =>
+                {
+                    continue;
+                }
+                Key::Enter | Key::Edit(EditKey::FollowUp) => {
+                    if !self.widgets.is_empty() {
+                        let text = format!("{before}{after}");
+                        crate::editor_layout::Layout::new(&text, before.len(), width, &pastes)
+                            .draw(
+                                &text,
+                                before.len(),
+                                self.term.height,
+                                &Default::default(),
+                                &mut frame,
+                                &mut self.term.output,
+                            )?;
+                    }
+                    before.push_str(&after);
+                    if !pastes.0.is_empty() {
+                        before = pastes.expand(&before);
+                    }
+                    let before = if single_line {
+                        before
+                    } else {
+                        before.trim().to_owned()
+                    };
+                    if let Some(host) = &self.widget_host
+                        && self.widgets.editor.is_some()
+                    {
+                        host.editor_event("", None)?;
+                    }
+                    self.finish_prompt(&frame, &before)?;
+                    self.add_history(&before);
+                    return Ok(Some(before));
+                }
+                Key::Eof => return Ok(None),
+                Key::Delete if before.is_empty() && after.is_empty() => {
+                    return Ok(None);
+                }
+                Key::Cancel
+                    if before
+                        .chars()
+                        .chain(after.chars())
+                        .find(|c| !c.is_whitespace())
+                        == Some('!') =>
+                {
+                    apply_changes(
+                        vec![EditorChange::Set(String::new())],
+                        &mut before,
+                        &mut after,
+                        &mut pastes,
+                        &mut undo,
+                    );
+                    index = self.history.len();
+                }
+                Key::Interrupt => {
+                    let now = std::time::Instant::now();
+                    if self.last_interrupt.is_some_and(|last| {
+                        now.duration_since(last) < std::time::Duration::from_millis(500)
+                    }) {
+                        return Ok(None);
+                    }
+                    self.last_interrupt = Some(now);
+                    apply_changes(
+                        vec![EditorChange::Set(String::new())],
+                        &mut before,
+                        &mut after,
+                        &mut pastes,
+                        &mut undo,
+                    );
+                    index = self.history.len();
+                }
+                Key::Delete | Key::Edit(EditKey::DeleteForward) => {
+                    let len = pastes.motion(&after, false, false);
+                    if len > 0 {
+                        remember();
+                        after.drain(..len);
+                    }
+                    index = self.history.len();
+                }
+                Key::Edit(EditKey::Undo) => {
+                    if let Some((left, right, paste_undo)) = undo.pop() {
+                        (before, after) = (left, right);
+                        match paste_undo {
+                            PasteUndo::Truncate(count) => pastes.0.truncate(count),
+                            PasteUndo::Restore(saved) => pastes = saved,
+                            PasteUndo::Reinsert { index, content } => {
+                                pastes.0.insert(index, content)
+                            }
+                        }
+                        index = self.history.len();
+                    }
+                }
+                Key::Edit(EditKey::Newline) => {
+                    remember();
+                    before.push('\n');
+                }
+                Key::Text(c) if !c.is_control() => {
+                    if c.is_whitespace() || previous != Action::Typing {
+                        remember();
+                    }
+                    action = Action::Typing;
+                    before.push(c);
+                    if after.is_empty()
+                        && before.len() <= width
+                        && !before.contains('\n')
+                        && !menu.visible()
+                        && !before.contains('@')
+                        && self.widgets.editor.is_none()
+                        && !self.widget_data["completionTriggers"].is_array()
+                        && !before.trim_start().starts_with('/')
+                    {
+                        write!(self.term.output, "{c}")?;
+                        continue;
+                    }
+                }
+                Key::Paste => {
+                    let mut paste = match captured_paste {
+                        Some(text) => text,
+                        None => self.term.paste()?,
+                    };
+                    if !paste.is_empty() {
+                        remember();
+                        if single_line {
+                            paste.retain(|c| c != '\n' && c != '\r');
+                        } else if paste.starts_with(['/', '~', '.'])
+                            && before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        {
+                            paste.insert(0, ' ');
+                        }
+                        if single_line {
+                            before.push_str(&paste);
+                        } else {
+                            before.push_str(&pastes.insert(paste));
+                        }
+                    }
+                }
+                Key::Left | Key::Home | Key::Edit(EditKey::WordLeft) => {
+                    let n = match key {
+                        Key::Home => before.rsplit('\n').next().unwrap_or("").len(),
+                        Key::Left => pastes.motion(&before, true, false),
+                        _ => pastes.motion(&before, true, true),
+                    };
+                    after.insert_str(0, &before[before.len() - n..]);
+                    before.truncate(before.len() - n);
+                }
+                Key::Right | Key::End | Key::Edit(EditKey::WordRight) => {
+                    let n = match key {
+                        Key::End => after.split('\n').next().unwrap_or("").len(),
+                        Key::Right => pastes.motion(&after, false, false),
+                        _ => pastes.motion(&after, false, true),
+                    };
+                    before.push_str(&after[..n]);
+                    after.drain(..n);
+                }
+                Key::Erase => {
+                    let n = pastes.motion(&before, true, false);
+                    if n > 0 {
+                        let start = before.len() - n;
+                        // Motion returned one grapheme or one complete registered paste marker.
+                        let removed = before[start..]
+                            .strip_prefix("[paste #")
+                            .and_then(|marker| marker.split_once([' ', ']']))
+                            .and_then(|(id, _)| id.parse::<usize>().ok());
+                        if let Some(id) = removed {
+                            let content = pastes.0.remove(id - 1);
+                            undo.push((
+                                before.clone(),
+                                after.clone(),
+                                PasteUndo::Reinsert {
+                                    index: id - 1,
+                                    content,
+                                },
+                            ));
+                            before.truncate(start);
+                            Pastes::renumber_after_removal(&mut before, id);
+                            Pastes::renumber_after_removal(&mut after, id);
+                        } else {
+                            remember();
+                            before.truncate(start);
+                        }
+                    }
+                    index = self.history.len();
+                }
+                Key::Clear
+                | Key::WordErase
+                | Key::Edit(EditKey::KillWordForward | EditKey::KillEnd) => {
+                    let backward = matches!(key, Key::Clear | Key::WordErase);
+                    if (backward && before.is_empty()) || (!backward && after.is_empty()) {
+                        index = self.history.len();
+                        action = previous;
+                        continue;
+                    }
+                    remember();
+                    let deleted = match key {
+                        Key::Clear => {
+                            let n = before
+                                .rsplit('\n')
+                                .next()
+                                .unwrap_or("")
+                                .len()
+                                .max(usize::from(before.ends_with('\n')));
+                            before.split_off(before.len() - n)
+                        }
+                        Key::WordErase => {
+                            before.split_off(before.len() - pastes.motion(&before, true, true))
+                        }
+                        Key::Edit(EditKey::KillEnd) => {
+                            let n = after
+                                .split('\n')
+                                .next()
+                                .unwrap_or("")
+                                .len()
+                                .max(usize::from(after.starts_with('\n')));
+                            after.drain(..n).collect()
+                        }
+                        _ => {
+                            let n = pastes.motion(&after, false, true);
+                            after.drain(..n).collect()
+                        }
+                    };
+                    if deleted.is_empty() {
+                        action = previous;
+                        continue;
+                    }
+                    if previous == Action::Kill
+                        && let Some(last) = self.kills.last_mut()
+                    {
+                        if backward {
+                            last.insert_str(0, &deleted);
+                        } else {
+                            last.push_str(&deleted);
+                        }
+                    } else {
+                        self.kills.push(deleted);
+                    }
+                    action = Action::Kill;
+                }
+                Key::Edit(EditKey::Yank | EditKey::YankPop) => {
+                    if self.kills.is_empty() {
+                        continue;
+                    }
+                    if matches!(key, Key::Edit(EditKey::YankPop)) {
+                        if previous != Action::Yank || self.kills.len() < 2 {
+                            continue;
+                        }
+                        remember();
+                        before.truncate(before.len() - self.kills.last().unwrap().len());
+                        self.kills.rotate_right(1);
+                    } else {
+                        remember();
+                    }
+                    if let Some(text) = self.kills.last() {
+                        before.push_str(text);
+                        action = Action::Yank;
+                    }
+                }
+                Key::Up
+                | Key::Down
+                | Key::PageUp
+                | Key::PageDown
+                | Key::Edit(EditKey::HistoryPrevious | EditKey::HistoryNext) => {
+                    let history = matches!(key, Key::Edit(_));
+                    let text = format!("{before}{after}");
+                    let up = matches!(
+                        key,
+                        Key::Up | Key::PageUp | Key::Edit(EditKey::HistoryPrevious)
+                    );
+                    let page = matches!(key, Key::PageUp | Key::PageDown);
+                    let layout =
+                        crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
+                    if !history
+                        && (page || (up && !layout.at_top()) || (!up && !layout.at_bottom()))
+                    {
+                        let rows = if page {
+                            (self.term.height * 3 / 10).max(5) as isize
+                        } else {
+                            1
+                        };
+                        let pos = layout.vertical(
+                            &text,
+                            before.len(),
+                            if up { -rows } else { rows },
+                            &mut preferred,
+                            &pastes,
+                        );
+                        before = text[..pos].into();
+                        after = text[pos..].into();
+                    } else if up && (history || before.is_empty() || index < self.history.len()) {
+                        if index == 0 {
+                            continue;
+                        }
+                        if index == self.history.len() {
+                            draft = (before.clone(), after.clone());
+                            undo.push((
+                                before.clone(),
+                                after.clone(),
+                                PasteUndo::Truncate(pastes.0.len()),
+                            ));
+                        }
+                        index -= 1;
+                        before.clear();
+                        after.clone_from(&self.history[index]);
+                        preferred = None;
+                    } else if !up && index < self.history.len() {
+                        index += 1;
+                        if let Some(saved) = self.history.get(index) {
+                            before.clone_from(saved);
+                            after.clear();
+                        } else {
+                            (before, after) = draft.clone();
+                        }
+                        preferred = None;
+                    } else if history {
+                        continue;
+                    } else if up {
+                        after.insert_str(0, &before);
+                        before.clear();
+                        preferred = None;
+                    } else {
+                        before.push_str(&after);
+                        after.clear();
+                        preferred = None;
+                    }
+                }
+                _ => continue,
+            }
+            menu.update(
+                &self.commands,
+                &before,
+                &after,
+                false,
+                &self.widget_data,
+                self.widget_host.as_ref(),
+            )?;
+            if menu.should_apply() {
+                undo.push((
+                    before.clone(),
+                    after.clone(),
+                    PasteUndo::Truncate(pastes.0.len()),
+                ));
+                menu.apply(&self.commands, &mut before, &mut after)?;
+                menu.dismiss();
+            }
+            let text = format!("{before}{after}");
+            if let Some(host) = self.widget_host.clone()
+                && self.widgets.editor.is_some()
+            {
+                let expanded = pastes.expand(&text);
+                if synced_editor_text.as_ref() != Some(&expanded) {
+                    host.editor_event(&expanded, None)?;
+                    synced_editor_text = Some(expanded);
+                    self.refresh_widgets();
+                }
+            }
+            let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
+            self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+            if let Some(viewport) = &mut self.viewport {
+                let editor_rows = layout.row_count().min(
+                    self.term
+                        .height
+                        .saturating_sub(1 + self.widgets.height(self.term.height))
+                        .max(1),
+                );
+                if viewport.draw(
+                    self.term.width,
+                    self.term
+                        .height
+                        .saturating_sub(editor_rows + self.widgets.height(self.term.height)),
+                    movement,
+                    &mut self.term.output,
+                )? {
+                    frame = crate::editor_layout::Frame::default();
+                }
+            }
+            layout.draw(
+                &text,
+                before.len(),
+                self.term.height,
+                &self.widgets,
+                &mut frame,
+                &mut self.term.output,
+            )?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn external_editor_preserves_windows_command_and_draft_arguments() {
+        use std::fs;
+
+        let directory = std::env::temp_dir().join(format!(
+            "pi-editor-test-{}",
+            crate::session::uuid().unwrap()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let editor = directory.join("test editor.cmd");
+        let draft = directory.join("a & b! %literal%.md");
+        let receipt = directory.join("arguments.txt");
+        fs::write(
+            &editor,
+            format!(
+                "@echo off\r\nset PI_EDITOR_TEST_LABEL=%1\r\nset PI_EDITOR_TEST_DRAFT=%2\r\n> \"{}\" set PI_EDITOR_TEST_\r\n",
+                receipt.display()
+            ),
+        )
+        .unwrap();
+        fs::write(&draft, "seed").unwrap();
+
+        let command = format!("\"{}\" \"quoted value\"", editor.display());
+        let status = run_external_editor(&command, &draft).unwrap();
+        let arguments = fs::read_to_string(&receipt);
+        fs::remove_dir_all(directory).unwrap();
+
+        assert!(status.success(), "{status}");
+        let arguments = arguments.unwrap();
+        assert!(
+            arguments
+                .lines()
+                .any(|line| line == "PI_EDITOR_TEST_LABEL=\"quoted value\"")
+        );
+        let expected = format!("PI_EDITOR_TEST_DRAFT=\"{}\"", draft.display());
+        assert!(arguments.lines().any(|line| line == expected));
+    }
+
+    #[test]
+    fn vertical_navigation_preserves_column_through_wrapped_paste_markers() {
+        use crate::editor_layout::Layout;
+        let mut pastes = Pastes::default();
+        let marker = pastes.insert(vec!["line"; 100].join("\n"));
+        let text = format!("abcdefgh{marker}ijklmnopqr\n123456789012345678");
+        let marker_end = 8 + marker.len();
+        let last_line = text.find('\n').unwrap() + 1;
+        for (start, second) in [(3, last_line + 3), (6, marker_end)] {
+            let mut cursor = start;
+            let mut state = None;
+            // Pi 1.0 moves below the marker when the requested column lies
+            // inside its continuation, or onto the adjacent text when it fits.
+            for (direction, expected) in [(1, 8), (1, second), (-1, 8), (-1, start)] {
+                cursor = Layout::new(&text, cursor, 20, &pastes)
+                    .vertical(&text, cursor, direction, &mut state, &pastes);
+                assert_eq!(cursor, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn vertical_navigation_recovers_unsnapped_grapheme_column() {
+        use crate::editor_layout::Layout;
+        let pastes = Pastes::default();
+        let text = "abcdef\nab🦀cd\n123456";
+        let mut cursor = 3;
+        let mut state = None;
+        for (direction, expected) in [
+            (1, text.find('🦀').unwrap()),
+            (1, text.find('4').unwrap()),
+            (-1, text.find('🦀').unwrap()),
+            (-1, 3),
+        ] {
+            cursor = Layout::new(text, cursor, 40, &pastes)
+                .vertical(text, cursor, direction, &mut state, &pastes);
+            assert_eq!(cursor, expected);
+        }
+    }
+
+    #[test]
+    fn paste_size_uses_utf16_and_counts_trailing_lines() {
+        let mut pastes = Pastes::default();
+        let short = "😀".repeat(500);
+        assert_eq!(pastes.insert(short.clone()), short);
+        let long = format!("{short}a");
+        assert_eq!(pastes.insert(long.clone()), "[paste #1 1001 chars]");
+        let short = "x\n".repeat(9);
+        assert_eq!(pastes.insert(short.clone()), short);
+        let lines = "x\n".repeat(10);
+        assert_eq!(pastes.insert(lines.clone()), "[paste #2 +11 lines]");
+        assert_eq!(
+            pastes.expand("[paste #1][paste #2][paste #3]"),
+            format!("{long}{lines}[paste #3]")
+        );
+    }
+
+    // Pi's word-navigation tests use a large paste between "hello" and "world".
+    #[test]
+    fn valid_paste_markers_are_atomic_in_both_directions() {
+        let mut pastes = Pastes::default();
+        let marker = pastes.insert("x".repeat(1001));
+        for back in [true, false] {
+            let adjacent = if back {
+                format!("hello!{marker}")
+            } else {
+                format!("{marker}!world")
+            };
+            for word in [true, false] {
+                assert_eq!(pastes.motion(&adjacent, back, word), marker.len());
+            }
+            let spaced = if back {
+                format!("{marker}  ")
+            } else {
+                format!("  {marker}")
+            };
+            assert_eq!(pastes.motion(&spaced, back, true), marker.len() + 2);
+            assert_eq!(pastes.motion(&spaced, back, false), 1);
+            let punct = if back {
+                format!("{marker}...")
+            } else {
+                format!("...{marker}")
+            };
+            assert_eq!(pastes.motion(&punct, back, true), 3);
+            assert_eq!(pastes.motion("[paste #99]", back, false), 1);
+        }
+    }
+
+    // Ported from packages/tui/test/word-navigation.test.ts in Pi 1.0.0.
+    #[test]
+    fn word_navigation_stops_at_punctuation_and_skips_whitespace() {
+        let cases: &[(&str, &[usize], &[usize])] = &[
+            ("hello world", &[5, 11], &[6, 0]),
+            ("foo.bar", &[3, 4, 7], &[4, 3, 0]),
+            ("foo:bar", &[3, 4, 7], &[4, 3, 0]),
+            ("path/to/file", &[4, 5, 7, 8, 12], &[8, 7, 5, 4, 0]),
+            ("  hello  ", &[7, 9], &[2, 0]),
+            ("foo...bar", &[3, 6, 9], &[6, 3, 0]),
+        ];
+        for &(text, forward, backward) in cases {
+            let mut cursor = 0;
+            for &next in forward {
+                cursor += word_bytes(&text[cursor..], false);
+                assert_eq!(cursor, next, "{text}");
+            }
+            for &next in backward {
+                cursor -= word_bytes(&text[..cursor], true);
+                assert_eq!(cursor, next, "{text}");
+            }
+        }
+        for backward in [false, true] {
+            assert_eq!(word_bytes("", backward), 0);
+        }
+    }
+}

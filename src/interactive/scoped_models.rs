@@ -1,0 +1,286 @@
+//! Edit the ordered session scope independently from its saved defaults.
+use super::{Agent, Error};
+use crate::{
+    model_scope::ScopedModel,
+    resources,
+    terminal::{Key, Mode, Terminal},
+};
+use json::JsonValue as Value;
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+};
+
+fn full_id(model: &Value) -> String {
+    format!("{}/{}", model["provider"], model["id"])
+}
+
+pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
+    let models = crate::catalog::available(&agent.prompt_resources.providers)?;
+    let available = models.len();
+    let mut ids: Vec<_> = models.iter().map(full_id).collect();
+    let mut enabled = None;
+    let refs = if agent.scope.is_empty() {
+        let cfg = resources::Resources::load(
+            &agent.settings.shell.cwd,
+            Some(agent.prompt_resources.trusted),
+        )?;
+        let patterns: Vec<_> = cfg
+            .setting("enabledModels")
+            .members()
+            .filter_map(|p| p.as_str())
+            .collect();
+        if patterns.is_empty() {
+            None
+        } else {
+            let mut refs = Vec::new();
+            let mut missing = Vec::new();
+            for p in patterns {
+                let (found, _) = crate::model_scope::resolve(&models, &[p]);
+                if found.is_empty() {
+                    missing.push(p.to_owned())
+                }
+                refs.extend(found.iter().map(|s| full_id(&s.model)));
+            }
+            refs.extend(missing);
+            Some(refs)
+        }
+    } else {
+        Some(agent.scope.iter().map(|s| full_id(&s.model)).collect())
+    };
+    if let Some(refs) = refs {
+        let mut by_id: HashMap<_, _> = ids
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+        let mut seen = HashSet::new();
+        let mut indices = Vec::new();
+        for id in refs {
+            let index = *by_id.entry(id.clone()).or_insert_with(|| {
+                ids.push(id);
+                ids.len() - 1
+            });
+            if seen.insert(index) {
+                indices.push(index);
+            }
+        }
+        enabled = Some(indices);
+    }
+
+    let search: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            format!(
+                "{} {}",
+                id,
+                models.get(i).and_then(|m| m["name"].as_str()).unwrap_or("")
+            )
+            .to_lowercase()
+        })
+        .collect();
+    let mut t = Terminal::open(Mode::ScopedModels)?;
+    let mut cursor = 0usize;
+    let mut query = String::new();
+    let mut dirty = false;
+    let mut saved = false;
+    loop {
+        let set: HashSet<_> = enabled.iter().flatten().copied().collect();
+        let mut ordered = enabled.clone().unwrap_or_default();
+        ordered.extend((0..available).filter(|i| !set.contains(i)));
+        let lower = query.to_lowercase();
+        let words: Vec<_> = lower.split_whitespace().collect();
+        let mut rows: Vec<_> = ordered
+            .into_iter()
+            .filter_map(|i| {
+                let mut score = 0i64;
+                for word in &words {
+                    score += crate::fuzzy::score_word(&search[i], word)?;
+                }
+                Some((score, i))
+            })
+            .collect();
+        rows.sort_by_key(|(score, _)| *score);
+        cursor = cursor.min(rows.len().saturating_sub(1));
+        let height = t.height.saturating_sub(8).clamp(1, 8);
+        let start = cursor
+            .saturating_sub(height / 2)
+            .min(rows.len().saturating_sub(height));
+        let save = t.key_label(Key::Sort, "Ctrl+S");
+        let mut screen = format!(
+            "\x1b[H\x1b[2JModel Configuration\r\nSession-only. {save} to save to settings.\r\nSearch: {}\r\n",
+            super::printable(&query)
+        );
+        for (n, &(_, i)) in rows.iter().enumerate().skip(start).take(height) {
+            let mark = if n == cursor { "→ " } else { "  " };
+            let check = if i < available && (enabled.is_none() || set.contains(&i)) {
+                "✓ "
+            } else {
+                "  "
+            };
+            let label = models.get(i).map_or_else(
+                || format!("{} [unavailable]", ids[i]),
+                |m| format!("{} [{}]", m["id"], m["provider"]),
+            );
+            screen.push_str(&format!("{mark}{check}{}\r\n", super::printable(&label)));
+        }
+        if rows.is_empty() {
+            screen.push_str("No matching models\r\n");
+        }
+        if let Some(&(_, i)) = rows.get(cursor) {
+            if let Some(m) = models.get(i) {
+                screen.push_str(&format!(
+                    "Model Name: {}\r\n",
+                    super::printable(m["name"].as_str().unwrap_or(""))
+                ));
+            } else {
+                screen.push_str("Model unavailable\r\n");
+            }
+        }
+        if dirty {
+            screen.push_str("Unsaved changes\r\n");
+        } else if saved {
+            screen.push_str("Model selection saved to settings\r\n");
+        }
+        screen.push_str(&format!("Enter toggle   {} enable all   {} clear all   {} provider\r\n{}/{} reorder   Esc close",t.key_label(Key::ModelsEnable(true),"Ctrl+A"),t.key_label(Key::ModelsEnable(false),"Ctrl+X"),t.key_label(Key::ModelProvider,"Ctrl+P"),t.key_label(Key::ModelReorder(true),"Alt+↑"),t.key_label(Key::ModelReorder(false),"Alt+↓")));
+        t.output.write_all(screen.as_bytes())?;
+        t.output.flush()?;
+        let key = t.key()?;
+        let item = rows.get(cursor).map(|&(_, i)| i);
+        match key {
+            Key::Cancel | Key::Eof => return Ok(()),
+            Key::Interrupt if query.is_empty() => return Ok(()),
+            Key::Interrupt | Key::Clear => {
+                query.clear();
+                continue;
+            }
+            Key::Up | Key::Down if !rows.is_empty() => {
+                cursor = if key == Key::Up {
+                    (cursor + rows.len() - 1) % rows.len()
+                } else {
+                    (cursor + 1) % rows.len()
+                };
+                continue;
+            }
+            Key::Text(c) => {
+                query.push(c);
+                continue;
+            }
+            Key::Paste => {
+                query.push_str(t.paste()?.trim());
+                continue;
+            }
+            Key::Erase => {
+                query.pop();
+                continue;
+            }
+            Key::Sort => {
+                let settings = resources::update_global_settings(|doc| {
+                    if enabled.is_none()
+                        || (set.len() == available && set.iter().all(|i| *i < available))
+                    {
+                        doc.remove("enabledModels");
+                    } else {
+                        doc["enabledModels"] = enabled
+                            .iter()
+                            .flatten()
+                            .map(|i| ids[*i].as_str())
+                            .collect::<Vec<_>>()
+                            .into();
+                    }
+                    Ok(())
+                })?;
+                agent
+                    .extension_commands()
+                    .settings_changed(settings, &[&["enabledModels"]])?;
+                saved = true;
+                dirty = false;
+                continue;
+            }
+            Key::ModelReorder(up) => {
+                let Some(list) = enabled.as_mut() else {
+                    continue;
+                };
+                let Some(index) = item.and_then(|i| list.iter().position(|n| *n == i)) else {
+                    continue;
+                };
+                let next = if up {
+                    index.checked_sub(1)
+                } else {
+                    (index + 1 < list.len()).then_some(index + 1)
+                };
+                let Some(next) = next else { continue };
+                list.swap(index, next);
+                cursor = if up {
+                    cursor.saturating_sub(1)
+                } else {
+                    cursor + 1
+                };
+            }
+            Key::ModelsEnable(_) | Key::ModelProvider | Key::Enter => {
+                let (targets, enable) = match key {
+                    Key::ModelsEnable(on) => {
+                        let targets = if query.is_empty() {
+                            if on {
+                                (0..available).collect()
+                            } else {
+                                (0..ids.len()).collect()
+                            }
+                        } else {
+                            rows.iter().map(|(_, i)| *i).collect()
+                        };
+                        (targets, on)
+                    }
+                    Key::ModelProvider => {
+                        let Some(model) = item.and_then(|i| models.get(i)) else {
+                            continue;
+                        };
+                        let targets: Vec<_> = models
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, m)| (m["provider"] == model["provider"]).then_some(i))
+                            .collect();
+                        let on = enabled.is_some() && !targets.iter().all(|i| set.contains(i));
+                        (targets, on)
+                    }
+                    _ => {
+                        let Some(i) = item else { continue };
+                        (vec![i], enabled.is_some() && !set.contains(&i))
+                    }
+                };
+                let list = enabled.get_or_insert_with(|| (0..available).collect());
+                if enable {
+                    let mut existing: HashSet<_> = list.iter().copied().collect();
+                    for i in targets {
+                        if existing.insert(i) {
+                            list.push(i);
+                        }
+                    }
+                    if list.len() == available && list.iter().all(|i| *i < available) {
+                        enabled = None;
+                    }
+                } else {
+                    let removed: HashSet<_> = targets.into_iter().collect();
+                    list.retain(|n| !removed.contains(n));
+                }
+            }
+            _ => continue,
+        }
+        dirty = true;
+        saved = false;
+        agent.scope = enabled
+            .iter()
+            .flatten()
+            .filter_map(|&i| models.get(i))
+            .map(|model| ScopedModel {
+                model: model.clone(),
+                level: None,
+            })
+            .collect();
+        if agent.scope.len() == available {
+            agent.scope.clear();
+        }
+    }
+}

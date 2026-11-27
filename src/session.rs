@@ -1,0 +1,1461 @@
+use crate::{Error, session_message};
+use json::{JsonValue as Value, object};
+use pi_port::Args;
+use std::{
+    collections::{BinaryHeap, HashMap, HashSet},
+    env,
+    fs::{self, File, OpenOptions},
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub fn millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+pub fn timestamp(ms: u64) -> String {
+    // Gregorian civil date from Unix days, using 400-year eras.
+    let days = ms / 86_400_000 + 719468;
+    let era = days / 146097;
+    let doe = days % 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        ms / 3600000 % 24,
+        ms / 60000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+pub fn parse_timestamp(value: &str) -> Option<u64> {
+    parse_signed_timestamp(value)?.try_into().ok()
+}
+
+pub(crate) fn parse_signed_timestamp(value: &str) -> Option<i64> {
+    let (date, clock) = value.split_once(['T', 't']).unwrap_or((value, "00:00Z"));
+    let (time, offset_seconds) = if let Some(time) = clock.strip_suffix(['Z', 'z']) {
+        (time, 0)
+    } else {
+        let index = clock.find(['+', '-'])?;
+        let (time, zone) = clock.split_at(index);
+        let offset = &zone[1..];
+        let (hours, minutes) = offset
+            .split_once(':')
+            .or_else(|| (offset.len() == 4 && offset.is_ascii()).then(|| offset.split_at(2)))?;
+        if hours.len() != 2 || minutes.len() != 2 {
+            return None;
+        }
+        let hours: u32 = hours.parse().ok()?;
+        let minutes: u32 = minutes.parse().ok()?;
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        let offset = i64::from(hours * 3600 + minutes * 60);
+        (
+            time,
+            if zone.starts_with('+') {
+                offset
+            } else {
+                -offset
+            },
+        )
+    };
+    let mut date = date.split('-');
+    let year: i64 = date.next()?.parse().ok()?;
+    let month: i64 = date.next()?.parse().ok()?;
+    let day: i64 = date.next()?.parse().ok()?;
+    if date.next().is_some()
+        || !(0..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
+        return None;
+    }
+    let mut time = time.split(':');
+    let hour: u32 = time.next()?.parse().ok()?;
+    let minute: u32 = time.next()?.parse().ok()?;
+    let sec = time.next().unwrap_or("0");
+    let (sec, fraction) = sec.split_once('.').unwrap_or((sec, ""));
+    let sec: u32 = sec.parse().ok()?;
+    if time.next().is_some()
+        || hour >= 24
+        || minute >= 60
+        || sec >= 60
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let ms = fraction
+        .bytes()
+        .take(3)
+        .zip([100, 10, 1])
+        .map(|(b, factor)| i64::from(b - b'0') * factor)
+        .sum::<i64>();
+    let y = year - i64::from(month <= 2);
+    let m = (month + 9) % 12;
+    let days =
+        365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + day
+            - 1
+            - 719468;
+    Some(
+        days * 86_400_000 + i64::from(hour * 3600 + minute * 60 + sec) * 1000 + ms
+            - offset_seconds * 1000,
+    )
+}
+fn random_uuid_bytes() -> Result<[u8; 16], Error> {
+    let mut bytes = [0; 16];
+    getrandom::getrandom(&mut bytes).map_err(|e| format!("Could not generate UUID: {e}"))?;
+    bytes[8] = (bytes[8] & 63) | 128;
+    Ok(bytes)
+}
+
+#[cfg(any(unix, windows))]
+pub(crate) fn uuid_v4() -> Result<String, Error> {
+    let mut bytes = random_uuid_bytes()?;
+    bytes[6] = (bytes[6] & 15) | 64;
+    Ok(format_uuid(bytes))
+}
+
+pub(crate) fn uuid() -> Result<String, Error> {
+    let mut bytes = random_uuid_bytes()?;
+    bytes[..6].copy_from_slice(&millis().to_be_bytes()[2..]);
+    bytes[6] = (bytes[6] & 15) | 112;
+    Ok(format_uuid(bytes))
+}
+
+fn format_uuid(bytes: [u8; 16]) -> String {
+    let h = bytes.map(|b| format!("{b:02x}")).concat();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
+}
+fn parse_entry(line: &[u8]) -> Option<Value> {
+    json::parse(&String::from_utf8_lossy(line))
+        .ok()
+        .filter(|v| !v.is_null())
+}
+
+fn valid_header(entry: &Value) -> bool {
+    entry["type"] == "session" && entry["id"].is_string()
+}
+
+#[derive(Debug)]
+struct InvalidSessionHeader(&'static str);
+
+impl std::fmt::Display for InvalidSessionHeader {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InvalidSessionHeader {}
+
+/// Stop discovery at the first parsed record, scanning at most one MiB plus an EOF probe.
+pub fn read_header(input: &mut impl BufRead) -> Option<Value> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut limited = input.take(LIMIT + 1);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if limited.read_until(b'\n', &mut line).ok()? == 0 || limited.limit() == 0 {
+            return None;
+        }
+        if let Some(entry) = parse_entry(&line) {
+            return valid_header(&entry).then_some(entry);
+        }
+    }
+}
+
+fn header(path: &Path) -> Option<Value> {
+    read_header(&mut BufReader::new(File::open(path).ok()?))
+}
+
+// Pi v0.30.0 wrote sessions directly into the agent directory.
+pub(crate) fn migrate_agent_root_sessions() {
+    let Ok(agent) = crate::resources::agent_dir() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&agent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().ends_with(b".jsonl") {
+            continue;
+        }
+        let source = entry.path();
+        let Some(cwd) = legacy_session_cwd(&source) else {
+            continue;
+        };
+        let directory = project_directory(&agent, &cwd);
+        // Pi constructs an invalid destination on Windows by splitting the
+        // source path on forward slashes. It creates the directory and leaves
+        // the original transcript in place.
+        if fs::create_dir_all(&directory).is_ok() && !cfg!(windows) {
+            let destination = directory.join(name);
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let _ = rustix::fs::renameat_with(
+                rustix::fs::CWD,
+                &source,
+                rustix::fs::CWD,
+                &destination,
+                rustix::fs::RenameFlags::NOREPLACE,
+            );
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            if fs::hard_link(&source, &destination).is_ok() {
+                let _ = fs::remove_file(source);
+            }
+        }
+    }
+}
+
+fn legacy_session_cwd(path: &Path) -> Option<String> {
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut first_line = Vec::new();
+    BufReader::new(File::open(path).ok()?)
+        .read_until(b'\n', &mut first_line)
+        .ok()?;
+    let header = parse_entry(&first_line)?;
+    let cwd = header["cwd"].as_str()?;
+    (header["type"] == "session" && !cwd.is_empty()).then(|| cwd.to_owned())
+}
+
+fn project_directory(agent: &Path, cwd: &str) -> PathBuf {
+    let cwd = cwd.strip_prefix(['/', '\\']).unwrap_or(cwd);
+    agent
+        .join("sessions")
+        .join(format!("--{}--", cwd.replace(['/', '\\', ':'], "-")))
+}
+
+fn header_matches_cwd(header: &Value, cwd: Option<&Path>) -> bool {
+    cwd.is_none_or(|cwd| {
+        crate::session_list::matches_cwd(header["cwd"].as_str().unwrap_or_default(), cwd)
+    })
+}
+
+fn discover_recent(dir: &Path, cwd: Option<&Path>) -> Result<Option<PathBuf>, Error> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "jsonl")
+            && let Ok(metadata) = path.metadata()
+            && metadata.is_file()
+            && let Ok(modified) = metadata.modified()
+        {
+            candidates.push((modified, path));
+        }
+    }
+    // Only read headers as needed. A newer file can be invalid or belong to another project.
+    let mut candidates = BinaryHeap::from(candidates);
+    while let Some((_, path)) = candidates.pop() {
+        if header(&path).is_some_and(|h| header_matches_cwd(&h, cwd)) {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+fn discover(
+    dir: &Path,
+    cwd: Option<&Path>,
+    query: Option<&str>,
+    exact: bool,
+) -> Result<Option<PathBuf>, Error> {
+    let Some(query) = query else {
+        return discover_recent(dir, cwd);
+    };
+    let mut best = None;
+    if dir.exists() {
+        for entry in fs::read_dir(dir)? {
+            let p = entry?.path();
+            if p.extension().is_none_or(|x| x != "jsonl") {
+                continue;
+            }
+            let Some(h) = header(&p) else { continue };
+            let Some(id) = h["id"].as_str() else { continue };
+            let exact_match = id == query;
+            if !header_matches_cwd(&h, cwd) || (!exact_match && (exact || !id.starts_with(query))) {
+                continue;
+            }
+            let candidate = (exact_match, p.metadata()?.modified()?, p);
+            if best.as_ref().is_none_or(|current| current < &candidate) {
+                best = Some(candidate)
+            }
+        }
+    }
+    Ok(best.map(|(_, _, p)| p))
+}
+
+/// Upgrade historical Pi transcripts before projecting their active branch.
+fn migrate(raw: &[u8]) -> Result<Option<String>, Error> {
+    let mut entries_in = raw.split(|b| *b == b'\n').filter_map(parse_entry);
+    let mut h = entries_in
+        .next()
+        .ok_or(InvalidSessionHeader("Empty or invalid session file"))?;
+    if !valid_header(&h) {
+        return Err(InvalidSessionHeader("Missing session header").into());
+    }
+    let version = h["version"].as_f64().unwrap_or(1.0);
+    if version >= 3.0 {
+        return Ok(None);
+    }
+    let mut entries = Vec::new();
+    let mut ids = HashSet::new();
+    let mut order = vec![Value::Null]; // v1 indices include the header.
+    for mut e in entries_in {
+        if !e.is_object() {
+            return Err("Invalid session entry".into());
+        }
+        if version < 2.0 {
+            let id = unique_entry_id(&mut ids)?;
+            e["parentId"] = order.last().cloned().unwrap_or(Value::Null);
+            e["id"] = id.into();
+            order.push(e["id"].clone());
+            if e["type"] == "compaction"
+                && let Some(index) = e.remove("firstKeptEntryIndex").as_usize()
+                && let Some(kept) = order.get(index).filter(|id| !id.is_null())
+            {
+                e["firstKeptEntryId"] = kept.clone();
+            }
+        }
+        if e["type"] == "message" && e["message"]["role"] == "hookMessage" {
+            e["message"]["role"] = "custom".into();
+        }
+        entries.push(e);
+    }
+    h["version"] = 3.into();
+    let mut output = h.dump();
+    output.push('\n');
+    for entry in entries {
+        output.push_str(&entry.dump());
+        output.push('\n');
+    }
+    Ok(Some(output))
+}
+fn unique_entry_id(ids: &mut HashSet<String>) -> Result<String, Error> {
+    loop {
+        let mut bytes = [0; 4];
+        getrandom::getrandom(&mut bytes)
+            .map_err(|e| format!("Could not generate entry identifier: {e}"))?;
+        let id = format!("{:08x}", u32::from_be_bytes(bytes));
+        if ids.insert(id.clone()) {
+            return Ok(id);
+        }
+    }
+}
+
+pub fn memory_header(id: Option<&str>) -> Result<Value, Error> {
+    header_for(id, &env::current_dir()?)
+}
+fn header_for(id: Option<&str>, cwd: &Path) -> Result<Value, Error> {
+    let id = id.map(str::to_owned).map(Ok).unwrap_or_else(uuid)?;
+    let cwd = cwd.to_string_lossy();
+    #[cfg(windows)]
+    let cwd = if let Some(network) = cwd.strip_prefix(r"\\?\UNC\") {
+        std::borrow::Cow::Owned(format!(r"\\{network}"))
+    } else {
+        std::borrow::Cow::Borrowed(
+            cwd.strip_prefix(r"\\?\")
+                .filter(|path| path.as_bytes().get(1) == Some(&b':'))
+                .unwrap_or(&cwd),
+        )
+    };
+    Ok(object! {"type":"session",version:3,id:id,timestamp:timestamp(millis()),cwd:cwd.as_ref()})
+}
+
+pub fn stats(id: &Value, file: Option<&str>, entries: &[Value]) -> Value {
+    let mut n = [0usize; 5];
+    let mut tokens = [0u64; 4];
+    let mut cost = 0.;
+    for entry in entries {
+        let usage = if entry["type"] == "message" {
+            let m = &entry["message"];
+            n[0] += 1;
+            match m["role"].as_str() {
+                Some("user") => {
+                    n[1] += 1;
+                    continue;
+                }
+                Some("assistant") => {
+                    n[2] += 1;
+                    n[3] += m["content"]
+                        .members()
+                        .filter(|b| b["type"] == "toolCall")
+                        .count()
+                }
+                Some("toolResult") => n[4] += 1,
+                _ => continue,
+            }
+            &m["usage"]
+        } else if matches!(
+            entry["type"].as_str(),
+            Some("usage" | "branch_summary" | "compaction")
+        ) {
+            &entry["usage"]
+        } else {
+            continue;
+        };
+        for (index, key) in ["input", "output", "cacheRead", "cacheWrite"]
+            .iter()
+            .enumerate()
+        {
+            tokens[index] = tokens[index].saturating_add(usage[*key].as_u64().unwrap_or(0))
+        }
+        cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
+    }
+    let mut data = object! {sessionId:id.clone(),totalMessages:n[0],userMessages:n[1],assistantMessages:n[2],toolCalls:n[3],toolResults:n[4],tokens:object!{input:tokens[0],output:tokens[1],cacheRead:tokens[2],cacheWrite:tokens[3],total:tokens.into_iter().fold(0u64, u64::saturating_add)},cost:cost};
+    if let Some(file) = file {
+        data["sessionFile"] = file.into()
+    }
+    data
+}
+
+pub fn branch_entries<'a>(
+    entries: &'a [Value],
+    leaf: Option<&'a str>,
+) -> impl Iterator<Item = &'a Value> {
+    let mut cursor = leaf;
+    let mut backwards = entries.iter().rev();
+    let mut indexed = None;
+    let mut traversed = 0;
+    std::iter::from_fn(move || {
+        let id = cursor.take()?;
+        let entry = backwards
+            .find(|entry| entry["id"].as_str() == Some(id))
+            .or_else(|| {
+                // Append logs normally put every parent before its children. Rebuilt
+                // transcripts can violate that order, so index IDs only when needed.
+                let by_id = indexed.get_or_insert_with(|| {
+                    let mut by_id: HashMap<_, _> = entries
+                        .iter()
+                        .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
+                        .collect();
+                    // Remove the entries already visited to stop even on a cycle.
+                    let mut visited = leaf;
+                    for _ in 0..traversed {
+                        let Some(entry) = visited.and_then(|id| by_id.remove(id)) else {
+                            break;
+                        };
+                        visited = entry["parentId"].as_str();
+                    }
+                    by_id
+                });
+                by_id.remove(id)
+            })?;
+        traversed += 1;
+        cursor = entry["parentId"].as_str();
+        Some(entry)
+    })
+}
+
+pub fn resolved_labels(transcript: &[Value]) -> Value {
+    let mut labels = Value::new_object();
+    for entry in transcript.iter().filter(|e| e["type"] == "label") {
+        let Some(target) = entry["targetId"].as_str() else {
+            continue;
+        };
+        if entry["label"]
+            .as_str()
+            .is_some_and(|label| !label.is_empty())
+        {
+            labels[target] = entry.clone();
+        } else {
+            labels.remove(target);
+        }
+    }
+    labels
+}
+
+// Labels apply across the whole session tree. Rebuild just the surviving labels
+// after copying the conversation path so their old IDs cannot orphan children.
+fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value>, Error> {
+    let mut result = Vec::with_capacity(path.len());
+    let mut ids = HashSet::new();
+    let mut parent = Value::Null;
+    let mut skipped = Vec::new();
+    let mut replacements = HashMap::new();
+    for entry in path.into_iter().rev() {
+        let id = entry["id"].as_str().ok_or("Missing session entry id")?;
+        if entry["type"] == "label" {
+            skipped.push(id);
+            continue;
+        }
+        for old in skipped.drain(..) {
+            replacements.insert(old, id);
+        }
+        let mut copy = entry.clone();
+        copy["parentId"] = parent;
+        if entry["type"] == "compaction"
+            && let Some(boundary) = entry["firstKeptEntryId"].as_str()
+            && let Some(&replacement) = replacements.get(boundary)
+        {
+            copy["firstKeptEntryId"] = replacement.into();
+        }
+        ids.insert(id.to_owned());
+        parent = id.into();
+        result.push(copy);
+    }
+
+    let labels = resolved_labels(transcript);
+    for (target, label) in labels
+        .entries()
+        .filter(|(target, _)| ids.contains(*target))
+        .collect::<Vec<_>>()
+    {
+        let id = unique_entry_id(&mut ids)?;
+        result.push(object! {"type":"label",id:id.as_str(),parentId:parent,targetId:target,label:label["label"].clone(),timestamp:label["timestamp"].clone()});
+        parent = id.into();
+    }
+    Ok(result)
+}
+
+/// The worker retains its projected transcript while RPC commands share the append position
+/// and the file writer. Only entries produced during this run are retained in the journal.
+#[derive(Clone)]
+pub(crate) struct RunJournal {
+    pub(crate) start: usize,
+    pub(crate) writer: std::sync::Arc<std::sync::Mutex<Session>>,
+}
+
+pub(crate) fn trim_name(name: &str) -> &str {
+    name.trim_matches(pi_port::ecmascript_whitespace)
+}
+
+pub struct Session {
+    journal: Option<RunJournal>,
+    pub header: Value,
+    ephemeral: bool,
+    pub path: PathBuf,
+    pub transcript: Vec<Value>,
+    pending: String,
+    leaf: Value,
+    ids: HashSet<String>,
+    size: u64,
+    pub history: Vec<Value>,
+}
+impl Session {
+    pub(crate) fn begin_run_journal(&mut self) -> RunJournal {
+        let writer = Self {
+            journal: None,
+            header: self.header.clone(),
+            ephemeral: self.ephemeral,
+            path: self.path.clone(),
+            transcript: Vec::new(),
+            pending: std::mem::take(&mut self.pending),
+            leaf: self.leaf.clone(),
+            ids: std::mem::take(&mut self.ids),
+            size: self.size,
+            history: Vec::new(),
+        };
+        let journal = RunJournal {
+            start: self.transcript.len(),
+            writer: std::sync::Arc::new(std::sync::Mutex::new(writer)),
+        };
+        self.journal = Some(journal.clone());
+        journal
+    }
+    fn sync_run_entries(&mut self, start: usize, writer: &Session) {
+        self.transcript
+            .extend_from_slice(&writer.transcript[self.transcript.len() - start..]);
+        self.leaf = writer.leaf.clone();
+    }
+    pub(crate) fn finish_run_journal(&mut self) {
+        if let Some(journal) = self.journal.take() {
+            let mut writer = journal.writer.lock().unwrap();
+            self.sync_run_entries(journal.start, &writer);
+            self.pending = std::mem::take(&mut writer.pending);
+            self.ids = std::mem::take(&mut writer.ids);
+            self.size = writer.size;
+        }
+    }
+    pub(crate) fn sync_run_journal(&mut self) {
+        if let Some(journal) = self.journal.clone() {
+            self.sync_run_entries(journal.start, &journal.writer.lock().unwrap());
+        }
+    }
+    fn with_writer(
+        &mut self,
+        append: impl FnOnce(&mut Session) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Some(journal) = self.journal.clone() else {
+            return append(self);
+        };
+        let mut writer = journal.writer.lock().unwrap();
+        let result = append(&mut writer);
+        self.sync_run_entries(journal.start, &writer);
+        result
+    }
+    pub fn boundary_preview(&self) -> Self {
+        let mut branch: Vec<_> = self.branch_entries().cloned().collect();
+        branch.reverse();
+        Self {
+            journal: None,
+            header: self.header.clone(),
+            ephemeral: true,
+            path: PathBuf::new(),
+            ids: branch
+                .iter()
+                .filter_map(|e| e["id"].as_str().map(str::to_owned))
+                .collect(),
+            transcript: branch,
+            pending: String::new(),
+            leaf: self.leaf.clone(),
+            size: 0,
+            history: Vec::new(),
+        }
+    }
+    pub fn memory(id: Option<&str>) -> Result<Self, Error> {
+        Self::fresh(id, &env::current_dir()?, None, None)
+    }
+    pub(crate) fn open_or_create_at(path: &str) -> Result<Self, Error> {
+        let cwd = env::current_dir()?;
+        let path = crate::path_input::resolve(&cwd, &crate::path_input::normalize(path)?)?;
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => Self::load(path.clone()).map_err(|error| {
+                if error.is::<InvalidSessionHeader>() {
+                    format!("Session file is not a valid pi session: {}", path.display()).into()
+                } else {
+                    error
+                }
+            }),
+            Ok(metadata) if metadata.is_dir() => {
+                Err("EISDIR: illegal operation on a directory, read".into())
+            }
+            Ok(_) => Err(format!("Not a session file: {}", path.display()).into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                Self::fresh(None, &cwd, None, Some(path))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+    pub(crate) fn accept_reopen_appends(&mut self, outgoing: &Self) {
+        if self.path == outgoing.path
+            && self.header == outgoing.header
+            && self.size < outgoing.size
+            && outgoing.transcript.starts_with(&self.transcript)
+        {
+            // Keep the branch selected when the file was opened. The outgoing run
+            // may have appended an aborted turn while the replacement waited.
+            self.size = outgoing.size;
+            self.ids.extend(outgoing.ids.iter().cloned());
+        }
+    }
+    fn fresh(
+        id: Option<&str>,
+        cwd: &Path,
+        directory: Option<&Path>,
+        path: Option<PathBuf>,
+    ) -> Result<Self, Error> {
+        let header = header_for(id, cwd)?;
+        let path = path.or_else(|| {
+            directory.map(|dir| {
+                let ts = header["timestamp"]
+                    .as_str()
+                    .unwrap()
+                    .replace([':', '.'], "-");
+                dir.join(format!("{ts}_{}.jsonl", header["id"]))
+            })
+        });
+        let pending = if path.is_some() {
+            format!("{header}\n")
+        } else {
+            String::new()
+        };
+        Ok(Self {
+            journal: None,
+            ephemeral: path.is_none(),
+            header,
+            path: path.unwrap_or_default(),
+            pending,
+            leaf: Value::Null,
+            ids: HashSet::new(),
+            size: 0,
+            transcript: vec![],
+            history: vec![],
+        })
+    }
+    pub fn successor(
+        cwd: &Path,
+        directory: Option<&Path>,
+        parent: Option<&str>,
+    ) -> Result<Self, Error> {
+        let mut session = Self::fresh(None, cwd, directory, None)?;
+        if let Some(parent) = parent {
+            session.set_parent(parent);
+        }
+        Ok(session)
+    }
+    pub(crate) fn resolve_workspace(&self, fallback: &Path) -> Result<PathBuf, Error> {
+        let Some(stored) = self.header["cwd"].as_str().filter(|s| !s.is_empty()) else {
+            return Ok(fallback.to_owned());
+        };
+        crate::path_input::resolve(fallback, &crate::path_input::normalize(stored)?)
+    }
+    pub fn workspace(&self) -> Result<PathBuf, Error> {
+        let fallback = env::current_dir()?;
+        let cwd = self.resolve_workspace(&fallback)?;
+        if !cwd.is_dir() {
+            return Err(format!("Stored session working directory does not exist: {}\nSession file: {}\nCurrent working directory: {}",cwd.display(),self.path.display(),fallback.display()).into());
+        }
+        Ok(cwd)
+    }
+    pub fn name(&self) -> Option<&str> {
+        self.transcript
+            .iter()
+            .rev()
+            .find(|entry| entry["type"] == "session_info")
+            .and_then(|entry| entry["name"].as_str())
+            .map(trim_name)
+            .filter(|name| !name.is_empty())
+    }
+    pub fn branch_entries(&self) -> impl Iterator<Item = &Value> {
+        branch_entries(&self.transcript, self.leaf.as_str())
+    }
+    pub fn branch_model(&self, is_virtual: impl Fn(&str, &str) -> bool) -> Option<(&str, &str)> {
+        let mut branch = self.branch_entries();
+        let model_change = |entry: &Value| entry["type"] == "model_change";
+        fn selection(entry: &Value) -> Option<(&str, &str)> {
+            entry["provider"].as_str().zip(entry["modelId"].as_str())
+        }
+        while let Some(entry) = branch.next() {
+            if model_change(entry) {
+                return selection(entry);
+            }
+            let message = &entry["message"];
+            if message["role"] == "assistant"
+                && message["api"] != "pi-virtual"
+                && let Some(physical) = message["provider"].as_str().zip(message["model"].as_str())
+            {
+                return branch
+                    .find(|entry| model_change(entry))
+                    .and_then(selection)
+                    .filter(|(provider, id)| is_virtual(provider, id))
+                    .or(Some(physical));
+            }
+        }
+        None
+    }
+    pub fn thinking(&self) -> Option<&str> {
+        self.branch_entries()
+            .find(|e| e["type"] == "thinking_level_change")
+            .and_then(|e| e["thinkingLevel"].as_str())
+    }
+    pub fn projected_messages(&self) -> Result<Vec<Value>, Error> {
+        let mut branch: Vec<_> = self.branch_entries().collect();
+        branch.reverse();
+        crate::session_message::project(branch)
+    }
+    pub fn set_parent(&mut self, parent: &str) {
+        self.header["parentSession"] = parent.into();
+        if !self.ephemeral {
+            self.pending = format!("{}\n", self.header.dump());
+        }
+    }
+    pub fn branch(&self, target: Option<&str>, cwd: &Path) -> Result<Self, Error> {
+        Self::branch_from(
+            cwd,
+            &self.transcript,
+            (!self.ephemeral).then_some(self.path.as_path()),
+            target,
+            None,
+        )
+    }
+    pub fn branch_from(
+        cwd: &Path,
+        transcript: &[Value],
+        source_file: Option<&Path>,
+        target: Option<&str>,
+        directory: Option<&Path>,
+    ) -> Result<Self, Error> {
+        if target.is_some()
+            && let Some(path) = source_file
+            && !path.try_exists()?
+        {
+            return Err(
+                "This session has not been saved yet. Send a message before cloning or forking it."
+                    .into(),
+            );
+        }
+        let mut header = header_for(None, cwd)?;
+        if let Some(path) = source_file {
+            header["parentSession"] = std::path::absolute(path)?
+                .to_string_lossy()
+                .into_owned()
+                .into();
+        }
+        let mut raw = header.dump();
+        raw.push('\n');
+        let parents: Vec<_> = branch_entries(transcript, target).collect();
+        if parents.is_empty()
+            && let Some(id) = target
+        {
+            return Err(format!("Entry {id} not found").into());
+        }
+        for e in branched_entries(parents, transcript)? {
+            raw.push_str(&e.dump());
+            raw.push('\n');
+        }
+        let path = if let Some(path) = source_file {
+            let ts = header["timestamp"]
+                .as_str()
+                .unwrap()
+                .replace([':', '.'], "-");
+            directory
+                .or_else(|| path.parent())
+                .unwrap_or_else(|| Path::new(""))
+                .join(format!("{ts}_{}.jsonl", header["id"]))
+        } else {
+            PathBuf::new()
+        };
+        let mut branch = Self::from_raw(path, raw.as_bytes())?;
+        branch.ephemeral = source_file.is_none();
+        branch.size = 0;
+        if source_file.is_some() {
+            branch.pending = raw;
+            if branch.transcript.iter().any(|e| {
+                e["type"] == "message"
+                    && matches!(e["message"]["role"].as_str(), Some("user" | "assistant"))
+            }) {
+                branch.flush()?;
+            }
+        }
+        Ok(branch)
+    }
+    pub fn select_model(&mut self, p: &str, id: &str) -> Result<(), Error> {
+        self.with_writer(|writer| {
+            writer.stage_entry(
+                object! {"type":"model_change",provider:p,modelId:id},
+                writer.size > 0,
+            )
+        })
+    }
+    pub fn record_thinking(&mut self, level: &str) -> Result<(), Error> {
+        self.with_writer(|writer| {
+            writer.stage_entry(
+                object! {"type":"thinking_level_change",thinkingLevel:level},
+                writer.size > 0,
+            )
+        })
+    }
+    pub fn rename(&mut self, name: &str) -> Result<(), Error> {
+        self.with_writer(|writer| {
+            let name = trim_name(name)
+                .split(['\r', '\n'])
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            writer.stage_entry(object! {"type":"session_info",name:name}, writer.size > 0)
+        })
+    }
+    pub fn validate(args: &Args) -> Result<(), Error> {
+        if args.fork.as_ref().is_some_and(|value| !value.is_empty()) {
+            let conflicts = [
+                (
+                    args.session.as_ref().is_some_and(|value| !value.is_empty()),
+                    "--session",
+                ),
+                (args.continue_session, "--continue"),
+                (args.resume, "--resume"),
+                (args.no_session, "--no-session"),
+            ]
+            .into_iter()
+            .filter_map(|(set, name)| set.then_some(name))
+            .collect::<Vec<_>>();
+            if !conflicts.is_empty() {
+                return Err(
+                    format!("--fork cannot be combined with {}", conflicts.join(", ")).into(),
+                );
+            }
+        }
+        if let Some(id) = &args.session_id {
+            let conflicts = [
+                (
+                    args.session.as_ref().is_some_and(|value| !value.is_empty()),
+                    "--session",
+                ),
+                (args.continue_session, "--continue"),
+                (args.resume, "--resume"),
+            ]
+            .into_iter()
+            .filter_map(|(set, name)| set.then_some(name))
+            .collect::<Vec<_>>();
+            if !conflicts.is_empty() {
+                return Err(format!(
+                    "--session-id cannot be combined with {}",
+                    conflicts.join(", ")
+                )
+                .into());
+            }
+            if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            {
+                return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn directory(args: &Args, cwd: &str) -> Result<PathBuf, Error> {
+        Ok(
+            if let Some(d) = args.session_dir.as_deref().filter(|d| !d.is_empty()) {
+                crate::path_input::normalize(d)?
+            } else if let Ok(d) = env::var("PI_CODING_AGENT_SESSION_DIR")
+                && !d.is_empty()
+            {
+                crate::path_input::expand_home(&d).unwrap_or_else(|| PathBuf::from(d))
+            } else {
+                Self::default_directory(cwd)?
+            },
+        )
+    }
+    fn default_directory(cwd: &str) -> Result<PathBuf, Error> {
+        Ok(project_directory(&crate::resources::agent_dir()?, cwd))
+    }
+    pub(crate) fn discovery_directory<'a>(
+        args: &Args,
+        cwd: &'a Path,
+    ) -> Result<(PathBuf, Option<&'a Path>), Error> {
+        let cwd_text = cwd.to_string_lossy();
+        let directory = crate::path_input::resolve(cwd, &Self::directory(args, &cwd_text)?)?;
+        let filter = if crate::session_list::custom_directory(args) {
+            let default = crate::path_input::resolve(cwd, &Self::default_directory(&cwd_text)?)?;
+            (directory != default).then_some(cwd)
+        } else {
+            None
+        };
+        Ok((directory, filter))
+    }
+    /// Resolve an ID before opening it so a match from another project can be forked with consent.
+    pub(crate) fn resolve_selector(
+        args: &Args,
+        cwd: &Path,
+        query: &str,
+    ) -> Result<Option<(PathBuf, Option<String>)>, Error> {
+        let (local, cwd_filter) = Self::discovery_directory(args, cwd)?;
+        if let Some(path) = discover(&local, cwd_filter, Some(query), true)? {
+            return Ok(Some((path, None)));
+        }
+        if let Some(matched) = crate::session_list::lookup(args, cwd, false, query)? {
+            return Ok(Some((matched.path, None)));
+        }
+        Ok(crate::session_list::lookup(args, cwd, true, query)?
+            .map(|matched| (matched.path, Some(matched.cwd))))
+    }
+    pub fn open(args: &Args) -> Result<Option<Self>, Error> {
+        Self::validate(args)?;
+        if args.no_session {
+            return Ok(None);
+        }
+        let cwd = env::current_dir()?.to_string_lossy().into_owned();
+        let cwd_path = Path::new(&cwd);
+        let (dir, cwd_filter) = Self::discovery_directory(args, cwd_path)?;
+        let selector = args.fork.as_deref().or(args.session.as_deref());
+        let explicit = selector
+            .filter(|p| p.ends_with(".jsonl") || p.contains(['/', '\\']))
+            .map(|p| crate::path_input::resolve(cwd_path, &crate::path_input::normalize(p)?))
+            .transpose()?;
+        let mut path = explicit.clone();
+        if let Some(target) = args.session_id.as_deref().filter(|_| args.fork.is_some())
+            && discover(&dir, cwd_filter, Some(target), true)?.is_some()
+        {
+            return Err(format!("Session already exists with id '{target}'").into());
+        }
+        if path.is_none()
+            && (selector.is_some() || args.session_id.is_some() || args.continue_session)
+        {
+            path = discover(
+                &dir,
+                cwd_filter,
+                selector.or(args.session_id.as_deref()),
+                selector.is_none(),
+            )?;
+            if path.is_none()
+                && let Some(selector) = selector
+            {
+                return Err(format!("No session found matching '{selector}'").into());
+            }
+        }
+        let session = if args.fork.is_some() {
+            let source =
+                crate::path_input::resolve(cwd_path, &path.ok_or("Fork source not found")?)?;
+            let mut fork = match Self::read_export(source.clone()) {
+                Ok(fork) => fork,
+                Err(error)
+                    if error.is::<InvalidSessionHeader>()
+                        || error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    return Err(format!(
+                        "Cannot fork: source session file is empty or invalid: {}",
+                        source.display()
+                    )
+                    .into());
+                }
+                Err(error) => return Err(error),
+            };
+            let id = args.session_id.clone().map(Ok).unwrap_or_else(uuid)?;
+            let ts = timestamp(millis());
+            let h = object! {"type":"session",version:3,id:id.as_str(),timestamp:ts.as_str(),cwd:cwd,parentSession:source.to_string_lossy().as_ref()};
+            fork.path = dir.join(format!("{}_{id}.jsonl", ts.replace([':', '.'], "-")));
+            fork.header = h.clone();
+            fork.pending = h.dump();
+            fork.pending.push('\n');
+            for entry in &fork.transcript {
+                fork.pending.push_str(&entry.dump());
+                fork.pending.push('\n');
+            }
+            fork.size = 0;
+            fork.flush()?;
+            fork
+        } else if let Some(p) = path.filter(|p| p.exists()) {
+            Self::load(p)?
+        } else {
+            Self::fresh(args.session_id.as_deref(), cwd_path, Some(&dir), explicit)?
+        };
+        Ok(Some(session))
+    }
+
+    pub fn navigate(&mut self, leaf: Option<&str>, summary: Option<Value>) -> Result<(), Error> {
+        if leaf.is_some_and(|id| !self.ids.contains(id)) {
+            return Err("Unknown session tree entry".into());
+        }
+        let previous = std::mem::replace(&mut self.leaf, leaf.into());
+        if let Some(entry) = summary
+            && let Err(e) = self.append_entry(entry)
+        {
+            self.leaf = previous;
+            return Err(e);
+        }
+        self.history = self.projected_messages()?;
+        Ok(())
+    }
+
+    pub fn leaf_id(&self) -> &Value {
+        &self.leaf
+    }
+    pub fn import(
+        source: &Path,
+        directory: &Path,
+        mut allow: impl FnMut(&Path) -> Result<bool, Error>,
+    ) -> Result<Option<Self>, Error> {
+        let source = source
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", source.display()))?;
+        fs::create_dir_all(directory)?;
+        let directory = directory.canonicalize()?;
+        if source.parent() == Some(&directory) {
+            return if allow(&source)? {
+                Self::load(source).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
+        let name = source.file_name().ok_or("Missing session filename")?;
+        let stem = source.file_stem().unwrap_or(name);
+        let mut destination = directory.join(name);
+        for suffix in 1u64.. {
+            if !destination.try_exists()? {
+                if !allow(&destination)? {
+                    return Ok(None);
+                }
+                if let Some(imported) = Self::copy_import(&source, &destination, &directory)? {
+                    return Ok(Some(imported));
+                }
+            }
+            let mut next = stem.to_os_string();
+            next.push(format!("-{suffix}"));
+            if let Some(extension) = source.extension() {
+                next.push(".");
+                next.push(extension);
+            }
+            destination = directory.join(next);
+        }
+        unreachable!()
+    }
+
+    fn copy_import(
+        source: &Path,
+        destination: &Path,
+        directory: &Path,
+    ) -> Result<Option<Self>, Error> {
+        let temporary = directory.join(format!(".import-{}.tmp", uuid()?));
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut output = options.open(&temporary)?;
+        let result = (|| {
+            std::io::copy(&mut File::open(source)?, &mut output)?;
+            output.sync_all()?;
+            drop(output);
+            let mut imported = Self::load(temporary.clone())?;
+            match fs::hard_link(&temporary, destination) {
+                Ok(()) => {
+                    imported.path = destination.to_owned();
+                    Ok(Some(imported))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        })();
+        fs::remove_file(temporary)?;
+        result
+    }
+    pub fn read_export(path: PathBuf) -> Result<Self, Error> {
+        let raw = fs::read(&path)?;
+        let upgraded = migrate(&raw)?;
+        Self::from_raw(
+            path,
+            upgraded.as_ref().map_or(raw.as_slice(), |s| s.as_bytes()),
+        )
+    }
+    pub(crate) fn load(path: PathBuf) -> Result<Self, Error> {
+        let raw = fs::read(&path)?;
+        if raw.is_empty() {
+            // An explicitly selected empty file already exists, so initialize it under its lock.
+            let mut file = OpenOptions::new().append(true).open(&path)?;
+            file.lock()?;
+            if file.metadata()?.len() != 0 {
+                return Err("Session changed during initialization".into());
+            }
+            let header = format!("{}\n", memory_header(None)?.dump());
+            file.write_all(header.as_bytes())?;
+            file.sync_data()?;
+            return Self::from_raw(path, header.as_bytes());
+        }
+        let Some(upgraded) = migrate(&raw)? else {
+            let mut session = Self::from_raw(path, &raw)?;
+            if !session.pending.is_empty() {
+                session.flush()?;
+            }
+            return Ok(session);
+        };
+        let session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        let original = File::open(&path)?;
+        original.lock()?;
+        if fs::read(&path)? != raw {
+            return Err("Session changed during migration".into());
+        }
+        let temporary = path.with_extension(format!("{}.tmp", uuid()?));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        let result = (|| -> std::io::Result<()> {
+            file.set_permissions(original.metadata()?.permissions())?;
+            file.write_all(upgraded.as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&temporary, &path)
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_file(temporary);
+            return Err(e.into());
+        }
+        Ok(session)
+    }
+    fn from_raw(path: PathBuf, raw: &[u8]) -> Result<Self, Error> {
+        let mut records = raw.split(|b| *b == b'\n').filter_map(parse_entry);
+        let h = records.next().ok_or("Empty or invalid session file")?;
+        if !valid_header(&h) || !h["version"].as_f64().is_some_and(|version| version >= 3.0) {
+            return Err("Expected Pi v3 or newer session file".into());
+        }
+        let mut entries = HashMap::new();
+        let mut transcript = Vec::new();
+        let mut leaf = Value::Null;
+        for e in records {
+            let id = e["id"]
+                .as_str()
+                .ok_or("Missing session entry id")?
+                .to_owned();
+            leaf = id.clone().into();
+            let index = transcript.len();
+            transcript.push(e);
+            if entries.insert(id, index).is_some() {
+                return Err("Duplicate session entry id".into());
+            }
+        }
+        let mut cursor = leaf.as_str();
+        let mut visited = HashSet::new();
+        let mut ancestry = Vec::new();
+        while let Some(id) = cursor {
+            if !visited.insert(id) {
+                return Err("Cycle in session tree".into());
+            }
+            let Some(index) = entries.get(id) else { break };
+            let entry = &transcript[*index];
+            ancestry.push(entry);
+            cursor = entry["parentId"].as_str();
+        }
+        ancestry.reverse();
+        let history = session_message::project(ancestry)?;
+        Ok(Self {
+            journal: None,
+            path,
+            size: raw.len() as u64,
+            transcript,
+            header: h,
+            ephemeral: false,
+            pending: if raw.ends_with(b"\n") {
+                String::new()
+            } else {
+                "\n".into()
+            },
+            ids: entries.into_keys().collect(),
+            leaf,
+            history,
+        })
+    }
+    fn stage(&mut self, mut entry: Value, identity: Option<(String, String)>) -> Result<(), Error> {
+        let now = millis();
+        let (id, recorded_at) = if let Some((id, timestamp)) = identity {
+            if !self.ids.insert(id.clone()) {
+                return Err("Duplicate extension entry ID".into());
+            }
+            (id, timestamp)
+        } else {
+            (unique_entry_id(&mut self.ids)?, timestamp(now))
+        };
+        entry["id"] = id.clone().into();
+        entry["parentId"] = self.leaf.clone();
+        if entry["type"] == "compaction"
+            && entry["fromHook"] == true
+            && entry["firstKeptEntryId"].is_null()
+        {
+            entry["firstKeptEntryId"] = id.clone().into();
+        }
+        entry["timestamp"] = recorded_at.into();
+        if entry["type"] == "compaction" && entry["systemMessage"]["role"] == "system" {
+            entry["systemMessage"]["timestamp"] = now.into();
+        }
+        self.leaf = id.into();
+        if !self.ephemeral {
+            self.pending.push_str(&entry.dump());
+            self.pending.push('\n');
+        }
+        self.transcript.push(entry);
+        Ok(())
+    }
+    pub fn append_entry(&mut self, entry: Value) -> Result<(), Error> {
+        self.with_writer(|writer| writer.stage_entry(entry, true))
+    }
+    pub(crate) fn append_custom_message(&mut self, message: &Value) -> Result<(), Error> {
+        let mut entry = message.clone();
+        entry.remove("role");
+        entry["type"] = "custom_message".into();
+        self.with_writer(|writer| writer.stage_entry(entry, writer.size > 0))
+    }
+    pub(crate) fn append_extension_entry(&mut self, entry: Value) -> Result<(), Error> {
+        let id = entry["id"]
+            .as_str()
+            .filter(|value| value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or("Invalid extension entry ID")?
+            .to_owned();
+        let timestamp = entry["timestamp"]
+            .as_str()
+            .ok_or("Missing extension entry timestamp")?
+            .to_owned();
+        self.with_writer(|writer| {
+            match entry["type"].as_str() {
+                Some("custom") if entry["customType"].is_string() => {}
+                Some("session_info") if entry["name"].is_string() => {}
+                Some("label") => {
+                    let target = entry["targetId"].as_str().ok_or("Missing label target")?;
+                    if !writer.ids.contains(target) {
+                        return Err(format!("Entry {target} not found").into());
+                    }
+                    if entry.has_key("label") && !entry["label"].is_string() {
+                        return Err("Invalid entry label".into());
+                    }
+                }
+                _ => return Err("Invalid extension entry".into()),
+            }
+            writer.stage_entry_with_identity(entry, writer.size > 0, Some((id, timestamp)))
+        })
+    }
+    fn stage_entry(&mut self, entry: Value, persist: bool) -> Result<(), Error> {
+        self.stage_entry_with_identity(entry, persist, None)
+    }
+    fn stage_entry_with_identity(
+        &mut self,
+        entry: Value,
+        persist: bool,
+        identity: Option<(String, String)>,
+    ) -> Result<(), Error> {
+        let previous = self.leaf.clone();
+        let pending = self.pending.len();
+        self.stage(entry, identity)?;
+        if persist
+            && !self.ephemeral
+            && let Err(error) = self.flush()
+        {
+            self.ids.remove(self.leaf.as_str().unwrap());
+            self.leaf = previous;
+            self.transcript.pop();
+            self.pending.truncate(pending);
+            return Err(error);
+        }
+        Ok(())
+    }
+    pub fn omit_last_attempt(&mut self) -> Result<(), Error> {
+        // Turn-end extensions may have appended drafts after the failed response.
+        let id = self
+            .branch_entries()
+            .find(|entry| entry["message"]["role"] == "assistant")
+            .map(|entry| entry["id"].clone())
+            .ok_or("Missing failed assistant message")?;
+        self.append_entry(object! {"type":"context_edit",targetId:id,replacement:Value::Null})
+    }
+    pub fn record(&mut self, msg: &Value) -> Result<(), Error> {
+        self.with_writer(|writer| {
+            let persist =
+                writer.size != 0 || matches!(msg["role"].as_str(), Some("user" | "assistant"));
+            writer.stage_entry(object! {"type":"message",message:msg.clone()}, persist)
+        })
+    }
+    fn flush(&mut self) -> Result<(), Error> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?
+        }
+        let mut options = OpenOptions::new();
+        options.append(true);
+        if self.size == 0 {
+            options.create_new(true);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&self.path)?;
+        file.lock()?;
+        if file.metadata()?.len() != self.size {
+            return Err("Session changed in another process".into());
+        }
+        file.write_all(self.pending.as_bytes())?;
+        file.sync_data()?;
+        self.size += self.pending.len() as u64;
+        self.pending.clear();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn session_header_uses_conventional_windows_paths() {
+        for (canonical, stored) in [
+            (r"\\?\C:\work", r"C:\work"),
+            (r"\\?\UNC\server\share\work", r"\\server\share\work"),
+        ] {
+            assert_eq!(
+                header_for(Some("path"), Path::new(canonical)).unwrap()["cwd"],
+                stored
+            );
+        }
+    }
+
+    #[test]
+    fn blank_session_info_clears_the_previous_title() {
+        let mut session = Session::memory(None).unwrap();
+        session.rename("First title").unwrap();
+        session
+            .append_entry(object! { "type":"session_info",name:"  " })
+            .unwrap();
+        assert_eq!(session.name(), None);
+    }
+
+    #[test]
+    fn competing_import_preserves_existing_file_and_checks_the_next_destination() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source = root.join("session.jsonl");
+        let directory = root.join("stored");
+        fs::write(&source, memory_header(None).unwrap().dump()).unwrap();
+        let mut targets = Vec::new();
+        let imported = Session::import(&source, &directory, |path| {
+            targets.push(path.file_name().unwrap().to_owned());
+            if targets.len() == 1 {
+                fs::write(path, "another import")?;
+                return Ok(true);
+            }
+            Ok(false)
+        })
+        .unwrap();
+        assert!(imported.is_none());
+        assert_eq!(targets, ["session.jsonl", "session-1.jsonl"]);
+        assert_eq!(
+            fs::read(directory.join("session.jsonl")).unwrap(),
+            b"another import"
+        );
+        assert_eq!(directory.read_dir().unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn branching_repairs_checkpoint_boundaries_and_uses_latest_labels() {
+        let entries = [
+            object! {"type":"message",id:"u",message:object! {role:"user",content:"first"}},
+            object! {"type":"label",id:"l",parentId:"u",targetId:"u",label:"old"},
+            object! {"type":"message",id:"a",parentId:"l",message:object! {role:"assistant",content:"reply"}},
+            object! {"type":"compaction",id:"c",parentId:"a",firstKeptEntryId:"l",summary:"sum"},
+            object! {"type":"label",id:"deleted",parentId:"c",targetId:"u"},
+            object! {"type":"label",id:"new",parentId:"deleted",targetId:"c",label:"checkpoint",timestamp:"t"},
+        ];
+        let fork = branched_entries(entries[..4].iter().rev().collect(), &entries).unwrap();
+        assert_eq!(fork.len(), 4);
+        assert_eq!(fork[1]["parentId"], "u");
+        assert_eq!(fork[2]["firstKeptEntryId"], "a");
+        assert_eq!(fork[3]["targetId"], "c");
+        assert_eq!(fork[3]["parentId"], "c");
+        assert_eq!(fork[3]["timestamp"], "t");
+    }
+
+    #[test]
+    fn header_discovery_accepts_eof_at_the_limit_and_rejects_oversized_input() {
+        let header = br#"{"type":"session","id":"found"}"#;
+        let mut line = vec![b' '; 1024 * 1024 - header.len()];
+        line.extend_from_slice(header);
+        assert_eq!(read_header(&mut line.as_slice()).unwrap()["id"], "found");
+        line.push(b' ');
+        assert!(read_header(&mut line.as_slice()).is_none());
+        assert!(
+            read_header(&mut &b"garbage\n{}\n{\"type\":\"session\",\"id\":\"late\"}"[..]).is_none()
+        );
+    }
+}

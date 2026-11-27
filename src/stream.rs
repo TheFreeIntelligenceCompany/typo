@@ -1,0 +1,778 @@
+//! Incremental decoder for OpenAI-compatible chat completion streams.
+use crate::{Error, events::Events};
+use json::{JsonValue as Value, object};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead},
+};
+
+#[derive(Clone, Default)]
+struct Tool {
+    stream_index: Option<u64>,
+    id: String,
+    name: String,
+    arguments: String,
+    content_index: usize,
+    input_property: Option<String>,
+    input_started: bool,
+}
+
+impl Tool {
+    fn block(&self, arguments: Value) -> Value {
+        object! {"type":"toolCall",id:self.id.as_str(),name:self.name.as_str(),arguments:arguments}
+    }
+
+    fn publish_delta(&self, delta: &str, events: &Events) -> Result<(), Error> {
+        events.native_tool_delta(self.content_index, delta, || {
+            self.block(self.parsed_arguments())
+        })
+    }
+
+    fn parsed_arguments(&self) -> Value {
+        if let Some(property) = &self.input_property {
+            let mut arguments = Value::new_object();
+            arguments[property] = self.arguments.as_str().into();
+            return arguments;
+        }
+        crate::stream_json::parse(&self.arguments)
+    }
+
+    fn argument_delta(&mut self, input: &str) -> String {
+        let Some(property) = &self.input_property else {
+            return input.to_owned();
+        };
+        let escaped = Value::from(input).dump();
+        let fragment = &escaped[1..escaped.len() - 1];
+        if self.input_started {
+            return fragment.to_owned();
+        }
+        self.input_started = true;
+        format!("{{{}:\"{fragment}", Value::from(property.as_str()).dump())
+    }
+}
+#[derive(Clone, Default)]
+pub struct Stream {
+    pub(super) pi_messages: crate::pi_messages::Response,
+    pub scripted: Option<Value>,
+    pub(super) responses: crate::responses::Response,
+    pub(crate) anthropic: crate::anthropic::Response,
+    pub(super) bedrock: crate::bedrock::stream::Response,
+    mistral: crate::mistral::Response,
+    google: crate::google::Response,
+    response_id: Option<String>,
+    response_model: Option<String>,
+    thinking: String,
+    reasoning_details: Vec<Value>,
+    thinking_index: Option<usize>,
+    thinking_signature: Option<&'static str>,
+    text: String,
+    text_index: Option<usize>,
+    next_index: usize,
+    tools: Vec<Tool>,
+    tool_indices: BTreeMap<u64, usize>,
+    tool_ids: BTreeMap<String, usize>,
+    pub(super) chat_grammar_properties: BTreeMap<String, String>,
+    usage: Option<Value>,
+    raw_stop_reason: Option<String>,
+    last_finish_error: Option<String>,
+}
+type Completion = (Value, String);
+impl Stream {
+    fn delta(&mut self, chunk: &Value, model: &Value, events: &Events) -> Result<(), Error> {
+        if self.response_id.is_none() {
+            self.response_id = chunk["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+        }
+        if self.response_model.is_none() {
+            self.response_model = chunk["model"]
+                .as_str()
+                .filter(|id| !id.is_empty() && model["id"] != *id)
+                .map(str::to_owned);
+        }
+        let choice = &chunk["choices"][0];
+        let usage = if chunk["usage"].is_null() {
+            &choice["usage"]
+        } else {
+            &chunk["usage"]
+        };
+        if usage.is_object() {
+            self.usage = Some(usage.clone());
+            events.set_usage(crate::session_message::normalized_usage(usage, model));
+        }
+        if model["api"] != "openai-completions" && !chunk["error"].is_null() {
+            return Err(chunk["error"]["message"]
+                .as_str()
+                .unwrap_or("Provider stream error")
+                .to_owned()
+                .into());
+        }
+        if let Some(reason) = choice["finish_reason"].as_str().filter(|s| !s.is_empty()) {
+            self.raw_stop_reason = Some(reason.to_owned());
+            if !matches!(
+                reason,
+                "stop" | "end" | "length" | "function_call" | "tool_calls"
+            ) {
+                self.last_finish_error = Some(reason.to_owned());
+            }
+        }
+        let delta = &choice["delta"];
+        if let Some(text) = delta["content"].as_str().filter(|s| !s.is_empty()) {
+            let index = match self.text_index {
+                Some(i) => i,
+                None => {
+                    let i = self.next_index;
+                    self.next_index += 1;
+                    self.text_index = Some(i);
+                    events.update(object! {"type":"text_start",contentIndex:i})?;
+                    i
+                }
+            };
+            self.text.push_str(text);
+            events.update(object! {"type":"text_delta",contentIndex:index,delta:text})?;
+        }
+        if let Some((field, thinking)) = ["reasoning_content", "reasoning", "reasoning_text"]
+            .into_iter()
+            .filter_map(|field| Some((field, delta[field].as_str()?)))
+            .find(|(_, s)| !s.is_empty())
+        {
+            let signature = crate::chat_reasoning::reasoning_field(model, field);
+            let index = self.start_thinking(signature, events)?;
+            self.thinking.push_str(thinking);
+            events.update(object! {"type":"thinking_delta",contentIndex:index,delta:thinking})?;
+        }
+        for part in delta["tool_calls"].members() {
+            self.tool_delta(part, events)?;
+        }
+        for detail in delta["reasoning_details"]
+            .members()
+            .filter(|d| crate::chat_reasoning::valid_detail(d))
+        {
+            self.start_thinking("", events)?;
+            crate::chat_reasoning::append(&mut self.reasoning_details, detail);
+        }
+        Ok(())
+    }
+
+    fn tool_delta(&mut self, part: &Value, events: &Events) -> Result<(), Error> {
+        let index = part["index"].as_u64();
+        let id = part["id"].as_str().filter(|id| !id.is_empty());
+        let function = &part["function"];
+        let custom = &part["custom"];
+        let name = function["name"]
+            .as_str()
+            .or_else(|| custom["name"].as_str());
+        let position = index
+            .and_then(|index| self.tool_indices.get(&index).copied())
+            .or_else(|| id.and_then(|id| self.tool_ids.get(id).copied()))
+            .unwrap_or(self.tools.len());
+        let is_new = position == self.tools.len();
+        if is_new {
+            self.tools.push(Tool {
+                content_index: self.next_index,
+                ..Tool::default()
+            });
+            self.next_index += 1;
+        }
+        let tool = &mut self.tools[position];
+        if let Some(index) = index
+            && tool.stream_index.is_none()
+        {
+            self.tool_indices.insert(index, position);
+            tool.stream_index = Some(index);
+        }
+        if let Some(id) = id {
+            if tool.id.is_empty() {
+                tool.id.push_str(id);
+            }
+            self.tool_ids.insert(id.to_owned(), position);
+        }
+        if let Some(name) = name
+            && tool.name.is_empty()
+        {
+            tool.name.push_str(name);
+        }
+        if function.is_null() && custom.is_object() && tool.input_property.is_none() {
+            tool.arguments.clear();
+            tool.input_property = Some(
+                self.chat_grammar_properties
+                    .get(&tool.name)
+                    .cloned()
+                    .unwrap_or_else(|| "input".into()),
+            );
+        }
+        let i = tool.content_index;
+        if is_new {
+            events.update(object! {"type":"toolcall_start",contentIndex:i,id:tool.id.as_str(),toolName:tool.name.as_str()})?;
+        }
+        let delta = if let Some(args) = function["arguments"]
+            .as_str()
+            .filter(|args| !args.is_empty())
+        {
+            tool.arguments.push_str(args);
+            args.to_owned()
+        } else if let Some(args) = custom["input"].as_str().filter(|args| !args.is_empty())
+            && tool.input_property.is_some()
+        {
+            tool.arguments.push_str(args);
+            tool.argument_delta(args)
+        } else {
+            String::new()
+        };
+        tool.publish_delta(&delta, events)
+    }
+
+    fn start_thinking(&mut self, field: &'static str, events: &Events) -> Result<usize, Error> {
+        if let Some(index) = self.thinking_index {
+            return Ok(index);
+        }
+        let index = self.next_index;
+        self.next_index += 1;
+        self.thinking_index = Some(index);
+        self.thinking_signature = Some(field);
+        events.update(object! {"type":"thinking_start",contentIndex:index})?;
+        Ok(index)
+    }
+
+    /// Build the transcript in the same block order clients saw while streaming.
+    pub fn finish_message(self, message: &mut Value, model: &Value) {
+        if let Some(scripted) = self.scripted {
+            for (key, value) in scripted.entries() {
+                message[key] = value.clone();
+            }
+            return;
+        }
+        if model["api"] == "pi-messages" {
+            self.pi_messages.apply(message);
+            return;
+        }
+        if crate::responses::uses_api(model) {
+            self.responses.apply(message);
+            return;
+        }
+        if crate::google::uses_api(model) {
+            self.google.apply(message);
+            return;
+        }
+        if model["api"] == "bedrock-converse-stream" {
+            self.bedrock.apply(message);
+            return;
+        }
+        if model["api"] == "mistral-conversations" {
+            self.mistral.apply(message);
+            return;
+        }
+        if model["api"] == "anthropic-messages" {
+            self.anthropic.apply(message, model);
+            return;
+        }
+        let mut blocks = vec![Value::Null; self.next_index];
+        if let Some(i) = self.text_index {
+            blocks[i] = object! {"type":"text",text:self.text};
+        }
+        if let Some(i) = self.thinking_index {
+            let signature = if self.reasoning_details.is_empty() {
+                self.thinking_signature.unwrap_or_default().to_owned()
+            } else {
+                Value::from(self.reasoning_details).dump()
+            };
+            blocks[i] =
+                object! {"type":"thinking",thinking:self.thinking,thinkingSignature:signature};
+        }
+        for tool in &self.tools {
+            blocks[tool.content_index] = tool.block(tool.parsed_arguments());
+        }
+        message["content"] = blocks.into();
+        if let Some(reason) = self.raw_stop_reason {
+            message["rawStopReason"] = reason.into();
+        }
+        if let Some(reason) = self.last_finish_error {
+            message["errorMessage"] = format!("Provider finish_reason: {reason}").into();
+        }
+        if let Some(id) = self.response_id {
+            message["responseId"] = id.into();
+        }
+        if let Some(id) = self.response_model {
+            message["responseModel"] = id.into();
+        }
+        if let Some(usage) = &self.usage {
+            message["usage"] = crate::session_message::normalized_usage(usage, model);
+        }
+    }
+
+    fn publish_updates(
+        &self,
+        model: &Value,
+        events: &Events,
+        failure: Option<&Error>,
+    ) -> Result<(), Error> {
+        events.publish_message_updates(|partial| {
+            if crate::responses::uses_api(model) {
+                self.responses
+                    .clone()
+                    .apply_partial(partial, model, failure);
+                return;
+            }
+            if model["api"] == "anthropic-messages" {
+                self.anthropic.apply_partial(partial, model);
+                return;
+            }
+            self.clone().finish_message(partial, model);
+            if crate::google::uses_api(model) {
+                partial["stopReason"] = self.google.stop_reason().into();
+                return;
+            }
+            if model["api"] == "mistral-conversations" {
+                partial["stopReason"] = self.mistral.stop_reason().into();
+                return;
+            }
+            let reason = match partial["rawStopReason"].as_str() {
+                Some(reason)
+                    if model["api"] == "openai-completions"
+                        && self.last_finish_error.as_deref() == Some(reason) =>
+                {
+                    "error"
+                }
+                Some("stop" | "end" | "end_turn" | "stop_sequence" | "pause_turn" | "STOP") => {
+                    "stop"
+                }
+                Some(
+                    "length"
+                    | "max_tokens"
+                    | "model_length"
+                    | "model_context_window_exceeded"
+                    | "MAX_TOKENS",
+                ) => "length",
+                Some("tool_calls" | "function_call" | "tool_use") => "toolUse",
+                _ => return,
+            };
+            partial["stopReason"] = reason.into();
+        })
+    }
+
+    fn finish(&mut self, events: &Events, require_reason: bool) -> Result<Completion, Error> {
+        let mut ends = Vec::new();
+        if let Some(i) = self.text_index {
+            ends.push((
+                i,
+                object! {"type":"text_end",contentIndex:i,content:self.text.as_str()},
+                None,
+            ));
+        }
+        if let Some(i) = self.thinking_index {
+            ends.push((
+                i,
+                object! {"type":"thinking_end",contentIndex:i,content:self.thinking.as_str()},
+                None,
+            ));
+        }
+        let mut calls = Value::new_array();
+        for tool in &self.tools {
+            let i = tool.content_index;
+            let parsed = tool.parsed_arguments();
+            let args = parsed.dump();
+            let close = tool.input_property.as_ref().map(|_| {
+                let delta = if tool.input_started {
+                    "\"}".into()
+                } else {
+                    args.clone()
+                };
+                (tool, delta)
+            });
+            ends.push((
+                i,
+                object! {"type":"toolcall_end",contentIndex:i,toolCall:tool.block(parsed)},
+                close,
+            ));
+            calls.push(object!{"type":"function",id:tool.id.as_str(),function:object!{name:tool.name.as_str(),arguments:args}})?;
+        }
+        ends.sort_unstable_by_key(|(i, _, _)| *i);
+        events.begin_chat_content_sweep();
+        for (_, event, close) in ends {
+            if let Some((tool, delta)) = close {
+                tool.publish_delta(&delta, events)?;
+            }
+            events.update(event)?;
+        }
+        let mut reply = object! {role:"assistant",content:if self.text_index.is_none() && !calls.is_empty(){Value::Null}else{self.text.as_str().into()}};
+        if !self.thinking.is_empty() {
+            reply["reasoning"] = self.thinking.as_str().into();
+        }
+        if !calls.is_empty() {
+            reply["tool_calls"] = calls
+        }
+        let reason = match self.raw_stop_reason.as_deref() {
+            Some(reason) if self.last_finish_error.as_deref() == Some(reason) => {
+                return Err(format!("Provider finish_reason: {reason}").into());
+            }
+            Some(reason) => reason,
+            None if require_reason => return Err("Stream ended without finish_reason".into()),
+            None if self.tools.is_empty() => "stop",
+            None => "tool_calls",
+        };
+        Ok((reply, reason.to_owned()))
+    }
+}
+
+/// A CR terminates a line immediately. Consume an optional LF on the next read
+/// so an open stream can dispatch a CR-delimited event before more bytes arrive.
+fn event_line(
+    input: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    after_cr: &mut bool,
+) -> io::Result<bool> {
+    line.clear();
+    if std::mem::take(after_cr) && input.fill_buf()?.first() == Some(&b'\n') {
+        input.consume(1);
+    }
+    loop {
+        let bytes = input.fill_buf()?;
+        if bytes.is_empty() {
+            return Ok(!line.is_empty());
+        }
+        if let Some(end) = bytes.iter().position(|b| matches!(b, b'\r' | b'\n')) {
+            line.extend_from_slice(&bytes[..end]);
+            *after_cr = bytes[end] == b'\r';
+            input.consume(end + 1);
+            return Ok(true);
+        }
+        let count = bytes.len();
+        line.extend_from_slice(bytes);
+        input.consume(count);
+    }
+}
+
+pub(crate) fn uses_openai_sdk(model: &Value) -> bool {
+    matches!(
+        model["api"].as_str(),
+        Some("openai-completions" | "openai-responses" | "azure-openai-responses")
+    )
+}
+
+pub(crate) fn read_openai_nonstream_response(
+    mut input: impl BufRead,
+    model: &Value,
+    status: u16,
+    headers: &Value,
+) -> Result<Option<Value>, Error> {
+    let content_type = headers["content-type"].as_str().unwrap_or_default();
+    let (media_type, _) = content_type.split_once(';').unwrap_or((content_type, ""));
+    let media_type = media_type.trim().to_ascii_lowercase();
+    let json_body = media_type.contains("application/json") || media_type.ends_with("+json");
+    let body = if status == 204 {
+        Some(Value::Null)
+    } else if json_body && headers["content-length"] == "0" {
+        None
+    } else {
+        let mut bytes = Vec::new();
+        input.read_to_end(&mut bytes)?;
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let text = String::from_utf8_lossy(bytes);
+        if json_body {
+            if text.is_empty() {
+                None
+            } else {
+                Some(json::parse(&text).map_err(|error| match error {
+                    json::Error::UnexpectedEndOfJson => "JSON Parse error: Unexpected EOF".into(),
+                    _ => {
+                        let identifier: String = text
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
+                            .collect();
+                        if identifier.is_empty()
+                            || ["null", "true", "false"]
+                                .iter()
+                                .any(|token| identifier.starts_with(token))
+                        {
+                            "JSON Parse error: Unable to parse JSON string".into()
+                        } else {
+                            format!("JSON Parse error: Unexpected identifier \"{identifier}\"")
+                        }
+                    }
+                })?)
+            }
+        } else {
+            Some(Value::from(text.as_ref()))
+        }
+    };
+    if crate::responses::uses_api(model) {
+        let Some(value) = body
+            .as_ref()
+            .filter(|value| value.is_array() || value.is_object())
+        else {
+            return Err("rsp is not an Object. (evaluating '\"object\" in rsp')".into());
+        };
+        // The Responses SDK reads output_text before invoking the response hook.
+        if value["object"] == "response" && value["output"].is_null() {
+            let output = if value.has_key("output") {
+                "null"
+            } else {
+                "undefined"
+            };
+            return Err(format!("{output} is not an object (evaluating 'rsp.output')").into());
+        }
+    }
+    Ok(body)
+}
+
+pub(crate) fn consume_openai_nonstream_response(
+    body: Option<Value>,
+    stream: &mut Stream,
+    model: &Value,
+    events: &Events,
+    observer: Option<&crate::extensions::ProviderObserver>,
+    start: Option<&crate::provider::MessageStart>,
+) -> Result<Completion, Error> {
+    let responses = crate::responses::uses_api(model);
+    let observe = |data: &Value, events: &Events| -> Result<(), Error> {
+        if let Some(observer) = observer {
+            observer.dispatch(&object! {"type":"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:data.clone()},events)?;
+        }
+        Ok(())
+    };
+    match body {
+        None => return Err("undefined is not an object (evaluating 'openaiStream')".into()),
+        Some(Value::Null) => return Err("null is not an object (evaluating 'openaiStream')".into()),
+        Some(Value::Array(packets)) => {
+            if start.is_some() {
+                events.buffer_updates();
+            }
+            for packet in packets {
+                observe(&packet, events)?;
+                if responses {
+                    if packet.is_null() {
+                        return Err("null is not an object (evaluating 'event.type')".into());
+                    }
+                    stream.responses.event(&packet, model, events)?;
+                } else {
+                    stream.delta(&packet, model, events)?;
+                }
+            }
+        }
+        Some(text) if text.is_string() => {
+            let text = text.as_str().unwrap_or_default();
+            if text.chars().nth(1).is_some()
+                && let Some(start) = start
+            {
+                start.publish(None, events)?;
+            }
+            if observer.is_some() {
+                for character in text.chars() {
+                    observe(&Value::from(character.to_string()), events)?;
+                }
+            }
+        }
+        Some(_) => {
+            let item = if responses { "event" } else { "chunk" };
+            return Err(format!(
+                "undefined is not a function (near '...{item} of openaiStream...')"
+            )
+            .into());
+        }
+    }
+    if responses {
+        stream.responses.finish(model)
+    } else {
+        stream.finish(events, true)
+    }
+}
+
+pub fn read(
+    stream: &mut Stream,
+    mut input: impl BufRead,
+    model: &Value,
+    events: &Events,
+    observer: Option<&crate::extensions::ProviderObserver>,
+    start: Option<&crate::provider::MessageStart>,
+    headerless: bool,
+) -> Result<Completion, Error> {
+    if model["api"] == "bedrock-converse-stream" {
+        return stream.bedrock.read(input, model, events, observer, start);
+    }
+    let mut data = String::new();
+    let mut saw_data = false;
+    let mut line = Vec::new();
+    let mut after_cr = false;
+    let mut first = true;
+    let anthropic = model["api"] == "anthropic-messages";
+    let responses = crate::responses::uses_api(model);
+    let google = crate::google::uses_api(model);
+    let sdk_openai = uses_openai_sdk(model);
+    let mut event_name = String::new();
+    loop {
+        let eof = !event_line(&mut input, &mut line, &mut after_cr)?;
+        let value = std::str::from_utf8(&line)?;
+        let value = if std::mem::take(&mut first) {
+            value.strip_prefix('\u{feff}').unwrap_or(value)
+        } else {
+            value
+        };
+        if google && value.trim_start().starts_with('{') && !saw_data {
+            let mut document = value.to_owned();
+            document.push('\n');
+            input.read_to_string(&mut document)?;
+            let body = json::parse(&document)?;
+            if !body["error"].is_null() {
+                return Err(body["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Provider error")
+                    .to_owned()
+                    .into());
+            }
+            if headerless && let Some(start) = start {
+                start.publish(None, events)?;
+            }
+            let result = stream.google.event(&body, model, events);
+            stream.publish_updates(model, events, None)?;
+            result?;
+            let result = stream.google.finish(model, events);
+            stream.publish_updates(model, events, None)?;
+            return result;
+        }
+        if value.is_empty() {
+            let event = std::mem::take(&mut event_name);
+            let has_data = std::mem::take(&mut saw_data);
+            if anthropic {
+                match event.as_str() {
+                    "error" => return Err(data.into()),
+                    "completion"
+                    | "message"
+                    | "message_start"
+                    | "message_delta"
+                    | "message_stop"
+                    | "content_block_start"
+                    | "content_block_delta"
+                    | "content_block_stop" => {}
+                    _ => data.clear(),
+                }
+            }
+            if !data.is_empty() || (sdk_openai && (has_data || !event.is_empty())) {
+                if data.trim() == "[DONE]" {
+                    if model["api"] == "pi-messages" && !eof {
+                        data.clear();
+                        continue;
+                    }
+                    break;
+                }
+                let mut packet = if anthropic {
+                    crate::stream_json::parse_repaired(&data)?
+                } else if sdk_openai {
+                    json::parse(&data)
+                        .map_err(|_| "Error reading response: malformed server-sent event JSON.")?
+                } else {
+                    json::parse(&data)?
+                };
+                if sdk_openai && event.starts_with("thread.") {
+                    packet = object! {event:event,data:packet};
+                } else if sdk_openai {
+                    let nested = &packet["error"];
+                    if event == "error" || crate::provider::error_value_present(nested) {
+                        let payload = if nested.is_null() { &packet } else { nested };
+                        let message = crate::provider::sdk_error_payload(payload).into_owned();
+                        let mut message = if message.is_empty() {
+                            "(no status code or body)".to_owned()
+                        } else {
+                            message
+                        };
+                        if model["api"] == "openai-completions"
+                            && let Some(raw) = payload["metadata"]["raw"]
+                                .as_str()
+                                .filter(|raw| !raw.is_empty())
+                            && !message.contains(raw)
+                        {
+                            message.push('\n');
+                            message.push_str(raw);
+                        }
+                        return Err(crate::provider::responses_error_message(model, message).into());
+                    }
+                }
+                if model["api"] == "mistral-conversations" && !packet["choices"].is_array() {
+                    return Err("Invalid Mistral streaming event".into());
+                }
+                if headerless
+                    && model["api"] != "pi-messages"
+                    && packet["error"].is_null()
+                    && !matches!(packet["type"].as_str(), Some("error" | "response.failed"))
+                    && let Some(start) = start
+                {
+                    start.publish(None, events)?;
+                }
+                if let Some(observer) = observer {
+                    observer.dispatch(&object! {"type":"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:packet.clone()},events)?;
+                }
+                let result = if model["api"] == "pi-messages" {
+                    if packet["type"] == "start"
+                        && let Some(start) = start
+                    {
+                        start.publish(None, events)?;
+                    }
+                    stream.pi_messages.event(&packet, events)
+                } else if responses {
+                    stream
+                        .responses
+                        .event(&packet, model, events)
+                        .map(|()| None)
+                } else if google {
+                    stream.google.event(&packet, model, events).map(|()| None)
+                } else if model["api"] == "mistral-conversations" {
+                    stream.mistral.event(&packet, model, events).map(|()| None)
+                } else if anthropic {
+                    stream
+                        .anthropic
+                        .event(&packet, model, events)
+                        .map(|()| None)
+                } else {
+                    stream.delta(&packet, model, events).map(|()| None)
+                };
+                stream.publish_updates(model, events, result.as_ref().err())?;
+                if let Some(result) = result? {
+                    return Ok(result);
+                }
+                if model["api"] == "openai-codex-responses"
+                    && matches!(
+                        packet["type"].as_str(),
+                        Some("response.done" | "response.completed" | "response.incomplete")
+                    )
+                {
+                    break;
+                }
+                data.clear();
+            }
+            if eof {
+                break;
+            }
+        } else if let Some(field) = value.strip_prefix("data:") {
+            if saw_data {
+                data.push('\n')
+            }
+            saw_data = true;
+            data.push_str(field.strip_prefix(' ').unwrap_or(field));
+        } else if (anthropic || sdk_openai)
+            && let Some(field) = value.strip_prefix("event:")
+        {
+            event_name = field.strip_prefix(' ').unwrap_or(field).into();
+        }
+    }
+    if model["api"] == "pi-messages" {
+        return Err(format!(
+            "{} stream ended without a terminal event",
+            model["provider"]
+        )
+        .into());
+    }
+    let result = if responses {
+        stream.responses.finish(model)
+    } else if google {
+        stream.google.finish(model, events)
+    } else if model["api"] == "mistral-conversations" {
+        stream.mistral.finish(model, events)
+    } else if anthropic {
+        stream.anthropic.finish_stream(model)
+    } else {
+        stream.finish(events, model["compat"]["supportsFinishReason"] != false)
+    };
+    stream.publish_updates(model, events, result.as_ref().err())?;
+    result
+}

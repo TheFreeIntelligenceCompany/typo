@@ -1,0 +1,645 @@
+use crate::Error;
+use json::JsonValue as Value;
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
+    let path = dir.join(name);
+    if name == "models.json" {
+        return crate::model_config::load(&path);
+    }
+    let contents = if name == "settings.json" {
+        fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        fs::read_to_string(&path)
+    };
+    match contents {
+        Ok(text) if name == "settings.json" && text.is_empty() => Ok(Value::new_object()),
+        Ok(text) => {
+            let input = if name == "settings.json" {
+                text.strip_prefix('\u{feff}').unwrap_or(&text)
+            } else {
+                text.trim_start_matches('\u{feff}')
+            };
+            let mut value = json::parse(input).map_err(|e| format!("{}: {e}", path.display()))?;
+            if name == "settings.json" {
+                if !value.is_object() && !value.is_array() {
+                    return Err(format!("{}: expected a settings object", path.display()).into());
+                }
+                migrate_settings(&mut value);
+            }
+            Ok(value)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::new_object()),
+        Err(e) if name == "settings.json" => Err(format!("{}: {e}", path.display()).into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A broken settings scope still permits startup using defaults and the other scope.
+/// Keep the strict reader for updates, so a subsequent write cannot discard the original.
+pub(crate) fn runtime_settings(dir: &Path) -> Value {
+    read_runtime_settings(dir, None)
+}
+
+fn read_runtime_settings(dir: &Path, previous: Option<&Value>) -> Value {
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Mutex},
+    };
+    static DIAGNOSTICS: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Default::default);
+    let result = config(dir, "settings.json");
+    let mut diagnostics = DIAGNOSTICS.lock().unwrap();
+    match result {
+        Ok(settings) => {
+            diagnostics.remove(dir);
+            settings
+        }
+        Err(error) => {
+            let message = error.to_string();
+            if diagnostics.get(dir) != Some(&message) {
+                eprintln!("Warning: Invalid settings file {message}");
+                diagnostics.insert(dir.to_owned(), message);
+            }
+            previous.cloned().unwrap_or_else(Value::new_object)
+        }
+    }
+}
+
+// Pi 1.0 migrates each settings file before applying project overrides.
+fn migrate_settings(settings: &mut Value) {
+    if settings.has_key("queueMode") && !settings.has_key("steeringMode") {
+        settings["steeringMode"] = settings.remove("queueMode");
+    }
+    if !settings.has_key("transport")
+        && let Some(enabled) = settings["websockets"].as_bool()
+    {
+        settings["transport"] = if enabled { "websocket" } else { "sse" }.into();
+        settings.remove("websockets");
+    }
+    if settings["skills"].is_object() {
+        let mut legacy = settings.remove("skills");
+        if legacy.has_key("enableSkillCommands") && !settings.has_key("enableSkillCommands") {
+            settings["enableSkillCommands"] = legacy.remove("enableSkillCommands");
+        }
+        let directories = legacy.remove("customDirectories");
+        if directories.is_array() && !directories.is_empty() {
+            settings["skills"] = directories;
+        }
+    }
+    if settings["retry"].is_object() {
+        let retry = &mut settings["retry"];
+        let delay = retry.remove("maxDelayMs");
+        if delay.is_number() && retry["provider"]["maxRetryDelayMs"].is_null() {
+            if !retry["provider"].is_object() {
+                let mut provider = Value::new_object();
+                for (i, value) in retry["provider"].members().enumerate() {
+                    provider[i.to_string()] = value.clone();
+                }
+                retry["provider"] = provider;
+            }
+            retry["provider"]["maxRetryDelayMs"] = delay;
+        }
+    }
+}
+
+pub(crate) fn offline(cli: bool) -> bool {
+    cli || std::env::var("PI_OFFLINE").is_ok_and(|value| {
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
+pub fn agent_dir() -> Result<PathBuf, Error> {
+    env::var_os("PI_CODING_AGENT_DIR")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|s| Path::new(&s).join(".pi-port/agent")))
+        .ok_or_else(|| "Missing agent directory".into())
+}
+
+/// Serialize read-modify-write operations across harnesses and publish complete JSON atomically.
+pub fn update_global_settings(
+    update: impl FnOnce(&mut Value) -> Result<(), Error>,
+) -> Result<Value, Error> {
+    update_json(&agent_dir()?, "settings.json", update)
+}
+
+pub fn update_json(
+    dir: &Path,
+    name: &str,
+    update: impl FnOnce(&mut Value) -> Result<(), Error>,
+) -> Result<Value, Error> {
+    update_json_if(
+        dir,
+        name,
+        || config(dir, name),
+        |doc| {
+            if !doc.is_object() {
+                return Err(format!("Expected {name} to contain an object").into());
+            }
+            update(doc)?;
+            Ok(true)
+        },
+    )
+}
+
+/// Read under the writer lock and replace the file only when the callback requests a write.
+pub fn update_json_if(
+    dir: &Path,
+    name: &str,
+    read: impl FnOnce() -> Result<Value, Error>,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
+    update_json_with_indent(dir, name, || Ok((read()?, "  ".to_owned())), update)
+}
+
+/// The reader supplies the document's indentation while the writer lock is held.
+pub fn update_json_with_indent(
+    dir: &Path,
+    name: &str,
+    read: impl FnOnce() -> Result<(Value, String), Error>,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
+    fs::create_dir_all(dir)?;
+    let config_path = dir.join(name);
+    let path = match config_path.canonicalize() {
+        Ok(path) => path,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !config_path.is_symlink() => {
+            config_path
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("json.lock"))?;
+    lock.lock()?;
+    let (mut settings, indent) = read()?;
+    if !update(&mut settings)? {
+        return Ok(settings);
+    }
+
+    let mut nonce = [0; 16];
+    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+    let temp = path.with_file_name(format!(".{name}-{:032x}.tmp", u128::from_be_bytes(nonce)));
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(&temp)?;
+    let result = (|| -> Result<(), Error> {
+        if name != "auth.json"
+            && let Ok(meta) = fs::metadata(&path)
+        {
+            output.set_permissions(meta.permissions())?;
+        }
+        if indent.bytes().all(|b| b == b' ') {
+            writeln!(output, "{}", settings.pretty(indent.len().min(10) as u16))?;
+        } else {
+            for line in settings.pretty(1).lines() {
+                let content = line.trim_start_matches(' ');
+                writeln!(
+                    output,
+                    "{}{}",
+                    indent.repeat(line.len() - content.len()),
+                    content
+                )?;
+            }
+        }
+        output.sync_all()?;
+        drop(output);
+        fs::rename(&temp, &path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result.map(|()| settings)
+}
+
+pub(crate) fn save_project_trust(
+    dir: &Path,
+    cwd: &Path,
+    path: &Path,
+    trusted: bool,
+) -> Result<(), Error> {
+    update_json(dir, "trust.json", |store| {
+        saved_trust(store, cwd)?;
+        if path != cwd {
+            store.remove(&cwd.to_string_lossy());
+        }
+        store[path.to_string_lossy().as_ref()] = trusted.into();
+        Ok(())
+    })?;
+    Ok(())
+}
+
+pub fn saved_trust<'a>(store: &Value, cwd: &'a Path) -> Result<Option<(&'a Path, bool)>, Error> {
+    if !store.is_object()
+        || store
+            .entries()
+            .any(|(_, v)| !v.is_null() && !v.is_boolean())
+    {
+        return Err("Invalid trust store".into());
+    }
+    Ok(cwd.ancestors().find_map(|path| {
+        store[path.to_string_lossy().as_ref()]
+            .as_bool()
+            .map(|value| (path, value))
+    }))
+}
+
+/// A live global setting with an optional trusted project override.
+#[derive(Clone)]
+pub struct EnabledSetting {
+    group: &'static str,
+    global: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    project: Option<bool>,
+}
+impl EnabledSetting {
+    pub fn new(group: &'static str, global_settings: &Value, project_settings: &Value) -> Self {
+        let project = &project_settings[group];
+        Self {
+            group,
+            global: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                global_settings[group]["enabled"].as_bool().unwrap_or(true),
+            )),
+            project: (project_settings.has_key(group)
+                && (!project.is_object() || project.has_key("enabled")))
+            .then(|| project["enabled"].as_bool().unwrap_or(true)),
+        }
+    }
+    pub fn get(&self) -> bool {
+        self.project
+            .unwrap_or_else(|| self.global.load(std::sync::atomic::Ordering::Acquire))
+    }
+    pub fn set(&self, enabled: bool) -> Result<Value, Error> {
+        let settings = update_global_settings(|settings| {
+            if settings[self.group].is_null() {
+                settings[self.group] = Value::new_object();
+            }
+            if !settings[self.group].is_object() {
+                return Err(format!("Expected {} settings to be an object", self.group).into());
+            }
+            settings[self.group]["enabled"] = enabled.into();
+            Ok(())
+        })?;
+        self.global
+            .store(enabled, std::sync::atomic::Ordering::Release);
+        Ok(settings)
+    }
+}
+
+fn merge_objects(base: &mut Value, overrides: &Value) {
+    for (key, value) in overrides.entries() {
+        if base[key].is_object() && value.is_object() {
+            merge_objects(&mut base[key], value);
+        } else {
+            base[key] = value.clone();
+        }
+    }
+}
+
+pub fn merge_settings(global: &Value, project: &Value) -> Value {
+    let mut merged = global.clone();
+    merge_objects(&mut merged, project);
+    let base = &global["defaultTools"];
+    let overrides = &project["defaultTools"];
+    if base.is_array()
+        && overrides.is_array()
+        && overrides.members().all(|value| {
+            value
+                .as_str()
+                .is_some_and(|entry| entry.starts_with(['+', '-']))
+        })
+    {
+        merged["defaultTools"] = base
+            .members()
+            .chain(overrides.members())
+            .cloned()
+            .collect::<Vec<_>>()
+            .into();
+    }
+    merged
+}
+
+pub struct Resources {
+    pub(crate) runtime_key: Option<std::sync::Arc<(String, String)>>,
+    pub(crate) extension_sources: Vec<String>,
+    no_extensions: bool,
+    pub(crate) unavailable_packages:
+        std::collections::HashMap<&'static str, std::collections::HashSet<String>>,
+    pub(crate) bootstrap_host: Option<std::sync::Arc<crate::extensions::Host>>,
+    pub cwd: PathBuf,
+    pub agent: PathBuf,
+    pub trusted: bool,
+    pub resolved_project_trust: bool,
+    merged_settings: Option<Value>,
+    pub user_settings: Value,
+    pub project_settings: Value,
+}
+impl Resources {
+    pub(crate) fn builtin_extension_enabled(&self, name: &str) -> bool {
+        self.extension_sources.iter().any(|source| source == name)
+            || (!self.no_extensions && crate::resource_paths::builtin_enabled(self, name))
+    }
+
+    pub(crate) fn package_available(&self, scope: &str, source: &str) -> bool {
+        !self
+            .unavailable_packages
+            .get(scope)
+            .is_some_and(|unavailable| unavailable.contains(source))
+    }
+
+    pub fn providers(&self) -> crate::catalog::ProviderRegistrations {
+        let mut registry = self
+            .bootstrap_host
+            .as_ref()
+            .map(|host| {
+                let mut providers = host.providers.clone();
+                providers.host = std::sync::Arc::downgrade(host);
+                providers
+            })
+            .unwrap_or_default();
+        registry.runtime_key = self.runtime_key.clone();
+        registry.llama = self.builtin_extension_enabled("builtin:llama.cpp");
+        registry
+    }
+
+    pub fn initial_theme<'a>(&'a self, args: &'a pi_port::Args) -> Option<&'a str> {
+        use std::io::IsTerminal;
+        if args.is_interactive(
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ) && let Some(theme) = args.use_theme.as_deref()
+        {
+            return Some(theme);
+        }
+        self.setting("theme").as_str()
+    }
+    pub fn setting(&self, key: &str) -> &Value {
+        &self.effective_settings()[key]
+    }
+
+    pub fn effective_settings(&self) -> &Value {
+        self.merged_settings.as_ref().unwrap_or(&self.user_settings)
+    }
+
+    pub fn initial_tool_names(&self, args: &pi_port::Args) -> Vec<String> {
+        if args.tool_allowlist || args.no_tools || args.no_builtin_tools {
+            return args.tools.clone();
+        }
+        const BASE: [&str; 4] = ["read", "bash", "edit", "write"];
+        let configured = self.setting("defaultTools");
+        let entries: Vec<_> = configured.members().filter_map(Value::as_str).collect();
+        let mut names: Vec<_> = entries
+            .iter()
+            .copied()
+            .filter(|s| !s.starts_with(['+', '-']))
+            .collect();
+        if !self.effective_settings().has_key("defaultTools")
+            || names.is_empty() && !entries.is_empty()
+        {
+            names.extend(BASE);
+        }
+        for entry in entries {
+            if let Some(name) = entry.strip_prefix('+') {
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            } else if let Some(name) = entry.strip_prefix('-')
+                && let Some(index) = names.iter().position(|n| *n == name)
+            {
+                names.remove(index);
+            }
+        }
+        names.into_iter().map(str::to_owned).collect()
+    }
+
+    pub fn load(cwd: &Path, decision: Option<bool>) -> Result<Self, Error> {
+        Self::resolve(cwd, decision, false, None, false, None)
+    }
+
+    pub fn for_session(cwd: &Path, args: &pi_port::Args) -> Result<Self, Error> {
+        Self::session_settings(cwd, args, None)
+    }
+
+    pub fn session_settings(
+        cwd: &Path,
+        args: &pi_port::Args,
+        previous: Option<(&Value, &Value)>,
+    ) -> Result<Self, Error> {
+        use std::io::IsTerminal;
+        let interactive = cfg!(unix)
+            && !args.help
+            && args.list_models.is_none()
+            && !args.print
+            && !matches!(args.mode.as_deref(), Some("json" | "rpc"))
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal();
+        Self::resolve(
+            cwd,
+            args.project_trust_override,
+            interactive,
+            Some(args),
+            true,
+            previous,
+        )
+    }
+
+    pub(crate) fn for_package_command(cwd: &Path, approval: Option<bool>) -> Result<Self, Error> {
+        use std::io::IsTerminal;
+        let interactive =
+            cfg!(unix) && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        let args = pi_port::Args {
+            project_trust_override: approval,
+            ..Default::default()
+        };
+        Self::resolve(cwd, approval, interactive, Some(&args), false, None)
+    }
+
+    fn resolve(
+        cwd: &Path,
+        decision: Option<bool>,
+        interactive: bool,
+        args: Option<&pi_port::Args>,
+        activate_packages: bool,
+        previous: Option<(&Value, &Value)>,
+    ) -> Result<Self, Error> {
+        let agent = std::path::absolute(agent_dir()?)?;
+        // A saved session may name its workspace through a symlink. Trust and
+        // ancestor resource discovery must follow the same physical directory.
+        let cwd = cwd.canonicalize()?;
+        let project = cwd.join(".pi");
+        let home_skills = env::var_os("HOME").map(|h| PathBuf::from(h).join(".agents/skills"));
+        let home_real = home_skills.as_ref().and_then(|p| p.canonicalize().ok());
+        let has_resources = [
+            "settings.json",
+            "mcp.json",
+            "extensions",
+            "skills",
+            "prompts",
+            "themes",
+            "SYSTEM.md",
+            "APPEND_SYSTEM.md",
+        ]
+        .iter()
+        .any(|f| project.join(f).exists())
+            || cwd.ancestors().map(|a| a.join(".agents/skills")).any(|p| {
+                Some(&p) != home_skills.as_ref()
+                    && p.exists()
+                    && home_real
+                        .as_ref()
+                        .is_none_or(|home| p.canonicalize().ok().as_ref() != Some(home))
+            });
+        let user_settings = read_runtime_settings(&agent, previous.map(|(global, _)| global));
+        let mut resources = Self {
+            runtime_key: None,
+            no_extensions: args.is_some_and(|a| a.no_extensions),
+            extension_sources: args.map(|a| a.extension.clone()).unwrap_or_default(),
+            cwd,
+            agent,
+            merged_settings: None,
+            user_settings,
+            trusted: false,
+            resolved_project_trust: false,
+            unavailable_packages: Default::default(),
+            project_settings: Value::Null,
+            bootstrap_host: None,
+        };
+        let mut packages = crate::package_startup::Preparation::default();
+        let extension_decision = if decision.is_none()
+            && has_resources
+            && let Some(args) = args
+        {
+            packages.run(&mut resources, args)?;
+            crate::extensions::Extensions::project_trust(&mut resources, args, interactive)?
+        } else {
+            None
+        };
+        resources.resolved_project_trust = decision.is_none() && has_resources;
+        resources.trusted = match decision.or(extension_decision) {
+            Some(d) => d,
+            None if !has_resources => true,
+            None => {
+                let store = config(&resources.agent, "trust.json")?;
+                let decision = saved_trust(&store, &resources.cwd)?.map(|(_, decision)| decision);
+                match decision {
+                    Some(d) => d,
+                    None => match resources.user_settings["defaultProjectTrust"].as_str() {
+                        Some("always") => true,
+                        Some("never") => false,
+                        _ if interactive => {
+                            crate::session_picker::select_trust(&resources.cwd, None)?
+                                .unwrap_or(false)
+                        }
+                        _ => false,
+                    },
+                }
+            }
+        };
+        if resources.trusted {
+            resources.project_settings =
+                read_runtime_settings(&project, previous.map(|(_, project)| project));
+            if resources.project_settings.entries().next().is_some() {
+                resources.merged_settings = Some(merge_settings(
+                    &resources.user_settings,
+                    &resources.project_settings,
+                ));
+            }
+        }
+        if activate_packages && let Some(args) = args {
+            packages.run(&mut resources, args)?;
+        }
+        Ok(resources)
+    }
+    pub fn discover(&self, name: &str) -> Option<PathBuf> {
+        let local = self.cwd.join(".pi").join(name);
+        if self.trusted && local.is_file() {
+            return Some(local);
+        }
+        let path = self.agent.join(name);
+        path.is_file().then_some(path)
+    }
+}
+pub fn read_text(path: &Path) -> Option<String> {
+    match fs::read(path) {
+        Ok(bytes) => Some(
+            String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                .into_owned(),
+        ),
+        Err(e) => {
+            eprintln!("Warning: Could not read {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+pub fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
+    use yaml_rust::{Yaml, YamlLoader};
+    let text = text
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    if let Some((yaml, body)) = text.strip_prefix("---").and_then(|s| s.split_once("\n---")) {
+        let fields = YamlLoader::load_from_str(yaml)?
+            .into_iter()
+            .next()
+            .unwrap_or(Yaml::Null);
+        return Ok((fields, body.trim().to_owned()));
+    }
+    Ok((Yaml::Null, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use json::object;
+
+    #[test]
+    fn migrating_settings_keeps_explicit_modern_fields_and_skill_directories() {
+        let mut settings = object! {
+            queueMode:"all",steeringMode:"one-at-a-time",websockets:true,transport:"sse",
+            skills:{enableSkillCommands:false,customDirectories:["../shared-skills"]},enableSkillCommands:true,
+            retry:{maxDelayMs:800,provider:{maxRetryDelayMs:900,timeoutMs:300}}
+        };
+        migrate_settings(&mut settings);
+        let expected = object! {
+            queueMode:"all",steeringMode:"one-at-a-time",websockets:true,transport:"sse",
+            skills:["../shared-skills"],enableSkillCommands:true,
+            retry:{provider:{maxRetryDelayMs:900,timeoutMs:300}}
+        };
+        assert_eq!(settings, expected);
+        migrate_settings(&mut settings);
+        assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn nested_settings_inherit_fields_and_replace_arrays_and_nulls() {
+        let global = object! {a:{b:{x:1,y:2},c:[1,2]},d:true,defaultTools:["read"]};
+        let project = object! {a:{b:{x:3},c:[]},d:null,defaultTools:["+edit"]};
+        assert_eq!(
+            merge_settings(&global, &project),
+            object! {a:{b:{x:3,y:2},c:[]},d:null,defaultTools:["read","+edit"]}
+        );
+        assert_eq!(
+            merge_settings(&global, &object! {defaultTools:["edit"]})["defaultTools"],
+            json::array!["edit"]
+        );
+    }
+
+    #[test]
+    fn null_project_retry_group_overrides_disabled_global_retry() {
+        let global = object! {retry:{enabled:false}};
+        for project in [object! {retry:null}, object! {retry:{enabled:null}}] {
+            assert!(EnabledSetting::new("retry", &global, &project).get());
+        }
+        assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
+    }
+}

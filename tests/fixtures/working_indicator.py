@@ -1,0 +1,135 @@
+"""Drive working animation, provider-stream ownership of stdout, and modal suppression."""
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+plugin = r'''import fs from "node:fs";
+import {createAssistantMessageEventStream} from "@earendil-works/pi-ai";
+const wait=async(name)=>{while(!fs.existsSync(name))await new Promise(r=>setTimeout(r,10));};
+export default pi=>{
+    let ui;
+    pi.on("session_start",(_,ctx)=>{
+        ui=ctx.ui;
+        ui.setWorkingMessage("Contacting fixture");
+        ui.setWorkingIndicator({frames:["[A]","[B]"],intervalMs:35});
+    });
+    pi.on("message_start",async(event,ctx)=>{
+        if(event.message.role!=="user")return;
+        await wait("dialog");
+        await ctx.ui.input("Modal owns the screen","type here");
+        await wait("hide");
+        if(fs.existsSync("embedded-test")){
+            ctx.ui.setEditorComponent(()=>({
+                embedWorkingStatus:true,
+                getText(){return "";},setText(){},render(){return ["replacement editor"];},
+                setWorkingStatusIndicator(status){
+                    if(status){
+                        if(status.kind!=="working" || !status.renderInBorder(60).includes("Contacting fixture"))return;
+                        fs.writeFileSync("embedded-ready",status.renderSpinnerInBorder(60));
+                    }else fs.writeFileSync("embedded-cleared","");
+                }
+            }));
+            await wait("embedded-ready");
+        }
+        ui.setWorkingVisible(false);
+        ctx.ui.notify("Indicator hidden");
+        await wait("resume");
+        if(fs.existsSync("embedded-test")){
+            await wait("embedded-cleared");
+            ctx.ui.setEditorComponent();
+        }
+        ui.setWorkingIndicator({frames:[]});
+        ui.setWorkingMessage("Message only");
+        ui.setWorkingVisible(true);
+        await wait("default");
+        ui.setWorkingMessage();
+        ui.setWorkingIndicator();
+        await wait("stream");
+    });
+    pi.registerProvider("fixture",{api:"working-fixture",baseUrl:"fixture://local",apiKey:"fixture-key",
+        models:[{id:"demo",name:"Demo",reasoning:false,input:["text"],contextWindow:8192,maxTokens:128,
+                 cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}],
+        streamSimple(model){
+            const stream=createAssistantMessageEventStream();
+            const block={type:"text",text:""};
+            const msg={role:"assistant",content:[block],model:model.id,api:model.api,provider:model.provider,
+                timestamp:Date.now(),stopReason:"stop",usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
+            (async()=>{
+                stream.push({type:"start",partial:msg});
+                stream.push({type:"text_start",contentIndex:0,partial:msg});
+                for(const text of ["DeltaOne","DeltaTwo"]){
+                    block.text+=text;
+                    stream.push({type:"text_delta",contentIndex:0,delta:text,partial:msg});
+                    if(text==="DeltaOne")await wait("finish");
+                }
+                stream.push({type:"text_end",contentIndex:0,partial:msg,content:block.text});
+                stream.push({type:"done",reason:"stop",message:msg});
+                stream.end();
+            })();
+            return stream;
+        }});
+};'''
+for mode in ["regular", "fullscreen"]:
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        ext = root / "working.mjs"
+        ext.write_text(plugin)
+        if mode=="fullscreen":(root/"embedded-test").touch()
+        m, s = pty.openpty()
+        fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack("HHHH",24,72,0,0))
+        proc = subprocess.Popen([sys.argv[1], "--offline", "--no-session", "--tui-mode", mode,
+                                 "-e", str(ext), "--model", "fixture/demo"],
+                                env=dict(os.environ, HOME=folder, PI_CODING_AGENT_DIR=folder, NO_COLOR="1"),
+                                cwd=folder, stdin=s, stdout=s, stderr=s)
+        buf=bytearray()
+        def expect(marker):
+            deadline=time.monotonic()+60
+            while marker not in buf:
+                assert select.select([m],[],[],max(0,deadline-time.monotonic()))[0],(mode,marker,buf[-1400:])
+                buf.extend(os.read(m,32768))
+            i=buf.index(marker)+len(marker)
+            seen=bytes(buf[:i]);del buf[:i];return seen
+        def quiet(forbidden):
+            until=time.monotonic()+0.22
+            while time.monotonic()<until and select.select([m],[],[],max(0,until-time.monotonic()))[0]:
+                buf.extend(os.read(m,32768))
+            assert forbidden not in buf,(mode,forbidden,buf)
+        try:
+            expect(b"> ")
+            os.write(m,b"run\r")
+            expect(b"[A] Contacting fixture")
+            expect(b"[B] Contacting fixture")
+            (root/"dialog").touch()
+            expect(b"Modal owns the screen")
+            quiet(b"Contacting fixture")
+            os.write(m,b"ok\r")
+            expect(b"Contacting fixture")
+            (root/"hide").touch()
+            expect(b"Indicator hidden")
+            if mode=="fullscreen":assert (root/"embedded-ready").read_text() in ["[A]","[B]"]
+            quiet(b"Contacting fixture")
+            (root/"resume").touch()
+            seen=expect(b"Message only")
+            assert b"[A]" not in seen and b"[B]" not in seen,seen
+            (root/"default").touch()
+            expect("⠋ Working".encode())
+            (root/"stream").touch()
+            expect(b"DeltaOne")
+            quiet(b"Working")
+            (root/"finish").touch()
+            assert expect(b"DeltaTwo")==b"DeltaTwo"
+            expect(b"> ")
+            quiet(b"Working")
+            os.write(m,b"/quit\r")
+            assert proc.wait(timeout=20)==0
+        finally:
+            if proc.poll() is None:proc.kill()
+            os.close(m);os.close(s)

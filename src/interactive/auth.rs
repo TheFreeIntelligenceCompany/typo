@@ -1,0 +1,492 @@
+//! Interactive API key authentication for model providers.
+use super::{Agent, Args, Error, Events, printable};
+use crate::{
+    catalog,
+    connection::Connection,
+    resources,
+    session_picker::select_provider,
+    terminal::{Key, Mode, Terminal},
+};
+use json::{JsonValue as Value, object};
+use std::{collections::BTreeMap, io::Write};
+
+use crate::provider_names::PROVIDERS;
+
+struct Provider {
+    id: String,
+    name: String,
+    key_name: String,
+    api: bool,
+    oauth: bool,
+    subscription: bool,
+    radius_gateway: Option<String>,
+}
+
+fn providers(registry: &catalog::ProviderRegistrations) -> Result<Vec<Provider>, Error> {
+    let mut methods: BTreeMap<&str, (&str, &str)> = PROVIDERS
+        .iter()
+        .map(|&(id, name, key)| (id, (name, key)))
+        .collect();
+    methods.insert("openai-codex", ("OpenAI Codex", "API key"));
+    let (config, registrations) = registry.config(&resources::agent_dir()?)?;
+    for (id, provider) in config["providers"].entries() {
+        let entry = methods.entry(id).or_insert((id, "API key"));
+        if let Some(name) = provider["name"]
+            .as_str()
+            .or_else(|| registrations[id]["oauth"]["name"].as_str())
+        {
+            entry.0 = name;
+        }
+    }
+    let mut choices: Vec<_> = methods
+        .into_iter()
+        .map(|(id, (name, key))| Provider {
+            id: id.into(),
+            name: printable(name),
+            key_name: key.into(),
+            oauth: crate::extensions::oauth::supported(id, &config["providers"][id]),
+            subscription: if registrations[id]["oauth"].is_object() {
+                registrations[id]["oauth"]["isSubscription"] == true
+            } else {
+                matches!(
+                    id,
+                    "openai"
+                        | "openai-codex"
+                        | "anthropic"
+                        | "xai"
+                        | "github-copilot"
+                        | "meta"
+                        | "kimi-coding"
+                )
+            },
+            radius_gateway: crate::radius_catalog::gateway(id, &config["providers"][id])
+                .map(str::to_owned),
+            api: PROVIDERS.iter().any(|(p, _, _)| *p == id)
+                || config["providers"][id]["apiKey"].is_string()
+                || (id != "openai-codex" && !registrations[id]["oauth"].is_object()),
+        })
+        .collect();
+    choices.sort_by_cached_key(|p| p.name.to_lowercase());
+    Ok(choices)
+}
+
+pub(crate) fn completion_rows(
+    registry: &catalog::ProviderRegistrations,
+) -> Vec<(String, String, String)> {
+    providers(registry)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|provider| {
+            let oauth = if provider.subscription {
+                "subscription"
+            } else {
+                "account"
+            };
+            let kind = match (provider.oauth, provider.api) {
+                (true, true) => format!("{oauth}/API key"),
+                (true, false) => oauth.into(),
+                _ => "API key".into(),
+            };
+            let description = if provider.name == provider.id {
+                kind
+            } else {
+                format!("{} · {kind}", provider.name)
+            };
+            let search = format!(
+                "{} {} {} {}",
+                provider.id,
+                description,
+                if provider.oauth { "oauth" } else { "" },
+                if provider.api { "api_key" } else { "" }
+            );
+            (search, provider.id, description)
+        })
+        .collect()
+}
+fn field(title: &str, secret: bool) -> Result<Option<String>, Error> {
+    read_field(title, secret, false)
+}
+fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<String>, Error> {
+    let mut term = Terminal::open(Mode::DialogInput)?;
+    let mut value = String::new();
+    loop {
+        let visible = if secret {
+            "•".repeat(value.chars().count().min(term.width))
+        } else {
+            value.clone()
+        };
+        write!(term.output, "\x1b[H\x1b[2J{title}\r\n{visible}")?;
+        term.output.flush()?;
+        match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
+            Key::Enter if allow_blank || !value.trim().is_empty() => {
+                return Ok(Some(value.trim().into()));
+            }
+            Key::Text(ch) if !ch.is_control() => value.push(ch),
+            Key::Paste => value.extend(term.paste()?.chars().filter(|c| !c.is_control())),
+            Key::Erase => {
+                value.pop();
+            }
+            Key::Clear => value.clear(),
+            _ => {}
+        }
+    }
+}
+
+fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
+    if provider.id == crate::llama::ID {
+        let default =
+            std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| crate::llama::DEFAULT_URL.into());
+        let Some(entered) = read_field(&format!("llama.cpp server URL [{default}]"), false, true)?
+        else {
+            return Ok(None);
+        };
+        let url = crate::llama::normalize(if entered.is_empty() {
+            &default
+        } else {
+            &entered
+        })?;
+        let Some(key) = read_field("API key (optional)", true, true)? else {
+            return Ok(None);
+        };
+        let client = crate::llama::Client::new(&url, (!key.is_empty()).then(|| key.clone()))?;
+        client.list(false)?;
+        let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url.as_str()}};
+        if !key.is_empty() {
+            record["key"] = key.into()
+        }
+        return Ok(Some(record));
+    }
+    if provider.id == "amazon-bedrock" {
+        let options = [
+            "Bearer token",
+            "AWS profile",
+            "Existing AWS credential chain",
+        ]
+        .map(str::to_owned);
+        match select_provider("Select Amazon Bedrock authentication method:", &options, "")? {
+            None => return Ok(None),
+            Some(1) => {
+                return Ok(field("Enter AWS profile name", false)?
+                    .map(|profile| object! {"type":"api_key",env:object! {AWS_PROFILE:profile}}));
+            }
+            Some(2) => {
+                return Ok(crate::session_picker::confirm(
+                    "Configure AWS credentials, then press Enter to continue",
+                )?
+                .then(|| object! {"type":"api_key"}));
+            }
+            _ => {}
+        }
+    }
+    if provider.id == "google-vertex" {
+        let options = [
+            "Google Cloud API key",
+            "Application Default Credentials",
+            "Service account credentials file",
+        ]
+        .map(str::to_owned);
+        let Some(method) = select_provider(
+            "Select Google Vertex AI authentication method:",
+            &options,
+            "",
+        )?
+        else {
+            return Ok(None);
+        };
+        if method != 0 {
+            let Some(project) = field("Enter Google Cloud project ID", false)? else {
+                return Ok(None);
+            };
+            let Some(location) = field("Enter Google Cloud location", false)? else {
+                return Ok(None);
+            };
+            let mut stored = object! {"type":"api_key",env:object! {GOOGLE_CLOUD_PROJECT:project,GOOGLE_CLOUD_LOCATION:location}};
+            if method == 2 {
+                let Some(path) = field("Enter service account credentials file path", false)?
+                else {
+                    return Ok(None);
+                };
+                stored["env"]["GOOGLE_APPLICATION_CREDENTIALS"] = path.into();
+            }
+            return Ok(Some(stored));
+        }
+    }
+    let Some(key) = field(&format!("Enter {}", provider.key_name), true)? else {
+        return Ok(None);
+    };
+    let mut stored = object! {"type":"api_key",key:key};
+    if matches!(
+        provider.id.as_str(),
+        "cloudflare-ai-gateway" | "cloudflare-workers-ai"
+    ) {
+        let Some(account) = field("Enter Cloudflare account ID", false)? else {
+            return Ok(None);
+        };
+        stored["env"]["CLOUDFLARE_ACCOUNT_ID"] = account.into();
+        if provider.id == "cloudflare-ai-gateway" {
+            let Some(gateway) = field("Enter Cloudflare AI Gateway ID", false)? else {
+                return Ok(None);
+            };
+            stored["env"]["CLOUDFLARE_GATEWAY_ID"] = gateway.into();
+        }
+    }
+    Ok(Some(stored))
+}
+
+fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
+    if agent
+        .connection
+        .as_ref()
+        .is_some_and(|c| c.provider == provider)
+    {
+        let old = agent.connection.take().unwrap();
+        let mut next = Connection::load(
+            provider,
+            &old.model,
+            old.fallback_template.as_deref(),
+            &agent.prompt_resources.providers,
+        )?;
+        next.thinking = old.thinking;
+        agent.connection = Some(next);
+    }
+    Ok(())
+}
+
+pub(super) fn login(
+    agent: &mut Agent,
+    args: &Args,
+    reference: &str,
+    sink: &Events,
+) -> Result<(), Error> {
+    let mut choices = providers(&agent.prompt_resources.providers)?;
+    let reference = reference.trim();
+    let exact = choices.iter().position(|p| {
+        p.id.eq_ignore_ascii_case(reference) || p.name.eq_ignore_ascii_case(reference)
+    });
+    let direct = exact.is_some();
+    if let Some(index) = exact {
+        choices = vec![choices.remove(index)];
+    }
+    let oauth = choices.iter().any(|p| p.oauth);
+    let api = choices.iter().any(|p| p.api);
+    let use_oauth = if oauth && api {
+        let label = if direct
+            && !agent
+                .prompt_resources
+                .providers
+                .has_extension_oauth(&choices[0].id)
+        {
+            match choices[0].id.as_str() {
+                "openai" => "Sign in with ChatGPT",
+                "xai" => "Sign in with SuperGrok or X Premium",
+                "meta" => "Sign in with Meta",
+                _ => "Sign in with an account",
+            }
+        } else {
+            "Sign in with an account"
+        };
+        let options = [label.into(), "Sign in with an API key".into()];
+        let Some(index) = select_provider("Select authentication method:", &options, "")? else {
+            return Ok(());
+        };
+        index == 0
+    } else {
+        oauth
+    };
+    choices.retain(|p| if use_oauth { p.oauth } else { p.api });
+    let dir = resources::agent_dir()?;
+    let auth = resources::config(&dir, "auth.json")?;
+    let labels: Vec<_> = choices
+        .iter()
+        .map(|p| {
+            let status = if auth[&p.id].is_object() {
+                " · stored credential"
+            } else {
+                ""
+            };
+            let name = if use_oauth
+                && p.id == "meta"
+                && !agent.prompt_resources.providers.has_extension_oauth("meta")
+            {
+                "Meta (Muse subscription)"
+            } else {
+                &p.name
+            };
+            format!("{name} ({}){status}", p.id)
+        })
+        .collect();
+    let (provider, stored) = loop {
+        let p = if direct {
+            &choices[0]
+        } else {
+            let Some(index) = select_provider("Select provider to log in:", &labels, reference)?
+            else {
+                return Ok(());
+            };
+            &choices[index]
+        };
+        let stored = if use_oauth {
+            let registry = &agent.prompt_resources.providers;
+            if registry.has_extension_oauth(&p.id) {
+                registry
+                    .host
+                    .upgrade()
+                    .ok_or("OAuth extension host exited")?
+                    .oauth_login(&p.id, |update| {
+                        if let Some(message) = update["notice"].as_str() {
+                            println!("{}", printable(message));
+                        }
+                        Ok(())
+                    })?
+            } else if p.id == "anthropic" {
+                crate::anthropic_oauth::login()?
+            } else if p.id == "openrouter" {
+                crate::openrouter_oauth::login()?
+            } else if p.id == "openai" {
+                crate::chatgpt_oauth::login()?
+            } else if p.id == "github-copilot" {
+                match read_field(
+                    "GitHub Enterprise URL/domain (blank for github.com)",
+                    false,
+                    true,
+                )? {
+                    Some(domain) => crate::copilot_oauth::login(&domain)?,
+                    None => None,
+                }
+            } else if p.id == "xai" {
+                crate::xai_oauth::login()?
+            } else if p.id == "meta" {
+                crate::meta_oauth::login()?
+            } else if p.id == "kimi-coding" {
+                crate::kimi_oauth::login()?
+            } else if let Some(gateway) = &p.radius_gateway {
+                crate::radius_oauth::login(&p.name, gateway)?
+            } else {
+                crate::codex_oauth::login()?
+            }
+        } else {
+            credential(p)?
+        };
+        if let Some(stored) = stored {
+            break (p, stored);
+        }
+        if direct {
+            return Ok(());
+        }
+    };
+    resources::update_json(&dir, "auth.json", |doc| {
+        doc[&provider.id] = stored;
+        Ok(())
+    })?;
+    crate::radius_catalog::refresh_background(
+        &agent.prompt_resources.providers,
+        Some(&provider.id),
+        args.offline,
+    );
+    if provider.id == crate::llama::ID && !resources::offline(args.offline) {
+        crate::llama::refresh_stored(&agent.prompt_resources.providers)?;
+    }
+    let was_unknown = agent.connection.is_none();
+    refresh_current(agent, &provider.id)?;
+    let mut selected = None;
+    let mut guidance = None;
+    if was_unknown {
+        if let Some(default) = catalog::default_model(&provider.id) {
+            let available = catalog::available(&agent.prompt_resources.providers)?;
+            if let Some(model) = available
+                .iter()
+                .find(|m| m["provider"] == provider.id.as_str() && m["id"] == default)
+            {
+                for event in agent.switch_model(model, None, "set")? {
+                    agent.session_event(event, sink)?;
+                }
+                let settings = resources::update_global_settings(|s| {
+                    s["defaultProvider"] = provider.id.as_str().into();
+                    s["defaultModel"] = default.into();
+                    Ok(())
+                })?;
+                agent
+                    .extension_commands()
+                    .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+                selected = Some(default);
+            } else {
+                guidance = Some(format!("its default model \"{default}\" is not available"));
+            }
+        } else {
+            guidance = Some(format!(
+                "no default model is configured for provider \"{}\"",
+                provider.id
+            ));
+        }
+    }
+    let selection = selected
+        .map(|id| format!(" Selected {id}."))
+        .unwrap_or_default();
+    let success = if use_oauth {
+        "Logged in to"
+    } else {
+        "Saved API key for"
+    };
+    println!(
+        "{success} {}.{selection} Credentials saved to {}",
+        provider.name,
+        dir.join("auth.json").display()
+    );
+    if let Some(reason) = guidance {
+        println!(
+            "{success} {}, but {reason}. Use /model to select a model.",
+            provider.name
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
+    let dir = resources::agent_dir()?;
+    let auth = resources::config(&dir, "auth.json")?;
+    if !auth.is_object() {
+        return Err("Expected auth.json to contain an object".into());
+    }
+    let providers = providers(&agent.prompt_resources.providers)?;
+    let mut stored: Vec<_> = auth
+        .entries()
+        .filter(|(_, record)| matches!(record["type"].as_str(), Some("api_key" | "oauth")))
+        .map(|(id, record)| {
+            let name = providers
+                .iter()
+                .find(|p| p.id == id)
+                .map_or(id, |p| p.name.as_str());
+            (id, name, record["type"] == "oauth")
+        })
+        .collect();
+    stored.sort_by_cached_key(|p| p.1.to_lowercase());
+    if stored.is_empty() {
+        println!(
+            "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged."
+        );
+        return Ok(());
+    }
+    let labels = stored
+        .iter()
+        .map(|(id, name, _)| format!("{name} ({id}) · stored credential"))
+        .collect::<Vec<_>>();
+    let Some(index) = select_provider("Select provider to log out:", &labels, "")? else {
+        return Ok(());
+    };
+    let (id, name, oauth) = stored[index];
+    resources::update_json(&dir, "auth.json", |doc| {
+        doc.remove(id);
+        Ok(())
+    })?;
+    refresh_current(agent, id)?;
+    if oauth {
+        println!("Logged out of {}", printable(name))
+    } else {
+        println!(
+            "Removed stored API key for {}. Environment variables and models.json config are unchanged.",
+            printable(name)
+        );
+    }
+    Ok(())
+}

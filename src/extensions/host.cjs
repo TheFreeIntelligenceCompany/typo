@@ -1,0 +1,2517 @@
+// Trusted local Pi extensions share a module graph and tool state for the session.
+const { registerHooks, stripTypeScriptTypes, createRequire } = require("node:module");
+const { readFileSync, statSync } = require("node:fs");
+const path = require("node:path");
+const { fileURLToPath, pathToFileURL } = require("node:url");
+const { EventEmitter } = require("node:events");
+const { createInterface } = require("node:readline");
+const { isDeepStrictEqual } = require("node:util");
+const write = process.stdout.write.bind(process.stdout);
+process.stdout.write = process.stderr.write.bind(process.stderr);
+const {randomBytes,randomUUID} = require("node:crypto");
+const tools = new Map();
+let reportExtensions = [];
+let reportExtensionErrors = [];
+function rememberExtensionError(path,error) {
+    const message=String(error instanceof Error ? error.message : error);
+    if (reportExtensionErrors.length >= 100) reportExtensionErrors.shift();
+    reportExtensionErrors.push({path,error:message});
+}
+const toolSources = new Map();
+const toolRenderState = new Map();
+const markdownTransformers = [];
+let rendererSession;
+let themeApi, customUi, componentTools, transcriptApi, validationUrl;
+let componentBindings;
+let editorFactory, editorComponent, submittedEditorText, nativeEditorDraft;
+let embeddedWorking;
+function workingEditor(editor=editorComponent) {
+    return editor?.embedWorkingStatus===true && typeof editor.setWorkingStatusIndicator==="function";
+}
+function updateEmbeddedWorking(state) {
+    if(!workingEditor())return;
+    if(!state.active) {
+        if(embeddedWorking)editorComponent.setWorkingStatusIndicator(undefined);
+        embeddedWorking=undefined;
+    } else {
+        const first=!embeddedWorking;
+        embeddedWorking??={
+            kind:"working",
+            renderSpinnerInBorder(width){return componentTools.truncateToWidth(this.spinner,width,"");},
+            renderInBorder(width){return componentTools.truncateToWidth(this.line,width,"");},
+            render(width){return ["",this.renderInBorder(width)];},
+            invalidate(){scheduleWidgets();}
+        };
+        const color=editorComponent.borderColor ?? themeApi.theme.getThinkingBorderColor(workingLevel ?? "off");
+        embeddedWorking.spinner=state.verbatim ? state.frame : color(state.frame);
+        embeddedWorking.line=(state.frame ? embeddedWorking.spinner+" " : "")+color(state.message);
+        if(first)editorComponent.setWorkingStatusIndicator(embeddedWorking);
+    }
+    scheduleWidgets();
+}
+const nativeEditorInput=Symbol.for("pi-port.native-editor-input");
+function replaceEditor(factory,data) {
+    resizeWidgets(data.terminalSize?.columns,data.terminalSize?.rows);
+    const text=editorComponent?.getText() ?? (data.editorDraft ? data.editorDraft.before+data.editorDraft.after : "");
+    if(editorComponent && "focused" in editorComponent) editorComponent.focused=false;
+    if(embeddedWorking && workingEditor())editorComponent.setWorkingStatusIndicator(undefined);
+    embeddedWorking=undefined;
+    nativeEditorDraft=text;
+    editorFactory=factory;
+    editorComponent=undefined;
+    if(factory){
+        const theme=themeApi.theme, color=name=>text=>theme.fg(name,text);
+        const editorTheme={borderColor:color("borderMuted"),selectList:{
+            selectedPrefix:color("accent"),selectedText:color("accent"),description:color("muted"),
+            scrollInfo:color("muted"),noMatch:color("muted")
+        }};
+        const bindings=customUi.createKeybindings(componentBindings,componentTools.matchesKey);
+        const component=factory({terminal:widgetTerminal,requestRender:scheduleWidgets},editorTheme,bindings);
+        component.onSubmit=value=>{submittedEditorText=value;};
+        component.onChange=()=>scheduleWidgets();
+        component.setText(text);
+        if(component.borderColor!==undefined)component.borderColor=editorTheme.borderColor;
+        component.setPaddingX?.(runtimeState?.settings?.editorPaddingX ?? 0);
+        component.setAutocompleteMaxVisible?.(runtimeState?.settings?.autocompleteMaxVisible ?? 5);
+        component.setAutocompleteProvider?.(completionProvider ?? baseCompletion);
+        if(component.actionHandlers instanceof Map){
+            const delegate=()=>{component[nativeEditorInput]=true;};
+            component.onEscape??=delegate;
+            component.onCtrlD??=delegate;
+            component.onPasteImage??=delegate;
+            component.onExtensionShortcut??=()=>false;
+            for(const action of Object.keys(bindings.getResolvedBindings())) if(action.startsWith("app."))component.actionHandlers.set(action,delegate);
+        }
+        editorComponent=component;
+        if("focused" in component)component.focused=true;
+    }
+    write(JSON.stringify({workingStatus:{embedded:workingEditor()}})+"\n");
+    publishWidgets();
+    return text;
+}
+function editorEvent(request){
+    if(!editorComponent)return {native:true};
+    const editor=editorComponent;
+    if(request.text!==nativeEditorDraft && request.text!==editor.getText())editor.setText(request.text);
+    submittedEditorText=undefined;
+    editor[nativeEditorInput]=false;
+    if(request.data!==undefined)editor.handleInput?.(request.data);
+    const result={text:editor.getText(),submit:submittedEditorText,native:editor[nativeEditorInput]};
+    nativeEditorDraft=result.text;
+    if(submittedEditorText!==undefined){editor.setText("");nativeEditorDraft="";}
+    publishWidgets();
+    return result;
+}
+const sgr=/\x1b\[[0-9;:]*m/g;
+function safeRendererLine(text) {
+    const strip=require("node:util").stripVTControlCharacters;
+    let out="", last=0;
+    for(const match of text.matchAll(sgr)) {
+        out+=strip(text.slice(last,match.index))+match[0];
+        last=match.index+match[0].length;
+    }
+    return out+strip(text.slice(last));
+}
+
+const terminalInputListeners = new Set();
+function inputListenerCount() {
+    write(JSON.stringify({terminalInputListeners:terminalInputListeners.size}) + "\n");
+}
+function addTerminalInputListener(listener) {
+    terminalInputListeners.add(listener);
+    inputListenerCount();
+    return () => { if (terminalInputListeners.delete(listener)) inputListenerCount(); };
+}
+function handleTerminalInput(data) {
+    for (const handler of terminalInputListeners) {
+        const result = handler(data);
+        if (result?.consume) return "";
+        if (result?.data !== undefined) data = result.data;
+    }
+    return data;
+}
+const terminalWidgets = new Map();
+const terminalStatuses = new Map();
+let toolsExpanded = false;
+let workingStyle, workingLevel;
+function publishWorkingStyle(level) {
+    workingLevel=level;
+    let style;
+    try {
+        style=themeApi.theme.getThinkingBorderColor(level)("X").split("X");
+    } catch {
+        // An extension can install a Theme with only its component's colors.
+        style=["",""];
+    }
+    const encoded=JSON.stringify(style);
+    if(encoded!==workingStyle) {
+        workingStyle=encoded;
+        write(JSON.stringify({workingStatus:{style}})+"\n");
+    }
+}
+const widgetTerminal = {columns:80,rows:24};
+let customHeader;
+let customFooter;
+function setTerminalHeader(factory,data) {
+    resizeWidgets(data.terminalSize?.columns,data.terminalSize?.rows);
+    customHeader?.dispose?.();
+    customHeader=undefined;
+    if (factory) {
+        customHeader=factory({terminal:widgetTerminal,requestRender:scheduleWidgets},themeApi.theme);
+        customHeader.setExpanded?.(toolsExpanded);
+    }
+    publishWidgets();
+}
+function updateToolsExpanded(expanded) {
+    if(toolsExpanded===expanded) return;
+    toolsExpanded=expanded;
+    customHeader?.setExpanded?.(expanded);
+    if(customHeader) scheduleWidgets();
+}
+let footerProviderCount = 0;
+function createFooterData() {
+    const fs = require("node:fs");
+    const {spawnSync} = require("node:child_process");
+    const git = (...args) => {
+        const result = spawnSync("git", ["--no-optional-locks", ...args], {encoding:"utf8",stdio:["ignore","pipe","ignore"]});
+        return result.status === 0 ? result.stdout.trim() : undefined;
+    };
+    let head, tables;
+    for (let directory = process.cwd(); ; directory = path.dirname(directory)) {
+        const marker = path.join(directory,".git");
+        if (fs.existsSync(marker)) {
+            try {
+                let gitDir = marker;
+                if (fs.statSync(marker).isFile()) {
+                    const pointer = fs.readFileSync(marker,"utf8").trim();
+                    if (!pointer.startsWith("gitdir: ")) break;
+                    gitDir = path.resolve(directory,pointer.slice(8));
+                }
+                const candidate = path.join(gitDir,"HEAD");
+                if (!fs.existsSync(candidate)) break;
+                head = candidate;
+                const common = path.join(gitDir,"commondir");
+                const shared = fs.existsSync(common) ? path.resolve(gitDir,fs.readFileSync(common,"utf8").trim()) : gitDir;
+                tables = path.join(shared,"reftable","tables.list");
+            } catch { /* Unreadable repository metadata. */ }
+            break;
+        }
+        if (directory === path.dirname(directory)) break;
+    }
+    const callbacks = new Set();
+    function readBranch() {
+        if (!head) return null;
+        try {
+            const ref = fs.readFileSync(head,"utf8").trim();
+            if (ref === "ref: refs/heads/.invalid") return git("symbolic-ref","--quiet","--short","HEAD") ?? "detached";
+            return ref.startsWith("ref: refs/heads/") ? ref.slice(16) : "detached";
+        } catch { return null; }
+    }
+    let branch = readBranch();
+    function refresh() {
+        const next = readBranch();
+        if (next === branch) return;
+        branch = next;
+        for (const callback of callbacks) {
+            try {callback();} catch(error) {console.error("Footer branch listener failed:",error);}
+        }
+        scheduleWidgets();
+    }
+    const files = head ? [head] : [];
+    if (tables && fs.existsSync(tables)) files.push(tables);
+    for (const file of files) fs.watchFile(file,{persistent:false,interval:200},refresh);
+    return {
+        provider:{
+            getGitBranch:()=>branch, getExtensionStatuses:()=>terminalStatuses,
+            getAvailableProviderCount:()=>footerProviderCount,
+            onBranchChange(callback){callbacks.add(callback);return ()=>callbacks.delete(callback);}
+        },
+        dispose(){for(const file of files) fs.unwatchFile(file,refresh);callbacks.clear();}
+    };
+}
+function setTerminalFooter(factory,data) {
+    resizeWidgets(data.terminalSize?.columns,data.terminalSize?.rows);
+    customFooter?.component.dispose?.();
+    customFooter?.data.dispose();
+    customFooter=undefined;
+    if(factory) {
+        const data=createFooterData();
+        try {
+            const component=factory({terminal:widgetTerminal,requestRender:scheduleWidgets},themeApi.theme,data.provider);
+            customFooter={component,data};
+        } catch(error) {data.dispose();throw error;}
+    }
+    publishWidgets();
+}
+// A wrapper owns its items until selection, including extension-defined fields.
+const completionFactories = [];
+let completionProvider, completionTriggers = [], completionRequest, completionResult;
+let completionGeneration=0;
+let lastCompletionTask=Promise.resolve();
+const completionContext = new (require("node:async_hooks").AsyncLocalStorage)();
+const baseCompletion = {
+    async getSuggestions(lines,cursorLine,cursorCol,options={}) {
+        const state=completionContext.getStore();
+        if(!state || state.controller.signal.aborted) return null;
+        const line=(lines[cursorLine] ?? "").slice(0,cursorCol);
+        const match=line.trimStart().match(/^\/(\S+) (.*)$/u);
+        const command=match && commands.get(match[1]);
+        if(!options.force && command?.getArgumentCompletions && !/(?:^|\s)@[^\s]*$/u.test(line)){
+            const items=await command.getArgumentCompletions(match[2]);
+            return Array.isArray(items) && items.length ? {items,prefix:match[2]} : null;
+        }
+        const before=[...lines.slice(0,cursorLine),line].join("\n");
+        return new Promise(resolve=>{
+            const token=++state.serial;
+            state.delegates.set(token,{before,force:options.force??false,resolve});
+            publishWidgets();
+        });
+    },
+    shouldTriggerFileCompletion(lines,line,col){
+        const before=(lines[line] ?? "").slice(0,col).trim();
+        return !before.startsWith("/") || before.includes(" ");
+    },
+    applyCompletion(lines,cursorLine,cursorCol,item,prefix) {
+        const current=lines[cursorLine], start=current.slice(0,cursorCol-prefix.length);
+        let rest=current.slice(cursorCol);
+        if ((prefix.startsWith('"') || prefix.startsWith('@"')) && item.value.endsWith('"') && rest.startsWith('"')) rest=rest.slice(1);
+        const slash=prefix.startsWith("/") && !start.trim() && !prefix.slice(1).includes("/");
+        const directory=item.label.endsWith("/");
+        const suffix=slash || (prefix.startsWith("@") && !directory) ? " " : "";
+        const inserted=(slash?"/":"")+item.value+suffix;
+        const next=[...lines];
+        next[cursorLine]=start+inserted+rest;
+        return {lines:next,cursorLine,cursorCol:start.length+inserted.length-(directory && item.value.endsWith('"')?1:0)};
+    }
+};
+function registerCompletion(factory) {
+    cancelCompletion();
+    completionFactories.push(factory);
+    completionGeneration++;
+    const triggers=new Set(["@","#"]);
+    completionProvider=baseCompletion;
+    for (const wrap of completionFactories) {
+        completionProvider=wrap(completionProvider);
+        for(const c of completionProvider.triggerCharacters ?? []) if(typeof c==="string" && c.length===1 && !/\s/.test(c)) triggers.add(c);
+    }
+    completionTriggers=[...triggers];
+    publishWidgets();
+}
+function cancelCompletion(id) {
+    if(id !== undefined && completionRequest?.id !== id) return;
+    completionRequest?.controller.abort();
+    for(const pending of completionRequest?.delegates.values() ?? [])pending.resolve(null);
+    completionRequest=undefined;
+    completionResult=undefined;
+}
+async function queryCompletion(request) {
+    cancelCompletion();
+    const controller=new AbortController();
+    const state={id:request.id,controller,request,provider:completionProvider ?? baseCompletion,serial:0,delegates:new Map()};
+    completionRequest=state;
+    const previous=lastCompletionTask;
+    const task=async()=>{
+        await previous;
+        if(controller.signal.aborted) return null;
+        if(!request.force && !request.explicit && !request.lines[request.cursorLine].trimStart().startsWith("/")) {
+            await new Promise(resolve=>setTimeout(resolve,20));
+            if(controller.signal.aborted) return null;
+        }
+        try {
+            const args=[request.lines,request.cursorLine,request.cursorCol];
+            if(!request.force || (state.provider.shouldTriggerFileCompletion?.(...args) ?? true))
+                return await completionContext.run(state,()=>state.provider.getSuggestions(...args,{signal:controller.signal,force:request.force}));
+        } catch(error) {if(!controller.signal.aborted)console.error("Autocomplete provider failed:",error);}
+        return null;
+    };
+    lastCompletionTask=task();
+    const result=await lastCompletionTask;
+    if(controller.signal.aborted || completionRequest!==state) return;
+    state.items=Array.isArray(result?.items) ? result.items.filter(item=>typeof item?.label==="string" && typeof item.value==="string") : [];
+    state.prefix=typeof result?.prefix==="string" ? result.prefix : "";
+    const exact=state.prefix ? state.items.findIndex(item=>item.value===state.prefix) : -1;
+    const index=exact>=0 ? exact : state.items.findIndex(item=>item.value.startsWith(state.prefix));
+    completionResult={id:state.id,prefix:state.prefix,selected:Math.max(0,index),items:state.items.map(({label,description})=>({label,description}))};
+    publishWidgets();
+}
+function applyCompletion(request) {
+    const state=completionRequest;
+    if(!state || state.id!==request.id || !state.items?.[request.index]) return null;
+    const {lines,cursorLine,cursorCol}=state.request;
+    try {
+        const result=state.provider.applyCompletion(lines,cursorLine,cursorCol,state.items[request.index],state.prefix);
+        return Array.isArray(result?.lines) && result.lines.every(line=>typeof line==="string") ? result : null;
+    } catch(error) {
+        console.error("Applying autocomplete failed:",error);
+        return null;
+    } finally {cancelCompletion();}
+}
+let widgetRefresh;
+let lastWidgetRows;
+function publishWidgets() {
+    if(widgetRefresh) clearImmediate(widgetRefresh);
+    widgetRefresh=undefined;
+    const layout={above:[],below:[]};
+    if(editorComponent) {
+        layout.editor=editorComponent.render(widgetTerminal.columns).slice(0,widgetTerminal.rows).map((line,row)=>{
+            const marker=line.indexOf(componentTools.CURSOR_MARKER);
+            if(marker!==-1){
+                layout.editorCursor={row,col:Math.min(widgetTerminal.columns-1,componentTools.visibleWidth(line.slice(0,marker)))};
+                line=line.replace(componentTools.CURSOR_MARKER,"");
+            }
+            return componentTools.truncateToWidth(safeRendererLine(line.replace(/[\r\n\t]/g," ")),widgetTerminal.columns,"");
+        });
+    }
+    const argumentCommands=[...commands].filter(([,cmd])=>typeof cmd.getArgumentCompletions==="function").map(([key])=>key);
+    if (argumentCommands.length) layout.completionArguments=argumentCommands;
+    if(completionProvider || argumentCommands.length){
+        if(completionProvider)layout.completionTriggers=completionTriggers;
+        layout.completionGeneration=completionGeneration;
+        layout.completion=completionResult;
+        if(completionRequest?.delegates.size) {
+            layout.baseRequest=completionRequest.id;
+            layout.delegates=[...completionRequest.delegates].map(([token,{before,force}])=>({token,before,force}));
+        }
+    }
+    for(const {component,placement} of terminalWidgets.values()) {
+        const rows=component.render(widgetTerminal.columns);
+        if(!Array.isArray(rows)) continue;
+        for(const line of rows) {
+            if(layout[placement].length>=widgetTerminal.rows) break;
+            if(typeof line==="string") layout[placement].push(safeRendererLine(line));
+        }
+    }
+    if (customHeader) {
+        layout.header=customHeader.render(widgetTerminal.columns).filter(line=>typeof line==="string").map(safeRendererLine);
+    }
+    if (customFooter) {
+        layout.footer = customFooter.component.render(widgetTerminal.columns)
+            .slice(0,widgetTerminal.rows).filter(line=>typeof line==="string").map(safeRendererLine);
+    } else if (terminalStatuses.size) {
+        layout.status = [...terminalStatuses].sort(([a],[b])=>a.localeCompare(b))
+            .map(([,value])=>safeRendererLine(value.replace(/[\r\n\t]/g," ").replace(/ +/g," ").trim())).join(" ");
+    }
+    const encoded=JSON.stringify(layout);
+    if(encoded!==lastWidgetRows) {
+        lastWidgetRows=encoded;
+        write(JSON.stringify({widgetLayout:layout})+"\n");
+    }
+}
+function scheduleWidgets() {
+    if(!widgetRefresh) widgetRefresh=setImmediate(()=>{
+        try {publishWidgets();} catch(e){console.error("Widget render failed:",e.message);}
+    });
+}
+function resizeWidgets(columns,rows) {
+    if(!columns || !rows || (columns===widgetTerminal.columns && rows===widgetTerminal.rows))return;
+    Object.assign(widgetTerminal,{columns,rows});
+    for(const {component} of terminalWidgets.values()) component.invalidate?.();
+    customFooter?.component.invalidate?.();
+    customHeader?.invalidate?.();
+    editorComponent?.invalidate?.();
+    if(terminalWidgets.size || customFooter || customHeader || editorComponent) scheduleWidgets();
+}
+function setTerminalWidget(key,content,options,data) {
+    resizeWidgets(data.terminalSize?.columns,data.terminalSize?.rows);
+    terminalWidgets.get(key)?.component.dispose?.();
+    terminalWidgets.delete(key);
+    if(content!==undefined) {
+        const component=Array.isArray(content) ? {
+            render:()=>[...content.slice(0,10).map(line=>" "+line),...(content.length>10?[" ... (widget truncated)"]:[])],
+        } : content({terminal:widgetTerminal,requestRender:scheduleWidgets},themeApi.theme);
+        terminalWidgets.set(key,{component,placement:options?.placement==="belowEditor"?"below":"above"});
+    }
+    publishWidgets();
+}
+function clearWidgets() {
+    workingLevel=workingStyle=undefined;
+    write(JSON.stringify({workingStatus:{message:null,visible:true,indicator:null,style:null,embedded:false}})+"\n");
+    const hadCompletion=Boolean(completionProvider);
+    cancelCompletion();
+    completionFactories.length=0;
+    completionProvider=undefined;
+    if(embeddedWorking && workingEditor())editorComponent.setWorkingStatusIndicator(undefined);
+    embeddedWorking=undefined;
+    const hadEditor=Boolean(editorComponent);
+    editorFactory=editorComponent=undefined;
+    if(!hadEditor && !hadCompletion && !terminalWidgets.size && !terminalStatuses.size && !customFooter && !customHeader)return;
+    customHeader?.dispose?.();
+    customHeader=undefined;
+    customFooter?.component.dispose?.();
+    customFooter?.data.dispose();
+    customFooter=undefined;
+    terminalStatuses.clear();
+    for(const {component} of terminalWidgets.values()) component.dispose?.();
+    terminalWidgets.clear();
+    publishWidgets();
+}
+function renderTool(request, display) {
+    const tool = tools.get(request.name);
+    if (!tool) return {};
+    const id = request.id;
+    if (rendererSession!==display.session) {
+        toolRenderState.clear();
+        rendererSession=display.session;
+    }
+    const cached = toolRenderState.get(id) ?? {};
+    cached.state ??= {};
+    cached.args = request.args ?? cached.args ?? {};
+    toolRenderState.set(id, cached);
+    const result = {args:cached.args};
+    const theme=themeApi.theme;
+    for (const method of ["renderCall", "renderResult"]) {
+        if (typeof tool[method] !== "function" || (method === "renderResult" && !request.result)) continue;
+        const ctx = {
+            cwd:display.cwd, args:cached.args, toolCallId:id, expanded:display.expanded,
+            argsComplete:true, executionStarted:true, isPartial:request.partial, isError:!!request.error,
+            showImages:display.showImages, state:cached.state, lastComponent:cached[method], invalidate:()=>cached.refresh?.(),
+        };
+        try {
+            const component = method === "renderCall" ? tool.renderCall(cached.args,theme,ctx) :
+                tool.renderResult({content:request.result.content, details:request.result.details},
+                    {expanded:ctx.expanded,isPartial:ctx.isPartial},theme,ctx);
+            const lines = component.render(display.width);
+            if (!Array.isArray(lines) || lines.some(line=>typeof line!=="string")) throw Error("Invalid rendered component");
+            result[method] = lines.map(safeRendererLine).join("\n");
+            cached[method] = component;
+        } catch { delete cached[method]; }
+    }
+
+    return result;
+}
+let catalog;
+const hooks = new Map();
+const messageRenderers = new Map();
+const entryRenderers = new Map();
+const controllers = new Map();
+const requestContexts = new Map();
+const commands = new Map();
+let sessionCommands;
+let runtimeState;
+// Bedrock's SDK payload uses Uint8Array for blobs. The Rust transport carries them as base64.
+function convertBedrockBlobs(payload, convert) {
+    function visit(block) {
+        for (const source of [block.image?.source, block.document?.source, block.video?.source]) {
+            if (source?.bytes !== undefined) source.bytes = convert(source.bytes);
+        }
+        const reasoning = block.reasoningContent;
+        if (reasoning?.redactedContent !== undefined) reasoning.redactedContent = convert(reasoning.redactedContent);
+        for (const part of block.toolResult?.content ?? []) visit(part);
+    }
+    for (const message of payload.messages ?? []) {
+        for (const block of message.content ?? []) visit(block);
+    }
+}
+function requireRuntime() {
+    if (!runtimeState) throw Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+    return runtimeState;
+}
+
+function selectThinkingLevel(model, requested) {
+    if (!model?.reasoning) return "off";
+    const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    const nearest = Math.max(0, levels.indexOf(requested));
+    const order = [...levels.slice(nearest), ...levels.slice(0, nearest).reverse()];
+    return order.find(level => {
+        const mapped = model.thinkingLevelMap?.[level];
+        return mapped !== null && (mapped !== undefined || (level !== "xhigh" && level !== "max"));
+    }) ?? "off";
+}
+let scopedModels;
+const shortcuts = new Map();
+const flagValues = new Map();
+const dialogs = new Map();
+
+function reportError(path,event,err,ctx,update) {
+    rememberExtensionError(path,err);
+    const error = err instanceof Error ? err.message : String(err);
+    if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error,stack:err?.stack});
+    else console.error("Extension error (" + path + "): " + error);
+}
+
+function appendExtensionEntry(path, fields) {
+    requireRuntime();
+    const context = extensionContext.getStore();
+    if (!context?.sessionActions || !controllers.has(context.requestId)) {
+        throw Error("Session entries are unavailable in this extension callback");
+    }
+    const session = context.sessionData;
+    let id;
+    do { id = randomBytes(4).toString("hex"); }
+    while (session.entries.some(entry => entry.id === id));
+    const entry = {...fields,id,parentId:context.ctx.sessionManager.getLeafId(),timestamp:new Date().toISOString()};
+    // The SDK returns synchronously. Rust serializes the durable update.
+    session.entries.push(entry);
+    session.leafId = id;
+    void registryOperation("session.appendEntry", entry).then(saved => {
+        Object.assign(entry, saved);
+    }).catch(error => {
+        if (!controllers.has(context.requestId)) return;
+        session.entries = session.entries.filter(item => item.id !== id);
+        if (session.leafId === id) session.leafId = entry.parentId;
+        reportError(path,"append_entry",error,context.ctx,context.update);
+    });
+    return entry;
+}
+
+function prepareToolLoadout(declared, ctx, update) {
+    const active = new Set(declared.map(tool => tool.name));
+    const registry = new Map(catalog.builtins.map(tool => [tool.name, tool]));
+    for (const tool of Object.values(requireRuntime().mcpToolInfo ?? {})) registry.set(tool.name, tool);
+    for (const [name, tool] of tools) registry.set(name, tool);
+    for (const tool of declared) if (!registry.has(tool.name)) registry.set(tool.name, tool);
+    for (const name of registry.keys()) {
+        if (catalog.excluded.has(name) || (catalog.allowed && !catalog.allowed.has(name))) registry.delete(name);
+    }
+    const getExposure = name => registry.get(name)?.exposure ?? "direct";
+    const registered = [...registry.values()];
+    const loadout = {
+        declared: declared.map(tool => ({...registry.get(tool.name), ...tool})),
+        callable: registered.filter(({name}) => {
+            const exposure = getExposure(name);
+            return exposure === "codemode" || exposure === "deferred" ||
+                (exposure === "direct" && active.has(name));
+        }),
+        registered,
+        getExposure,
+        getNamespace: name => registry.get(name)?.namespace,
+    };
+    const descriptions = new Map();
+    const hiddenDeclarations = new Set();
+    for (const {name} of declared) {
+        const tool = tools.get(name);
+        if (typeof tool?.prepareLoadout !== "function") continue;
+        try {
+            const changes = tool.prepareLoadout(loadout);
+            for (const [name, description] of Object.entries(changes?.descriptions ?? {})) descriptions.set(name, description);
+            for (const name of changes?.hiddenDeclarations ?? []) hiddenDeclarations.add(name);
+        } catch (error) {
+            reportError(toolSources.get(name)?.path, "prepare_loadout", error, ctx, update);
+        }
+    }
+    return {descriptions:Object.fromEntries(descriptions), hiddenDeclarations:[...hiddenDeclarations]};
+}
+
+async function transformContext(event,data,ctx,update) {
+    const projection = projectionEntries(data);
+    let messages = structuredClone(projection.flatMap(entry => entry.messages));
+    if (event.head) messages.unshift(event.head);
+    if (event.patch) messages.push(event.patch);
+    for (const type of ["context","context_with_system"]) {
+        for (const {path,handler} of hooks.get(type) ?? []) {
+            try {
+                if (type === "context") {
+                    const visible = messages.filter(message => message.role !== "system");
+                    const before = visible.slice();
+                    const result = await handler({type,messages:visible},ctx);
+                    const next = result?.messages ?? visible;
+                    if (next.length === before.length && next.every((message,i) => message === before[i])) continue;
+                    const system = transcriptApi.getCurrentSystemMessage(messages);
+                    messages = system ? [system,...next] : next;
+                } else {
+                    const hadSystem = messages[0]?.role === "system";
+                    const result = await handler({type,messages},ctx);
+                    messages = result?.messages ?? messages;
+                    if (hadSystem && messages[0]?.role !== "system")
+                        reportError(path,type,"Handler removed the leading system message; the request has no prompt or initial tool declarations. Keep it at index 0 or replace a dropped prefix with getCurrentSystemMessage().",ctx,update);
+                }
+            } catch (err) { reportError(path,type,err,ctx,update); }
+        }
+    }
+    return messages;
+}
+
+// Pi uses jiti to resolve a source tree before TypeScript has been built.
+function resolveSourceImport(specifier, context, next, originalError) {
+    if (!context.parentURL?.startsWith("file:") || !/^(?:\.{1,2}\/|\/|file:)/.test(specifier))
+        throw originalError;
+    const url = new URL(specifier, context.parentURL);
+    const base = fileURLToPath(url);
+    const extension = path.extname(base);
+    const candidates = [];
+    if (/^\.[cm]?js$/.test(extension)) {
+        candidates.push(base.slice(0,-2) + "ts");
+    } else if (!extension || originalError.code === "ERR_UNSUPPORTED_DIR_IMPORT") {
+        const extensions = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"];
+        candidates.push(...extensions.map(ext => base + ext));
+        candidates.push(...extensions.map(ext => path.join(base, "index" + ext)));
+    }
+    for (const file of candidates) {
+        if (!statSync(file, {throwIfNoEntry:false})?.isFile()) continue;
+        const candidate = pathToFileURL(file);
+        candidate.search = url.search;
+        candidate.hash = url.hash;
+        return next(candidate.href, context);
+    }
+    throw originalError;
+}
+
+function loadTypeScriptSource(url, context) {
+    const pathname = new URL(url).pathname;
+    const source = stripTypeScriptTypes(readFileSync(new URL(url), "utf8"), {mode:"transform", sourceUrl:url, sourceMap:true});
+    let format = "module";
+    if (pathname.endsWith(".cts")) format = "commonjs";
+    else if (!pathname.endsWith(".mts")) {
+        // Ambiguous .ts files follow Node's syntax detection. A CommonJS
+        // extension can export its factory through module.exports.
+        try {
+            require("node:vm").compileFunction(source, ["require", "module", "exports", "__dirname", "__filename"]);
+            format = "commonjs";
+        } catch (err) {
+            if (!(err instanceof SyntaxError)) throw err;
+        }
+    }
+    // Importing CommonJS through the ESM loader can re-read the raw .cts
+    // file in Node 24. Load it through the CommonJS hook once so both module
+    // systems share its transformed exports and execution cache.
+    if (format === "commonjs" && context.conditions.includes("import"))
+        createRequire(url)(fileURLToPath(url));
+    return {format,source,shortCircuit:true};
+}
+
+function installModuleHooks(request, transcriptUrl) {
+    const modules = new Map([
+        ["typebox", request.typebox],
+        ["@earendil-works/pi-tui", request.renderComponents],
+        ["@earendil-works/pi-coding-agent", `
+            export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
+            export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
+            export const CONFIG_DIR_NAME = ".pi";
+            export const getAgentDir = () => ${JSON.stringify(request.agentDir)};
+            export class DynamicBorder {
+                constructor(color = text => theme.fg("border", text)) { this.color = color; }
+                invalidate() {}
+                render(width) { return [this.color("─".repeat(Math.max(1, width)))]; }
+            }
+            const formatKeyText = (key, capitalize = false) => key.split("/").map(chord =>
+                chord.split("+").map(part => {
+                    const label = process.platform === "darwin" && part.toLowerCase() === "alt" ? "option" : part;
+                    return capitalize ? label.charAt(0).toUpperCase() + label.slice(1) : label;
+                }).join("+")).join("/");
+            const boundKeys = action => globalThis[Symbol.for("pi-port.select-keybindings")].getKeys(action).join("/");
+            export const keyText = action => formatKeyText(boundKeys(action));
+            export const keyDisplayText = action => formatKeyText(boundKeys(action), true);
+            export const keyHint = (action, description) => theme.fg("dim", keyText(action)) + theme.fg("muted", " " + description);
+            export const rawKeyHint = (key, description) => theme.fg("dim", formatKeyText(key)) + theme.fg("muted", " " + description);
+            export const defineTool = definition => definition;
+            export const isToolCallEventType = (name, event) => name === event.toolName;
+            export const isBashToolResult = e => e.toolName === "bash";
+            export const isPowerShellToolResult = e => e.toolName === "powershell";
+            export const isEditToolResult = e => e.toolName === "edit";
+            export const isReadToolResult = e => e.toolName === "read";
+            export const isWriteToolResult = e => e.toolName === "write";
+            export const isFindToolResult = e => e.toolName === "find";
+            export const isGrepToolResult = e => e.toolName === "grep";
+            export const isLsToolResult = e => e.toolName === "ls";
+        `],
+        ["@earendil-works/pi-ai", `
+            import {Type} from "typebox";
+            export {Type};
+            export {validateToolCall, validateToolArguments} from ${JSON.stringify(validationUrl)};
+            export * from ${JSON.stringify(transcriptUrl)};
+            ${request.streamHelpers}
+            export function StringEnum(values, options) {
+                return Type.Unsafe({type:"string", enum:values,
+                    ...(options?.description && {description:options.description}),
+                    ...(options?.default && {default:options.default})});
+            }
+        `]
+    ]);
+    registerHooks({
+        resolve(name, context, next) {
+            if (modules.has(name)) {
+                if (!context.parentURL?.startsWith("pi-extension:")) {
+                    try { return next(name, context); }
+                    catch (err) { if (!["MODULE_NOT_FOUND","ERR_MODULE_NOT_FOUND"].includes(err.code)) throw err; }
+                }
+                return {url:"pi-extension:"+name, shortCircuit:true};
+            }
+            try { return next(name, context); }
+            catch (err) {
+                if (err.code !== "ERR_MODULE_NOT_FOUND" && err.code !== "ERR_UNSUPPORTED_DIR_IMPORT") throw err;
+                return resolveSourceImport(name,context,next,err);
+            }
+        },
+        load(url, context, next) {
+            if (url.startsWith("pi-extension:")) return {
+                format:"module", source:modules.get(url.slice("pi-extension:".length)), shortCircuit:true
+            };
+            const pathname = url.startsWith("file:") ? new URL(url).pathname : "";
+            const typescript = /\.[cm]?ts$/.test(pathname);
+            if (typescript && (pathname.includes("/node_modules/") || context.format?.endsWith("-typescript")))
+                return loadTypeScriptSource(url, context);
+            try { return next(url, context); }
+            catch (err) {
+                if (!typescript || err.code !== "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") throw err;
+                return loadTypeScriptSource(url, context);
+            }
+        }
+    });
+}
+
+function execCommand(workspace, command, args, {cwd = workspace, signal, timeout} = {}) {
+    return new Promise(resolve => {
+        const child = require("node:child_process").spawn(command, args, {
+            cwd, shell:false, stdio:["ignore", "pipe", "pipe"]
+        });
+        let stdout = "", stderr = "", killed = false, settled = false, exited = false;
+        let deadline, forceKill, idle;
+        const finish = code => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(deadline);
+            clearTimeout(forceKill);
+            clearTimeout(idle);
+            signal?.removeEventListener("abort", cancel);
+            child.stdout.destroy();
+            child.stderr.destroy();
+            resolve({stdout, stderr, code:code ?? 0, killed});
+        };
+        const cancel = () => {
+            if (killed || exited) return;
+            killed = true;
+            child.kill("SIGTERM");
+            forceKill = setTimeout(() => { if (!exited) child.kill("SIGKILL"); }, 5000);
+        };
+        // Descendants can inherit a pipe after the requested command exits.
+        // Drain active writers, then release a pipe that has gone quiet.
+        const drain = () => {
+            if (!exited || settled) return;
+            clearTimeout(idle);
+            idle = setTimeout(() => finish(child.exitCode), 100);
+        };
+        child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; drain(); });
+        child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; drain(); });
+        child.once("error", () => finish(1));
+        child.once("exit", () => { exited = true; drain(); });
+        child.once("close", finish);
+        if (timeout > 0) deadline = setTimeout(cancel, timeout);
+        if (signal?.aborted) cancel();
+        else signal?.addEventListener("abort", cancel, {once:true});
+    });
+}
+
+function createExtensionEvents() {
+    const emitter = new EventEmitter();
+    return {
+        emit(channel, data) { emitter.emit(channel, data); },
+        on(channel, handler) {
+            const listener = async data => {
+                try { await handler(data); }
+                catch (error) { console.error("Event handler error (" + channel + "):", error); }
+            };
+            emitter.on(channel, listener);
+            return () => emitter.off(channel, listener);
+        }
+    };
+}
+const events = createExtensionEvents();
+const loadedFactories = new Map();
+const workspace = process.cwd();
+let modulesInstalled = false;
+
+const mcpServers = new Map();
+const providers = new Map();
+const refreshedProviderModels = new Map();
+const providerRefreshes = new Map();
+const providerPublications = new Map();
+const pendingProviderRefreshes = new Set();
+const providerResumes = new Map();
+let physicalModelIds = new Map();
+const virtualModels = new Map();
+const virtualKey = (provider, id) => JSON.stringify([provider, id]);
+let registryProviders = Object.create(null);
+let registryError;
+let registryTypes = new Map();
+function registryGroup(type,provider,create = false) {
+    const groups = registryTypes.get(type);
+    if (!groups) return undefined;
+    let models = groups.get(provider);
+    if (typeof models === "string") {
+        const indexed = new Map();
+        for (const line of models.trimEnd().split("\n")) {
+            const model = JSON.parse(line);
+            indexed.set(model.id,model);
+        }
+        groups.set(provider,indexed);
+        return indexed;
+    }
+    if (!models && create) groups.set(provider,models = new Map());
+    return models;
+}
+function updateModelRegistry(snapshot) {
+    registryProviders = Object.assign(Object.create(null), snapshot.providers);
+    for (const provider of Object.values(registryProviders)) {
+        if (provider.availableModelIds) provider.availableModelIds = new Set(provider.availableModelIds);
+    }
+    registryError = snapshot.error;
+    registryTypes = new Map();
+    for (const entry of snapshot.models) {
+        const type = entry.type ?? "chat";
+        if (!registryTypes.has(type)) registryTypes.set(type, new Map());
+        if (typeof entry.bundled === "string" && entry.id === undefined) {
+            registryTypes.get(type).set(entry.provider,entry.bundled);
+        } else registryGroup(type,entry.provider,true).set(entry.id,entry);
+    }
+}
+const modelOperations = new Map();
+let nextModelOperation = 0;
+function registryOperation(name, model, context, options = {}, onEvent) {
+    const {requestId} = extensionContext.getStore() ?? {};
+    if (!controllers.has(requestId)) return Promise.reject(Error("Extension context is no longer active"));
+    const {signal,...settings} = options;
+    if (signal?.aborted) return Promise.reject(Error("Request was aborted"));
+    const id = ++nextModelOperation;
+    return new Promise((resolve, reject) => {
+        const abort = () => write(JSON.stringify({requestId,cancelModelOperation:id})+"\n");
+        const cleanup = () => signal?.removeEventListener("abort",abort);
+        const message = JSON.stringify({requestId,modelOperation:{id,name,args:[model,context,settings]}});
+        modelOperations.set(id,{resolve,reject,cleanup,onEvent,requestId});
+        signal?.addEventListener("abort",abort,{once:true});
+        write(message+"\n");
+    });
+}
+let modelStreamApi;
+function registryChat(name, model, context, options) {
+    const stream = modelStreamApi.createAssistantMessageEventStream();
+    const state = {};
+    const dispatch = async () => {
+        const transcript = transcriptApi.normalizeContext(context);
+        let target = model;
+        let settings = options;
+        if (model?.api === "pi-virtual") {
+            const label = `${model.provider}/${model.id}`;
+            if (name !== "models.streamSimple") {
+                throw Error(`Virtual model ${label} must be routed before streaming`);
+            }
+            const definition = virtualModels.get(virtualKey(model.provider,model.id))?.definition;
+            if (!definition) throw Error(`Virtual model ${label} is not registered.`);
+            const {ctx} = extensionContext.getStore() ?? {};
+            const {messages} = transcript;
+            const last = messages.findLast(message => message.role === "assistant" &&
+                !["error","aborted"].includes(message.stopReason));
+            const previous = last && ctx.modelRegistry.find(last.provider,last.model);
+            const route = await definition.route({
+                model,reason:"direct",thinkingLevel:options?.reasoning ?? "off",messages,
+                ...(previous && {previous:{model:previous,thinkingLevel:last.thinkingLevel}}),
+                signal:options?.signal,
+            },ctx);
+            const routed = route.model;
+            const description = `Virtual model ${label} routed to ${routed?.provider}/${routed?.id}`;
+            target = ctx.modelRegistry.find(routed?.provider,routed?.id);
+            if (!target || target.api === "pi-virtual") {
+                throw Error(`${description}, which is not a physical model.`);
+            }
+            if (!ctx.modelRegistry.hasConfiguredAuth(target)) {
+                throw Error(`${description}, which has no credentials.`);
+            }
+            settings = {...options,reasoning:route.thinkingLevel};
+            if (model.provider !== target?.provider) {
+                delete settings.apiKey;
+                delete settings.headers;
+                delete settings.env;
+            }
+        }
+        const signatureInPartial = [
+            "openai-responses", "azure-openai-responses", "openai-codex-responses",
+            "google-generative-ai", "google-vertex",
+        ].includes(target.api);
+        return registryOperation(name, target, transcript, settings, (event, args, toolCall) => {
+            modelStreamApi.publishModelDelta(stream, state, event, args, signatureInPartial, toolCall);
+        });
+    };
+    dispatch().then(message => {
+        const reason = message.stopReason;
+        stream.push(reason === "error" || reason === "aborted"
+            ? {type:"error",reason,error:message}
+            : {type:"done",reason,message});
+    }, error => {
+        const reason = options?.signal?.aborted ? "aborted" : "error";
+        const message = {
+            role:"assistant",content:[],api:model?.api,provider:model?.provider,model:model?.id,
+            timestamp:Date.now(),stopReason:reason,errorMessage:error.message,
+            usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}
+        };
+        stream.push({type:"error",reason,error:message});
+    }).finally(() => stream.end());
+    return stream;
+}
+function modelRegistry() {
+    const ofType = (type,provider,available = false) => {
+        const result = [];
+        for (const name of provider === undefined ? registryTypes.get(type)?.keys() ?? [] : [provider]) {
+            const status = registryProviders[name];
+            if (available && !status?.configured) continue;
+            for (const model of registryGroup(type,name)?.values() ?? []) {
+                if (!available || model.api === "pi-virtual" || !status.availableModelIds || status.availableModelIds.has(model.id)) {
+                    result.push(model);
+                }
+            }
+        }
+        return result;
+    };
+    const find = (type,provider,id) => registryGroup(type,provider)?.get(id);
+    return {
+        getAll:() => ofType("chat"),
+        find:(provider,id) => find("chat",provider,id),
+        findOfType:find, getModelOfType:find, getModelsOfType:ofType,
+        async getAvailableOfType(type,provider,options) {
+            await refreshPendingProviders(provider, options?.signal);
+            const available = await registryOperation("models.getAvailableOfType",type,provider,options);
+            return available.map(model => find(type,model.provider,model.id) ?? model);
+        },
+        getAvailable:() => ofType("chat",undefined,true),
+        hasConfiguredAuth:model => registryProviders[model.provider]?.configured === true,
+        getProviderAuthStatus:provider => ({...registryProviders[provider]?.status ?? {configured:false}}),
+        getProviderDisplayName:provider => registryProviders[provider]?.name ?? provider,
+        isUsingOAuth:model => registryProviders[model.provider]?.oauth === true,
+        getError:() => registryError,
+        async refresh(options) {
+            if (options?.signal?.aborted) return {aborted:true,errors:new Map()};
+            const callbackErrors = await refreshRegisteredProviders(options);
+            if (options?.signal?.aborted) return {aborted:true,errors:callbackErrors};
+            const {aborted,errors} = await registryOperation("models.refresh",undefined,undefined,options);
+            return {
+                aborted:aborted || options?.signal?.aborted === true,
+                errors:new Map([...errors.map(([provider,message]) => [provider,Error(message)]), ...callbackErrors]),
+            };
+        },
+        getRegisteredProviderConfig:provider => providers.get(provider),
+        getRegisteredProviderIds:() => [...providers.keys()],
+        async getProviderAuth(provider) {
+            return (await registryOperation("models.getProviderAuth",provider)) ?? undefined;
+        },
+        async getApiKeyForProvider(provider) {
+            try {
+                return (await registryOperation("models.getProviderAuth",provider))?.auth.apiKey;
+            } catch {
+                return undefined;
+            }
+        },
+        async getApiKeyAndHeaders(model) {
+            try {
+                return await registryOperation("models.getApiKeyAndHeaders",model);
+            } catch (error) {
+                return {ok:false,error:error.message};
+            }
+        },
+        stream:(model,context,options) => registryChat("models.stream",model,context,options),
+        streamSimple:(model,context,options) => registryChat("models.streamSimple",model,context,options),
+        complete:(model,context,options) => registryChat("models.stream",model,context,options).result(),
+        classify:(model,context,options) => registryOperation("models.classify",model,context,options),
+        generateImages:(model,context,options) => registryOperation("models.generateImages",model,context,options),
+    };
+}
+const contextModelRegistry = modelRegistry();
+async function refreshPendingProviders(provider, signal) {
+    const selected = provider === undefined
+        ? [...pendingProviderRefreshes]
+        : pendingProviderRefreshes.has(provider) ? [provider] : [];
+    if (selected.length === 0 || signal?.aborted) return;
+    try {
+        const result = await contextModelRegistry.refresh({providers:selected,allowNetwork:false,signal});
+        for (const [id,error] of result.errors) console.error(`Model refresh for ${id}: ${error.message}`);
+    } catch (error) {
+        if (!signal?.aborted) console.error(`Model refresh: ${error.message}`);
+    }
+}
+function publishVirtualModels() {
+    const groups = Object.create(null);
+    for (const {model} of virtualModels.values()) {
+        (groups[model.provider] ??= Object.create(null))[model.id] = model;
+    }
+    write(JSON.stringify({virtualModels:groups}) + "\n");
+}
+function applyVirtualModel({provider, id, definition}, runtime = false) {
+    const key = virtualKey(provider, id);
+    if (!definition) {
+        virtualModels.delete(key);
+        return;
+    }
+    if (!provider.trim() || !id.trim()) throw Error("Virtual model provider and id must not be empty.");
+    const listed = runtime ? registryGroup("chat",provider)?.get(id) : undefined;
+    const physical = runtime
+        ? listed && listed.api !== "pi-virtual"
+        : physicalModelIds.get(provider)?.has(id);
+    const registeredModels = refreshedProviderModels.get(provider) ?? providers.get(provider)?.models;
+    if (!virtualModels.has(key) && (physical || registeredModels?.some(model =>
+        (model.type ?? "chat") === "chat" && model.id === id
+    ))) {
+        throw Error(`Virtual model ${provider}/${id} conflicts with a physical model.`);
+    }
+    const levels = definition.thinkingLevels ?? ["off"];
+    const thinkingLevelMap = Object.fromEntries(["off","minimal","low","medium","high","xhigh","max"].map(level => [level,levels.includes(level) ? level : null]));
+    const model = {
+        provider,id,name:definition.name,api:"pi-virtual",baseUrl:"",
+        reasoning:levels.some(level => level !== "off"),thinkingLevelMap,
+        input:definition.input ?? ["text","image"],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
+        contextWindow:definition.contextWindow ?? 0,maxTokens:definition.maxTokens ?? 0,
+    };
+    virtualModels.set(key,{model,definition});
+}
+function virtualModelApi(path, changes) {
+    function apply(change) {
+        if (!activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
+        if (!loadingExtensions) {
+            applyVirtualModel(change,true);
+            const {provider,id} = change;
+            const key = virtualKey(provider,id);
+            const chat = registryGroup("chat",provider,!!change.definition);
+            if (change.definition) {
+                chat?.set(id,virtualModels.get(key).model);
+                registryProviders[provider] ??= {name:provider,configured:true,oauth:false,status:{configured:true,source:"environment",label:"virtual"}};
+            } else if (chat?.get(id)?.api === "pi-virtual") {
+                chat.delete(id);
+                if (registryProviders[provider]?.status.label === "virtual" && ![...virtualModels.values()].some(({model}) => model.provider === provider)) {
+                    delete registryProviders[provider];
+                }
+            }
+            publishVirtualModels();
+        }
+        changes.set(virtualKey(change.provider,change.id),change);
+    }
+    return {
+        registerVirtualModel(definition) { apply({provider:definition.provider,id:definition.id,definition}); },
+        unregisterVirtualModel(provider,id) { apply({provider,id}); },
+    };
+}
+function publishProviders() {
+    const metadata = Array.from(providers, ([name,config]) => {
+        const {streamSimple,oauth,refreshModels,...rest} = config;
+        const models = refreshedProviderModels.get(name);
+        return [name, {...rest,...(models && {models}),...(streamSimple && {streamSimple:true}),...(oauth && {oauth:{
+            name:oauth.name, isSubscription:oauth.isSubscription, modifyModels:typeof oauth.modifyModels==="function"
+        }})}];
+    });
+    write(JSON.stringify({providers:Object.fromEntries(metadata)}) + "\n");
+}
+function invalidateProviderRefresh(name) {
+    providerRefreshes.get(name)?.abort();
+    providerRefreshes.delete(name);
+    refreshedProviderModels.delete(name);
+    pendingProviderRefreshes.delete(name);
+}
+function validateProviderModels(models) {
+    if (models !== undefined && (!Array.isArray(models) || models.some(model => !model || typeof model.id !== "string"))) {
+        throw Error("Provider models must have string IDs");
+    }
+}
+function awaitProviderRefresh(callback, signal) {
+    if (signal.aborted) return Promise.resolve();
+    let abort;
+    const cancelled = new Promise(resolve => {
+        abort = () => resolve();
+        signal.addEventListener("abort",abort,{once:true});
+    });
+    const work = Promise.resolve().then(() => signal.aborted ? undefined : callback());
+    return Promise.race([work,cancelled]).finally(() => signal.removeEventListener("abort",abort));
+}
+async function refreshRegisteredProviders(options = {}) {
+    const errors = new Map();
+    const parent = controllers.get(extensionContext.getStore()?.requestId)?.signal;
+    await Promise.all([...providers].filter(([name,config]) =>
+        config.refreshModels && (options.providers === undefined || options.providers.includes(name))
+    ).map(async ([name,config]) => {
+        pendingProviderRefreshes.delete(name);
+        providerRefreshes.get(name)?.abort();
+        const controller = new AbortController();
+        providerRefreshes.set(name,controller);
+        const signal = AbortSignal.any([controller.signal,options.signal,parent].filter(Boolean));
+        const current = () => !signal.aborted && providerRefreshes.get(name) === controller;
+        const publish = ({persist,update} = {}) => {
+            const existing = providerPublications.get(name) ?? Promise.resolve();
+            const publication = existing.catch(() => {}).then(async () => {
+                if (!current()) return false;
+                if (persist !== undefined &&
+                    !await registryOperation("models.persistRefresh",name,persist,{signal})) return false;
+                if (!current()) return false;
+                update?.();
+                return true;
+            });
+            providerPublications.set(name,publication);
+            const clean = () => {
+                if (providerPublications.get(name) === publication) providerPublications.delete(name);
+            };
+            publication.then(clean,clean);
+            return publication;
+        };
+        try {
+            for (const allowNetwork of [false,true]) {
+                if (!current() || (allowNetwork && options.allowNetwork === false)) break;
+                const phase = await registryOperation("models.refreshPhase",name,allowNetwork,{...options,signal});
+                if (!current() || (allowNetwork && !phase.networkEnabled)) break;
+                if (allowNetwork && phase.credentialError) throw Error(phase.credentialError);
+                if (allowNetwork && !phase.credential) break;
+                const refreshed = await awaitProviderRefresh(() => config.refreshModels({
+                    stored:phase.stored ?? undefined, credential:phase.credential ?? undefined,
+                    allowNetwork, force:allowNetwork ? options.force : undefined, signal, publish,
+                }),signal);
+                if (!current()) break;
+                validateProviderModels(refreshed);
+                if (refreshed?.some(model => (model.type ?? "chat") === "chat" && virtualModels.has(virtualKey(name,model.id)))) {
+                    throw Error(`Provider ${name} returned a model that conflicts with a virtual model`);
+                }
+                if (refreshed !== undefined) {
+                    const models = await registryOperation("models.resolveRefreshed",name,refreshed,{signal});
+                    await publish({update:() => {
+                        refreshedProviderModels.set(name,models);
+                        publishProviders();
+                    }});
+                }
+                if (phase.credentialError) throw Error(phase.credentialError);
+            }
+        } catch (error) {
+            if (current()) errors.set(name,error instanceof Error ? error : Error(String(error)));
+        } finally {
+            if (providerRefreshes.get(name) === controller) providerRefreshes.delete(name);
+        }
+    }));
+    return errors;
+}
+function providerApi(path, changes) {
+    function apply(name, config, patch) {
+        if (!activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
+        if (typeof name !== "string" || !name.trim()) throw Error("Expected a provider name");
+        invalidateProviderRefresh(name);
+        if (config === undefined) providers.delete(name);
+        else providers.set(name,config);
+        const previous = changes.get(name);
+        changes.set(name, config === undefined ? {replace:true} : {
+            replace:previous?.replace === true,
+            config:{...previous?.config,...patch},
+        });
+        if (!loadingExtensions) {
+            if (config?.refreshModels) pendingProviderRefreshes.add(name);
+            publishProviders();
+        }
+    }
+    return {
+        registerProvider(name, config) {
+            if (typeof name !== "string" || !config || typeof config !== "object") throw Error("Expected registerProvider(name, config) with a native provider API");
+            if (config.refreshModels !== undefined && typeof config.refreshModels !== "function") throw Error("Provider refreshModels must be a function");
+            if (config.streamSimple !== undefined && (typeof config.streamSimple !== "function" || !config.api)) {
+                throw Error(`Provider ${name}: "api" and a function are required when registering streamSimple.`);
+            }
+            validateProviderModels(config.models);
+            const defined = Object.fromEntries(Object.entries(config).filter(([,value]) => value !== undefined));
+            const patch = {...defined};
+            const {streamSimple,oauth,refreshModels,...rest} = {...providers.get(name), ...patch};
+            if (streamSimple !== undefined && (typeof streamSimple !== "function" || !rest.api)) throw Error('Provider ' + name + ': "api" and a function are required when registering streamSimple.');
+            if (oauth && (!rest.baseUrl || ["login","getApiKey","refreshToken"].some(k=>typeof oauth[k]!=="function"))) throw Error("OAuth provider requires baseUrl, login, getApiKey, and refreshToken");
+            const {streamSimple:patchStream,oauth:patchOAuth,refreshModels:patchRefresh,...patchData} = patch;
+            apply(name,{...structuredClone(rest),streamSimple,oauth,refreshModels},{
+                ...structuredClone(patchData),
+                ...(Object.hasOwn(patch,"streamSimple") && {streamSimple:patchStream}),
+                ...(Object.hasOwn(patch,"oauth") && {oauth:patchOAuth}),
+                ...(Object.hasOwn(patch,"refreshModels") && {refreshModels:patchRefresh}),
+            });
+        },
+        unregisterProvider(name) { apply(name,undefined); },
+    };
+}
+const extensionContext = new (require("node:async_hooks").AsyncLocalStorage)();
+let loadingExtensions = false;
+let activeExtensions = new Set();
+function mcpServerApi(path, local) {
+    const assertActive = () => {
+        if (!activeExtensions.has(path)) throw Error("Extension runtime is no longer active");
+    };
+    const notify = () => {
+        if (loadingExtensions) return;
+        const servers = structuredClone([...mcpServers.values()]);
+        write(JSON.stringify({mcpServers:servers}) + "\n");
+        const active = extensionContext.getStore();
+        if (active?.ctx && runtimeState) {
+            void (async () => {
+                for (const {path,handler} of hooks.get("mcp_servers_change") ?? []) {
+                    try { await handler({type:"mcp_servers_change",servers:structuredClone(servers)},active.ctx); }
+                    catch (err) { reportError(path,"mcp_servers_change",err,active.ctx,active.update); }
+                }
+            })();
+        }
+    };
+    return {
+        registerMcpServer(name, raw) {
+            assertActive();
+            const fail = reason => {throw Error('Invalid MCP server registered by extension "' + path + '": ' + reason);};
+            if (typeof name !== "string" || !/^[A-Za-z0-9_-]+$/.test(name)) fail('invalid server name "' + name + '" (use letters, digits, "_" and "-")');
+            const invalid = reason => fail('server "' + name + '": ' + reason);
+            const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+            if (!record(raw)) fail('server "' + name + '" must be an object');
+            const config = structuredClone(raw);
+            const exposure = value => {
+                if (value === "codemode-deferred") return "codemode";
+                if (!["codemode","deferred","direct","hidden"].includes(value)) invalid('exposure must be one of "codemode", "deferred", "direct", "hidden"');
+                return value;
+            };
+            if (config.exposure !== undefined) config.exposure = exposure(config.exposure);
+            if (config.toolExposure !== undefined) {
+                if (!record(config.toolExposure)) invalid("toolExposure must map tool names to exposures");
+                for (const key of Object.keys(config.toolExposure)) config.toolExposure[key] = exposure(config.toolExposure[key]);
+            }
+            if (config.enabled !== undefined && typeof config.enabled !== "boolean") invalid("enabled must be a boolean");
+            if (config.description !== undefined && typeof config.description !== "string") invalid("description must be a string");
+            if (config.timeout !== undefined && !(typeof config.timeout === "number" && config.timeout > 0 && Number.isFinite(config.timeout))) invalid("timeout must be a positive number of seconds");
+            if (config.type === "sse") invalid("legacy SSE transport is not supported; use the streamable HTTP URL");
+            const strings = (key) => {
+                if (config[key] !== undefined && !(record(config[key]) && Object.values(config[key]).every(s=>typeof s === "string"))) invalid(key + " must map names to strings");
+            };
+            if (typeof config.url === "string" && [undefined,"streamable-http","http"].includes(config.type)) {
+                if (!URL.canParse(config.url) || !["http:","https:"].includes(new URL(config.url).protocol)) invalid("url must be an http or https URL");
+                strings("headers");
+                if (config.oauth !== undefined) {
+                    const o=config.oauth;
+                    if (!record(o)) invalid("oauth must be an object");
+                    for (const key of ["clientId","clientSecret","scope"]) if (o[key] !== undefined && typeof o[key] !== "string") invalid("oauth."+key+" must be a string");
+                    if (o.clientName !== undefined && !(typeof o.clientName === "string" && o.clientName.trim())) invalid("oauth.clientName must be a non-empty string");
+                    if (o.callbackPort !== undefined && !(Number.isInteger(o.callbackPort) && o.callbackPort>0 && o.callbackPort<=65535)) invalid("oauth.callbackPort must be a port number");
+                    const loopback = u => ["localhost","127.0.0.1","[::1]"].includes(u.hostname);
+                    if (o.callbackUrl !== undefined) {
+                        const u = typeof o.callbackUrl === "string" && URL.canParse(o.callbackUrl) && new URL(o.callbackUrl);
+                        if (!u || u.protocol!=="http:" || !loopback(u) || u.search || u.hash) invalid("oauth.callbackUrl must be an http URI on localhost, 127.0.0.1, or [::1] without query or fragment");
+                        if (u.port && o.callbackPort!==undefined && Number(u.port)!==o.callbackPort) invalid("oauth.callbackUrl and oauth.callbackPort name different ports");
+                    }
+                    if (o.authServerMetadataUrl !== undefined) {
+                        const u = typeof o.authServerMetadataUrl === "string" && URL.canParse(o.authServerMetadataUrl) && new URL(o.authServerMetadataUrl);
+                        if (!u || !(u.protocol==="https:" || u.protocol==="http:" && loopback(u))) invalid("oauth.authServerMetadataUrl must be an https URL, or http on localhost, 127.0.0.1, or [::1]");
+                    }
+                }
+                if (config.auth !== undefined) {
+                    if (!record(config.auth) || typeof config.auth.provider !== "string" || !config.auth.provider) invalid("auth.provider must be a provider name");
+                    const url = new URL(config.url);
+                    if (url.protocol !== "https:" && !["localhost","127.0.0.1","[::1]"].includes(url.hostname)) invalid("auth requires an https URL, or http on localhost, 127.0.0.1, or [::1]");
+                }
+            } else if (typeof config.command === "string" && [undefined,"stdio"].includes(config.type)) {
+                if (config.args !== undefined && !(Array.isArray(config.args) && config.args.every(s=>typeof s === "string"))) invalid("args must be an array of strings");
+                strings("env");
+                if (config.cwd !== undefined && typeof config.cwd !== "string") invalid("cwd must be a string");
+            } else fail('server "' + name + '" needs either "command" (stdio) or "url" (streamable HTTP)');
+            const owner = mcpServers.get(name)?.extensionPath;
+            if (owner !== undefined && owner !== path) throw Error('MCP server "' + name + '" is already registered by extension "' + owner + '"');
+            for (const other of mcpServers.keys()) if (other !== name && other.replaceAll("-","_") === name.replaceAll("-","_")) {
+                throw Error('MCP server "' + name + '" conflicts with registered server "' + other + '"');
+            }
+            const server = {name,config,extensionPath:path};
+            local.set(name,server);
+            mcpServers.set(name,server);
+            notify();
+        },
+        unregisterMcpServer(name) {
+            assertActive();
+            if (mcpServers.get(name)?.extensionPath !== path) return;
+            local.delete(name);
+            mcpServers.delete(name);
+            notify();
+        },
+        getMcpServers() {assertActive(); return structuredClone([...mcpServers.values()]);}
+    };
+}
+
+async function initialize(request) {
+    if (!modulesInstalled) {
+        const sources = require("node:zlib").inflateRawSync(Buffer.from(request.modules, "base64"));
+        Object.assign(request, JSON.parse(sources.toString("utf8")));
+        themeApi=await import("data:text/javascript;base64,"+Buffer.from(request.themeApi).toString("base64"));
+        globalThis[Symbol.for("pi-port.extension-themes")]=themeApi;
+        const transcriptUrl="data:text/javascript;base64,"+Buffer.from(request.transcriptHelpers).toString("base64");
+        transcriptApi=await import(transcriptUrl);
+        modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));
+        validationUrl="data:text/javascript;base64,"+Buffer.from(request.toolValidation).toString("base64");
+        installModuleHooks(request, transcriptUrl);
+        customUi=await import("data:text/javascript;base64,"+Buffer.from(request.customUi).toString("base64"));
+        componentTools=await import("data:text/javascript;base64,"+Buffer.from(request.renderComponents).toString("base64"));
+        globalThis[Symbol.for("pi-port.editor-components")]=componentTools;
+        modulesInstalled = true;
+    }
+    componentBindings=request.componentBindings;
+    globalThis[Symbol.for("pi-port.select-keybindings")] =
+        customUi.createKeybindings(componentBindings,componentTools.matchesKey);
+    themeApi.configureThemes(request.themes,request.themeSetting,request.themeAssetsDir,(name,persist)=>{
+        if (persist && runtimeState?.settings) {
+            if (runtimeState.settings.theme===persist) persist=undefined;
+            else runtimeState.settings.theme=persist;
+        }
+        write(JSON.stringify({themeSelection:{name,persist}})+"\n");
+        toolRenderState.clear();
+        if(workingLevel!==undefined) publishWorkingStyle(workingLevel);
+        customHeader?.invalidate?.();
+        for (const {component} of terminalWidgets.values()) component.invalidate?.();
+        scheduleWidgets();
+    });
+    loadingExtensions = true;
+    virtualModels.clear();
+    if (request.physicalModelIds) {
+        physicalModelIds = new Map(Object.entries(request.physicalModelIds).map(([provider,ids]) => [provider,new Set(ids)]));
+    }
+    const virtualRegistrations = [];
+    markdownTransformers.length = 0;
+    activeExtensions = new Set(request.paths.map(info=>info.path));
+    mcpServers.clear();
+    const previousRefreshableProviders = new Map([...providers].filter(([,config]) => config.refreshModels));
+    const previousRefreshedModels = new Map(refreshedProviderModels);
+    const previousPendingRefreshes = new Set(pendingProviderRefreshes);
+    for (const controller of providerRefreshes.values()) controller.abort();
+    providerRefreshes.clear();
+    pendingProviderRefreshes.clear();
+    refreshedProviderModels.clear();
+    providers.clear();
+    sessionCommands = undefined;
+    for (const registry of [tools, toolSources, toolRenderState, messageRenderers, entryRenderers, hooks, commands, shortcuts, flagValues]) registry.clear();
+    const registeredCommands = [];
+    const flags = [];
+    const errors = [];
+    reportExtensions = [];
+    reportExtensionErrors = [];
+    for (const sourceInfo of request.paths) {
+        const {path} = sourceInfo;
+        let registration = loadedFactories.get(path);
+        if (!registration) {
+            let markdownTransformer;
+            const localCommands = new Map();
+            const localMessages = new Map();
+            const localEntries = new Map();
+            const localShortcuts = new Map();
+            const registered = new Map();
+            const localFlags = new Map();
+            const pendingDefaults = new Map();
+            const listeners = [];
+            const localServers = new Map();
+            const providerChanges = new Map();
+            const virtualChanges = new Map();
+            const previousProviders = new Map(providers);
+            try {
+                const { default:factory } = await import(pathToFileURL(path));
+                await factory({ ...providerApi(path,providerChanges), ...virtualModelApi(path,virtualChanges), ...mcpServerApi(path,localServers), events, exec:execCommand.bind(null, workspace), registerTool(tool) {
+                    if (!tool || typeof tool.name !== "string" || typeof tool.execute !== "function" || !tool.parameters)
+                        throw Error("Invalid extension tool definition");
+                    registered.set(tool.name, tool);
+                }, registerMessageRenderer(type, renderer) {
+                    localMessages.set(type, renderer);
+                }, registerEntryRenderer(type, renderer) {
+                    localEntries.set(type, renderer);
+                }, registerMarkdownTransformer(transformer) {
+                    markdownTransformer = transformer;
+                }, getActiveTools() {
+                    return [...requireRuntime().activeTools];
+                }, setActiveTools(names) {
+                    const state = requireRuntime();
+                    const loadout = extensionContext.getStore()?.promptLoadout;
+                    state.activeTools = [...new Set(names)].filter(name => typeof name === "string" &&
+                        (loadout ? loadout.has(name) : !catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name))));
+                    if (!loadout) write(JSON.stringify({activeToolsSelection:state.activeTools}) + "\n");
+                }, getAllTools() {
+                    const runtime = requireRuntime();
+                    const registry = new Map();
+                    for (const entry of catalog.builtins) registry.set(entry.name, entry);
+                    for (const entry of Object.values(runtime.mcpToolInfo ?? {})) registry.set(entry.name,entry);
+                    for (const [name, tool] of tools) {
+                        const {description,parameters,promptGuidelines,exposure="direct",namespace,annotations} = tool;
+                        registry.set(name,{name,description,parameters,promptGuidelines,exposure,
+                            ...(namespace && {namespace}), ...(annotations && {annotations}),sourceInfo:toolSources.get(name)});
+                    }
+                    return [...registry.values()].filter(({name})=>!catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name)))
+                        .map(entry=>({...entry,promptGuidelines:entry.promptGuidelines,
+                            ...(entry.annotations && {annotations:{...entry.annotations}})}));
+                }, getSettings() {
+                    return structuredClone(requireRuntime().settings);
+                }, async setModel(model) {
+                    requireRuntime();
+                    const selected = await registryOperation("session.setModel", model);
+                    if (!selected) return false;
+                    Object.assign(extensionContext.getStore(), {selectedModel:selected});
+                    return true;
+                }, getSessionName() {
+                    return requireRuntime().sessionName ?? undefined;
+                }, setSessionName(name) {
+                    const normalized = name.replace(/[\r\n]+/g," ").trim();
+                    appendExtensionEntry(path, {type:"session_info",name:normalized});
+                    extensionContext.getStore().sessionData.sessionName = normalized || undefined;
+                    requireRuntime().sessionName = normalized || undefined;
+                }, setLabel(targetId, label) {
+                    const session = extensionContext.getStore()?.sessionData;
+                    if (!session?.entries.some(entry => entry.id === targetId)) {
+                        throw Error(`Entry ${targetId} not found`);
+                    }
+                    const entry = appendExtensionEntry(path, {
+                        type:"label",targetId,...(label !== undefined && {label})
+                    });
+                    if (label) Object.defineProperty(session.labels,targetId,{value:entry,writable:true,configurable:true,enumerable:true});
+                    else delete session.labels[targetId];
+                }, appendEntry(customType, data) {
+                    if (typeof customType !== "string") throw TypeError("Missing custom entry type");
+                    appendExtensionEntry(path, {
+                        type:"custom",customType,
+                        ...(data !== undefined && {data:structuredClone(data)}),
+                    });
+                }, sendMessage(message, options) {
+                    requireRuntime();
+                    const context = extensionContext.getStore();
+                    if (!context?.sessionActions || !controllers.has(context.requestId)) {
+                        throw Error("Custom messages are unavailable in this extension callback");
+                    }
+                    void registryOperation("session.sendMessage",message,options,{busy:!context.ctx.isIdle()})
+                        .catch(() => {});
+                }, sendUserMessage(content, options) {
+                    requireRuntime();
+                    const context = extensionContext.getStore();
+                    if (!context?.sessionActions || !controllers.has(context.requestId)) {
+                        throw Error("User messages are unavailable in this extension callback");
+                    }
+                    void registryOperation("session.sendUserMessage",content,options,{busy:!context.ctx.isIdle()})
+                        .catch(() => {});
+                }, getThinkingLevel() {
+                    return requireRuntime().thinkingLevel;
+                }, setThinkingLevel(level) {
+                    const state = requireRuntime();
+                    const context = extensionContext.getStore();
+                    if (!context?.sessionActions || !controllers.has(context.requestId)) {
+                        throw Error("Thinking level selection is unavailable in this extension callback");
+                    }
+                    state.thinkingLevel = selectThinkingLevel(context.ctx?.model, level);
+                    // The host applies this frame before the callback's result.
+                    void registryOperation("session.setThinkingLevel", level).catch(() => {});
+                }, getCommands() {
+                    requireRuntime();
+                    return structuredClone(sessionCommands);
+                }, registerCommand(name, definition) {
+                    if (typeof name !== "string" || typeof definition?.handler !== "function") throw Error("Invalid extension command");
+                    localCommands.set(name, {...definition, name, sourceInfo});
+                }, registerShortcut(key, definition) {
+                    if (typeof key !== "string" || typeof definition?.handler !== "function") throw Error("Invalid extension shortcut");
+                    localShortcuts.set(key.toLowerCase(), {...definition, path});
+                }, registerFlag(name, options) {
+                    if (options.default !== undefined && typeof options.default !== options.type)
+                        throw Error('Invalid default for flag "' + name + '": expected ' + options.type + ', got ' + typeof options.default);
+                    localFlags.set(name, {name,type:options.type,description:options.description,extensionPath:path});
+                    if (options.default !== undefined && !flagValues.has(name) && !pendingDefaults.has(name))
+                        pendingDefaults.set(name,options.default);
+                }, getFlag(name) {
+                    if (localFlags.has(name)) return flagValues.has(name) ? flagValues.get(name) : pendingDefaults.get(name);
+                }, on(name, handler) {
+                    if (typeof handler !== "function") throw Error("Expected an event handler");
+                    listeners.push([name, handler]);
+                }});
+                registration = {markdownTransformer, localMessages, localEntries, providerChanges, virtualChanges, localServers, localCommands, localShortcuts, registered, localFlags, pendingDefaults, listeners};
+            } catch (err) {
+                providers.clear();
+                for (const [name,config] of previousProviders) providers.set(name,config);
+                for (const name of localServers.keys()) mcpServers.delete(name);
+                registration = {error:'Failed to load extension "' + path + '": ' + (err instanceof Error ? err.message : String(err))};
+            }
+            loadedFactories.set(path, registration);
+        }
+        if (registration.error) {
+            activeExtensions.delete(path);
+            errors.push(registration.error);
+            rememberExtensionError(path,registration.error);
+            continue;
+        }
+        reportExtensions.push(sourceInfo);
+        virtualRegistrations.push({path,changes:registration.virtualChanges});
+        for (const [type, renderer] of registration.localMessages) if (!messageRenderers.has(type)) messageRenderers.set(type, renderer);
+        for (const [type, renderer] of registration.localEntries) if (!entryRenderers.has(type)) entryRenderers.set(type, renderer);
+        if (registration.markdownTransformer) markdownTransformers.push(registration.markdownTransformer);
+        const {localCommands, localShortcuts, registered, localFlags, pendingDefaults, listeners} = registration;
+        for (const [name,server] of registration.localServers) mcpServers.set(name,server);
+        for (const [name,{replace,config}] of registration.providerChanges) {
+            if (config === undefined) providers.delete(name);
+            else providers.set(name, replace ? config : {...providers.get(name),...config});
+        }
+        flags.push(...localFlags.values());
+        for (const [name,value] of pendingDefaults) flagValues.set(name,value);
+        registeredCommands.push(...localCommands.values());
+        for (const [key, shortcut] of localShortcuts) shortcuts.set(key, shortcut);
+        for (const [name, handler] of listeners) {
+            if (!hooks.has(name)) hooks.set(name, []);
+            hooks.get(name).push({handler, path});
+        }
+        for (const [name, tool] of registered) { tools.set(name,tool); toolSources.set(name,sourceInfo); }
+    }
+    const functions = [...tools.values()].map(({name,description,parameters,exposure,defaultActive,promptSnippet,promptGuidelines,prepareLoadout}) => ({name,description,parameters,exposure,defaultActive,promptSnippet,promptGuidelines,hasLoadoutHook:typeof prepareLoadout === "function"}));
+    const counts = new Map();
+    for (const {name} of registeredCommands) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const llamaCount = request.namespaceBuiltinLlama ? counts.get("llama") : undefined;
+    if (llamaCount) counts.set("llama", llamaCount + 1);
+    const seen = new Map();
+    for (const command of registeredCommands) {
+        let index = (seen.get(command.name) ?? 0) + 1;
+        seen.set(command.name, index);
+        let invocation = counts.get(command.name) > 1 ? command.name + ":" + index : command.name;
+        while (commands.has(invocation)) invocation = command.name + ":" + (++index);
+        commands.set(invocation, command);
+    }
+    if([...commands.values()].some(cmd=>typeof cmd.getArgumentCompletions==="function"))publishWidgets();
+    const listed = [...commands].map(([name,{description,sourceInfo}]) => ({name,description,source:"extension",sourceInfo}));
+    scopedModels = request.scopedModels;
+    let llamaCommand;
+    if (llamaCount) {
+        let index = llamaCount + 1;
+        do { llamaCommand = "llama:" + index++; } while (commands.has(llamaCommand));
+    }
+    sessionCommands = [...listed, ...request.resourceCommands.map(command =>
+        llamaCommand && command.sourceInfo?.path === "builtin:llama.cpp"
+            ? {...command, name:llamaCommand}
+            : command
+    )];
+    loadingExtensions = false;
+    const initialRefresh = [];
+    for (const [name,config] of providers) {
+        if (!config.refreshModels) continue;
+        if (previousPendingRefreshes.has(name) ||
+            config.refreshModels !== previousRefreshableProviders.get(name)?.refreshModels) {
+            initialRefresh.push(name);
+        } else if (previousRefreshedModels.has(name)) {
+            refreshedProviderModels.set(name,previousRefreshedModels.get(name));
+        }
+    }
+    publishProviders();
+    if (initialRefresh.length) {
+        const refreshErrors = await refreshRegisteredProviders({providers:initialRefresh,allowNetwork:false});
+        for (const [provider,error] of refreshErrors) console.error(`Model refresh for ${provider}: ${error.message}`);
+    }
+    for (const {path,changes} of virtualRegistrations) {
+        for (const change of changes.values()) {
+            try { applyVirtualModel(change); }
+            catch (error) {
+                console.error(`Extension ${path} (register_virtual_model): ${error.message}`);
+                rememberExtensionError(path,error);
+            }
+        }
+    }
+    publishVirtualModels();
+    const renderers=[...tools.values()].filter(t=>typeof t.renderCall==="function" || typeof t.renderResult==="function").map(t=>t.name);
+    const mcpReplacement = registeredCommands.find(command => command.name === "mcp")?.sourceInfo.path;
+    return {transformsMarkdown:markdownTransformers.length > 0, messageRenderers:[...messageRenderers.keys()], entryRenderers:[...entryRenderers.keys()], loadedExtensions:reportExtensions,mcpServers:[...mcpServers.values()], mcpReplacement, llamaCommand, renderers, functions, commands:listed, shortcuts:[...shortcuts].map(([key,s]) => ({key, description:s.description ?? s.path})), events:[...hooks.keys()], flags, errors};
+}
+
+async function emit(event, ctx) {
+    const listeners = hooks.get(event.type) ?? [];
+    if (event.type === "tool_call") {
+        for (const {handler} of listeners) {
+            const decision = await handler(event, ctx);
+            if (decision?.block) return {decision, input:event.input};
+        }
+        return {input:event.input};
+    }
+    const changes = {};
+    for (const {path,handler} of listeners) {
+        try {
+            const patch = await handler(event, ctx);
+            if (!patch) continue;
+            if (patch.content !== undefined && patch.structuredContent === undefined) {
+                delete event.structuredContent;
+                changes.structuredContent = null;
+            }
+            for (const key of ["content","details","structuredContent","isError","usage"]) {
+                if (patch[key] !== undefined) changes[key] = event[key] = patch[key];
+            }
+        } catch (err) { rememberExtensionError(path,err); console.error("Extension " + path + " (tool_result): " + String(err)); }
+    }
+    return changes;
+}
+
+function sessionTree(data) {
+    const nodes = new Map();
+    for (const entry of data.entries) {
+        const bookmark = Object.hasOwn(data.labels,entry.id) ? data.labels[entry.id] : undefined;
+        nodes.set(entry.id, {entry:structuredClone(entry),children:[],label:bookmark?.label,labelTimestamp:bookmark?.timestamp});
+    }
+    const roots = [];
+    for (const node of nodes.values()) {
+        const parent = nodes.get(node.entry.parentId);
+        if (parent && parent !== node) parent.children.push(node);
+        else roots.push(node);
+    }
+    for (const node of nodes.values()) {
+        node.children.sort((a,b) => Date.parse(a.entry.timestamp) - Date.parse(b.entry.timestamp));
+    }
+    return roots;
+}
+
+function projectionEntries(data) {
+    const byId = new Map(data.entries.map(entry => [entry.id,entry]));
+    return data.projection.ids.map(id => ({
+        sourceEntry:byId.get(id),
+        messages:Object.hasOwn(data.projection.messages,id) ? data.projection.messages[id] : []
+    }));
+}
+
+// Component factories and terminal input callbacks stay unevaluated outside the TUI.
+const noninteractiveControls = {
+    onTerminalInput(){return () => {};},
+    setWorkingMessage(){},
+    setWorkingVisible(){},
+    setWorkingIndicator(){},
+    setHiddenThinkingLabel(){},
+    setFooter(){},
+    setHeader(){},
+    async custom(){},
+    addAutocompleteProvider(){},
+    setEditorComponent(){},
+    getEditorComponent(){return undefined;},
+    getAllThemes(){return [];},
+    getTheme(){return undefined;},
+    getToolsExpanded(){return false;},
+    setToolsExpanded(){}
+};
+
+function commandContext(data,signal,update,terminalDialog) {
+    const ctx = buildCommandContext(data,signal,update,terminalDialog);
+    const active = extensionContext.getStore();
+    if (active) Object.assign(active,{ctx,update,sessionData:data});
+    return ctx;
+}
+function buildCommandContext(data, signal, update, terminalDialog) {
+    if (data.mode==="tui") publishWorkingStyle(data.thinkingLevel ?? "off");
+    const rpc = data.mode === "rpc";
+    const draft = data.editorDraft;
+    const leafId = () => Object.hasOwn(data,"leafId") ? data.leafId : data.entries.at(-1)?.id ?? null;
+    const updateDraft = (text, paste) => {
+        if (rpc) return uiRequest("set_editor_text",{text});
+        if (!draft) return;
+        if (paste) text=text.replace(/\x1b\[(\d+);5u/g,(match,code)=>{
+            const cp=Number(code);
+            return ((cp>=65 && cp<=90) || (cp>=97 && cp<=122)) ? String.fromCharCode(cp & 31) : match;
+        });
+        text = text.replace(/\r\n?/g,"\n").replace(/\t/g,"    ").replace(/[\p{Cc}]/gu,c=>c==="\n"?c:"");
+        if (paste) {
+            if (/^[/~.]/.test(text) && /[a-zA-Z0-9_]$/.test(draft.before)) text=" "+text;
+            draft.before+=text;
+        } else {
+            draft.before=text;
+            draft.after="";
+        }
+        if(editorComponent && data.mode==="tui")editorComponent.setText(draft.before+draft.after);
+        uiRequest("set_editor_text",{text,paste});
+    };
+    const uiRequest = (method, fields, id = randomUUID()) => update({type:"extension_ui_request",id,method,...fields});
+    const dialog = (method, fields, opts = {}) => {
+        const fallback = method === "confirm" ? false : undefined;
+        const terminal = data.mode === "tui";
+        if ((!rpc && !terminal) || signal.aborted || opts.signal?.aborted) return Promise.resolve(fallback);
+        return new Promise(resolve => {
+            const id = randomUUID();
+            let timer;
+            const finish = result => {
+                dialogs.delete(id);
+                if (terminal) terminalDialog({id,closed:true});
+                clearTimeout(timer);
+                signal.removeEventListener("abort", cancel);
+                opts.signal?.removeEventListener("abort", cancel);
+                resolve(result);
+            };
+            const cancel = () => finish(fallback);
+            dialogs.set(id, r => finish(r.cancelled ? fallback : (method === "confirm" ? r.confirmed ?? false : r.value)));
+            signal.addEventListener("abort", cancel, {once:true});
+            opts.signal?.addEventListener("abort", cancel, {once:true});
+            if (opts.timeout) timer = setTimeout(cancel, opts.timeout);
+            if (terminal) terminalDialog({id,method,...fields,timeout:opts.timeout,externalEditor:data.externalEditor});
+            else uiRequest(method, {...fields,timeout:opts.timeout}, id);
+        });
+    };
+    return {
+        cwd:process.cwd(),mode:data.mode,hasUI:rpc || data.mode==="tui",
+        get model(){
+            return (extensionContext.getStore()?.selectedModel ??
+                (rpc ? requireRuntime().model ?? data.model : data.model)) ?? undefined;
+        },
+        modelRegistry:contextModelRegistry,
+        get scopedModels(){return structuredClone(scopedModels);},
+        get thinkingLevel(){return runtimeState?.thinkingLevel ?? data.thinkingLevel;},
+        get signal(){return data.busy ? signal : undefined;},
+        shutdown:()=>{if(rpc || data.mode==="tui") update({type:"extension_shutdown"});},
+        abort:()=>{if(data.busy) update({type:"extension_abort"});},
+        isIdle:()=>!data.busy, hasPendingMessages:()=>data.pending, isProjectTrusted:()=>data.trusted,
+        getSystemPrompt:()=>data.systemPrompt,
+        getContextUsage:()=>structuredClone(data.projection.usage ?? undefined),
+        waitForIdle:async()=>{
+            if (!rpc || signal.aborted) return;
+            const id=randomUUID();
+            const snapshot=await new Promise(resolve=>{
+                const finish=reply=>{
+                    dialogs.delete(id);
+                    signal.removeEventListener("abort",cancel);
+                    resolve(reply.value);
+                };
+                const cancel=()=>finish({});
+                dialogs.set(id,finish);
+                signal.addEventListener("abort",cancel,{once:true});
+                update({type:"wait_for_idle",id});
+            });
+            if (snapshot) Object.assign(data,snapshot);
+        },
+        sessionManager:{
+            getCwd:()=>process.cwd(),getSessionId:()=>data.header.id,getSessionFile:()=>data.file ? path.resolve(data.file) : undefined,
+            getSessionDir:()=>data.file ? path.dirname(path.resolve(data.file)) : "",
+            getTree:()=>sessionTree(data),
+            getLabel:id=>Object.hasOwn(data.labels,id) ? data.labels[id].label : undefined,
+            buildContextEntries:()=>structuredClone(projectionEntries(data).map(entry=>entry.sourceEntry)),
+            buildSessionProjection:()=>{
+                const entries=structuredClone(projectionEntries(data));
+                return {entries,messages:entries.flatMap(entry=>entry.messages),thinkingLevel:data.projection.thinkingLevel,model:structuredClone(data.projection.model)};
+            },
+            getHeader:()=>structuredClone(data.header),getEntries:()=>structuredClone(data.entries),
+            getLeafId:leafId,getLeafEntry:()=>structuredClone(data.entries.findLast(e=>e.id===leafId())),
+            getEntry:id=>structuredClone(data.entries.find(e=>e.id===id)),
+            getSessionName:()=>(rpc ? requireRuntime().sessionName : data.sessionName) ?? undefined,
+            getBranch:(leaf=leafId())=>{
+                const branch=[];
+                for(let i=data.entries.length-1;i>=0 && leaf;i--) {
+                    const entry=data.entries[i];
+                    if(entry.id===leaf){branch.push(entry);leaf=entry.parentId;}
+                }
+                return structuredClone(branch.reverse());
+            }
+        },
+        ui:{
+            get theme(){return themeApi.theme;},
+            ...(data.mode === "tui" ? {
+                onTerminalInput:addTerminalInputListener,
+                setEditorComponent:factory=>{
+                    const value=replaceEditor(factory,data);
+                    if(draft && draft.before+draft.after!==value)updateDraft(value,false);
+                },
+                getEditorComponent:()=>editorFactory,
+                setWorkingMessage:message=>write(JSON.stringify({workingStatus:{message:message ?? null}})+"\n"),
+                setWorkingVisible:visible=>write(JSON.stringify({workingStatus:{visible}})+"\n"),
+                setWorkingIndicator:indicator=>write(JSON.stringify({workingStatus:{indicator:indicator ?? null}})+"\n"),
+                custom:(factory,options)=>customUi.show({id:randomUUID(),factory,options,theme:themeApi.theme,
+                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,safeLine:safeRendererLine,bindings:componentBindings,
+                    matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth}),
+                addAutocompleteProvider:registerCompletion,
+                setHeader:factory=>setTerminalHeader(factory,data),
+                setFooter:factory=>setTerminalFooter(factory,data),
+                setHiddenThinkingLabel:label=>write(JSON.stringify({hiddenThinkingLabel:label ?? null})+"\n"),
+                getToolsExpanded:()=>toolsExpanded,
+                setToolsExpanded:expanded=>{
+                    updateToolsExpanded(expanded);
+                    write(JSON.stringify({toolsExpanded:expanded})+"\n");
+                },
+                getAllThemes:themeApi.getAllThemes,
+                getTheme:themeApi.getTheme,
+                setTheme:themeApi.setTheme
+            } : {
+                ...noninteractiveControls,
+                setTheme(){return {success:false,error:rpc ? "Theme switching not supported in RPC mode" : "UI not available"};}
+            }),
+            notify:(message,notifyType)=>{if(rpc || data.mode==="tui") uiRequest("notify",{message,notifyType});},
+            select:(title,options,opts)=>dialog("select",{title,options},opts),
+            input:(title,placeholder,opts)=>dialog("input",{title,placeholder},opts),
+            confirm:(title,message,opts)=>dialog("confirm",{title,message},opts),
+            editor:(title,prefill)=>dialog("editor",{title,prefill}),
+            setStatus:(statusKey,statusText)=>{
+                if(rpc) uiRequest("setStatus",{statusKey,statusText});
+                if(data.mode==="tui") {
+                    if(statusText === undefined) terminalStatuses.delete(statusKey);
+                    else terminalStatuses.set(statusKey,statusText);
+                    publishWidgets();
+                }
+            },
+            setWidget:(widgetKey,widgetLines,opts)=>{
+                if(data.mode==="tui")return setTerminalWidget(widgetKey,widgetLines,opts,data);
+                if (rpc && (widgetLines === undefined || Array.isArray(widgetLines)))
+                    uiRequest("setWidget",{widgetKey,widgetLines,widgetPlacement:opts?.placement});
+            },
+            setTitle:title=>{if(rpc || data.mode==="tui") uiRequest("setTitle",{title});},
+            pasteToEditor:text=>updateDraft(text,true),
+            setEditorText:text=>updateDraft(text,false),
+            getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : draft ? draft.before+draft.after : ""
+        }
+    };
+}
+
+async function userBash(event, ctx, update, signal, command) {
+    for (const {path, handler} of hooks.get("user_bash") ?? []) {
+        let operations;
+        try {
+            const decision = await handler(event, ctx);
+            if (decision === undefined) continue;
+            const result = decision?.result;
+            operations = decision?.operations;
+            if (operations === undefined && result && typeof result === "object"
+                && typeof result.output === "string" && "exitCode" in result
+                && (result.exitCode === undefined || typeof result.exitCode === "number")
+                && typeof result.cancelled === "boolean" && typeof result.truncated === "boolean"
+                && (result.fullOutputPath === undefined || typeof result.fullOutputPath === "string")) {
+                return {result};
+            }
+            if (result !== undefined || !operations || typeof operations !== "object" || typeof operations.exec !== "function") {
+                throw Error("Invalid user_bash handler result: return undefined for local execution or exactly one valid { operations } or { result } object");
+            }
+        } catch (err) {
+            reportError(path, event.type, err, ctx, update);
+            throw err;
+        }
+        if (ctx.mode === "tui") update({bashStarted:true});
+        const onData = bytes => update({bashData:Buffer.from(bytes).toString("base64")});
+        try {
+            const result = await operations.exec(command, event.cwd, {onData, signal});
+            return {executed:true, exitCode:result.exitCode ?? undefined};
+        } catch (err) {
+            if (signal.aborted) return {executed:true};
+            throw err;
+        }
+    }
+    return null;
+}
+
+async function interceptInput(event, ctx, update) {
+    let {text,images} = event;
+    for (const {path,handler} of hooks.get("input") ?? []) {
+        try {
+            const reply = await handler({...event,text,images},ctx);
+            if (reply?.action === "handled") return {action:"handled"};
+            if (reply?.action === "transform") {
+                text = reply.text;
+                images = reply.images ?? images;
+            }
+        } catch (err) {
+            reportError(path,"input",err,ctx,update);
+        }
+    }
+    return {action:"continue",text,images};
+}
+
+async function validateToolInput(tool, name, args) {
+    const {validateToolArguments} = await import(validationUrl);
+    const prepared = tool.prepareArguments ? tool.prepareArguments(args) : args;
+    return validateToolArguments(tool, {name, arguments:prepared});
+}
+
+function keepsUsageObject(api) {
+    return ["anthropic-messages", "bedrock-converse-stream", "mistral-conversations"].includes(api);
+}
+
+function applyProviderFields(live, previous, next, project = (_key, value) => structuredClone(value)) {
+    for (const key of Object.keys(previous)) if (!Object.hasOwn(next, key)) delete live[key];
+    for (const [key, value] of Object.entries(next)) {
+        if (!isDeepStrictEqual(previous[key], value)) live[key] = project(key, value);
+    }
+    return live;
+}
+
+function updateAssistantPartial(state, next) {
+    if (!state) {
+        const live = structuredClone(next);
+        return {provider:next, live, slots:live.content.slice(), chatContent:live.content, frames:new Map()};
+    }
+    const {provider:previous, live} = state;
+    applyProviderFields(live, previous, next, (key, value) => {
+        // Extensions see the same content array and existing blocks on later events.
+        if (key === "content" && Array.isArray(live.content)) {
+            const content = next.api === "openai-completions" ? state.chatContent : live.content;
+            for (const [i, block] of value.entries()) {
+                const old = previous.content[i];
+                const target = state.slots[i];
+                if (old && target && old.type === block?.type) {
+                    applyProviderFields(target, old, block, (field, nextValue) => {
+                        if ((field === "text" || field === "thinking") && typeof old[field] === "string" &&
+                            typeof nextValue === "string" && nextValue.startsWith(old[field])) {
+                            return target[field] + nextValue.slice(old[field].length);
+                        }
+                        return structuredClone(nextValue);
+                    });
+                } else if (!isDeepStrictEqual(old, block)) {
+                    const replacement = structuredClone(block);
+                    const position = content.indexOf(target);
+                    if (!old) content.push(replacement);
+                    else if (position !== -1) content[position] = replacement;
+                    state.slots[i] = replacement;
+                }
+            }
+            for (const block of state.slots.splice(value.length)) {
+                const position = content.indexOf(block);
+                if (position !== -1) content.splice(position, 1);
+            }
+            return live.content;
+        }
+        if (key === "usage" && keepsUsageObject(next.api) && previous.usage && live.usage) {
+            return applyProviderFields(live.usage, previous.usage, value, (field, amount) => {
+                if (field === "cost" && previous.usage.cost && live.usage.cost) {
+                    return applyProviderFields(live.usage.cost, previous.usage.cost, amount);
+                }
+                return structuredClone(amount);
+            });
+        }
+        return structuredClone(value);
+    });
+    state.provider = next;
+    return state;
+}
+
+function captureAssistantFrames(state, frames, sweepStart) {
+    const content = state.provider.api === "openai-completions" ? state.chatContent : state.live.content;
+    const reparsesToolArguments = state.provider.api === "anthropic-messages" ||
+        state.provider.api === "mistral-conversations" || state.provider.api === "bedrock-converse-stream";
+    const project = (event, block) => {
+        if (!Number.isInteger(event.contentIndex)) return event;
+        const providerBlock = state.provider.content[event.contentIndex];
+        event.contentIndex = content.indexOf(block);
+        if (block && reparsesToolArguments &&
+            (event.type === "toolcall_delta" || event.type === "toolcall_end")) {
+            // These adapters replace the arguments on every delta and on close.
+            block.arguments = structuredClone(providerBlock.arguments);
+        }
+        const field = event.type === "text_end" ? "text" : event.type === "thinking_end" ? "thinking" : undefined;
+        if (field && typeof block?.[field] === "string" && block[field] !== providerBlock?.[field]) event.content = block[field];
+        if (event.type === "toolcall_start") {
+            delete event.id;
+            delete event.toolName;
+        }
+        if (event.type === "toolcall_end" && block) event.toolCall = block;
+        return event;
+    };
+    const regularCount = sweepStart ?? frames.length;
+    for (const {id, event} of frames.slice(0, regularCount)) {
+        state.frames.set(id, [project(event, state.slots[event.contentIndex])]);
+    }
+    const closing = frames.slice(regularCount);
+    if (closing.length === 0) return;
+    const byBlock = new Map();
+    for (const {event} of closing) {
+        const block = state.slots[event.contentIndex];
+        if (!byBlock.has(block)) byBlock.set(block, []);
+        byBlock.get(block).push(project(event, block));
+    }
+    const closed = [];
+    for (const block of content) {
+        const known = byBlock.get(block);
+        if (known) closed.push(...known);
+        else {
+            const contentIndex = content.indexOf(block);
+            if (block.type === "text" || block.type === "thinking") {
+                closed.push({type:block.type+"_end",contentIndex,content:block[block.type]});
+            } else if (block.type === "toolCall") {
+                block.arguments = {};
+                closed.push({type:"toolcall_end",contentIndex,toolCall:block});
+            }
+        }
+    }
+    for (const [index, {id}] of closing.entries()) {
+        const end = index === closing.length - 1 ? closed.length : index + 1;
+        state.frames.set(id, closed.slice(index, end));
+    }
+}
+
+function assistantPartialEdits(state, finalMessage) {
+    if (!state) return null;
+    const {live} = updateAssistantPartial(state, finalMessage);
+    return {
+        set:Object.fromEntries(Object.entries(live).filter(([key, value]) => !isDeepStrictEqual(finalMessage[key], value))),
+        remove:Object.keys(finalMessage).filter(key => live[key] === undefined),
+    };
+}
+
+async function emitMessageUpdate(message, assistantMessageEvent, ctx, update) {
+    for (const {path, handler} of hooks.get("message_update") ?? []) {
+        try {
+            await handler({type:"message_update",message,assistantMessageEvent}, ctx);
+        } catch (err) {
+            reportError(path, "message_update", err, ctx, update);
+        }
+    }
+}
+
+async function handle(request) {
+    const {requestId} = request;
+    if (request.op === "model_registry") { updateModelRegistry(request.snapshot); return; }
+    if (request.op === "model_operation_result") {
+        const operation = modelOperations.get(request.operationId);
+        if (operation) {
+            modelOperations.delete(request.operationId);
+            operation.cleanup();
+            if (request.error !== undefined) operation.reject(Error(request.error));
+            else operation.resolve(request.result);
+        }
+        return;
+    }
+    if (request.op === "model_operation_event") {
+        modelOperations.get(request.operationId)?.onEvent?.(request.event, request.arguments, request.toolCall);
+        return;
+    }
+    extensionContext.getStore().requestId = requestId;
+    extensionContext.getStore().sessionActions = request.sessionActions === true;
+    const send = message => write(JSON.stringify({requestId,...message}) + "\n");
+    if(request.op==="working_frame"){
+        try {updateEmbeddedWorking(request);} catch(error) {
+            embeddedWorking=undefined;
+            write(JSON.stringify({workingStatus:{embedded:false}})+"\n");
+            console.error("Extension editor working indicator:",error?.message ?? error);
+        }
+        return;
+    }
+    if(request.op==="custom_ui_event"){customUi.event(request);return;}
+    if(request.op==="completion_base") {
+        if(completionRequest?.id===request.id) {
+            const pending=completionRequest.delegates.get(request.token);
+            completionRequest.delegates.delete(request.token);
+            pending?.resolve(request.result);
+        }
+        return;
+    }
+    if(request.op === "completion_query"){await queryCompletion(request);return;}
+    if(request.op === "completion_cancel"){cancelCompletion(request.id);return;}
+    if(request.op === "footer_provider_count"){footerProviderCount=request.count;if(customFooter)scheduleWidgets();return;}
+    if (request.op === "widget_resize") {resizeWidgets(request.columns,request.rows);return;}
+    if (request.op === "runtime_catalog") {
+        catalog = {builtins:request.builtins,allowed:request.allowed && new Set(request.allowed),excluded:new Set(request.excluded)};
+        return;
+    }
+    if (request.op === "tools_expanded") {updateToolsExpanded(request.expanded);return;}
+    if (request.op === "runtime_state") { runtimeState = Object.assign(runtimeState ?? {}, request.fields); return; }
+    if (request.op === "release_context") { requestContexts.delete(request.contextId); return; }
+    if (request.op === "assistant_partial") {
+        const context = requestContexts.get(request.contextId);
+        if (context) {
+            const state = updateAssistantPartial(context.assistantPartial, request.partial);
+            for (const index of request.replacedArguments ?? []) {
+                const block = state.slots[index];
+                if (block) block.arguments = structuredClone(state.provider.content[index].arguments);
+            }
+            captureAssistantFrames(state, request.frames, request.chatSweepStart);
+            context.assistantPartial = state;
+        }
+        return;
+    }
+    if (request.op === "abort") { controllers.get(requestId)?.abort(); return; }
+    if (request.op === "provider_ready") { providerResumes.get(requestId)?.(request.pending); return; }
+    if (request.op === "ui_response") { dialogs.get(request.reply.id)?.(request.reply); return; }
+    try {
+        if(request.op==="editor_event"){
+            send({result:editorEvent(request)});
+        } else if(request.op==="completion_apply"){
+            send({result:applyCompletion(request)});
+        } else if (request.op === "initialize") {
+            const active = new AbortController();
+            if (request.aborted) active.abort();
+            controllers.set(requestId,active);
+            try { send({result:await initialize(request)}); }
+            finally { controllers.delete(requestId); }
+        } else if (request.op === "report_extensions") {
+            send({result:{extensions:reportExtensions,errors:reportExtensionErrors}});
+        } else if (request.op === "terminal_input") {
+            send({result:handleTerminalInput(request.data)});
+        } else if (request.op === "clear_widgets") {
+            terminalInputListeners.clear();
+            inputListenerCount();
+            clearWidgets(); send({result:true});
+        } else if (request.op === "validate_tool") {
+            send({result:await validateToolInput(tools.get(request.name), request.name, request.args)});
+        } else if (request.op === "transform_markdown") {
+            let markdown = request.markdown;
+            for (const transform of markdownTransformers) {
+                try {
+                    const result = transform(markdown, request.context);
+                    if (typeof result === "string") markdown = result;
+                } catch {
+                    // Pi continues the chain with the last successful result.
+                }
+            }
+            send({result:markdown});
+        } else if (request.op === "render_custom") {
+            const {item,expanded,width,outputPad} = request;
+            const message = item.role === "custom";
+            const renderer = (message ? messageRenderers : entryRenderers).get(item.customType);
+            let result;
+            try {
+                const component = renderer?.(item, message ? {expanded,outputPad} : {expanded}, themeApi.theme);
+                if (component) result = component.render(width).map(safeRendererLine).join("\n");
+            } catch (error) {
+                if (!message) result = themeApi.theme.fg("error", `[${item.customType}] renderer failed: ${error?.message ?? error}`);
+            }
+            send({result:result ?? null});
+        } else if (request.op === "render_export_tools") {
+            send({result: renderExportTools(request.entries, {
+                getToolDefinition: name => tools.get(name),
+                theme: themeApi.theme,
+                cwd: request.cwd,
+            })});
+        } else if (request.op === "render_tools") {
+            const result=Object.create(null);
+            if(request.items[0]?.saved){
+                const activeIds=new Set(request.items.map(item=>item.id));
+                for(const id of toolRenderState.keys()) if(!activeIds.has(id)) toolRenderState.delete(id);
+            }
+            for(const item of request.items) result[item.id]=renderTool(item,request.display);
+            send({result});
+        } else if (request.op === "retain_context") {
+            requestContexts.set(requestId,request.context);
+            send({result:requestId});
+        } else if (request.op === "finish_assistant_partial") {
+            const partial = requestContexts.get(request.contextId)?.assistantPartial;
+            send({result:assistantPartialEdits(partial, request.message)});
+        } else if (request.op === "set_flags") {
+            for (const [name,value] of request.values) flagValues.set(name,value);
+            send({result:true});
+        } else {
+            const active = new AbortController();
+            if (request.aborted) active.abort();
+            controllers.set(requestId, active);
+            if ((request.context || request.contextId) && pendingProviderRefreshes.size && !active.signal.aborted) {
+                await refreshPendingProviders(undefined, active.signal);
+            }
+            const terminalDialog = dialog => { if (controllers.has(requestId)) send({terminalDialog:dialog}); };
+            const update = partial => { if (controllers.has(requestId)) send({update:partial}); };
+            if (request.op === "prepare_loadout") {
+                send({result:prepareToolLoadout(request.declared, request.context, update)});
+                return;
+            }
+            if (request.op === "virtual_route") {
+                const routeRequest = {...request.routeRequest, signal:active.signal};
+                const {provider,id} = routeRequest.model;
+                const registered = virtualModels.get(virtualKey(provider,id));
+                if (!registered) throw Error(`Virtual model ${provider}/${id} is not registered.`);
+                const ctx = commandContext(request.context,active.signal,update,terminalDialog);
+                delete ctx.waitForIdle;
+                const {model,thinkingLevel,state} = await registered.definition.route(routeRequest,ctx);
+                const result = {model,thinkingLevel};
+                if (routeRequest.reason !== "direct" && state !== undefined && state !== request.routeRequest.state) result.state = state;
+                send({result});
+                return;
+            }
+            if (["oauth_login","oauth_refresh","oauth_key","oauth_models"].includes(request.op)) {
+                const oauth=providers.get(request.provider)?.oauth;
+                if (!oauth) throw Error("OAuth provider is no longer registered");
+                if (request.op === "oauth_key") { send({result:await oauth.getApiKey(request.credential)}); return; }
+                if (request.op === "oauth_models") { send({result:await oauth.modifyModels(request.models, request.credential)}); return; }
+                const stopped = new Promise(resolve=>{
+                    if (active.signal.aborted) resolve(null);
+                    else active.signal.addEventListener("abort",()=>resolve(null),{once:true});
+                });
+                if (request.op === "oauth_refresh") {
+                    const value=await Promise.race([oauth.refreshToken(request.credential,active.signal),stopped]);
+                    if (!value || active.signal.aborted) throw Error("OAuth refresh cancelled");
+                    send({result:{...value,type:"oauth"}}); return;
+                }
+                const {ui}=commandContext({mode:"tui"},active.signal,update,terminalDialog);
+                const notice=(text)=>update({notice:String(text)});
+                const prompt=async(p)=>{
+                    while (!active.signal.aborted) {
+                        const answer=await ui.input(p.message,p.placeholder);
+                        if (answer===undefined) break;
+                        if (p.allowEmpty || answer.trim()) return answer;
+                    }
+                    active.abort();
+                    throw Error("Login cancelled");
+                };
+                const callbacks={
+                    signal:active.signal,
+                    onAuth:({url,instructions})=>notice([url,instructions].filter(Boolean).join("\n")),
+                    onDeviceCode:info=>notice([info.verificationUriComplete ?? info.verificationUri,info.userCode,info.instructions].filter(Boolean).join("\n")),
+                    onProgress:notice, onPrompt:prompt,
+                    onManualCodeInput:()=>prompt({message:"Paste the authorization code"}),
+                    onSelect:async p=>{
+                        const labels=p.options.map(o=>o.label);
+                        const label=await ui.select(p.message,labels);
+                        if (label===undefined) {active.abort();throw Error("Login cancelled");}
+                        return p.options[labels.indexOf(label)].id;
+                    }
+                };
+                try {
+                    const value=await Promise.race([oauth.login(callbacks),stopped]);
+                    send({result:value && !active.signal.aborted ? {...value,type:"oauth"} : null});
+                } catch (err) { if (!active.signal.aborted) throw err; send({result:null}); }
+                finally {active.abort();}
+                return;
+            }
+            if (request.op === "provider_stream") {
+                const config = providers.get(request.model.provider);
+                if (!config?.streamSimple || config.api !== request.model.api) throw Error("Custom provider stream is no longer registered");
+                const observer = requestContexts.get(request.messageUpdateContextId);
+                const options = {...request.options, signal:active.signal};
+                const response = config.streamSimple(request.model, {messages:request.messages}, options);
+                const iterator = response[Symbol.asyncIterator]();
+                // Wake an uncooperative iterator on cancellation while giving a provider
+                // which observes its signal time to flush its own error event.
+                let timer, interrupt;
+                const abort = () => {
+                    timer = setTimeout(()=>interrupt?.(Error("Request was aborted")),200);
+                };
+                if (active.signal.aborted) abort();
+                else active.signal.addEventListener("abort",abort,{once:true});
+                const wait = operation => new Promise((resolve,reject)=>{
+                    interrupt = reject;
+                    Promise.resolve(operation).then(resolve,reject);
+                });
+                const ready = frame => {
+                    const resume = new Promise(resolve=>providerResumes.set(requestId,resolve));
+                    update({...frame,streamId:requestId});
+                    return wait(resume);
+                };
+                try {
+                    let started = false;
+                    while (true) {
+                        const {done,value:event} = await wait(iterator.next());
+                        if (done) { send({result:await wait(response.result())}); return; }
+                        if (event.type === "done" || event.type === "error") {
+                            send({result:event.type === "done" ? event.message : event.error}); return;
+                        }
+                        if (event.type === "start") {
+                            if (started) throw Error("Custom provider emitted more than one start");
+                            started = true;
+                            await ready(event);
+                        } else if (started) {
+                            if (!observer) {
+                                update(event);
+                                continue;
+                            }
+                            const message = {...event.partial};
+                            const pending = await ready({type:"provider_hook_ready"});
+                            const hookUpdate = event => update({type:"provider_hook_update",event});
+                            const ctx = commandContext({...observer,pending},active.signal,hookUpdate,terminalDialog);
+                            delete ctx.waitForIdle;
+                            await wait(emitMessageUpdate(message,event,ctx,hookUpdate));
+                            update({...event,partial:{...event.partial,usage:message.usage}});
+                        }
+                    }
+                } finally {
+                    providerResumes.delete(requestId);
+                    clearTimeout(timer);
+                    active.signal.removeEventListener("abort",abort);
+                    interrupt = undefined;
+                    if (iterator.return) Promise.resolve(iterator.return()).catch(()=>{});
+                }
+            }
+            if (request.op === "project_trust") {
+                const {mode,hasUI} = request;
+                const {select,confirm,input} = commandContext({mode:hasUI ? "tui" : "print"}, active.signal, update, terminalDialog).ui;
+                const notify = message => { if (mode !== "tui") console.error(message); };
+                const cwd = process.cwd();
+                const ctx = {cwd,mode,hasUI,ui:{select,confirm,input,notify}};
+                let decision = null;
+                for (const {handler,path} of hooks.get("project_trust") ?? []) {
+                    try {
+                        const result = await handler({type:"project_trust",cwd},ctx);
+                        if (result.trusted === "undecided") continue;
+                        decision = {trusted:result.trusted === "yes",remember:result.remember === true};
+                        break;
+                    } catch (err) {
+                        console.error('Extension "' + path + '" project_trust error: ' + (err?.message ?? err));
+                    }
+                }
+                send({result:decision});
+                return;
+            }
+            if (request.op === "lifecycle" || request.op === "notification") {
+                if (request.op === "notification") queueMicrotask(()=>update({type:"notification_started"}));
+                const data = request.context ?? requestContexts.get(request.contextId);
+                if (request.contextId !== undefined) data.pending=request.pending;
+                const ctx = commandContext(data,active.signal,update,terminalDialog);
+                delete ctx.waitForIdle;
+                const event = request.event;
+                if (event.type === "message_update") {
+                    const {live:partial, frames} = data.assistantPartial;
+                    const {captureId} = event;
+                    const captured = frames.get(captureId);
+                    frames.delete(captureId);
+                    for (const frame of captured) {
+                        const message = {...event.message,content:partial.content};
+                        if (keepsUsageObject(partial.api)) message.usage = partial.usage;
+                        frame.partial = partial;
+                        await emitMessageUpdate(message, frame, ctx, update);
+                        const {partial: _partial, ...wire} = frame;
+                        if (wire.type === "toolcall_start") {
+                            const toolCall = partial.content[wire.contentIndex];
+                            if (toolCall?.type !== "toolCall") throw Error(`toolcall_start content at index ${wire.contentIndex} is not a tool call`);
+                            wire.id = toolCall.id;
+                            wire.toolName = toolCall.name;
+                        }
+                        update({type:"message_update",usage:message.usage,assistantMessageEvent:wire});
+                    }
+                    send({result:null});
+                    return;
+                }
+                const bedrockPayload = event.type === "before_provider_request" && ctx.model?.api === "bedrock-converse-stream";
+                if (bedrockPayload) convertBedrockBlobs(event.payload, value => Uint8Array.from(Buffer.from(value,"base64")));
+                if(event.type==="session_before_tree" || event.type==="session_before_compact") event.signal=active.signal;
+                if(event.type==="session_before_compact"){
+                    const ops=event.preparation.fileOps;
+                    for(const key of ["read","written","edited"]) ops[key]=new Set(ops[key]);
+                }
+                if (event.type === "user_bash") {
+                    send({result:await userBash(event,ctx,update,active.signal,data.shellCommand)});
+                    return;
+                }
+                if (event.type === "context") {
+                    send({result:await transformContext(event,data,ctx,update)});
+                    return;
+                }
+                if (event.type === "before_agent_start") {
+                    const systemPromptOptions = event.systemPromptOptions;
+                    const initial = [...systemPromptOptions.selectedTools];
+                    const allowed = new Set(event.availableTools);
+                    extensionContext.getStore().promptLoadout = allowed;
+                    const normalize = names => [...new Set(names)].filter(name => allowed.has(name));
+                    const tag = (name, text) => `<${name}>\n${text}\n</${name}>`;
+                    const renderSections = () => {
+                        const sections = {...event.baseSections};
+                        const selected = normalize(systemPromptOptions.selectedTools);
+                        if (sections.tools) {
+                            const tools = selected.filter(name => systemPromptOptions.toolSnippets[name])
+                                .map(name => `- ${name}: ${systemPromptOptions.toolSnippets[name]}`);
+                            sections.tools = tag("tools", (tools.join("\n") || "(none)") +
+                                "\n\nIn addition to the tools above, you may have access to other custom tools depending on the project.");
+                            const rules = [];
+                            if (!selected.some(name => ["grep", "find", "ls"].includes(name))) {
+                                if (selected.includes("bash") && selected.includes("powershell"))
+                                    rules.push("Use bash or PowerShell for file operations like listing, searching, and finding files");
+                                else if (selected.includes("powershell"))
+                                    rules.push("Use PowerShell for file operations like listing, searching, and finding files");
+                                else if (selected.includes("bash"))
+                                    rules.push("Use bash for file operations like ls, rg, find");
+                            }
+                            for (const name of selected) rules.push(...(systemPromptOptions.toolGuidelines[name] ?? []));
+                            rules.push(...systemPromptOptions.promptGuidelines, "Be concise in your responses", "Show file paths clearly when working with files");
+                            sections.rules = tag("rules", [...new Set(rules.map(rule => rule.trim()).filter(Boolean))].map(rule => "- " + rule).join("\n"));
+                        }
+                        for (const [name,text] of Object.entries(systemPromptOptions.sections)) {
+                            if (name === "preamble" || !/^[a-z][a-z0-9_-]*$/.test(name))
+                                throw Error("Invalid system prompt section name: " + name);
+                            if (text) sections[name] = tag(name, text);
+                        }
+                        return sections;
+                    };
+                    const render = () => systemPromptOptions.forceSystemPrompt ?? Object.values(renderSections()).join("\n\n");
+                    ctx.getSystemPrompt = render;
+                    const messages = [];
+                    for (const {path,handler} of hooks.get(event.type) ?? []) {
+                        try {
+                            const result = await handler({
+                                type:event.type, prompt:event.prompt, images:event.images, systemPromptOptions,
+                                get systemPrompt(){ return render(); },
+                            },ctx);
+                            if (result?.message) messages.push(result.message);
+                            if (typeof result?.systemPrompt === "string") systemPromptOptions.forceSystemPrompt = result.systemPrompt;
+                        } catch (err) {
+                            reportError(path,event.type,err,ctx,update);
+                        }
+                    }
+                    if (initial.length === systemPromptOptions.selectedTools.length &&
+                        initial.every((name,index) => name === systemPromptOptions.selectedTools[index])) {
+                        systemPromptOptions.selectedTools = [...requireRuntime().activeTools];
+                    }
+                    systemPromptOptions.selectedTools = normalize(systemPromptOptions.selectedTools);
+                    requireRuntime().activeTools = systemPromptOptions.selectedTools;
+                    delete extensionContext.getStore().promptLoadout;
+                    send({result:{messages,systemPrompt:systemPromptOptions.forceSystemPrompt,sections:renderSections(),selectedTools:systemPromptOptions.selectedTools}});
+                    return;
+                }
+                if (event.type === "agent_before_settle" || event.type === "turn_end") {
+                    const listeners = hooks.get(event.type);
+                    const {handler,path} = listeners[event.handlerIndex];
+                    const more = event.handlerIndex + 1 < listeners.length;
+                    delete event.handlerIndex;
+                    const entries = event.entries, previousContinue = event.continue;
+                    try {
+                        const result = await handler(event,ctx);
+                        send({result:{entries:result?.entries === undefined ? entries : result.entries,continue:result?.continue === undefined ? previousContinue : result.continue,more,path}});
+                    } catch (err) {
+                        reportError(path,event.type,err,ctx,update);
+                        send({result:{entries,continue:previousContinue,more,path}});
+                    }
+                    return;
+                }
+                let replacement;
+                for (const {path,handler} of hooks.get(event.type) ?? []) {
+                    try {
+                        const result = await handler({...event},ctx);
+                        if ((event.type === "session_before_switch" || event.type === "session_before_fork" || event.type === "session_before_tree" || event.type === "session_before_compact") && result) {
+                            replacement = result;
+                            if (result.cancel) break;
+                        }
+                        if (event.type === "cache_warming_decision" && ["warm","stop"].includes(result?.action)) {
+                            event.action=result.action;
+                            replacement={action:result.action};
+                        }
+                        if (event.type === "before_provider_request" && result !== undefined) event.payload=result;
+                        if (event.type === "message_end" && result?.message) {
+                            if (result.message.role !== event.message.role)
+                                throw Error("message_end handlers must return a message with the same role");
+                            replacement = event.message = result.message;
+                        }
+                    }
+                    catch (err) {
+                        reportError(path,event.type,err,ctx,update);
+                    }
+                }
+                let result=replacement ?? null;
+                if (event.type === "before_provider_request") {
+                    if (bedrockPayload) convertBedrockBlobs(event.payload, value => typeof value === "string" ? value : Buffer.from(value).toString("base64"));
+                    result=event.payload;
+                }
+                if (event.type === "before_provider_headers") result=event.headers;
+                send({result});
+                return;
+            }
+            if (request.op === "input") {
+                const ctx = commandContext(request.context, active.signal, update, terminalDialog);
+                send({result:await interceptInput(request.event,ctx,update)});
+                return;
+            }
+            if (request.op === "shortcut") {
+                const shortcut = shortcuts.get(request.key);
+                const ctx = commandContext(request.context, active.signal, update, terminalDialog);
+                delete ctx.waitForIdle;
+                try { await shortcut.handler(ctx); }
+                catch (err) { reportError(shortcut.path,"shortcut",err,ctx,update); }
+                send({result:true}); return;
+            }
+            if (request.op === "command") {
+                const ctx = commandContext(request.context, active.signal, update, terminalDialog);
+                try {await commands.get(request.name).handler(request.args,ctx);}
+                catch(err) {
+                    const message = err instanceof Error ? err.message : String(err);
+                    if (ctx.mode==="rpc") update({type:"extension_error",extensionPath:"command:"+request.name,event:"command",error:message});
+                    else console.error("Extension command /" + request.name + ": " + message);
+                }
+                send({result:true}); return;
+            }
+            const tool = tools.get(request.name);
+            const ctx = commandContext(request.context, active.signal, update, terminalDialog);
+            delete ctx.waitForIdle;
+            if (request.op === "event") {
+                send({result:await emit(request.event, ctx)});
+                return;
+            }
+            const display=request.context.toolDisplay;
+            let lastResult, refreshHandle;
+            const report=partialResult=>{
+                lastResult=partialResult;
+                const rendered=display ? renderTool({name:request.name,id:request.id,args:request.args,result:partialResult,partial:true},display) : undefined;
+                update({partialResult,rendered});
+            };
+            const component=display && toolRenderState.get(request.id);
+            if(component) component.refresh=()=>{
+                if(!refreshHandle) refreshHandle=setImmediate(()=>{
+                    refreshHandle=undefined;
+                    if(lastResult) report(lastResult);
+                });
+            };
+            let result;
+            try {
+                if (!request.validated) {
+                    request.args = await validateToolInput(tool, request.name, request.args);
+                }
+                result=await tool.execute(request.id, request.args, active.signal, report, ctx);
+            }
+            finally {
+                if(component) delete component.refresh;
+                if(refreshHandle) clearImmediate(refreshHandle);
+            }
+            if (!Array.isArray(result?.content)) throw Error("Extension tool result must contain content");
+            send({result});
+        }
+    } catch (error) {
+        send({error:error.message ?? String(error)});
+    } finally {
+        controllers.delete(requestId);
+        for (const [id,operation] of modelOperations) {
+            if (operation.requestId !== requestId) continue;
+            modelOperations.delete(id);
+            operation.cleanup();
+            operation.reject(Error("Extension context is no longer active"));
+        }
+    }
+}
+
+createInterface({input:process.stdin, crlfDelay:Infinity}).on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))));

@@ -1,0 +1,381 @@
+//! Native Radius OAuth grants for the default gateway.
+use crate::{Error, provider::Cancellation};
+use json::{JsonValue as Value, object};
+
+const CLIENT: &str = "pi-gateway";
+#[cfg(any(unix, windows))]
+const SCOPE: &str = "gateway offline_access";
+
+fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, Error> {
+    value[key]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("Missing {key} in Radius OAuth response").into())
+}
+
+fn request(
+    gateway: &str,
+    path: &str,
+    fields: &[(&str, &str)],
+    cancel: impl FnMut() -> bool,
+) -> Result<(u16, Value), Error> {
+    let gateway_url = if gateway.to_ascii_lowercase().starts_with("https://")
+        || gateway.to_ascii_lowercase().starts_with("http://")
+    {
+        url::Url::parse(gateway)?
+    } else {
+        url::Url::parse(&format!("https://{gateway}"))?
+    };
+    let endpoint = gateway_url.join(&format!("/v1/oauth{path}"))?;
+    let mut form = fields.to_vec();
+    if !fields.is_empty() {
+        form.push(("client_id", CLIENT));
+    }
+    crate::oauth_http::request(&endpoint, &form, cancel, 15)
+}
+
+fn checked(response: (u16, Value)) -> Result<Value, Error> {
+    let (status, body) = response;
+    if !(200..300).contains(&status) {
+        let detail = body["error_description"]
+            .as_str()
+            .or_else(|| body["error"].as_str())
+            .unwrap_or_default();
+        let detail: String = detail.chars().filter(|c| !c.is_control()).collect();
+        return Err(format!("Radius OAuth request failed ({status}) {detail}").into());
+    }
+    Ok(body)
+}
+
+fn credential(response: (u16, Value)) -> Result<Value, Error> {
+    let body = checked(response)?;
+    let lifetime = body["expires_in"]
+        .as_u64()
+        .ok_or("Missing expires_in in Radius OAuth response")?;
+    let expires = crate::session::millis()
+        .saturating_add(lifetime.saturating_mul(1000))
+        .saturating_sub(60_000);
+    let mut record = object! { "type":"oauth",access:required(&body,"access_token")?,refresh:required(&body,"refresh_token")?,expires:expires };
+    if let Some(scope) = body["scope"].as_str() {
+        record["scope"] = scope.into();
+    }
+    Ok(record)
+}
+
+pub(crate) fn refresh(
+    gateway: &str,
+    stored: &Value,
+    cancel: &Cancellation,
+) -> Result<Value, Error> {
+    credential(request(
+        gateway,
+        "/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", required(stored, "refresh")?),
+        ],
+        || cancel.aborted(),
+    )?)
+}
+
+pub(crate) fn api_key(stored: &Value) -> Result<String, Error> {
+    Ok(required(stored, "access")?.to_owned())
+}
+
+#[cfg(any(unix, windows))]
+mod interactive {
+    use super::*;
+    use crate::terminal::{Key, Mode, Terminal};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use url::Url;
+
+    fn cancelled(term: &mut Terminal) -> bool {
+        matches!(
+            term.poll_key(),
+            Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
+        )
+    }
+    const REDIRECT: &str = "http://127.0.0.1:1456/oauth/callback";
+
+    fn callback(
+        request_line: &str,
+        state: &str,
+        complete: impl FnOnce(&str) -> Result<Value, Error>,
+    ) -> (&'static str, Option<Result<Value, Error>>) {
+        let mut parts = request_line.split_ascii_whitespace();
+        let target = parts
+            .next()
+            .filter(|v| *v == "GET")
+            .and_then(|_| parts.next())
+            .and_then(|path| Url::parse(REDIRECT).ok()?.join(path).ok());
+        let Some(target) = target.filter(|url| url.as_str().split('?').next() == Some(REDIRECT))
+        else {
+            return ("404 Not Found", None);
+        };
+        let field = |name: &str| {
+            target
+                .query_pairs()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+        if field("state").as_deref() != Some(state) {
+            return ("400 Bad Request", None);
+        }
+        if let Some(reason) = field("error") {
+            let reason = field("error_description")
+                .unwrap_or(reason)
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>();
+            return (
+                "400 Bad Request",
+                Some(Err(format!("Radius authorization failed: {reason}").into())),
+            );
+        }
+        let Some(code) = field("code").filter(|s| !s.is_empty()) else {
+            return ("400 Bad Request", None);
+        };
+        let result = complete(&code);
+        (
+            if result.is_ok() {
+                "200 OK"
+            } else {
+                "502 Bad Gateway"
+            },
+            Some(result),
+        )
+    }
+
+    fn authorization_url(endpoint: &str) -> Result<(Url, String, String), Error> {
+        let mut authorize = Url::parse(endpoint)?;
+        if !matches!(authorize.scheme(), "https" | "http") {
+            return Err("Invalid Radius authorization endpoint".into());
+        }
+        let mut entropy = [0u8; 32];
+        getrandom::getrandom(&mut entropy).map_err(|e| e.to_string())?;
+        let verifier = URL_SAFE_NO_PAD.encode(entropy);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let state = crate::session::uuid()?;
+        authorize.query_pairs_mut().clear().extend_pairs([
+            ("response_type", "code"),
+            ("client_id", CLIENT),
+            ("redirect_uri", REDIRECT),
+            ("scope", SCOPE),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+            ("handoff", "url"),
+            ("state", &state),
+        ]);
+        Ok((authorize, verifier, state))
+    }
+
+    fn browser(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
+        let discovery = checked(request(gateway, "", &[], || cancelled(term))?)?;
+        let (authorize, verifier, state) =
+            authorization_url(required(&discovery, "authorizationEndpoint")?)?;
+        let listener = TcpListener::bind(("127.0.0.1", 1456))?;
+        listener.set_nonblocking(true)?;
+        writeln!(
+            term.output,
+            "\r\nListening for OAuth callback on {REDIRECT}\r\n{authorize}\r\nContinue in your browser.\r"
+        )?;
+        term.output.flush()?;
+        crate::mcp::open_browser(&authorize);
+        loop {
+            if cancelled(term) {
+                return Err("Login cancelled".into());
+            }
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+                    let mut line = String::new();
+                    if BufReader::new((&mut stream).take(8192))
+                        .read_line(&mut line)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let (status, result) = callback(&line, &state, |code| {
+                        credential(request(
+                            gateway,
+                            "/token",
+                            &[
+                                ("grant_type", "authorization_code"),
+                                ("code", code),
+                                ("code_verifier", &verifier),
+                                ("redirect_uri", REDIRECT),
+                            ],
+                            || cancelled(term),
+                        )?)
+                    });
+                    let page = if status == "200 OK" {
+                        "Signed in to Radius. You may now close this page."
+                    } else {
+                        "Radius sign-in failed. See your terminal for details."
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{page}",
+                        page.len()
+                    );
+                    if let Some(result) = result {
+                        return result;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(30))
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn radius_browser_url_encodes_complete_challenge_and_fresh_state() {
+        let (url, verifier, state) =
+            authorization_url("https://accounts.invalid/login?obsolete=yes").unwrap();
+        let fields: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(fields.len(), 8);
+        assert_eq!(fields["state"], state);
+        assert_eq!(fields["response_type"], "code");
+        assert_eq!(fields["code_challenge_method"], "S256");
+        assert_eq!(
+            fields["code_challenge"],
+            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+        );
+        assert_eq!(fields["handoff"], "url");
+        assert_eq!(fields["client_id"], CLIENT);
+        assert_eq!(fields["scope"], SCOPE);
+        assert_eq!(fields["redirect_uri"], REDIRECT);
+        let (_, next_verifier, next_state) =
+            authorization_url("https://accounts.invalid/login").unwrap();
+        assert_ne!(verifier, next_verifier);
+        assert_ne!(state, next_state);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn radius_callback_checks_state_route_and_exchange_before_reporting_success() {
+        let complete = |code: &str| {
+            assert_eq!(code, "gr+ant");
+            Ok(Value::from("stored"))
+        };
+        for request in [
+            "GET /other?state=ok&code=gr%2Bant HTTP/1.1",
+            "GET /oauth/callback?state=bad&code=gr%2Bant HTTP/1.1",
+            "GET /oauth/callback?state=ok HTTP/1.1",
+            "POST /oauth/callback?state=ok HTTP/1.1",
+        ] {
+            assert!(
+                callback(request, "ok", |_| panic!("invalid callback exchanged"))
+                    .1
+                    .is_none()
+            );
+        }
+        let valid = "GET /oauth/callback?state=ok&code=gr%2Bant HTTP/1.1";
+        let (status, value) = callback(valid, "ok", complete);
+        assert_eq!(status, "200 OK");
+        assert_eq!(value.unwrap().unwrap(), "stored");
+        assert_eq!(
+            callback(valid, "ok", |_| Err("exchange denied".into())).0,
+            "502 Bad Gateway"
+        );
+        assert!(
+            callback(
+                "GET /oauth/callback?state=ok&error=access_denied HTTP/1.1",
+                "ok",
+                complete
+            )
+            .1
+            .unwrap()
+            .is_err()
+        );
+    }
+
+    fn device(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
+        let device = checked(request(gateway, "/device", &[("scope", SCOPE)], || {
+            cancelled(term)
+        })?)?;
+        let id = required(&device, "device_code")?;
+        let code = required(&device, "user_code")?
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>();
+        let url = Url::parse(required(&device, "verification_uri")?)?;
+        let expires = device["expires_in"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("Invalid Radius device expiry")?;
+        let start = Instant::now();
+        let lifetime = Duration::from_secs(expires);
+        let mut interval = Duration::from_secs(device["interval"].as_u64().unwrap_or(5).max(1));
+        let mut slowed = false;
+        writeln!(
+            term.output,
+            "\r\nOpen {url} and enter code {code}\r\nEsc to cancel\r"
+        )?;
+        term.output.flush()?;
+        while start.elapsed() < lifetime {
+            let (status, reply) = request(
+                gateway,
+                "/token",
+                &[
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                    ("device_code", id),
+                ],
+                || cancelled(term),
+            )?;
+            if (200..300).contains(&status) {
+                return credential((status, reply));
+            }
+            match reply["error"].as_str() {
+                Some("authorization_pending") => {}
+                Some("slow_down") => {
+                    interval = interval.saturating_add(Duration::from_secs(5));
+                    slowed = true;
+                }
+                Some("expired_token") => return Err("Device authorization expired.".into()),
+                Some("access_denied") => return Err("Device authorization was denied.".into()),
+                _ => return credential((status, reply)),
+            }
+            crate::oauth_http::wait(
+                interval.min(lifetime.saturating_sub(start.elapsed())),
+                || cancelled(term),
+            )?;
+        }
+        Err(crate::oauth_http::device_timeout(slowed))
+    }
+
+    pub(crate) fn login(name: &str, gateway: &str) -> Result<Option<Value>, Error> {
+        let labels = [
+            "Sign in with browser (recommended)",
+            "Sign in with device code (when signing in from another device)",
+        ]
+        .map(str::to_owned);
+        let Some(method) =
+            crate::session_picker::select_provider(&format!("Sign in to {name}:"), &labels, "")?
+        else {
+            return Ok(None);
+        };
+        let mut term = Terminal::open(Mode::DialogInput)?;
+        let result = if method == 0 {
+            browser(gateway, &mut term)
+        } else {
+            device(gateway, &mut term)
+        };
+        match result {
+            Err(e) if e.to_string() == "Login cancelled" => Ok(None),
+            other => other.map(Some),
+        }
+    }
+}
+#[cfg(any(unix, windows))]
+pub(crate) use interactive::login;

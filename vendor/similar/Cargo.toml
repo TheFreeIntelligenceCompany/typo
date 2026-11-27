@@ -1,0 +1,27 @@
+[package]
+name = "similar"
+version = "2.7.0"
+authors = [
+    "Armin Ronacher <armin.ronacher@active-4.com>",
+    "Pierre-Étienne Meunier <pe@pijul.org>",
+    "Brandon Williams <bwilliams.eng@gmail.com>",
+]
+edition = "2018"
+rust-version = "1.60"
+license = "Apache-2.0"
+description = "A diff library for Rust"
+repository = "https://github.com/mitsuhiko/similar"
+keywords = ["diff", "difference", "patience", "compare", "changes"]
+readme = "README.md"
+exclude = ["assets/*"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["text"]
+text = []
+inline = ["text"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("bytes", "unicode", "serde", "wasm32_web_time"))'] }

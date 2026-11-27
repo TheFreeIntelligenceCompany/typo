@@ -1,0 +1,119 @@
+//! Serialize the Pi session forest iteratively, including labels from sibling branches.
+use crate::session::{parse_signed_timestamp, resolved_labels};
+use json::JsonValue as Value;
+use std::{
+    collections::HashMap,
+    io::{self, Write},
+};
+
+pub struct Forest {
+    pub children: Vec<Vec<usize>>,
+    pub roots: Vec<usize>,
+}
+pub fn forest(entries: &[Value]) -> Forest {
+    let ids: HashMap<_, _> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| Some((e["id"].as_str()?, i)))
+        .collect();
+    let mut children = vec![Vec::new(); entries.len()];
+    let mut roots = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        match entry["parentId"]
+            .as_str()
+            .and_then(|id| ids.get(id))
+            .copied()
+        {
+            Some(parent) if parent != i => children[parent].push(i),
+            _ => roots.push(i),
+        }
+    }
+    for siblings in children.iter_mut().filter(|c| c.len() > 1) {
+        siblings.sort_by_cached_key(|&i| {
+            entries[i]["timestamp"]
+                .as_str()
+                .and_then(parse_signed_timestamp)
+        });
+    }
+
+    Forest { children, roots }
+}
+
+pub fn write(entries: &[Value], out: &mut impl Write) -> io::Result<()> {
+    let Forest { children, roots } = forest(entries);
+    let labels = resolved_labels(entries);
+    out.write_all(b"[")?;
+    let mut stack = vec![roots.iter().enumerate()];
+    while let Some(siblings) = stack.last_mut() {
+        let Some((ordinal, &i)) = siblings.next() else {
+            stack.pop();
+            if !stack.is_empty() {
+                out.write_all(b"]}")?;
+            }
+            continue;
+        };
+        if ordinal > 0 {
+            out.write_all(b",")?;
+        }
+        let entry = &entries[i];
+        out.write_all(br#"{"entry":"#)?;
+        entry.write(out)?;
+        if let Some(id) = entry["id"].as_str()
+            && let label = &labels[id]
+            && label.is_object()
+        {
+            out.write_all(br#","label":"#)?;
+            label["label"].write(out)?;
+            if label.has_key("timestamp") {
+                out.write_all(br#","labelTimestamp":"#)?;
+                label["timestamp"].write(out)?;
+            }
+        }
+        out.write_all(br#","children":["#)?;
+        stack.push(children[i].iter().enumerate());
+    }
+    out.write_all(b"]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use json::object;
+
+    #[test]
+    fn sorts_siblings_by_signed_timestamp_across_the_unix_epoch() {
+        let entries = [
+            object! {id:"root",parentId:Value::Null},
+            object! {id:"before-epoch",parentId:"root",timestamp:"1969-12-31T23:30:00.000Z"},
+            object! {id:"oldest",parentId:"root",timestamp:"1960-01-01T00:00:00.000Z"},
+            object! {id:"offset",parentId:"root",timestamp:"1970-01-01T00:00:00+01:00"},
+            object! {id:"epoch",parentId:"root",timestamp:"1970-01-01T00:00:00.000Z"},
+        ];
+        let sorted = forest(&entries);
+        assert_eq!(sorted.roots, vec![0]);
+        assert_eq!(sorted.children[0], vec![2, 3, 1, 4]);
+    }
+
+    #[test]
+    fn serializes_deep_history_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let mut entries = Vec::new();
+                let mut parent = Value::Null;
+                for i in 0..20_000 {
+                    let id = Value::from(i.to_string());
+                    entries.push(object! {"type":"custom",id:id.clone(),parentId:parent});
+                    parent = id;
+                }
+                let mut bytes = Vec::new();
+                write(&entries, &mut bytes).unwrap();
+                let text = String::from_utf8(bytes).unwrap();
+                assert_eq!(text.matches(r#""children":["#).count(), entries.len());
+                assert!(text.ends_with(&format!("{}]", "]}".repeat(entries.len()))));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

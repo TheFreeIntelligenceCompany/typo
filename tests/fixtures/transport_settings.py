@@ -1,0 +1,104 @@
+"""Cycle Pi's transport selector and inspect the next streamSimple call."""
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import sys
+import tempfile
+import time
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    settings = root / "settings.json"
+    settings.write_text(json.dumps({"websockets":False,"customSetting":"preserved","images":{"extra":"keep"}}))
+    env = {"HOME":folder, "PI_CODING_AGENT_DIR":folder, "PATH":os.environ["PATH"]}
+    args = [sys.argv[1],"--no-session","--tui-mode","regular","-e",sys.argv[2],"--model","scripted/demo"]
+    for fresh in [False, True]:
+        master, slave = pty.openpty()
+        if fresh: args[args.index("regular")] = "fullscreen"
+        proc = subprocess.Popen(args,env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
+        os.close(slave)
+        pending=bytearray()
+        def expect(needle):
+            deadline=time.monotonic()+30
+            while needle not in pending:
+                assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(needle,pending[-500:])
+                pending.extend(os.read(master,16384))
+            end=pending.index(needle)+len(needle)
+            seen=bytes(pending[:end])
+            del pending[:end]
+            return seen
+        def send(text):
+            os.write(master,text.encode()+b"\r")
+        try:
+            expect(b"> ")
+            if not fresh:
+                send("which transport")
+                expect(b"request transport = sse")
+                expect(b"> ")
+                send("/settings")
+                expect(b"Transport    sse")
+                os.write(master,b"trans\r")
+                expect(b"Transport    websocket")
+                send("")
+                expect(b"Transport    websocket-cached")
+                send("")
+                expect(b"Transport    auto")
+                send("")
+                expect(b"Transport    sse")
+                send("")
+                expect(b"Transport    websocket")
+                os.write(master,b"\x1b")
+                expect(b"> ")
+                assert json.loads(settings.read_text()) == {"transport":"websocket","customSetting":"preserved","images":{"extra":"keep"}}
+                for query, before, after in [
+                    ("HTTP idle timeout", "5 min", "disabled"),
+                    ("Auto-compact", "true", "false"),
+                    ("Auto-resize images", "true", "false"),
+                    ("Block images", "false", "true"),
+                    ("Hide thinking", "false", "true"),
+                    ("Steering mode", "one-at-a-time", "all"),
+                    ("Follow-up mode", "one-at-a-time", "all"),
+                    ("Terminal progress", "false", "true"),
+                ]:
+                    send("/settings")
+                    expect(b"Search:")
+                    os.write(master,query.encode())
+                    expect(("> "+query+"    "+before).encode())
+                    send("")
+                    expect(("> "+query+"    "+after).encode())
+                    os.write(master,b"\x1b")
+                    expect(b"> ")
+                saved=json.loads(settings.read_text())
+                assert saved["httpIdleTimeoutMs"] == 0
+                assert saved["compaction"]["enabled"] is False
+                assert saved["images"] == {"extra":"keep","autoResize":False,"blockImages":True}
+                assert saved["terminal"]["showTerminalProgress"] is True and saved["hideThinkingBlock"] is True
+                assert saved["steeringMode"] == saved["followUpMode"] == "all"
+            send("which transport")
+            expect(b"\x1b]9;4;3\x07")
+            expect(b"request transport = websocket")
+            expect(b"\x1b]9;4;0\x07")
+            expect(b"> ")
+            if fresh:
+                send("show reasoning")
+                hidden = expect(b"partial")
+                assert b"Thinking..." in hidden and b"fixture reasoning" not in hidden, hidden
+                expect(b"> ")
+                send("/settings")
+                expect(b"Search:")
+                os.write(master,b"Hide thinking\r")
+                expect(b"> Hide thinking    false")
+                os.write(master,b"\x1b")
+                expect(b"> ")
+                send("show reasoning")
+                expect(b"fixture reasoning")
+                expect(b"partial")
+                expect(b"> ")
+            send("/quit")
+            assert proc.wait(timeout=10)==0
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait()
+            os.close(master)

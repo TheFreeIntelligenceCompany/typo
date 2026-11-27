@@ -1,0 +1,440 @@
+#![cfg(unix)]
+use json::{JsonValue as Value, object};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+struct Fixture {
+    dir: PathBuf,
+    agent: PathBuf,
+    work: PathBuf,
+}
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("pi-packages-{label}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let agent = dir.join("agent");
+        let work = dir.join("work");
+        fs::create_dir(&agent).unwrap();
+        fs::create_dir(&work).unwrap();
+        Self { dir, agent, work }
+    }
+    fn command(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        c.current_dir(&self.work)
+            .env("PI_CODING_AGENT_DIR", &self.agent)
+            .env("HOME", &self.dir)
+            .env("npm_config_cache", self.dir.join("npm-cache"))
+            .env("npm_config_offline", "true")
+            .env("npm_config_audit", "false")
+            .env("npm_config_fund", "false")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.dir.join("gitconfig"))
+            .env_remove("PI_OFFLINE");
+        c
+    }
+    fn success(&self, args: &[&str]) -> String {
+        let out = self.command().args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+    fn cfg(&self) -> Value {
+        json::parse(&fs::read_to_string(self.agent.join("settings.json")).unwrap()).unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn package_argument_errors_report_usage_before_reading_settings() {
+    let fixture = Fixture::new("argument-errors");
+    fs::write(fixture.agent.join("settings.json"), "invalid settings").unwrap();
+    for (args, message) in [
+        (&["install"][..], "Missing install source."),
+        (&["uninstall"][..], "Missing remove source."),
+        (
+            &["update", "--extension"][..],
+            "Missing value for --extension.",
+        ),
+        (
+            &["update", "--all", "--models"][..],
+            "--all cannot be combined with --self, --extensions, --models, or --extension",
+        ),
+    ] {
+        let output = fixture.command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.starts_with(&format!("{message}\nUsage: pi-port ")),
+            "{stderr}"
+        );
+    }
+}
+fn successful(cmd: &mut Command) -> Output {
+    let result = cmd.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{cmd:?} exited with {}: {}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr)
+    );
+    result
+}
+fn git(dir: &Path, args: &[&str]) {
+    successful(Command::new("git").current_dir(dir).args(args));
+}
+#[test]
+fn local_lifecycle_preserves_paths_filters_and_trust_scopes() {
+    let f = Fixture::new("local");
+    let file = f.work.join("plugin.ts");
+    fs::write(&file, "export default function(){}").unwrap();
+    assert_eq!(f.success(&["list"]).trim(), "No packages installed.");
+    f.success(&["install", "./plugin.ts"]);
+    f.success(&["install", file.to_str().unwrap()]);
+    assert_eq!(f.cfg()["packages"], json::array!["../work/plugin.ts"]);
+    let mut cfg = f.cfg();
+    cfg["packages"][0] = object! {source:"../work/plugin.ts",extensions:[]};
+    fs::write(f.agent.join("settings.json"), cfg.dump()).unwrap();
+    assert!(
+        f.success(&["list"])
+            .contains("../work/plugin.ts (filtered)")
+    );
+    assert!(
+        !f.command()
+            .args(["install", "-l", "--no-approve", "./plugin.ts"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.success(&["install", "-l", "--approve", "./plugin.ts"]);
+    assert!(
+        f.success(&["list", "--approve"])
+            .contains("Project packages:\n  ../plugin.ts")
+    );
+    f.success(&["update", "--extension", "./plugin.ts"]);
+    f.success(&["uninstall", "./plugin.ts"]);
+    assert!(file.is_file());
+    assert!(f.cfg()["packages"].is_empty());
+    assert!(
+        !f.command()
+            .args(["remove", "./plugin.ts"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.success(&["remove", "--local", "--approve", "./plugin.ts"]);
+    assert!(
+        !f.command()
+            .args(["install", "missing.ts"])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+#[test]
+fn real_git_clone_change_pin_update_and_remove_use_local_remote() {
+    let f = Fixture::new("git");
+    let repo = f.dir.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Fixture"]);
+    git(&repo, &["config", "user.email", "test@example.test"]);
+    fs::write(repo.join("sample"), "one").unwrap();
+    git(&repo, &["add", "sample"]);
+    git(&repo, &["commit", "-m", "first"]);
+    git(&repo, &["tag", "old"]);
+    fs::write(repo.join("sample"), "two").unwrap();
+    git(&repo, &["commit", "-am", "second"]);
+    let rewrite = format!("url.file://{}.insteadOf", repo.display());
+    git(
+        &repo,
+        &[
+            "config",
+            "--file",
+            f.dir.join("gitconfig").to_str().unwrap(),
+            &rewrite,
+            "https://git.fixture.test/team/pkg",
+        ],
+    );
+    f.success(&["install", "git:git.fixture.test/team/pkg@old"]);
+    let checkout = f.agent.join("git/git.fixture.test/team/pkg");
+    assert_eq!(fs::read_to_string(checkout.join("sample")).unwrap(), "one");
+    f.success(&["install", "https://git.fixture.test/team/pkg@main"]);
+    assert_eq!(f.cfg()["packages"].len(), 1);
+    assert_eq!(fs::read_to_string(checkout.join("sample")).unwrap(), "two");
+    fs::write(repo.join("sample"), "three").unwrap();
+    git(&repo, &["commit", "-am", "third"]);
+    assert_eq!(
+        f.success(&["update", "--extensions"]),
+        "Updating https://git.fixture.test/team/pkg@main...\nUpdated packages\n"
+    );
+    assert_eq!(
+        fs::read_to_string(checkout.join("sample")).unwrap(),
+        "three"
+    );
+    let marker = checkout.with_file_name(".pkg.pi-update-incomplete");
+    fs::write(&marker, "").unwrap();
+    fs::write(checkout.join("sample"), "local tracked edit").unwrap();
+    fs::write(checkout.join("untracked"), "stale").unwrap();
+    f.success(&["update", "--extensions"]);
+    assert_eq!(
+        fs::read_to_string(checkout.join("sample")).unwrap(),
+        "local tracked edit"
+    );
+    assert!(!checkout.join("untracked").exists());
+    assert!(!marker.exists());
+    fs::write(&marker, "").unwrap();
+    f.success(&["remove", "git:git.fixture.test/team/pkg"]);
+    assert!(!marker.exists());
+    assert!(!checkout.exists());
+    assert!(repo.is_dir());
+}
+#[test]
+fn real_npm_installs_and_uninstalls_local_tarball_offline() {
+    let f = Fixture::new("npm");
+    let repo = f.dir.join("pack");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("package.json"),
+        r#"{"name":"pkg-fixture","version":"1.0.1"}"#,
+    )
+    .unwrap();
+    fs::write(repo.join("index.js"), "module.exports={}").unwrap();
+    successful(
+        Command::new("npm")
+            .args(["pack", "--offline", "--ignore-scripts"])
+            .env("npm_config_cache", f.dir.join("npm-cache"))
+            .current_dir(&repo),
+    );
+    let spec = format!(
+        "npm:pkg-fixture@file:{}",
+        repo.join("pkg-fixture-1.0.1.tgz").display()
+    );
+    f.success(&["install", &spec]);
+    let pkg = f.agent.join("npm/node_modules/pkg-fixture");
+    assert!(pkg.join("index.js").exists());
+    assert!(f.success(&["list"]).contains(pkg.to_str().unwrap()));
+    f.success(&["remove", "npm:pkg-fixture"]);
+    assert!(!pkg.exists());
+}
+
+#[test]
+fn bulk_update_batches_unpinned_npm_specs_and_preserves_settings() {
+    let f = Fixture::new("batch");
+    let script = f.dir.join("manager.py");
+    fs::write(
+        &script,
+        r#"import json,sys,pathlib
+from pathlib import Path
+args=sys.argv[sys.argv.index("pnpm")+1:]
+assert Path.cwd() == Path(__file__).parent / "work", str(Path.cwd())
+with (Path(__file__).parent/"invocations").open("a") as log:print(json.dumps(args),file=log)
+if args[0]=="view": print(json.dumps(["2.0.0","2.0.2"] if args[1].startswith("a@") else ["3.0.0"]))
+"#,
+    )
+    .unwrap();
+    let settings = object! {npmCommand:["python3",script.to_str().unwrap(),"--","pnpm"],packages:["npm:a@^2","npm:b","npm:c@1.0.0","npm:d@latest"]};
+    fs::write(f.agent.join("settings.json"), settings.dump()).unwrap();
+    for (id, version) in [
+        ("a", "2.0.0"),
+        ("b", "1.0.0"),
+        ("c", "1.0.0"),
+        ("d", "3.0.0"),
+    ] {
+        let path = f.agent.join("npm/node_modules").join(id);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            object! {name:id,version:version}.dump(),
+        )
+        .unwrap();
+    }
+    assert!(
+        f.command()
+            .args(["update", "--extensions"])
+            .env("PI_OFFLINE", "true")
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(!f.dir.join("invocations").exists());
+    let output = successful(
+        f.command()
+            .args(["update", "--extensions"])
+            .env("PI_OFFLINE", "0"),
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Updating user npm packages...\nUpdated packages\n"
+    );
+    let calls: Vec<_> = fs::read_to_string(f.dir.join("invocations"))
+        .unwrap()
+        .lines()
+        .map(|s| json::parse(s).unwrap())
+        .collect();
+    assert_eq!(calls.iter().filter(|c| c[0] == "view").count(), 3);
+    let installs: Vec<_> = calls.iter().filter(|c| c[0] == "install").collect();
+    assert_eq!(installs.len(), 1);
+    assert_eq!(
+        installs[0],
+        &json::array![
+            "install",
+            "a@^2",
+            "b@latest",
+            "--prefix",
+            f.agent.join("npm").to_str().unwrap(),
+            "--config.auto-install-peers=false",
+            "--config.strict-peer-dependencies=false",
+            "--config.strict-dep-builds=false"
+        ]
+    );
+    assert_eq!(f.cfg(), settings);
+}
+
+#[test]
+fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
+    let f = Fixture::new("self-update");
+    let source = f.dir.join("source with spaces");
+    let root = f.dir.join("installed");
+    fs::create_dir_all(source.join("src")).unwrap();
+    fs::write(source.join("src/main.rs"), r#"#[cfg(not(feature="fixture"))] compile_error!("lost original feature"); fn main(){println!("{}",env!("CARGO_PKG_VERSION"));}"#).unwrap();
+    let manifest = |version: &str| {
+        format!(
+            "[package]\nname='pi-port'\nversion='{version}'\nedition='2021'\n[features]\nfixture=[]\n"
+        )
+    };
+    let current = env!("CARGO_PKG_VERSION");
+    fs::write(source.join("Cargo.toml"), manifest(current)).unwrap();
+    successful(
+        Command::new("cargo")
+            .args(["install", "--offline", "--features", "fixture", "--path"])
+            .arg(&source)
+            .arg("--root")
+            .arg(&root)
+            .env("CARGO_TARGET_DIR", f.dir.join("target")),
+    );
+    let installed = root.join("bin/pi-port");
+    let restore = || {
+        // Replace the inode so macOS validates the restored executable's own signature.
+        let staged = installed.with_extension("restored");
+        fs::copy(env!("CARGO_BIN_EXE_pi-port"), &staged).unwrap();
+        fs::rename(staged, &installed).unwrap();
+    };
+    let update = |args: &[&str]| {
+        let mut command = Command::new(&installed);
+        command
+            .current_dir(&f.work)
+            .env("PI_CODING_AGENT_DIR", &f.agent)
+            .env("PI_OFFLINE", "1")
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_TARGET_DIR", f.dir.join("target"))
+            .args(args);
+        String::from_utf8(successful(&mut command).stdout).unwrap()
+    };
+    restore();
+    assert_eq!(
+        update(&["update", "--self"]),
+        format!("pi-port is already up to date (v{current})\n")
+    );
+    assert!(
+        update(&["update", "self", "--force"])
+            .contains(&format!("Updated pi-port from {current} to {current}"))
+    );
+    assert_eq!(update(&["--version"]).trim(), current);
+    restore();
+    fs::write(source.join("Cargo.toml"), manifest("9.0.0")).unwrap();
+    successful(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&source),
+    );
+    assert!(
+        update(&["update", "--self"]).contains(&format!("Updated pi-port from {current} to 9.0.0"))
+    );
+    assert_eq!(update(&["--version"]).trim(), "9.0.0");
+}
+
+#[test]
+fn package_commands_stream_installer_output_and_preserve_settings_on_failure() {
+    let f = Fixture::new("installer-stdio");
+    let script = f.dir.join("manager.py");
+    fs::write(&script, "import sys\nprint('installer stdout')\nprint('installer stderr', file=sys.stderr)\nraise SystemExit(7 if 'failed-package' in sys.argv else 0)\n").unwrap();
+    let settings = object! { npmCommand: ["python3", script.to_str().unwrap()] };
+    fs::write(f.agent.join("settings.json"), settings.dump()).unwrap();
+
+    let output = successful(f.command().args(["install", "npm:working-package"]));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Installing npm:working-package...\ninstaller stdout\nInstalled npm:working-package\n",
+    );
+    assert_eq!(output.stderr, b"installer stderr\n");
+
+    let output = f
+        .command()
+        .args(["install", "npm:failed-package"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).starts_with("installer stderr\nError: python3 ")
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("failed with code 7"));
+    assert_eq!(f.cfg()["packages"], json::array!["npm:working-package"]);
+}
+
+#[test]
+fn package_commands_keep_reading_the_valid_scope_when_other_settings_are_invalid() {
+    let f = Fixture::new("settings-diagnostics");
+    let user = f.agent.join("settings.json");
+    let project = f.work.join(".pi/settings.json");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&user, "{broken").unwrap();
+    fs::write(&project, r#"{"packages":["../project-extension"]}"#).unwrap();
+
+    let output = successful(f.command().args(["list", "--approve"]));
+    assert_eq!(
+        output.stdout,
+        b"Project packages:\n  ../project-extension\n",
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Warning: Invalid settings file"));
+    let output = successful(
+        f.command()
+            .args(["update", "--approve", "./project-extension"]),
+    );
+    assert_eq!(output.stdout, b"Updated ./project-extension\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Warning: Invalid settings file"));
+    assert_eq!(fs::read_to_string(&user).unwrap(), "{broken");
+}
+
+#[test]
+fn mode_help_preserves_release_stdout_and_routes_package_progress_to_stderr() {
+    let f = Fixture::new("mode-help");
+    let script = f.dir.join("installer.py");
+    fs::write(&script, "print('fixture installation progress')\n").unwrap();
+    fs::create_dir(f.work.join(".pi")).unwrap();
+    fs::write(
+        f.work.join(".pi/settings.json"),
+        object! {packages:["npm:fixture"],npmCommand:["python3",script.to_str().unwrap()]}.dump(),
+    )
+    .unwrap();
+
+    let plain = successful(f.command().args(["--help"]));
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("Usage:"));
+    assert!(plain.stderr.is_empty());
+
+    let json = successful(f.command().args(["--mode", "json", "--help", "--approve"]));
+    assert!(String::from_utf8_lossy(&json.stdout).contains("Usage:"));
+    assert!(!String::from_utf8_lossy(&json.stdout).contains("fixture installation progress"));
+    assert!(String::from_utf8_lossy(&json.stderr).contains("fixture installation progress"));
+}

@@ -1,0 +1,618 @@
+//! Interactive navigation in the current Pi session tree.
+use super::{Agent, Error, Events, Session, Value};
+use crate::{
+    resources::Resources,
+    session_message,
+    terminal::{Key, Mode, Terminal},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+};
+
+struct Row {
+    entry: usize,
+    parent: Option<usize>,
+    depth: usize,
+    label_time: String,
+    text: String,
+    label: String,
+    settings: bool,
+}
+
+fn rows(session: &Session) -> Vec<Row> {
+    let entries = &session.transcript;
+    let labels = crate::session::resolved_labels(entries);
+    let active: HashSet<_> = session
+        .branch_entries()
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    let mut forest = crate::session_tree::forest(entries);
+    let on_path = |i: &usize| {
+        !entries[*i]["id"]
+            .as_str()
+            .is_some_and(|id| active.contains(id))
+    };
+    forest.roots.sort_by_key(on_path);
+    let mut pending: Vec<_> = forest
+        .roots
+        .into_iter()
+        .rev()
+        .map(|i| (i, 0, None))
+        .collect();
+    let mut rows = Vec::new();
+    while let Some((i, depth, parent)) = pending.pop() {
+        let children = &mut forest.children[i];
+        children.sort_by_key(on_path);
+        let child_depth = depth + usize::from(children.len() > 1);
+
+        let e = &entries[i];
+        let kind = e["type"].as_str().unwrap_or("entry");
+        let label = e["id"]
+            .as_str()
+            .and_then(|id| labels[id]["label"].as_str())
+            .unwrap_or("");
+        let (role, text) = match kind {
+            "message" => {
+                let msg = &e["message"];
+                let role = msg["role"].as_str().unwrap_or("message");
+                let text = session_message::user_text(msg);
+                if role == "assistant"
+                    && text.trim().is_empty()
+                    && !matches!(msg["stopReason"].as_str(), Some("error" | "aborted"))
+                {
+                    pending.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|&child| (child, child_depth, parent)),
+                    );
+                    continue;
+                }
+                (role, text)
+            }
+            "custom_message" => (
+                e["customType"].as_str().unwrap_or(kind),
+                session_message::user_text(e),
+            ),
+            "compaction" | "branch_summary" => {
+                (kind, e["summary"].as_str().unwrap_or("").to_owned())
+            }
+            _ => (kind, String::new()),
+        };
+        let text = format!(
+            "{role}: {}",
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        let child_parent = Some(rows.len());
+        pending.extend(
+            children
+                .iter()
+                .rev()
+                .map(|&child| (child, child_depth, child_parent)),
+        );
+        rows.push(Row {
+            parent,
+            label_time: e["id"]
+                .as_str()
+                .and_then(|id| labels[id]["timestamp"].as_str())
+                .unwrap_or("")
+                .into(),
+            entry: i,
+            depth,
+            text,
+            label: label.into(),
+            settings: matches!(
+                kind,
+                "label"
+                    | "context_edit"
+                    | "custom"
+                    | "model_change"
+                    | "thinking_level_change"
+                    | "session_info"
+            ),
+        });
+    }
+    rows
+}
+
+struct VisibleTree<'a> {
+    rows: Vec<&'a Row>,
+    parents: Vec<Option<usize>>,
+    children: Vec<Vec<usize>>,
+}
+
+fn visible_tree<'a>(
+    rows: &'a [Row],
+    entries: &[Value],
+    query: &str,
+    mode: usize,
+    folded: &HashSet<usize>,
+) -> VisibleTree<'a> {
+    let words = query.to_lowercase();
+    let mut visible: Vec<&Row> = Vec::new();
+    let mut visible_parents: Vec<Option<usize>> = Vec::new();
+    let mut children: Vec<Vec<usize>> = Vec::new();
+    let mut nearest: Vec<Option<usize>> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let parent = row.parent.and_then(|i| nearest[i]);
+        if parent.is_some_and(|i| folded.contains(&visible[i].entry)) {
+            nearest.push(parent);
+            continue;
+        }
+        let e = &entries[row.entry];
+        let show = match mode {
+            1 => !row.settings && e["message"]["role"] != "toolResult",
+            2 => e["message"]["role"] == "user",
+            3 => !row.label.is_empty(),
+            4 => true,
+            _ => !row.settings,
+        };
+        let matches = show
+            && (words.is_empty() || {
+                let text = format!("{} {}", row.text, row.label).to_lowercase();
+                words.split_whitespace().all(|w| text.contains(w))
+            });
+        if matches {
+            let next = visible.len();
+            if let Some(p) = parent {
+                children[p].push(next);
+            }
+            visible_parents.push(parent);
+            children.push(Vec::new());
+            visible.push(row);
+            nearest.push(Some(next));
+        } else {
+            nearest.push(parent);
+        }
+    }
+    VisibleTree {
+        rows: visible,
+        parents: visible_parents,
+        children,
+    }
+}
+
+fn select(
+    session: &mut Session,
+    selected_id: Option<&str>,
+    initial_mode: &str,
+) -> Result<Option<usize>, Error> {
+    let mut term = Terminal::open(Mode::TreeSelector)?;
+    let mut query = String::new();
+    let modes = ["default", "no-tools", "user-only", "labeled-only", "all"];
+    let mut mode = modes.iter().position(|m| *m == initial_mode).unwrap_or(0);
+    let mut initial_id = selected_id
+        .or(session.leaf_id().as_str())
+        .map(str::to_owned);
+    let mut folded = HashSet::new();
+    let mut show_times = false;
+    'refresh: loop {
+        let rows = rows(session);
+        let entries = &session.transcript;
+        let parents: HashMap<_, _> = entries
+            .iter()
+            .filter_map(|e| Some((e["id"].as_str()?, e["parentId"].as_str())))
+            .collect();
+        let mut selected_id = initial_id.as_deref();
+        loop {
+            let VisibleTree {
+                rows: visible,
+                parents: visible_parents,
+                children,
+            } = visible_tree(&rows, entries, &query, mode, &folded);
+            let visible_indices: HashMap<_, _> = visible
+                .iter()
+                .enumerate()
+                .filter_map(|(i, row)| Some((entries[row.entry]["id"].as_str()?, i)))
+                .collect();
+            let mut index = 0;
+            let mut cursor = selected_id;
+            for _ in 0..entries.len() {
+                let Some(id) = cursor else { break };
+                if let Some(&found) = visible_indices.get(id) {
+                    index = found;
+                    break;
+                }
+                cursor = parents.get(id).copied().flatten();
+            }
+            let count = term.height.saturating_sub(4).max(1);
+            let start = index
+                .saturating_sub(count / 2)
+                .min(visible.len().saturating_sub(count));
+            let mut screen = format!(
+                "\x1b[H\x1b[2JSession Tree   {}\r\nSearch: {}\r\n",
+                modes[mode],
+                crate::session_picker::clipped(&query, term.width.saturating_sub(8))
+            );
+            for (j, row) in visible.iter().enumerate().skip(start).take(count) {
+                let active = if entries[row.entry]["id"] == *session.leaf_id() {
+                    " *"
+                } else {
+                    ""
+                };
+                let label = if row.label.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " [{}{}]",
+                        row.label,
+                        if show_times && !row.label_time.is_empty() {
+                            format!(" · {}", row.label_time)
+                        } else {
+                            String::new()
+                        }
+                    )
+                };
+                let text = format!(
+                    "{}{}{}{}{}",
+                    if j == index { "› " } else { "  " },
+                    "  ".repeat(row.depth.min(12)),
+                    format_args!(
+                        "{}{}",
+                        if folded.contains(&row.entry) {
+                            "⊞ "
+                        } else {
+                            ""
+                        },
+                        row.text
+                    ),
+                    label,
+                    active
+                );
+                screen.push_str(&crate::session_picker::clipped(&text, term.width));
+                screen.push_str("\r\n");
+            }
+            if visible.is_empty() {
+                screen.push_str("No matching entries\r\n");
+            }
+            screen.push_str(&term.selection_hint("navigate", true));
+            term.output.write_all(screen.as_bytes())?;
+            selected_id = visible
+                .get(index)
+                .and_then(|r| entries[r.entry]["id"].as_str());
+            match term.key()? {
+                Key::Enter => {
+                    if let Some(r) = visible.get(index) {
+                        return Ok(Some(r.entry));
+                    }
+                }
+                Key::Cancel | Key::Interrupt if !query.is_empty() => {
+                    folded.clear();
+                    query.clear();
+                    continue;
+                }
+                Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
+                Key::Text('L') => {
+                    if let Some(row) = visible.get(index)
+                        && let Some(label) = crate::editor::Editor::read_dialog(
+                            &json::object! {method:"input",title:"Label (empty to remove):",prefill:row.label.as_str()},
+                            Terminal::key,
+                        )?
+                    {
+                        let target = entries[row.entry]["id"].clone();
+                        let mut entry = json::object! {"type":"label",targetId:target.clone()};
+                        if !label.trim().is_empty() {
+                            entry["label"] = label.trim().into();
+                        }
+                        initial_id = target.as_str().map(str::to_owned);
+                        session.append_entry(entry)?;
+                        continue 'refresh;
+                    }
+                    continue;
+                }
+                Key::Text('T') => {
+                    show_times = !show_times;
+                    continue;
+                }
+                Key::TreeFold(true) if !visible.is_empty() => {
+                    let row = visible[index];
+                    if !children[index].is_empty()
+                        && visible_parents[index].is_none_or(|p| children[p].len() > 1)
+                        && folded.insert(row.entry)
+                    {
+                        continue;
+                    }
+                    let old = index;
+                    while let Some(p) = visible_parents[index] {
+                        if children[p].len() > 1 && index < old {
+                            break;
+                        }
+                        index = p;
+                    }
+                }
+                Key::TreeFold(false) if !visible.is_empty() => {
+                    if folded.remove(&visible[index].entry) {
+                        continue;
+                    }
+                    while let Some(&first) = children[index].first() {
+                        let fork = children[index].len() > 1;
+                        index = first;
+                        if fork {
+                            break;
+                        }
+                    }
+                }
+                Key::TreeCopy => {
+                    if let Some(row) = visible.get(index) {
+                        let e = &entries[row.entry];
+                        let text = match e["type"].as_str() {
+                            Some("message") => session_message::user_text(&e["message"]),
+                            Some("custom_message") => session_message::user_text(e),
+                            _ => e["summary"].as_str().unwrap_or("").to_owned(),
+                        };
+                        if !text.is_empty() {
+                            crate::clipboard::copy(&text)?;
+                        }
+                    }
+                    continue;
+                }
+                Key::Up if !visible.is_empty() => {
+                    index = (index + visible.len() - 1) % visible.len()
+                }
+                Key::Down if !visible.is_empty() => index = (index + 1) % visible.len(),
+                Key::PageUp | Key::Left => index = index.saturating_sub(count),
+                Key::PageDown | Key::Right => {
+                    index = (index + count).min(visible.len().saturating_sub(1))
+                }
+                Key::TreeFilter(n) => {
+                    folded.clear();
+                    mode = if n == 0 || mode != n { n } else { 0 };
+                    continue;
+                }
+                Key::TreeCycle(forward) => {
+                    folded.clear();
+                    mode = (mode + if forward { 1 } else { modes.len() - 1 }) % modes.len();
+                    continue;
+                }
+                Key::Text(c) if !c.is_control() => {
+                    folded.clear();
+                    query.push(c);
+                    continue;
+                }
+                Key::Erase => {
+                    folded.clear();
+                    query.pop();
+                    continue;
+                }
+                _ => continue,
+            }
+            selected_id = visible
+                .get(index)
+                .and_then(|r| entries[r.entry]["id"].as_str());
+        }
+    }
+}
+
+fn summary_choice() -> Result<Option<Option<String>>, Error> {
+    loop {
+        let mut picker = crate::session_picker::ExtensionSelector::open(
+            json::object! {method:"select",title:"Summarize branch?",options:["No summary","Summarize","Summarize with custom prompt"]},
+        )?;
+        let choice = loop {
+            if let Some(value) = picker.poll()? {
+                break value;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        drop(picker);
+        match choice["value"].as_str() {
+            Some("No summary") => return Ok(Some(None)),
+            Some("Summarize") => return Ok(Some(Some(String::new()))),
+            Some(_) => {
+                if let Some(text) = crate::editor::Editor::read_dialog(
+                    &json::object! {method:"editor",title:"Custom summarization instructions"},
+                    Terminal::key,
+                )? {
+                    return Ok(Some(Some(text)));
+                }
+            }
+            None => return Ok(None),
+        }
+    }
+}
+
+pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(), Error> {
+    let cfg = Resources::load(
+        &agent.settings.shell.cwd,
+        Some(agent.prompt_resources.trusted),
+    )?;
+    let settings = cfg.setting("branchSummary");
+    let mut selected: Option<String> = None;
+    loop {
+        let session = agent.session.as_mut().ok_or("Missing session")?;
+        if session.transcript.is_empty() {
+            println!("No entries in session");
+            return Ok(());
+        }
+        let Some(index) = select(
+            session,
+            selected.as_deref(),
+            cfg.setting("treeFilterMode").as_str().unwrap_or("default"),
+        )?
+        else {
+            return Ok(());
+        };
+        let entry = &session.transcript[index];
+        if &entry["id"] == session.leaf_id() {
+            println!("Already at this point");
+            return Ok(());
+        }
+        selected = entry["id"].as_str().map(str::to_owned);
+        let instructions = if settings["skipPrompt"] == true {
+            None
+        } else if let Some(choice) = summary_choice()? {
+            choice
+        } else {
+            continue;
+        };
+        if navigate(
+            agent,
+            sink,
+            has_draft,
+            index,
+            instructions,
+            settings["reserveTokens"].as_u64().unwrap_or(16384),
+        )? {
+            return Ok(());
+        }
+    }
+}
+
+fn navigate(
+    agent: &mut Agent,
+    sink: &Events,
+    has_draft: bool,
+    index: usize,
+    instructions: Option<String>,
+    reserve: u64,
+) -> Result<bool, Error> {
+    let session = agent.session.as_ref().unwrap();
+    let target = &session.transcript[index];
+    let old = session.leaf_id().clone();
+    let id = target["id"]
+        .as_str()
+        .ok_or("Missing tree entry ID")?
+        .to_owned();
+    let ancestors: HashSet<_> = crate::session::branch_entries(&session.transcript, Some(&id))
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    let mut abandoned = Vec::new();
+    let mut common = Value::Null;
+    for e in session.branch_entries() {
+        if e["id"].as_str().is_some_and(|id| ancestors.contains(id)) {
+            common = e["id"].clone();
+            break;
+        }
+        abandoned.push(e);
+    }
+    abandoned.reverse();
+    let mut preparation = json::object! {targetId:id.as_str(),oldLeafId:old.clone(),commonAncestorId:common,userWantsSummary:instructions.is_some()};
+    if let Some(text) = instructions.as_deref().filter(|s| !s.is_empty()) {
+        preparation["customInstructions"] = text.into();
+    }
+    let cancel = crate::provider::Cancellation::default();
+    let hook = if agent.listens("session_before_tree") {
+        preparation["entriesToSummarize"] = abandoned
+            .iter()
+            .map(|e| (*e).clone())
+            .collect::<Vec<_>>()
+            .into();
+        let outcome = agent.extension_commands().lifecycle(
+            &json::object! {"type":"session_before_tree",preparation:preparation},
+            agent.extension_context(sink)?,
+            &cancel,
+            |event| sink.emit(event),
+        );
+        if cancel.aborted() {
+            println!("Branch summarization cancelled");
+            return Ok(false);
+        }
+        outcome?
+    } else {
+        Value::Null
+    };
+    if hook["cancel"] == true {
+        println!("Navigation cancelled");
+        return Ok(true);
+    }
+    let (leaf, draft) = if target["type"] == "custom_message" || target["message"]["role"] == "user"
+    {
+        (
+            target["parentId"].as_str().map(str::to_owned),
+            session_message::user_text(if target["type"] == "custom_message" {
+                target
+            } else {
+                &target["message"]
+            }),
+        )
+    } else {
+        (Some(id.clone()), String::new())
+    };
+    let mut summary = None;
+    let mut from_hook = false;
+    if let Some(text) = instructions {
+        let mut value = if hook["summary"]["summary"].is_string() {
+            from_hook = true;
+            hook["summary"].clone()
+        } else if !abandoned.is_empty() {
+            let mut terminal = Terminal::branch_summary()?;
+            let connection = agent.selected()?;
+            let instructions = hook["customInstructions"].as_str().unwrap_or(&text);
+            let replace = hook["replaceInstructions"] == true;
+            let router = agent.branch_summary_router(sink, cancel.clone())?;
+            let result = std::thread::scope(|scope| -> Result<_, Error> {
+                let worker_cancel = cancel.clone();
+                let worker = scope.spawn(move || {
+                    crate::compaction::branch_summary(
+                        &abandoned,
+                        connection,
+                        instructions,
+                        replace,
+                        reserve,
+                        &worker_cancel,
+                        router,
+                    )
+                    .map_err(|e| e.to_string())
+                });
+                while !worker.is_finished() {
+                    match terminal.summary_cancelled() {
+                        Ok(false) if !sink.cancel.aborted() => {}
+                        Ok(_) => {
+                            cancel.abort();
+                            break;
+                        }
+                        Err(error) => {
+                            cancel.abort();
+                            return Err(error);
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                worker
+                    .join()
+                    .map_err(|_| Error::from("Branch summary worker stopped"))
+            })?;
+            drop(terminal);
+            if cancel.aborted() {
+                println!("Branch summarization cancelled");
+                return Ok(false);
+            }
+            result?
+        } else {
+            Value::Null
+        };
+        if value["summary"].as_str().is_some_and(|s| !s.is_empty()) {
+            value["type"] = "branch_summary".into();
+            value["fromId"] = old.as_str().unwrap_or("root").into();
+            value["fromHook"] = from_hook.into();
+            summary = Some(value);
+        }
+    }
+    let session = agent.session.as_mut().unwrap();
+    let summarized = summary.is_some();
+    session.navigate(leaf.as_deref(), summary)?;
+    let mut event = json::object! {"type":"session_tree",oldLeafId:old};
+    if summarized {
+        event["summaryEntry"] = session.transcript.last().unwrap().clone();
+        event["fromExtension"] = from_hook.into();
+    }
+    if let Some(label) = hook["label"].as_str().filter(|s| !s.is_empty()) {
+        let target = if summarized {
+            session.leaf_id().clone()
+        } else {
+            id.into()
+        };
+        session.append_entry(json::object! {"type":"label",targetId:target,label:label})?;
+    }
+    event["newLeafId"] = session.leaf_id().clone();
+    agent.restore_tree_loadout()?;
+    agent.rebuild_session_history()?;
+    agent.session_event(event, sink)?;
+    if !has_draft && !draft.trim().is_empty() {
+        sink.edit_draft(crate::events::EditorChange::Set(super::printable(&draft)));
+    }
+    super::show_history(agent);
+    println!("Navigated to selected point");
+    Ok(true)
+}

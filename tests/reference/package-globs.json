@@ -1,0 +1,652 @@
+[
+  {
+    "pattern": "src/@(dev|prod)/*.@(ts|js)",
+    "matched": [
+      "src/dev/a.ts",
+      "src/prod/a.js"
+    ],
+    "unmatched": [
+      "src/stage/a.ts",
+      "src/dev/sub/a.ts",
+      "src/dev/.a.ts"
+    ]
+  },
+  {
+    "pattern": "src/+(a|ab)b",
+    "matched": [
+      "src/ab",
+      "src/abb",
+      "src/abab",
+      "src/ababb",
+      "src/aab"
+    ],
+    "unmatched": [
+      "src/b"
+    ]
+  },
+  {
+    "pattern": "src/?(dev-)task.*",
+    "matched": [
+      "src/task.md",
+      "src/dev-task.md"
+    ],
+    "unmatched": [
+      "src/dev-dev-task.md",
+      "src/task"
+    ]
+  },
+  {
+    "pattern": "src/*(ab|c)x",
+    "matched": [
+      "src/x",
+      "src/abcabx",
+      "src/abx",
+      "src/cx"
+    ],
+    "unmatched": [
+      "src/bx",
+      "src/.x"
+    ]
+  },
+  {
+    "pattern": "src/!(*.test).@(ts|js)",
+    "matched": [
+      "src/foo.ts",
+      "src/foo.testx.ts"
+    ],
+    "unmatched": [
+      "src/foo.test.js",
+      "src/sub/foo.ts",
+      "src/.hidden.js"
+    ]
+  },
+  {
+    "pattern": "src/!(*.test)*.ts",
+    "matched": [
+      "src/a.ts"
+    ],
+    "unmatched": [
+      "src/a.testx.ts",
+      "src/a.test.ts"
+    ]
+  },
+  {
+    "pattern": "src/@(a|+(b|c))x",
+    "matched": [
+      "src/ax",
+      "src/ccbx"
+    ],
+    "unmatched": [
+      "src/bax",
+      "src/x"
+    ]
+  },
+  {
+    "pattern": "**/v{01..05..2}/@(api|tool).[jt]s",
+    "matched": [
+      "v01/api.js",
+      "v03/tool.ts",
+      "lib/v05/tool.js"
+    ],
+    "unmatched": [
+      "lib/v02/api.js",
+      "lib/v3/tool.js",
+      "lib/v07/tool.js"
+    ]
+  },
+  {
+    "pattern": "**/{alpha,{beta,gamma}}/doc.{md,txt}",
+    "matched": [
+      "alpha/doc.md",
+      "a/beta/doc.txt",
+      "a/b/gamma/doc.md"
+    ],
+    "unmatched": [
+      "alpha/doc.js",
+      "delta/doc.md"
+    ]
+  },
+  {
+    "pattern": "**/part{d..a..2}.md",
+    "matched": [
+      "partd.md",
+      "partb.md",
+      "dir/partb.md"
+    ],
+    "unmatched": [
+      "partc.md",
+      "parta.md"
+    ]
+  },
+  {
+    "pattern": "**/v{-03..1}.js",
+    "matched": [
+      "v-03.js",
+      "v-02.js",
+      "v-01.js",
+      "v000.js",
+      "v001.js"
+    ],
+    "unmatched": [
+      "v01.js",
+      "v002.js"
+    ]
+  },
+  {
+    "pattern": "dir/**/file?.[!x]s",
+    "matched": [
+      "dir/file1.js",
+      "dir/sub/filea.ts"
+    ],
+    "unmatched": [
+      "dir/sub/.deep/file2.js",
+      "dir/file.ts",
+      "dir/file2.xs"
+    ]
+  },
+  {
+    "pattern": "tools/\\[raw\\].js",
+    "matched": [
+      "tools/[raw].js"
+    ],
+    "unmatched": [
+      "tools/r.js"
+    ]
+  },
+  {
+    "pattern": "abc/**",
+    "matched": [
+      "abc/",
+      "abc/x",
+      "abc/x/y"
+    ],
+    "unmatched": [
+      "abc",
+      "abc/.x"
+    ]
+  },
+  {
+    "pattern": "lib/\\{src\\}/x",
+    "matched": [
+      "lib/{src}/x"
+    ],
+    "unmatched": [
+      "lib/src/x"
+    ]
+  },
+  {
+    "pattern": "lib/@(.keep|*)",
+    "matched": [
+      "lib/.keep",
+      "lib/normal"
+    ],
+    "unmatched": [
+      "lib/.other"
+    ]
+  },
+  {
+    "pattern": "!**/denied",
+    "matched": [
+      "a/allowed"
+    ],
+    "unmatched": [
+      "a/denied",
+      "denied"
+    ]
+  },
+  {
+    "pattern": "lib/@(a|[0-9])+(x|y)",
+    "matched": [
+      "lib/2xx",
+      "lib/axx"
+    ],
+    "unmatched": [
+      "lib/sxx",
+      "lib/2"
+    ]
+  },
+  {
+    "pattern": "docs/**/v{1..2}/?(pre-)@(a|b).md",
+    "matched": [
+      "docs/v1/a.md",
+      "docs/x/v2/pre-b.md"
+    ],
+    "unmatched": [
+      "docs/x/v3/b.md",
+      "docs/x/v2/pre-c.md"
+    ]
+  },
+  {
+    "pattern": "a/!(x|y)*",
+    "matched": [
+      "a/y",
+      "a/x",
+      "a/bx"
+    ],
+    "unmatched": [
+      "a/xz",
+      "a/xx"
+    ]
+  },
+  {
+    "pattern": "a/+(a|!(x))z",
+    "matched": [
+      "a/axz",
+      "a/xyz",
+      "a/az",
+      "a/xxz"
+    ],
+    "unmatched": [
+      "a/xz"
+    ]
+  },
+  {
+    "pattern": "a/!(a|@(x))z",
+    "matched": [
+      "a/az",
+      "a/xz",
+      "a/zzz"
+    ],
+    "unmatched": [
+      "a/z"
+    ]
+  },
+  {
+    "pattern": "a/@()",
+    "matched": [
+      "a/@()"
+    ],
+    "unmatched": [
+      "a/",
+      "a/@",
+      "a/()"
+    ]
+  },
+  {
+    "pattern": "a//b",
+    "matched": [
+      "a/b",
+      "a///b/"
+    ],
+    "unmatched": [
+      "a/./b",
+      "./a/b"
+    ]
+  },
+  {
+    "pattern": "**.js",
+    "matched": [
+      "file.js"
+    ],
+    "unmatched": [
+      ".hidden.js",
+      "a/file.js"
+    ]
+  },
+  {
+    "pattern": "a/+([[:digit:]]).js",
+    "matched": [
+      "a/١٢.js",
+      "a/12.js"
+    ],
+    "unmatched": [
+      "a/².js",
+      "a/a2.js"
+    ]
+  },
+  {
+    "pattern": "a/[[:alpha:][:digit:]].js",
+    "matched": [
+      "a/ä.js",
+      "a/Ⅰ.js",
+      "a/2.js",
+      "a/２.js"
+    ],
+    "unmatched": [
+      "a/#.js"
+    ]
+  },
+  {
+    "pattern": "a/[![:space:]]",
+    "matched": [
+      "a/中"
+    ],
+    "unmatched": [
+      "a/ ",
+      "a/\t",
+      "a/ "
+    ]
+  },
+  {
+    "pattern": "a/[[:punct:]].txt",
+    "matched": [
+      "a/-.txt",
+      "a/—.txt"
+    ],
+    "unmatched": [
+      "a/a.txt"
+    ]
+  },
+  {
+    "pattern": "p/[[:alnum:]]",
+    "matched": [
+      "p/a",
+      "p/A",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中"
+    ],
+    "unmatched": [
+      "p/_",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:alpha:]]",
+    "matched": [
+      "p/a",
+      "p/A",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中"
+    ],
+    "unmatched": [
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:ascii:]]",
+    "matched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/ ",
+      "p/\t",
+      "p/\u0005"
+    ],
+    "unmatched": [
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:blank:]]",
+    "matched": [
+      "p/ ",
+      "p/\t"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:cntrl:]]",
+    "matched": [
+      "p/\t",
+      "p/\u0005"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/ ",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:digit:]]",
+    "matched": [
+      "p/2",
+      "p/０"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:graph:]]",
+    "matched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯"
+    ],
+    "unmatched": [
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:lower:]]",
+    "matched": [
+      "p/a",
+      "p/ä"
+    ],
+    "unmatched": [
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/中",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:print:]]",
+    "matched": [
+      "p/\t",
+      "p/\u0005"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/ ",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:punct:]]",
+    "matched": [
+      "p/_",
+      "p/§",
+      "p/—"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/A",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:space:]]",
+    "matched": [
+      "p/ ",
+      "p/\t"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:upper:]]",
+    "matched": [
+      "p/A"
+    ],
+    "unmatched": [
+      "p/a",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:word:]]",
+    "matched": [
+      "p/a",
+      "p/A",
+      "p/_",
+      "p/2",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中"
+    ],
+    "unmatched": [
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  },
+  {
+    "pattern": "p/[[:xdigit:]]",
+    "matched": [
+      "p/a",
+      "p/A",
+      "p/2"
+    ],
+    "unmatched": [
+      "p/_",
+      "p/０",
+      "p/Ⅰ",
+      "p/ä",
+      "p/中",
+      "p/ ",
+      "p/\t",
+      "p/\u0005",
+      "p/§",
+      "p/—",
+      "p/★",
+      "p/♯",
+      "p/."
+    ]
+  }
+]

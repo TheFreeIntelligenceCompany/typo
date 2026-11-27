@@ -1,0 +1,160 @@
+//! Session selection must finish before loading project settings, resources and providers.
+use crate::{
+    Args, Error, agent::Agent, interactive, path_input, resources, session::Session, session_picker,
+};
+use std::{
+    io::{self, IsTerminal},
+    path::{Component, Path, PathBuf},
+};
+
+fn relative_rpc_directory(path: &Path) -> PathBuf {
+    let mut directory = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(
+                    directory.components().next_back(),
+                    Some(Component::Normal(_))
+                ) =>
+            {
+                directory.pop();
+            }
+            _ => directory.push(component),
+        }
+    }
+    directory
+}
+
+fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error> {
+    if !args.no_session {
+        let configured = if let Some(dir) = args.session_dir.as_ref().filter(|dir| !dir.is_empty())
+        {
+            Some(dir.clone())
+        } else if let Ok(dir) = std::env::var("PI_CODING_AGENT_SESSION_DIR")
+            && !dir.is_empty()
+        {
+            Some(dir)
+        } else {
+            let global = resources::runtime_settings(&resources::agent_dir()?);
+            let local = resources::runtime_settings(&launch_cwd.join(".pi"));
+            local["sessionDir"]
+                .as_str()
+                .or_else(|| global["sessionDir"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        if let Some(dir) = configured {
+            let directory = path_input::normalize(&dir)?;
+            if args.mode.as_deref() == Some("rpc") && directory.is_relative() {
+                args.relative_session_dir = Some(
+                    relative_rpc_directory(&directory)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            args.session_dir = Some(
+                path_input::resolve(launch_cwd, &directory)?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    for source in args
+        .extension
+        .iter_mut()
+        .chain(&mut args.skill)
+        .chain(&mut args.prompt_template)
+        .chain(&mut args.theme)
+    {
+        let nonlocal = [
+            "npm:", "git:", "github:", "http:", "https:", "ssh:", "builtin:",
+        ]
+        .iter()
+        .any(|prefix| source.trim().starts_with(prefix));
+        if !nonlocal {
+            *source = path_input::resolve(launch_cwd, &path_input::normalize(source)?)?
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    for path in &mut args.file_args {
+        *path = crate::tools::read_path(launch_cwd, path)?
+            .to_string_lossy()
+            .into_owned();
+    }
+    Ok(())
+}
+fn select(args: &mut Args, launch_cwd: &Path) -> Result<bool, Error> {
+    Session::validate(args)?;
+    let pick_session = args.resume && !args.no_session && args.session.is_none();
+    if pick_session {
+        let Some(path) = session_picker::select(args, None)? else {
+            println!("No session selected");
+            return Ok(false);
+        };
+        args.session = Some(std::path::absolute(path)?.to_string_lossy().into_owned());
+        args.resume = false;
+    }
+    if !args.no_session
+        && let Some(query) = args
+            .fork
+            .as_deref()
+            .or(args.session.as_deref())
+            .filter(|p| !p.contains(['/', '\\']) && !p.ends_with(".jsonl"))
+        && let Some((path, other)) = Session::resolve_selector(args, launch_cwd, query)?
+    {
+        if let Some(other) = other
+            && args.fork.is_none()
+        {
+            use std::io::Write;
+            println!("Session found in different project: {other}");
+            eprint!("Fork this session into current directory? [y/N] ");
+            io::stderr().flush()?;
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer)?;
+            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                println!("Aborted.");
+                return Ok(false);
+            }
+            args.session = None;
+            args.fork = Some(path.to_string_lossy().into_owned());
+        } else if args.fork.is_some() {
+            args.fork = Some(path.to_string_lossy().into_owned());
+        } else {
+            args.session = Some(path.to_string_lossy().into_owned());
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
+    let launch_cwd = std::env::current_dir()?;
+    resolve_launch_paths(args, &launch_cwd)?;
+    if !select(args, &launch_cwd)? {
+        return Ok(None);
+    }
+    let mut session = Session::open(args)?;
+    let tui = args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal());
+    let runtime_cwd = match &session {
+        Some(_) if args.continue_session && args.session.is_none() => launch_cwd,
+        Some(selected) if tui => {
+            if interactive::enter_session_directory(selected, false)?.is_none() {
+                return Ok(None);
+            }
+            std::env::current_dir()?
+        }
+        Some(selected) => selected.workspace()?,
+        None => launch_cwd,
+    };
+    if let Some(name) = &args.name {
+        if session.is_none() {
+            session = Some(Session::memory(args.session_id.as_deref())?);
+        }
+        session
+            .as_mut()
+            .expect("initialized session")
+            .rename(pi_port::normalize_session_name(name).ok_or("Empty session name")?)?;
+    }
+    Agent::load_in(args, session, &runtime_cwd).map(Some)
+}

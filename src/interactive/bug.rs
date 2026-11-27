@@ -1,0 +1,274 @@
+//! Interactive consent, summary generation and delivery for /bug.
+use crate::{
+    Error,
+    agent::Agent,
+    bug_report::Report,
+    editor::Editor,
+    events::Events,
+    provider::{self, Cancellation},
+    session_picker::ExtensionSelector,
+    terminal::{Mode, Terminal},
+};
+use json::{JsonValue as Value, object};
+use std::{io::Write, time::Duration};
+
+const DISCLOSURE: &str = "This independent Rust port can send a private report to the Pi developers at Earendil. It includes the version, operating system, model and provider configuration (without API keys), loaded extensions, settings, and session error diagnostics.\n\nWhat went wrong? (optional)";
+const TRANSCRIPT: &str = "The transcript contains your messages, model output, tool calls and their results, including file contents and command output read during this session.";
+const SYSTEM: &str = "You are helping a user file a bug report about pi, the coding agent they are talking to. You will be shown the conversation transcript. Write a report for the pi developers describing what the user was doing and what went wrong.\n\nDo NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the report.";
+const INSTRUCTIONS: &str = "Write the bug report in Markdown with these sections:\n\n## What the user was doing\nOne short paragraph.\n\n## What went wrong\nConcrete description of the failure: wrong output, errors, hangs, tool failures, unexpected behavior. Quote error messages and tool output verbatim where they exist.\n\n## Steps to reproduce\nNumbered list, as specific as the transcript allows.\n\n## Relevant details\nTool calls involved, files touched, model behavior, anything else that helps a developer reproduce or locate the problem.\n\nDo not include file contents, secrets, or credentials from the transcript; refer to files by path only. Keep the report factual and concise.";
+
+fn choose(title: &str, description: &str, options: &[&str]) -> Result<Option<String>, Error> {
+    let mut selector = ExtensionSelector::open(
+        object! {method:"select",title:title,description:description,options:options.to_vec()},
+    )?;
+    loop {
+        if let Some(value) = selector.poll()? {
+            return Ok(value["value"].as_str().map(str::to_owned));
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<String>, Error> {
+    let connection = agent.selected()?;
+    let session = agent.session.as_ref().ok_or("No session selected")?;
+    let messages = session.projected_messages()?;
+    let capacity = connection.descriptor["contextWindow"]
+        .as_u64()
+        .filter(|&v| v > 0)
+        .unwrap_or(128000)
+        .saturating_mul(3)
+        / 5;
+    let mut start = messages.len();
+    let mut tokens = 0u64;
+    for message in messages.iter().rev() {
+        let next = tokens.saturating_add(crate::context::message_tokens(message));
+        if start < messages.len() && next > capacity {
+            break;
+        }
+        tokens = next;
+        start -= 1;
+    }
+    let mut prompt = String::new();
+    if start > 0 {
+        prompt.push_str(&format!(
+            "Note: only the last {} of {} messages are shown.\n\n",
+            messages.len() - start,
+            messages.len()
+        ));
+    }
+    let conversation = crate::compaction::serialize_conversation(messages[start..].iter())?;
+    prompt.push_str(&format!(
+        "<conversation>\n{conversation}\n</conversation>\n\n"
+    ));
+    if let Some(hint) = hint {
+        prompt.push_str(&format!("<user-report>\n{hint}\n</user-report>\n\n"));
+    }
+    prompt.push_str(INSTRUCTIONS);
+    let request = json::array![
+        object! {role:"system",content:SYSTEM},
+        object! {role:"user",content:prompt.as_str()}
+    ];
+    let cancel = Cancellation::default();
+    let mut term = Terminal::open(Mode::Selector)?;
+    writeln!(
+        term.output,
+        "Writing summary with {}...   Esc cancel",
+        super::printable(name)
+    )?;
+    term.output.flush()?;
+    let retry = &agent.settings.retry;
+    let result = std::thread::scope(|scope| -> Result<_, Error> {
+        let worker = scope.spawn(|| -> Result<String, String> {
+            let options = provider::RequestOptions {
+                message_start: None,
+                observer: None,
+                output_limit: connection.descriptor["maxTokens"]
+                    .as_u64()
+                    .filter(|&v| v > 0)
+                    .unwrap_or(4096)
+                    .min(4096),
+                block_images: true,
+                cache_session: session.header["id"].as_str(),
+            };
+            let mut attempt = 0;
+            let mut events = Events::new(false);
+            events.cancel = cancel.clone();
+            loop {
+                let outcome = provider::complete(
+                    connection,
+                    &request,
+                    &Value::new_array(),
+                    &options,
+                    &mut Default::default(),
+                    &mut events,
+                );
+                match outcome {
+                    Ok((message, reason)) => {
+                        if reason == "length" {
+                            return Err("Bug report summary reached its output limit".into());
+                        }
+                        if !message["tool_calls"].is_empty() {
+                            return Err("Bug report summary attempted to call a tool".into());
+                        }
+                        if !matches!(reason.as_str(), "stop" | "end") {
+                            return Err(format!("Bug report summary failed: {reason}"));
+                        }
+                        return message["content"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .ok_or_else(|| "Bug report summary was empty".into());
+                    }
+                    Err(error) => {
+                        let detail = error.to_string();
+                        let Some(delay) = retry.delay(attempt, &detail) else {
+                            return Err(detail);
+                        };
+                        cancel.begin_retry();
+                        if !cancel.wait_for_retry(delay) {
+                            return Err(detail);
+                        }
+                        attempt += 1;
+                    }
+                }
+            }
+        });
+        while !worker.is_finished() {
+            match term.summary_cancelled() {
+                Ok(false) => {}
+                Ok(true) => {
+                    cancel.abort();
+                    break;
+                }
+                Err(e) => {
+                    cancel.abort();
+                    return Err(e);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        worker
+            .join()
+            .map_err(|_| Error::from("Bug report summary worker stopped"))
+    })?;
+    if cancel.aborted() {
+        Ok(None)
+    } else {
+        Ok(Some(result?))
+    }
+}
+
+pub(super) fn run(agent: &mut Agent, hint: &str, offline: bool) -> Result<(), Error> {
+    let outcome = collect_and_deliver(agent, hint, offline)?;
+    if outcome.is_none() {
+        println!("Bug report cancelled");
+    }
+    Ok(())
+}
+
+fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<Option<()>, Error> {
+    let request = object! {method:"editor",title:"Report a bug",description:DISCLOSURE,prefill:hint.trim(),externalEditor:agent.settings.external_editor.as_str()};
+    let Some(description) = Editor::read_dialog(&request, Terminal::key)? else {
+        return Ok(None);
+    };
+    let hint = Some(description.trim()).filter(|s| !s.is_empty());
+    let Some(answer) = choose(
+        "Include the session transcript?",
+        TRANSCRIPT,
+        &["Yes, include the transcript", "No"],
+    )?
+    else {
+        return Ok(None);
+    };
+    let include = answer != "No";
+    let model = agent.model_description();
+    let name = model["name"].as_str().unwrap_or("the current model");
+    let mut include_summary = false;
+    if !include {
+        let provider = model["provider"].as_str().unwrap_or("your provider");
+        let Some(answer) = choose(
+            &format!("Attach a summary written by {name} instead?"),
+            &format!(
+                "The transcript is sent to {provider} with your credentials and tokens. Only the generated summary is attached; the transcript stays on your machine."
+            ),
+            &["Yes, generate a summary", "No"],
+        )?
+        else {
+            return Ok(None);
+        };
+        include_summary = answer != "No";
+    }
+    let endpoint = crate::bug_report::upload_endpoint()?;
+    let destination = &endpoint[url::Position::BeforeHost..url::Position::AfterPort];
+    let status = format!(
+        "Description: {}\nTranscript: {}\nSummary: {}\n\nUpload sends the report to {destination}. Export writes a zip archive to the current directory instead.",
+        hint.unwrap_or("none"),
+        if include { "included" } else { "not included" },
+        if include_summary {
+            format!("written by {name}")
+        } else {
+            "none".to_owned()
+        }
+    );
+    let Some(delivery) = choose(
+        "Bug report",
+        &status,
+        &["Upload Report", "Export as Zip", "Cancel"],
+    )?
+    else {
+        return Ok(None);
+    };
+    if delivery == "Cancel" {
+        return Ok(None);
+    }
+    let upload = delivery == "Upload Report";
+    if upload && (offline || std::env::var_os("PI_OFFLINE").is_some_and(|v| !v.is_empty())) {
+        return Err(
+            "Uploading bug reports requires online mode. Use Export as Zip instead.".into(),
+        );
+    }
+    let summary = if include_summary {
+        let Some(result) = summary(agent, hint, name)
+            .map_err(|e| format!("Failed to write bug report summary: {e}"))?
+        else {
+            return Ok(None);
+        };
+        Some(result)
+    } else {
+        None
+    };
+    let report = Report::collect(agent, hint, include, summary.as_deref())
+        .map_err(|e| format!("Failed to build bug report: {e}"))?;
+    if upload {
+        match report.upload(agent) {
+            Ok(Some(id)) => {
+                report.record(agent, None)?;
+                println!("Bug report uploaded. Report ID: {}", super::printable(&id));
+                return Ok(Some(()));
+            }
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                let answer = choose(
+                    "Upload failed",
+                    &format!("{e}\n\nExport the report as a zip archive instead?"),
+                    &["Export as Zip", "Cancel"],
+                )?;
+                if answer.as_deref() != Some("Export as Zip") {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    let path = report
+        .write_zip()
+        .map_err(|e| format!("Failed to write bug report: {e}"))?;
+    report.record(agent, Some(&path))?;
+    println!(
+        "Bug report exported to: {}\nReport ID: {}",
+        super::printable(&path.display().to_string()),
+        report.id()
+    );
+    Ok(Some(()))
+}

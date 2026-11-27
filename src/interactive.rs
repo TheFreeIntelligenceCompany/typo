@@ -1,0 +1,1482 @@
+//! Line-oriented terminal frontend using the same agent and transcript as print and RPC.
+#[cfg(any(unix, windows))]
+pub(crate) mod auth;
+#[cfg(any(unix, windows))]
+mod bug;
+mod changelog;
+#[cfg(any(unix, windows))]
+mod llama;
+pub(crate) mod markdown;
+#[cfg(any(unix, windows))]
+mod scoped_models;
+#[cfg(any(unix, windows))]
+mod settings;
+mod share;
+mod startup;
+pub(crate) mod transcript;
+#[cfg(any(unix, windows))]
+mod tree;
+use crate::{Error, agent::Agent, events::Events, session::Session};
+use json::JsonValue as Value;
+use pi_port::Args;
+#[cfg(not(any(unix, windows)))]
+use std::io::BufRead;
+use std::io::{self, Write};
+
+pub(crate) fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+fn script_preview(out: &mut impl Write, text: &str, limit: usize, width: usize) -> io::Result<()> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let text = printable(text.trim_end()).replace('\t', "    ");
+    if text.is_empty() {
+        return Ok(());
+    }
+    let mut rows = 1;
+    let mut cells = 0;
+    let mut end = text.len();
+    for (pos, g) in text.grapheme_indices(true) {
+        if g == "\n" {
+            rows += 1;
+            cells = 0;
+        } else {
+            let next = UnicodeWidthStr::width(g);
+            if cells > 0 && cells + next > width {
+                rows += 1;
+                cells = 0;
+            }
+            cells += next;
+        }
+        if rows > limit && end == text.len() {
+            end = pos;
+        }
+    }
+    writeln!(out, "{}", &text[..end])?;
+    if rows > limit {
+        writeln!(out, "... ({} more lines)", rows - limit)?;
+    }
+    Ok(())
+}
+pub(crate) fn fallback_terminal_dimensions() -> (usize, usize) {
+    let dimension = |name, default| {
+        std::env::var(name)
+            .ok()
+            .and_then(|s| s.trim().parse::<u16>().ok())
+            .filter(|&n| n > 0)
+            .map_or(default, usize::from)
+    };
+    (dimension("COLUMNS", 80), dimension("LINES", 24))
+}
+
+pub(crate) fn terminal_dimensions() -> (usize, usize) {
+    #[cfg(unix)]
+    if let Some((w, h)) = terminal_size::terminal_size() {
+        return (usize::from(w.0), usize::from(h.0));
+    }
+    #[cfg(windows)]
+    if let Some(size) = crate::windows_console::dimensions() {
+        return size;
+    }
+    fallback_terminal_dimensions()
+}
+
+pub(crate) fn terminal_width() -> usize {
+    terminal_dimensions().0
+}
+
+fn window_title(title: &str, out: &mut impl Write) -> io::Result<()> {
+    let title: String = title.chars().filter(|c| !c.is_control()).collect();
+    write!(out, "\x1b]0;{title}\x07")?;
+    out.flush()
+}
+
+pub fn session_title(session: &Session, cwd: &std::path::Path) -> io::Result<()> {
+    let directory = cwd.file_name().unwrap_or_default().to_string_lossy();
+    let project = env!("CARGO_PKG_NAME");
+    let title = match session.name().filter(|name| !name.is_empty()) {
+        Some(name) => format!("{project} - {name} - {directory}"),
+        None => format!("{project} - {directory}"),
+    };
+    window_title(&title, &mut io::stdout().lock())
+}
+
+pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
+    match event["type"].as_str() {
+        Some("entry_appended") => {
+            if let Some(text) = crate::cache_warmer::entry_text(&event["entry"]) {
+                writeln!(out, "{text}")?;
+            }
+        }
+        Some("extension_ui_request") if event["method"] == "setTitle" => {
+            return window_title(event["title"].as_str().unwrap_or(""), &mut out);
+        }
+        Some("extension_ui_request") if event["method"] == "notify" => writeln!(
+            out,
+            "{}",
+            printable(event["message"].as_str().unwrap_or(""))
+        )?,
+        Some("message_update") => {
+            let update = &event["assistantMessageEvent"];
+            if update["type"] == "text_delta" {
+                write!(out, "{}", printable(update["delta"].as_str().unwrap_or("")))?;
+            }
+        }
+        Some("message_end") if event["message"]["role"] == "assistant" => writeln!(out)?,
+        Some("tool_execution_start") if event["toolName"] == "codemode" => {
+            writeln!(out, "[codemode]")?;
+            if let Some(code) = event["args"]["code"].as_str() {
+                script_preview(&mut out, code, 10, terminal_width())?;
+            }
+        }
+        Some("tool_execution_update") if event["toolName"] == "codemode" => {
+            if let Some(call) = event["partialResult"]["details"]["calls"].members().last() {
+                let icon = match call["status"].as_str() {
+                    Some("running") => "…",
+                    Some("ok") => "✓",
+                    Some("cancelled") => "⊘",
+                    _ => "✗",
+                };
+                writeln!(
+                    out,
+                    "{icon} {} {}",
+                    printable(call["name"].as_str().unwrap_or("")),
+                    printable(&crate::codemode::preview(
+                        call["args"].as_str().unwrap_or(""),
+                        80
+                    ))
+                )?;
+            }
+        }
+        Some("tool_execution_end") if event["toolName"] == "codemode" => {
+            let result = &event["result"];
+            let mut parts = result["content"]
+                .members()
+                .filter_map(|p| p["text"].as_str())
+                .peekable();
+            if parts.peek().is_some_and(|s| {
+                (s.starts_with("Script completed\nWall time ")
+                    || s.starts_with("Script failed\nWall time "))
+                    && s.ends_with(" seconds\nOutput:\n")
+            }) {
+                parts.next();
+            }
+            script_preview(
+                &mut out,
+                &parts.collect::<Vec<_>>().join("\n"),
+                5,
+                terminal_width(),
+            )?;
+            if let Some(path) = result["details"]["fullOutputPath"].as_str() {
+                writeln!(out, "Full output: {}", printable(path))?;
+            }
+        }
+        Some("tool_execution_start") => writeln!(
+            out,
+            "[{}]",
+            printable(event["toolName"].as_str().unwrap_or(""))
+        )?,
+        Some("tool_execution_end") if event["isError"] == true => {
+            for part in event["result"]["content"].members() {
+                if let Some(text) = part["text"].as_str() {
+                    writeln!(out, "{}", printable(text))?;
+                }
+            }
+        }
+        _ => return Ok(()),
+    }
+    out.flush()
+}
+
+fn path_argument(arg: &str) -> Option<&str> {
+    let arg = arg.trim_start();
+    if let Some(q) = arg.chars().next().filter(|c| matches!(c, '\'' | '"')) {
+        arg[1..].split_once(q).map(|(p, _)| p)
+    } else {
+        arg.split_whitespace().next()
+    }
+}
+
+pub(crate) enum SessionDirectory {
+    Stored,
+    Fallback,
+}
+
+pub(crate) fn enter_session_directory(
+    session: &Session,
+    in_session: bool,
+) -> Result<Option<SessionDirectory>, Error> {
+    let current = std::env::current_dir()?;
+    let path = session.resolve_workspace(&current)?;
+    if let Err(error) = std::env::set_current_dir(&path) {
+        if !matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ) {
+            return Err(error.into());
+        }
+        #[cfg(any(unix, windows))]
+        let proceed = {
+            let message = format!(
+                "cwd from session file does not exist\n{}\n\ncontinue in current cwd\n{}",
+                printable(&path.to_string_lossy()),
+                printable(&current.to_string_lossy())
+            );
+            let (title, choices) = if in_session {
+                (format!("Session cwd not found\n{message}"), ["Yes", "No"])
+            } else {
+                (message, ["Continue", "Cancel"])
+            };
+            crate::session_picker::select_dialog(&title, &choices)?.as_deref() == Some(choices[0])
+        };
+        #[cfg(not(any(unix, windows)))]
+        let proceed = {
+            let _ = in_session;
+            false
+        };
+        return Ok(proceed.then_some(SessionDirectory::Fallback));
+    }
+    Ok(Some(SessionDirectory::Stored))
+}
+
+type TrustDecisions = std::collections::HashMap<std::path::PathBuf, bool>;
+
+fn reopen(
+    args: &Args,
+    session: Session,
+    decisions: &TrustDecisions,
+) -> Result<Option<(Agent, SessionDirectory)>, Error> {
+    let cwd = std::env::current_dir()?;
+    let mut resume = args.clone();
+    resume.provider = None;
+    resume.model = None;
+    resume.thinking = None;
+    let Some(directory) = enter_session_directory(&session, true)? else {
+        return Ok(None);
+    };
+    if let Some(&decision) = decisions.get(&std::env::current_dir()?) {
+        resume.project_trust_override = Some(decision);
+    }
+    match Agent::load_in(&resume, Some(session), &std::env::current_dir()?) {
+        Ok(agent) => Ok(Some((agent, directory))),
+        Err(error) => {
+            std::env::set_current_dir(cwd)?;
+            Err(error)
+        }
+    }
+}
+
+fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Result<(), Error> {
+    if let Some(event) = agent.set_thinking(level)? {
+        agent.session_event(event, sink)?;
+    }
+    Ok(())
+}
+
+fn select_model(
+    agent: &mut Agent,
+    fullscreen: bool,
+    arg: &str,
+    sink: &Events,
+) -> Result<(), Error> {
+    use crate::model_scope::key;
+    let mut models = crate::catalog::available(&agent.prompt_resources.providers)?;
+    let available: std::collections::HashSet<_> = models.iter().map(key).collect();
+    let extra = agent
+        .scope
+        .iter()
+        .filter(|s| !available.contains(&key(&s.model)))
+        .map(|s| s.model.clone())
+        .collect::<Vec<_>>();
+    models.extend(extra);
+    let scope: std::collections::HashSet<_> = agent.scope.iter().map(|s| key(&s.model)).collect();
+    if models.is_empty() {
+        return Err("No models available".into());
+    }
+    let query = arg.trim();
+    let candidates = models
+        .iter()
+        .filter(|m| scope.is_empty() || scope.contains(&key(m)));
+    let model = if let Some(exact) = crate::catalog::exact_reference(candidates, query) {
+        Some((exact, false))
+    } else {
+        let resources = crate::resources::Resources::load(
+            &std::env::current_dir()?,
+            Some(agent.prompt_resources.trusted),
+        )?;
+        let is_default = |m: &Value| {
+            m["provider"] == *resources.setting("defaultProvider")
+                && m["id"] == *resources.setting("defaultModel")
+        };
+        models.sort_by_key(|model| !is_default(model));
+        let labels = models
+            .iter()
+            .map(|m| {
+                format!(
+                    "{}/{}  {}{}",
+                    m["provider"],
+                    m["id"],
+                    m["name"],
+                    if is_default(m) { " · default" } else { "" }
+                )
+            })
+            .collect::<Vec<_>>();
+        let current = models.iter().position(|m| {
+            agent.connection.as_ref().is_some_and(|c| {
+                m["id"] == c.model.as_str() && m["provider"] == c.provider.as_str()
+            })
+        });
+        let scoped: Vec<_> = models.iter().map(|m| scope.contains(&key(m))).collect();
+        let selected = crate::session_picker::select_model(&labels, &scoped, query, current)?;
+        if fullscreen {
+            show_document(agent);
+        }
+        selected.map(|(i, persist)| (&models[i], persist))
+    };
+    if let Some((model, persist)) = model {
+        let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));
+        for event in agent.switch_model(model, None, "set")? {
+            agent.session_event(event, sink)?;
+        }
+        if persist {
+            let mut changed: Vec<&[&str]> = vec![&["defaultProvider"], &["defaultModel"]];
+            let settings = crate::resources::update_global_settings(|settings| {
+                settings["defaultProvider"] = model["provider"].clone();
+                settings["defaultModel"] = model["id"].clone();
+                let reference = format!("{}/{}", model["provider"], model["id"]);
+                if extend_scope
+                    && settings["enabledModels"].is_array()
+                    && !settings["enabledModels"].is_empty()
+                    && !settings["enabledModels"].members().any(|m| {
+                        m.as_str()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&reference))
+                    })
+                {
+                    settings["enabledModels"].push(reference)?;
+                    changed.push(&["enabledModels"]);
+                }
+                Ok(())
+            })?;
+            if extend_scope {
+                agent.scope.push(crate::model_scope::ScopedModel {
+                    model: model.clone(),
+                    level: None,
+                });
+            }
+            agent
+                .extension_commands()
+                .settings_changed(settings, &changed)?;
+            println!(
+                "Default model: {}/{}",
+                printable(&model["provider"].to_string()),
+                printable(&model["id"].to_string())
+            );
+        } else {
+            println!("Model: {}", printable(&agent.selected()?.model));
+        }
+    }
+    Ok(())
+}
+
+fn copy_message(agent: &Agent) -> Result<(), Error> {
+    let session = agent.session.as_ref().ok_or("Missing session")?;
+    let mut entries: Vec<_> = session.branch_entries().collect();
+    entries.reverse();
+    let messages = crate::session_message::project(entries)?;
+    let text = crate::session_message::last_assistant_text(messages.iter())
+        .ok_or("No agent messages to copy yet.")?;
+    crate::clipboard::copy(&text)?;
+    println!("Copied last agent message to clipboard");
+    Ok(())
+}
+
+fn command(
+    line: &str,
+    agent: &mut Agent,
+    startup_args: &Args,
+    decisions: &mut TrustDecisions,
+    fullscreen: bool,
+    sink: &Events,
+) -> Result<bool, Error> {
+    let mut scoped;
+    let args = if let Some(&decision) = decisions.get(&agent.settings.shell.cwd) {
+        scoped = startup_args.clone();
+        scoped.project_trust_override = Some(decision);
+        &scoped
+    } else {
+        startup_args
+    };
+    let line = line.trim();
+    let (name, arg) = line.split_once(' ').unwrap_or((line, ""));
+    match name {
+        #[cfg(any(unix, windows))]
+        "/llama"
+            if agent.prompt_resources.providers.llama
+                && agent.extension_commands().resolve(line).is_none() =>
+        {
+            llama::run()?
+        }
+        #[cfg(any(unix, windows))]
+        "/bug" => bug::run(agent, arg, args.offline)?,
+        "/changelog" if arg.trim().is_empty() => changelog::show()?,
+        "/trust" if arg.trim().is_empty() => {
+            let current = agent.prompt_resources.trusted;
+            if let Some(trusted) =
+                crate::session_picker::select_trust(&agent.settings.shell.cwd, Some(current))?
+            {
+                decisions.insert(agent.settings.shell.cwd.clone(), current);
+                println!(
+                    "Saved trust decision: {}. Restart pi-port for this to take effect.",
+                    if trusted { "trusted" } else { "untrusted" }
+                );
+            }
+        }
+        "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref())?,
+        "/export" => {
+            let path = path_argument(arg);
+            let file = if let Some(path) = path.filter(|p| p.ends_with(".jsonl")) {
+                crate::export::jsonl(agent.session.as_ref().ok_or("Missing session")?, path)?
+            } else {
+                agent.export_html(path, args.use_theme.as_deref())?
+            };
+            println!(
+                "Session exported to: {}",
+                printable(&file.to_string_lossy())
+            );
+        }
+        "/import" => {
+            let input = path_argument(arg)
+                .filter(|path| !path.is_empty())
+                .ok_or("Usage: /import <path.jsonl>")?;
+            let message = format!("Replace current session with {input}?");
+            #[cfg(any(unix, windows))]
+            let confirmed = crate::session_picker::select_dialog(
+                &format!("Import session\n{message}"),
+                &["Yes", "No"],
+            )?
+            .as_deref()
+                == Some("Yes");
+            #[cfg(not(any(unix, windows)))]
+            let confirmed = crate::session_picker::confirm(&message)?;
+            if !confirmed {
+                println!("Import cancelled");
+                return Ok(true);
+            }
+            let cwd = std::env::current_dir()?;
+            let directory = match agent.session.as_ref().and_then(|s| s.path.parent()) {
+                Some(parent) if parent.as_os_str().is_empty() => cwd.clone(),
+                Some(parent) => parent.to_owned(),
+                None => Session::directory(args, &cwd.to_string_lossy())?,
+            };
+            let Some(session) = Session::import(
+                &crate::export::resolve(input)?,
+                &directory,
+                |target| {
+                    Ok(
+                        agent.session_event_result(Agent::before_switch(Some(target)), sink)?["cancel"]
+                            != true,
+                    )
+                },
+            )?
+            else {
+                println!("Import cancelled");
+                return Ok(true);
+            };
+            let Some((imported, _)) = reopen(startup_args, session, decisions)? else {
+                println!("Import cancelled");
+                return Ok(true);
+            };
+            agent.replace_session(imported, "resume", sink)?;
+            show_document(agent);
+            println!("Session imported from: {}", printable(input));
+        }
+        #[cfg(any(unix, windows))]
+        "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
+        "/resume" if arg.is_empty() => {
+            if let Some(path) = crate::session_picker::select(args, Some(agent))? {
+                let path = std::path::absolute(path)?;
+                if agent.session_event_result(Agent::before_switch(Some(&path)), sink)?["cancel"]
+                    == true
+                {
+                    println!("Resume cancelled");
+                    return Ok(true);
+                }
+                let Some((resumed, directory)) =
+                    reopen(startup_args, Session::load(path)?, decisions)?
+                else {
+                    if fullscreen {
+                        show_document(agent);
+                    }
+                    println!("Resume cancelled");
+                    return Ok(true);
+                };
+                agent.replace_session(resumed, "resume", sink)?;
+                show_document(agent);
+                println!(
+                    "{}",
+                    match directory {
+                        SessionDirectory::Stored => "Resumed session",
+                        SessionDirectory::Fallback => "Resumed session in current cwd",
+                    }
+                );
+            } else if fullscreen {
+                show_document(agent);
+            }
+        }
+        "/thinking" => {
+            let model = agent
+                .connection
+                .as_ref()
+                .map_or(&Value::Null, |c| &c.descriptor);
+            let levels = crate::thinking::available(model);
+            let arg = arg.trim();
+            let selection = if arg.is_empty() {
+                let resources = crate::resources::Resources::load(
+                    &std::env::current_dir()?,
+                    Some(agent.prompt_resources.trusted),
+                )?;
+                let default = resources
+                    .setting("defaultThinkingLevel")
+                    .as_str()
+                    .unwrap_or("medium");
+                let labels = levels
+                    .iter()
+                    .map(|&level| {
+                        let check = if level == agent.thinking() {
+                            "✓ "
+                        } else {
+                            "  "
+                        };
+                        let badge = if level == default { " · default" } else { "" };
+                        format!(
+                            "{check}{level}  {}{badge}",
+                            crate::thinking::description(level)
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let current = levels.iter().position(|&level| level == agent.thinking());
+                let selected = crate::session_picker::select_thinking(&labels, current)?;
+                if fullscreen {
+                    show_document(agent);
+                }
+                selected.map(|(i, persist)| (levels[i], persist))
+            } else {
+                let level = levels
+                    .iter()
+                    .copied()
+                    .find(|s| s.eq_ignore_ascii_case(arg))
+                    .ok_or_else(|| {
+                        format!(
+                            "Unknown thinking level \"{arg}\". Available levels: {}.",
+                            levels.join(", ")
+                        )
+                    })?;
+                Some((level, false))
+            };
+            if let Some((level, persist)) = selection {
+                select_thinking_level(agent, level, sink)?;
+                if persist {
+                    let settings = crate::resources::update_global_settings(|s| {
+                        s["defaultThinkingLevel"] = level.into();
+                        Ok(())
+                    })?;
+                    agent
+                        .extension_commands()
+                        .settings_changed(settings, &[&["defaultThinkingLevel"]])?;
+                    println!("Default thinking level: {level}");
+                } else {
+                    println!("Thinking level: {level}");
+                }
+            }
+        }
+        #[cfg(any(unix, windows))]
+        "/scoped-models" if arg.trim().is_empty() => {
+            scoped_models::show(agent)?;
+            agent.update_footer_providers()?;
+        }
+        #[cfg(any(unix, windows))]
+        "/settings" if arg.trim().is_empty() => settings::show(agent, sink)?,
+        #[cfg(any(unix, windows))]
+        "/login" => {
+            auth::login(agent, args, arg, sink)?;
+            agent.update_footer_providers()?;
+        }
+        #[cfg(any(unix, windows))]
+        "/logout" if arg.trim().is_empty() => {
+            auth::logout(agent)?;
+            agent.update_footer_providers()?;
+        }
+        "/model" => select_model(agent, fullscreen, arg, sink)?,
+        "/copy" if arg.trim().is_empty() => {
+            copy_message(agent)?;
+        }
+        "/reload" if arg.trim().is_empty() => {
+            agent.reload(args, sink)?;
+            show_model_config_error()?;
+            println!("Reloaded settings, tools, skills, prompts, and context files");
+        }
+        "/compact" => {
+            sink.set_terminal_progress(true)?;
+            let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
+            sink.set_terminal_progress(false)?;
+            if let Err(failure) = &compacted {
+                agent.session_event_result(
+                    failure.event("manual", failure.aborted(&sink.cancel), false),
+                    sink,
+                )?;
+            }
+            let result = compacted?;
+            println!(
+                "Compacted {} tokens to approximately {}",
+                result["tokensBefore"], result["estimatedTokensAfter"]
+            );
+        }
+        "/fork" if arg.is_empty() => {
+            let session = agent.session.as_ref().ok_or("Missing session")?;
+            let messages = crate::session_message::fork_messages(&session.transcript);
+            if messages.is_empty() {
+                println!("No messages to fork from");
+            } else if let Some(index) = crate::session_picker::select_fork(&messages)? {
+                if agent.session_event_result(Agent::before_fork(messages[index].0, false), sink)?["cancel"]
+                    == true
+                {
+                    println!("Fork cancelled");
+                    return Ok(true);
+                }
+                let (target, text) =
+                    crate::session_message::fork_point(&session.transcript, messages[index].0)?;
+                let branch = session.branch(target, &agent.settings.shell.cwd)?;
+                let mut forked = args.clone();
+                forked.provider = None;
+                forked.model = None;
+                forked.thinking = None;
+                agent.replace_session(Agent::load(&forked, Some(branch))?, "fork", sink)?;
+                let mut draft = text
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .replace('\t', "    ");
+                draft.retain(|c| c == '\n' || !c.is_control());
+                sink.edit_draft(crate::events::EditorChange::Set(draft));
+                if fullscreen {
+                    show_document(agent);
+                }
+                println!("Forked to new session");
+            } else if fullscreen {
+                show_document(agent);
+            }
+        }
+        "/clone" if arg.is_empty() => {
+            let session = agent.session.as_ref().ok_or("Missing session")?;
+            if let Some(id) = session.leaf_id().as_str() {
+                if agent.session_event_result(Agent::before_fork(id, true), sink)?["cancel"] == true
+                {
+                    println!("Clone cancelled");
+                    return Ok(true);
+                }
+                let branch = session.branch(Some(id), &agent.settings.shell.cwd)?;
+                let mut cloned = args.clone();
+                cloned.provider = None;
+                cloned.model = None;
+                cloned.thinking = None;
+                agent.replace_session(Agent::load(&cloned, Some(branch))?, "fork", sink)?;
+                println!("Cloned to new session");
+            } else {
+                println!("Nothing to clone yet");
+            }
+        }
+        "/new" if arg.is_empty() => {
+            if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
+                println!("New session cancelled");
+                return Ok(true);
+            }
+            let mut new_args = args.clone();
+            new_args.session = None;
+            new_args.session_id = None;
+            new_args.fork = None;
+            new_args.resume = false;
+            new_args.continue_session = false;
+            new_args.name = None;
+            if let Some(active) = &agent.session {
+                new_args.no_session = active.path.as_os_str().is_empty();
+                if let Some(parent) = active.path.parent() {
+                    new_args.session_dir = Some(
+                        std::env::current_dir()?
+                            .join(parent)
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+            new_args.provider = agent.connection.as_ref().map(|c| c.provider.clone());
+            new_args.model = agent.connection.as_ref().map(|c| c.model.clone());
+            let session = match Session::open(&new_args)? {
+                Some(s) => s,
+                None => Session::memory(None)?,
+            };
+            agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
+            println!("New session");
+        }
+        "/name" if arg.trim().is_empty() => {
+            if let Some(name) = agent.session.as_ref().and_then(Session::name) {
+                println!("Session name: {}", printable(name));
+            } else {
+                println!("Usage: /name <name>");
+            }
+        }
+        "/name" => {
+            let session = agent.rename_session(arg.trim())?;
+            let name = session.name().unwrap_or("").to_owned();
+            agent.session_event(
+                json::object! {"type":"session_info_changed",name:name.as_str()},
+                sink,
+            )?;
+            println!("Session name set: {}", printable(&name));
+        }
+        "/session" if arg.is_empty() => {
+            let session = agent.session.as_ref().ok_or("Missing session")?;
+            let file = session.path.to_string_lossy();
+            let stats = crate::session::stats(
+                &session.header["id"],
+                (!file.is_empty()).then_some(&file),
+                &session.transcript,
+            );
+            println!("Session Info\n");
+            if let Some(name) = session.name() {
+                println!("Name: {}", printable(name));
+            }
+            println!(
+                "File: {}",
+                printable(stats["sessionFile"].as_str().unwrap_or("In-memory"))
+            );
+            println!(
+                "ID: {}\n",
+                printable(stats["sessionId"].as_str().unwrap_or(""))
+            );
+            println!(
+                "Messages\nTotal: {}\nUser: {}\nAssistant: {}\nTools: {} calls, {} results",
+                stats["totalMessages"],
+                stats["userMessages"],
+                stats["assistantMessages"],
+                stats["toolCalls"],
+                stats["toolResults"]
+            );
+            use crate::usage::format_count;
+            let tokens = &stats["tokens"];
+            let input = tokens["input"].as_u64().unwrap_or(0);
+            let cached = tokens["cacheRead"].as_u64().unwrap_or(0);
+            let written = tokens["cacheWrite"].as_u64().unwrap_or(0);
+            let uncached = input.saturating_add(written);
+            let prompt = uncached.saturating_add(cached);
+            println!("\nTokens\nInput: {}", format_count(prompt));
+            if cached > 0 || written > 0 {
+                println!(
+                    "  Cached: {} ({:.1}%)",
+                    format_count(cached),
+                    cached as f64 * 100.0 / prompt as f64
+                );
+                print!("  Uncached: {}", format_count(uncached));
+                if written > 0 {
+                    print!(" ({} written to cache)", format_count(written));
+                }
+                println!();
+            }
+            println!(
+                "Output: {}\nTotal: {}",
+                format_count(tokens["output"].as_u64().unwrap_or(0)),
+                format_count(tokens["total"].as_u64().unwrap_or(0))
+            );
+            println!(
+                "\nCache Warming\nMode: {}\nStatus: {}",
+                agent.settings.cache_warming_mode,
+                crate::cache_warmer::describe(
+                    &agent.cache_warmer.status(agent.settings.cache_warming_mode)
+                )
+            );
+            let cost = stats["cost"].as_f64().unwrap_or(0.);
+            let config = agent
+                .prompt_resources
+                .providers
+                .disk_config(&crate::resources::agent_dir()?);
+            let report = crate::usage::Report::from_entries(&session.transcript, |m| {
+                let (Some(p), Some(id)) = (m["provider"].as_str(), m["model"].as_str()) else {
+                    return 0.;
+                };
+                let cfg = &config["providers"][p];
+                if !crate::catalog::provider(p).is_some_and(|models| models.contains_key(id))
+                    && !cfg["models"].members().any(|entry| entry["id"] == id)
+                {
+                    return 0.;
+                }
+                crate::catalog::resolve(p, id, cfg)["cost"]["cacheRead"]
+                    .as_f64()
+                    .unwrap_or(0.)
+            });
+            if cost > 0. || report.misses > 0 {
+                println!("\nCost\nTotal: ${cost:.3}");
+                let selected = agent
+                    .connection
+                    .as_ref()
+                    .map(|c| format!("{}/{}", c.provider, c.model));
+                if report.models.len() != 1
+                    || selected.as_ref() != report.models.first().map(|r| &r.name)
+                {
+                    for row in &report.models {
+                        println!(
+                            "  {}: ${:.3} ({} tokens)",
+                            printable(&row.name),
+                            row.cost,
+                            crate::usage::format_tokens(row.tokens)
+                        );
+                    }
+                }
+                if report.misses > 0 {
+                    let label = if report.misses == 1 { "miss" } else { "misses" };
+                    let detail = format!(
+                        "{} tokens, {} {label}",
+                        format_count(report.missed_tokens),
+                        report.misses
+                    );
+                    if report.missed_cost >= 0.0001 {
+                        println!("Cache Re-billed: ${:.3} ({detail})", report.missed_cost);
+                    } else {
+                        println!("Cache Re-billed: {detail}");
+                    }
+                }
+            }
+        }
+        _ if line.starts_with('!') => {
+            let (script, exclude) = if let Some(s) = line.strip_prefix("!!") {
+                (s, true)
+            } else {
+                (&line[1..], false)
+            };
+            let script = script.trim();
+            if script.is_empty() {
+                return Ok(false);
+            }
+            let hook = if agent.listens("user_bash") {
+                Some(crate::user_bash::Hook::new(
+                    agent.extension_commands(),
+                    agent.extension_context(sink)?,
+                    &agent.settings.shell,
+                    script,
+                    exclude,
+                ))
+            } else {
+                None
+            };
+            let chunks = |chunk: &str| {
+                let mut stdout = io::stdout().lock();
+                let _ = write!(stdout, "{}", printable(chunk));
+                let _ = stdout.flush();
+            };
+            let execution = crate::user_bash::run(
+                &agent.settings.shell,
+                script,
+                hook,
+                &sink.cancel,
+                chunks,
+                |event| sink.emit(event),
+            )?;
+            if let crate::user_bash::Execution::Supplied(data) = &execution
+                && let Some(output) = data["output"].as_str()
+            {
+                chunks(output);
+            }
+            println!();
+            let result = execution.into_result();
+            for status in transcript::bash_status(&result) {
+                println!("{status}");
+            }
+            agent.record_bash(&crate::user_bash::message(script, &result, Some(exclude)))?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+pub(crate) fn tool_display(agent: &Agent) -> Value {
+    json::object! {session:agent.session.as_ref().map(|s|s.header["id"].clone()),width:terminal_width(),expanded:agent.settings.transcript_display.lock().unwrap().expanded,theme:agent.settings.theme.as_deref(),showImages:agent.settings.show_images,cwd:agent.settings.shell.cwd.to_string_lossy().as_ref()}
+}
+
+fn history_text(agent: &Agent) -> impl Iterator<Item = (bool, String)> {
+    let mut entries: Vec<_> = agent
+        .session
+        .as_ref()
+        .into_iter()
+        .flat_map(Session::branch_entries)
+        .collect();
+    entries.reverse();
+    let mut calls = Vec::new();
+    let mut by_id = std::collections::HashMap::new();
+    let renderers = agent.extension_commands();
+    if renderers.has_renderers() {
+        for entry in &entries {
+            let message = &entry["message"];
+            if message["role"] == "assistant" {
+                for part in message["content"]
+                    .members()
+                    .filter(|p| p["type"] == "toolCall")
+                {
+                    if let (Some(name), Some(id)) = (part["name"].as_str(), part["id"].as_str())
+                        && renderers.renders_tool(name)
+                    {
+                        by_id.insert(id, calls.len());
+                        calls.push(json::object!{id:id,name:name,args:part["arguments"].clone(),saved:true,partial:false});
+                    }
+                }
+            } else if message["role"] == "toolResult"
+                && let Some(id) = message["toolCallId"].as_str()
+                && let Some(call) = by_id.get(id).and_then(|&index| calls.get_mut(index))
+            {
+                call["result"] = json::object! {content:message["content"].clone(),details:message["details"].clone()};
+                call["error"] = message["isError"].clone();
+            }
+        }
+    }
+    let rendered = if calls.is_empty() {
+        Value::Null
+    } else {
+        renderers.render_tools(calls, tool_display(agent))
+    };
+    let display = agent.settings.transcript_display.lock().unwrap().clone();
+    let markdown = markdown::Markdown::for_agent(agent);
+    entries.into_iter().filter_map(move |entry| {
+        if let Some(text) = transcript::custom_entry(
+            entry,
+            renderers,
+            display.expanded,
+            agent.settings.output_pad,
+            &markdown,
+        ) {
+            return (!text.is_empty()).then_some((false, text));
+        }
+        if let Some(text) = crate::cache_warmer::entry_text(entry) {
+            return Some((false, text));
+        }
+        let message = &entry["message"];
+        transcript::saved(
+            message,
+            agent.settings.hide_thinking,
+            &display,
+            &rendered,
+            &markdown,
+        )
+    })
+}
+
+fn show_model_config_error() -> Result<(), Error> {
+    if let Err(error) = crate::resources::config(&crate::resources::agent_dir()?, "models.json") {
+        eprintln!("models.json error: {error}");
+    }
+    Ok(())
+}
+
+fn builtin_header(agent: &Agent) -> String {
+    format!(
+        "pi-port {}   {}",
+        env!("CARGO_PKG_VERSION"),
+        agent.connection.as_ref().map_or_else(
+            || "No model selected".into(),
+            |c| printable(&format!("{}/{}", c.provider, c.model))
+        )
+    )
+}
+
+#[cfg(any(unix, windows))]
+fn viewport_messages(agent: &Agent) -> Vec<(bool, String)> {
+    agent
+        .extension_commands()
+        .terminal_header()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|line| (false, line))
+        .chain(startup::details(agent))
+        .chain(history_text(agent))
+        .map(|(prompt, text)| (prompt, text.replace('\t', "    ")))
+        .collect()
+}
+
+fn show_document(agent: &Agent) {
+    if let Some(header) = agent.extension_commands().terminal_header() {
+        for line in header {
+            println!("{line}");
+        }
+    }
+    for (_, section) in startup::details(agent) {
+        println!("{section}");
+    }
+    show_history(agent);
+}
+
+fn show_history(agent: &Agent) {
+    for (_, text) in history_text(agent) {
+        println!("{text}");
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn populate_history(editor: &mut crate::editor::Editor, agent: &Agent) {
+    if let Some(session) = &agent.session {
+        let mut path: Vec<_> = session.branch_entries().collect();
+        path.reverse();
+        for entry in crate::session_message::context_entries(path) {
+            if entry["type"] == "message" && entry["message"]["role"] == "user" {
+                editor.add_history(&printable(&crate::session_message::user_text(
+                    &entry["message"],
+                )));
+            }
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn cycle_model(
+    agent: &mut Agent,
+    direction: crate::model_scope::Direction,
+    sink: &Events,
+) -> Result<(), Error> {
+    let available = crate::catalog::available(&agent.prompt_resources.providers)?;
+    let current = agent
+        .connection
+        .as_ref()
+        .map_or(&Value::Null, |c| &c.descriptor);
+    if let Some((next, level)) =
+        crate::model_scope::cycle(&available, &agent.scope, current, direction)
+    {
+        for event in agent.switch_model(next, level, "cycle")? {
+            agent.session_event(event, sink)?;
+        }
+        let name = next["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or(next["id"].as_str())
+            .unwrap_or("");
+        let thinking = if next["reasoning"] == true && agent.thinking() != "off" {
+            format!(" (thinking: {})", agent.thinking())
+        } else {
+            String::new()
+        };
+        println!("Switched to {}{thinking}", printable(name));
+    } else if agent.scope.is_empty() {
+        println!("Only one model available");
+    } else {
+        println!("Only one model in scope");
+    }
+    Ok(())
+}
+
+pub fn run(
+    mut agent: Agent,
+    args: &Args,
+    prompts: Vec<String>,
+    mut images: Vec<Value>,
+) -> Result<(), Error> {
+    #[cfg(windows)]
+    let _console = crate::windows_console::VirtualTerminalOutput::enable();
+    #[cfg(any(unix, windows))]
+    let fullscreen = args
+        .tui_mode
+        .as_deref()
+        .map_or(agent.settings.fullscreen, |m| m == "fullscreen");
+    #[cfg(not(any(unix, windows)))]
+    let fullscreen = false;
+    #[cfg(any(unix, windows))]
+    let mut editor = crate::editor::Editor::open(if fullscreen {
+        crate::terminal::Mode::FullscreenEditor
+    } else {
+        crate::terminal::Mode::InlineEditor
+    })?;
+    show_model_config_error()?;
+    if agent.settings.show_startup_details && !agent.scope.is_empty() {
+        let models = agent
+            .scope
+            .iter()
+            .map(|entry| {
+                let id = entry.model["id"].as_str().unwrap_or("");
+                entry
+                    .level
+                    .map_or_else(|| id.to_owned(), |level| format!("{id}:{level}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        #[cfg(any(unix, windows))]
+        let key = editor.model_cycle_label();
+        #[cfg(not(any(unix, windows)))]
+        let key = "";
+        let hint = if key.is_empty() {
+            String::new()
+        } else {
+            format!(" ({key} to cycle)")
+        };
+        println!("Model scope: {}{hint}", printable(&models));
+    }
+    if agent.settings.show_startup_header {
+        println!("{}", builtin_header(&agent));
+    }
+    if !fullscreen {
+        for (_, section) in startup::details(&agent) {
+            println!("{section}");
+        }
+    }
+    if agent.session.is_none() {
+        agent.session = Some(Session::memory(args.session_id.as_deref())?);
+    }
+    #[cfg(any(unix, windows))]
+    populate_history(&mut editor, &agent);
+    #[cfg(any(unix, windows))]
+    if fullscreen {
+        editor.show_initial_transcript(viewport_messages(&agent))?;
+    } else {
+        show_history(&agent);
+    }
+    #[cfg(not(any(unix, windows)))]
+    show_history(&agent);
+    let mut sink = Events::terminal(fullscreen, agent.settings.hide_thinking);
+    agent.session_event(
+        json::object! {"type":"session_start",reason:"startup"},
+        &sink,
+    )?;
+    crate::catalog::refresh_background(&agent.prompt_resources.providers, args.offline);
+    #[cfg(any(unix, windows))]
+    {
+        editor.set_widget_host(agent.extension_commands().widget_host());
+        if editor.sync_header() {
+            editor.update_header(viewport_messages(&agent))?;
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    let mut input = io::stdin().lock();
+    let mut initial = prompts.into_iter();
+    let mut decisions = TrustDecisions::new();
+    while !sink.shutdown_requested() {
+        agent.run_triggered_messages(&mut sink)?;
+        if agent.prompt_resources.resolved_project_trust {
+            decisions
+                .entry(agent.settings.shell.cwd.clone())
+                .or_insert(agent.prompt_resources.trusted);
+        }
+        let line = match initial.next() {
+            Some(prompt) => prompt,
+            None => {
+                #[cfg(not(any(unix, windows)))]
+                let draft = {
+                    let mut draft = String::new();
+                    for change in sink.take_editor_changes() {
+                        match change {
+                            crate::events::EditorChange::Set(text) => draft = text,
+                            crate::events::EditorChange::Paste(text) => draft.push_str(&text),
+                        }
+                    }
+                    if !draft.is_empty() {
+                        println!(
+                            "Draft (Enter to submit, or type a replacement):\n{}",
+                            printable(&draft)
+                        );
+                    }
+                    draft
+                };
+                print!("> ");
+                io::stdout().flush()?;
+                #[cfg(any(unix, windows))]
+                {
+                    editor.markdown = Some(markdown::Markdown::for_agent(&agent));
+                    editor.commands = crate::editor_completion::Catalog::load(&agent);
+                    editor.set_shortcuts(&agent.extension_commands().shortcuts);
+                    editor.set_widget_host(agent.extension_commands().widget_host());
+                }
+                #[cfg(any(unix, windows))]
+                let edited = editor.read(
+                    sink.take_editor_changes(),
+                    &agent.settings.external_editor.clone(),
+                    || sink.shutdown_requested(),
+                    agent.cache_warmer.monitor(),
+                    |editor, event, before, after| {
+                        sink.set_editor_cursor(before, after);
+                        match event {
+                            crate::terminal::EditorEvent::Shortcut(index) => {
+                                if let Err(error) = agent.extension_shortcut(index, &sink) {
+                                    eprintln!("{}", printable(&error.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::SessionCommand(_)
+                            | crate::terminal::EditorEvent::DoubleEscape => {
+                                let name = match event {
+                                    crate::terminal::EditorEvent::SessionCommand(name) => {
+                                        Ok(Some(name))
+                                    }
+                                    _ => crate::resources::Resources::load(
+                                        &agent.settings.shell.cwd,
+                                        Some(agent.prompt_resources.trusted),
+                                    )
+                                    .map(|resources| {
+                                        match resources.setting("doubleEscapeAction").as_str() {
+                                            Some("none") => None,
+                                            Some("fork") => Some("/fork"),
+                                            _ => Some("/tree"),
+                                        }
+                                    }),
+                                };
+                                let name = match name {
+                                    Ok(Some(name)) => name,
+                                    Ok(None) => return sink.take_editor_changes(),
+                                    Err(error) => {
+                                        eprintln!("{}", printable(&error.to_string()));
+                                        return sink.take_editor_changes();
+                                    }
+                                };
+                                let previous_id =
+                                    agent.session.as_ref().map(|s| s.header["id"].clone());
+                                let result = if name == "/tree" {
+                                    let cursor = sink.editor_context();
+                                    let has_draft = ["before", "after"].iter().any(|k| {
+                                        cursor[*k].as_str().is_some_and(|s| !s.trim().is_empty())
+                                    });
+                                    tree::run(&mut agent, &sink, has_draft).map(|()| true)
+                                } else {
+                                    command(
+                                        name,
+                                        &mut agent,
+                                        args,
+                                        &mut decisions,
+                                        fullscreen,
+                                        &sink,
+                                    )
+                                };
+                                if let Err(error) = result {
+                                    eprintln!("{}", printable(&error.to_string()));
+                                }
+                                if agent.session.as_ref().map(|s| &s.header["id"])
+                                    != previous_id.as_ref()
+                                {
+                                    populate_history(editor, &agent);
+                                    editor
+                                        .set_widget_host(agent.extension_commands().widget_host());
+                                    editor.set_shortcuts(&agent.extension_commands().shortcuts);
+                                }
+                            }
+                            crate::terminal::EditorEvent::ToggleThinking
+                            | crate::terminal::EditorEvent::ExpandTools => {
+                                let changed = (|| -> Result<(), Error> {
+                                    let status = if matches!(
+                                        event,
+                                        crate::terminal::EditorEvent::ToggleThinking
+                                    ) {
+                                        let hidden = !agent.settings.hide_thinking;
+                                        let settings =
+                                            crate::resources::update_global_settings(|s| {
+                                                s["hideThinkingBlock"] = hidden.into();
+                                                Ok(())
+                                            })?;
+                                        agent.settings.hide_thinking = hidden;
+                                        agent.extension_commands().settings_changed(
+                                            settings,
+                                            &[&["hideThinkingBlock"]],
+                                        )?;
+                                        if hidden {
+                                            "Thinking blocks: hidden"
+                                        } else {
+                                            "Thinking blocks: visible"
+                                        }
+                                    } else {
+                                        let expanded = !agent
+                                            .settings
+                                            .transcript_display
+                                            .lock()
+                                            .unwrap()
+                                            .expanded;
+                                        agent.set_tools_expanded(expanded)?;
+                                        if expanded {
+                                            "Tool output: expanded"
+                                        } else {
+                                            "Tool output: collapsed"
+                                        }
+                                    };
+                                    editor.redraw_transcript(viewport_messages(&agent))?;
+                                    println!("{status}");
+                                    Ok(())
+                                })();
+                                if let Err(e) = changed {
+                                    eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::CacheWarmed => {
+                                if let Err(e) = agent.publish_cache_warms(&sink) {
+                                    eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::RefreshHeader => {
+                                let mut document = viewport_messages(&agent);
+                                if agent.settings.show_startup_header
+                                    && agent.extension_commands().terminal_header().is_none()
+                                {
+                                    document.insert(0, (false, builtin_header(&agent)));
+                                }
+                                if let Err(e) = editor.update_header(document) {
+                                    eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::RefreshTranscript => {
+                                if let Err(e) = editor.redraw_transcript(viewport_messages(&agent))
+                                {
+                                    eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::LoadTranscript => {
+                                editor.set_transcript(viewport_messages(&agent));
+                            }
+                            crate::terminal::EditorEvent::CopyMessage => {
+                                if let Err(error) = copy_message(&agent) {
+                                    eprintln!("{}", printable(&error.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::Redraw => {
+                                if fullscreen {
+                                    show_document(&agent);
+                                }
+                            }
+                            crate::terminal::EditorEvent::SelectModel => {
+                                if let Err(error) = select_model(&mut agent, fullscreen, "", &sink)
+                                {
+                                    eprintln!("{}", printable(&error.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::CycleThinking => {
+                                let level = agent
+                                    .connection
+                                    .as_ref()
+                                    .and_then(|c| crate::thinking::next(&c.descriptor, c.thinking));
+                                if let Some(level) = level {
+                                    match select_thinking_level(&mut agent, level, &sink) {
+                                        Ok(_) => println!("Thinking level: {level}"),
+                                        Err(e) => eprintln!("{}", printable(&e.to_string())),
+                                    }
+                                } else {
+                                    println!("Current model does not support thinking");
+                                }
+                            }
+                            crate::terminal::EditorEvent::CycleModel(direction) => {
+                                if let Err(error) = cycle_model(&mut agent, direction, &sink) {
+                                    eprintln!("{}", printable(&error.to_string()));
+                                }
+                            }
+                        }
+                        sink.take_editor_changes()
+                    },
+                )?;
+                #[cfg(not(any(unix, windows)))]
+                let edited = {
+                    let mut line = String::new();
+                    let read = input.read_line(&mut line)?;
+                    if !draft.is_empty() && line.trim_end_matches(['\r', '\n']).is_empty() {
+                        line = draft;
+                    }
+                    (read != 0).then_some(line)
+                };
+                let Some(line) = edited else {
+                    println!();
+                    break;
+                };
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.trim().is_empty() {
+                    continue;
+                }
+                #[cfg(any(unix, windows))]
+                if line.trim() == "/hotkeys" {
+                    editor.print_hotkeys();
+                    continue;
+                }
+                if line.trim() == "/quit" {
+                    break;
+                }
+                #[cfg(any(unix, windows))]
+                let session_id = agent.session.as_ref().map(|s| s.header["id"].clone());
+                let handled = command(line, &mut agent, args, &mut decisions, fullscreen, &sink);
+                if line.starts_with('!') && sink.cancel.aborted() {
+                    sink.cancel = Default::default();
+                }
+                match handled {
+                    Ok(true) => {
+                        #[cfg(any(unix, windows))]
+                        if fullscreen && line.trim() == "/settings" {
+                            editor.redraw_transcript(viewport_messages(&agent))?;
+                        }
+                        #[cfg(any(unix, windows))]
+                        if line.trim() == "/reload" {
+                            editor.reload_bindings();
+                        }
+                        #[cfg(any(unix, windows))]
+                        if agent.session.as_ref().map(|s| &s.header["id"]) != session_id.as_ref() {
+                            populate_history(&mut editor, &agent);
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        eprintln!("{}", printable(&e.to_string()));
+                        continue;
+                    }
+                    Ok(false) => line.to_string(),
+                }
+            }
+        };
+        sink.hide_thinking = agent.settings.hide_thinking;
+        sink.transcript_display = agent.settings.transcript_display.clone();
+        sink.set_transcript_renderers(&agent);
+        if let Err(e) = agent.prompt(line, std::mem::take(&mut images), &mut sink) {
+            sink.set_terminal_progress(false)?;
+            #[cfg(any(unix, windows))]
+            crate::working_indicator::active(false)?;
+            let error = e.to_string();
+            if !sink.already_rendered_error(&error) {
+                eprintln!("{}", printable(&error));
+            }
+        }
+        if sink.cancel.aborted() {
+            sink.cancel = Default::default();
+        }
+    }
+    agent.session_event(
+        json::object! {"type":"session_shutdown",reason:"quit"},
+        &sink,
+    )?;
+    #[cfg(any(unix, windows))]
+    drop(editor);
+    if fullscreen && agent.settings.exit_transcript {
+        show_history(&agent);
+    }
+    if let Some(session) = &agent.session
+        && session.path.is_file()
+    {
+        let path = session.path.to_string_lossy();
+        let quoted = path.replace('\'', "'\\''");
+        println!(
+            "To resume this session: pi-port --session '{}'",
+            printable(&quoted)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod codemode_tests {
+    use super::*;
+    #[test]
+    fn preview_limits_wrapped_rows_and_preserves_grapheme_clusters() {
+        let mut out = Vec::new();
+        script_preview(&mut out, "界界a\u{301}b\nthird", 2, 3).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "界界a\u{301}\n... (3 more lines)\n"
+        );
+    }
+    #[test]
+    fn script_result_shows_output_without_the_wire_header() {
+        let mut out = Vec::new();
+        let event = json::object! {"type":"tool_execution_end",toolName:"codemode",result:{content:[{"type":"text",text:"Script completed\nWall time 0.2 seconds\nOutput:\n"},{"type":"text",text:"returned"}]}};
+        render(&event, &mut out).unwrap();
+        assert_eq!(out, b"returned\n");
+    }
+}

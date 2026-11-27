@@ -1,0 +1,58 @@
+[package]
+name = "pi-port"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+authors = ["dennisonbertram"]
+description = "Independent Rust implementation of the Pi coding agent harness"
+license = "MIT"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[build-dependencies]
+miniz_oxide = { path = "vendor/miniz_oxide", version = "=0.8.9" }
+json = { path = "vendor/json", version = "=0.12.4" }
+
+[dependencies]
+jsonschema = { version = "=0.63.1", default-features = false }
+serde_json = "1"
+pulldown-cmark = { path = "vendor/pulldown-cmark", version = "=0.13.0" }
+icu_properties = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+json = { path = "vendor/json", version = "=0.12.4" }
+base64 = "0.22.1"
+image-codec = { package = "image", version = "=0.24.9", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+miniz_oxide = { path = "vendor/miniz_oxide", version = "=0.8.9" }
+getrandom = "0.2"
+yaml-rust = { path = "vendor/yaml-rust", version = "=0.4.5" }
+glob = { path = "vendor/glob", version = "=0.3.3" }
+similar = { path = "vendor/similar" }
+unicode-normalization = { path = "vendor/unicode-normalization" }
+regex-lite = { path = "vendor/regex-lite" }
+unicode-segmentation = { path = "vendor/unicode-segmentation", version = "=1.12.0" }
+unicode-width = { path = "vendor/unicode-width", version = "=0.2.2", default-features = false }
+sha2 = "0.10.9"
+node-semver = "=2.2.0"
+url = "2.5.9"
+percent-encoding = "2.3.2"
+tungstenite = { path = "vendor/tungstenite", version = "=0.29.0" }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+icu_collator = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+globset = "0.4"
+ignore = "0.4"
+
+[target.'cfg(any(unix, windows))'.dependencies]
+icu_segmenter = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { path = "vendor/signal-hook", version = "=0.3.18" }
+rustix = { version = "=1.1.6", features = ["fs", "event", "process"] }
+terminal_size = { path = "vendor/terminal_size", version = "=0.1.17" }
+popol = { path = "vendor/popol", version = "=3.0.1" }
+
+[target.'cfg(windows)'.dependencies]
+chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+windows-shell-job = { path = "vendor/windows-shell-job" }
+windows-pipe = { path = "vendor/windows-pipe" }
+winapi-util = "=0.1.11"

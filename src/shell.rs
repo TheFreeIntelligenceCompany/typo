@@ -1,0 +1,1164 @@
+mod output_pipe;
+
+use crate::Error;
+use json::{JsonValue as Value, object};
+use std::{
+    ffi::{OsStr, OsString},
+    fs::{File, OpenOptions},
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+const MAX_BYTES: usize = 50 * 1024;
+const MAX_LINES: usize = 2000;
+pub(crate) fn output_file(kind: &str) -> io::Result<(PathBuf, File)> {
+    let mut bytes = [0; 12];
+    getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    let path = std::env::temp_dir().join(format!(
+        "pi-port-{kind}-{}.log",
+        bytes.map(|b| format!("{b:02x}")).concat()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok((path.clone(), options.open(path)?))
+}
+#[derive(Default)]
+enum AnsiState {
+    #[default]
+    Text,
+    Start,
+    Charset(char),
+    Csi,
+    Osc,
+    OscEscape,
+}
+
+impl AnsiState {
+    fn text_char(out: &mut String, c: char) -> Self {
+        match c {
+            '\x1b' => Self::Start,
+            '\u{009b}' => Self::Csi,
+            '\t' | '\n' => {
+                out.push(c);
+                Self::Text
+            }
+            '\0'..='\x1f' | '\u{fff9}'..='\u{fffb}' => Self::Text,
+            _ => {
+                out.push(c);
+                Self::Text
+            }
+        }
+    }
+
+    fn strip(&mut self, input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        for c in input.chars() {
+            *self = match (&*self, c) {
+                (Self::Text, c) => Self::text_char(&mut out, c),
+                (Self::Start, '[') => Self::Csi,
+                (Self::Start, ']') => Self::Osc,
+                (Self::Start, c @ ('(' | ')')) => Self::Charset(c),
+                (
+                    Self::Start | Self::Charset(_),
+                    '0'..='9'
+                    | 'A'..='P'
+                    | 'R'..='T'
+                    | 'Z'
+                    | 'c'
+                    | 'f'..='n'
+                    | 'q'..='u'
+                    | 'y'
+                    | '='
+                    | '>'
+                    | '<'
+                    | '~',
+                ) => Self::Text,
+                (Self::Start, c) => Self::text_char(&mut out, c),
+                (Self::Charset(prefix), c) => {
+                    out.push(*prefix);
+                    Self::text_char(&mut out, c)
+                }
+                (Self::Csi, '@'..='~') => Self::Text,
+                (Self::Csi, _) => Self::Csi,
+                (Self::Osc | Self::OscEscape, '\x07' | '\u{009c}') | (Self::OscEscape, '\\') => {
+                    Self::Text
+                }
+                (Self::Osc | Self::OscEscape, '\x1b') => Self::OscEscape,
+                (Self::Osc | Self::OscEscape, _) => Self::Osc,
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn capture(
+    pipe: &mut impl Read,
+    tool_name: Option<&'static str>,
+    mut callback: impl FnMut(&str),
+) -> io::Result<Value> {
+    let tool = tool_name.is_some();
+    let mut buffer = [0; 8192];
+    let mut tail = Vec::new();
+    let mut carry = Vec::new();
+    let mut escapes = AnsiState::default();
+    let mut log = None;
+    let mut newlines = 0;
+    let mut total_bytes = 0;
+    let mut raw_bytes = 0;
+    let mut raw_prefix = Vec::new();
+    let mut last_line_bytes = 0;
+    let mut ended_with_newline = false;
+    let mut initial = true;
+    loop {
+        let len = pipe.read(&mut buffer)?;
+        raw_bytes += len;
+        carry.extend_from_slice(&buffer[..len]);
+        let mut decoded = String::new();
+        let mut remaining = carry.as_slice();
+        while !remaining.is_empty() {
+            match std::str::from_utf8(remaining) {
+                Ok(value) => {
+                    decoded.push_str(value);
+                    remaining = &[];
+                }
+                Err(e) => {
+                    let (valid, invalid) = remaining.split_at(e.valid_up_to());
+                    decoded.push_str(std::str::from_utf8(valid).unwrap());
+                    if let Some(skip) = e.error_len() {
+                        decoded.push(char::REPLACEMENT_CHARACTER);
+                        remaining = &invalid[skip..];
+                    } else if len == 0 {
+                        // The model tool flushes its decoder at EOF. User Bash only decodes chunks.
+                        if tool {
+                            decoded.push(char::REPLACEMENT_CHARACTER);
+                        }
+                        remaining = &[];
+                    } else {
+                        remaining = invalid;
+                        break;
+                    }
+                }
+            }
+        }
+        let consumed = carry.len() - remaining.len();
+        carry.drain(..consumed);
+        if initial && !decoded.is_empty() {
+            initial = false;
+            if decoded.starts_with('\u{feff}') {
+                decoded.drain(..3);
+            }
+        }
+        let text = if tool {
+            decoded
+        } else {
+            escapes.strip(&decoded)
+        };
+        if tool && log.is_none() {
+            raw_prefix.extend_from_slice(&buffer[..len]);
+        }
+        if tool && let Some((_, file)) = &mut log {
+            File::write_all(file, &buffer[..len])?;
+        }
+        if !text.is_empty() || (!tool && len > 0) {
+            callback(&text);
+        }
+        if !text.is_empty() {
+            total_bytes += text.len();
+            newlines += text.bytes().filter(|&b| b == b'\n').count();
+            ended_with_newline = text.ends_with('\n');
+            last_line_bytes = text
+                .rsplit_once('\n')
+                .map_or(last_line_bytes + text.len(), |(_, s)| s.len());
+        }
+        let lines = newlines + usize::from(!ended_with_newline);
+        // User shell commands spill by raw size, but truncate only the sanitized output.
+        if log.is_none()
+            && (total_bytes > MAX_BYTES || lines > MAX_LINES || (!tool && raw_bytes > MAX_BYTES))
+        {
+            let (path, mut file) = output_file(tool_name.unwrap_or("bash"))?;
+            if tool {
+                file.write_all(&raw_prefix)?;
+                raw_prefix.clear();
+            } else {
+                file.write_all(&tail)?;
+            }
+            log = Some((path, file));
+        }
+        if !text.is_empty() {
+            if !tool && let Some((_, file)) = &mut log {
+                file.write_all(text.as_bytes())?;
+            }
+            tail.extend_from_slice(text.as_bytes());
+            // Keep the byte before the window and an optional trailing newline.
+            if tail.len() > MAX_BYTES + 2 {
+                tail.drain(..tail.len() - MAX_BYTES - 2);
+            }
+        }
+        if len == 0 {
+            break;
+        }
+    }
+    let truncated =
+        total_bytes > MAX_BYTES || newlines + usize::from(!ended_with_newline) > MAX_LINES;
+    let mut partial = false;
+    let mut start = 0;
+    if truncated {
+        if tail.last() == Some(&b'\n') {
+            tail.pop();
+        }
+        start = tail.len().saturating_sub(MAX_BYTES);
+        if start > 0 && tail[start - 1] != b'\n' {
+            if let Some(pos) = tail[start..].iter().position(|&b| b == b'\n') {
+                start += pos + 1;
+            } else {
+                partial = true;
+                while start < tail.len() && tail[start] & 0xc0 == 0x80 {
+                    start += 1;
+                }
+            }
+        }
+        if let Some((cut, _)) = tail
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, b)| **b == b'\n')
+            .nth(MAX_LINES - 1)
+        {
+            start = start.max(cut + 1);
+        }
+    }
+    let mut result =
+        object! {output:String::from_utf8_lossy(&tail[start..]).as_ref(),truncated:truncated};
+    if let Some((path, mut file)) = log {
+        file.flush()?;
+        result["fullOutputPath"] = path.to_string_lossy().as_ref().into();
+    }
+    if tool && truncated {
+        let content = result["output"].as_str().unwrap_or_default();
+        let total_lines = newlines + usize::from(!ended_with_newline);
+        let output_lines = content.bytes().filter(|&b| b == b'\n').count() + 1;
+        result["truncation"] = object! {content:content,truncated:true,truncatedBy:if output_lines==MAX_LINES || (output_lines==total_lines && !partial) {"lines"} else {"bytes"},totalLines:total_lines,totalBytes:total_bytes,outputLines:output_lines,outputBytes:content.len(),lastLinePartial:partial,firstLineExceedsLimit:false,maxLines:MAX_LINES,maxBytes:MAX_BYTES};
+        result["lastLineBytes"] = last_line_bytes.into();
+    }
+    Ok(result)
+}
+#[derive(Clone, Default)]
+pub struct Settings {
+    pub cwd: PathBuf,
+    shell: Option<String>,
+    prefix: Option<String>,
+    pub session_env: Vec<(&'static str, Option<String>)>,
+}
+
+impl Settings {
+    pub fn prefixed<'a>(&self, script: &'a str) -> std::borrow::Cow<'a, str> {
+        match &self.prefix {
+            Some(prefix) => std::borrow::Cow::Owned(format!("{prefix}\n{script}")),
+            None => std::borrow::Cow::Borrowed(script),
+        }
+    }
+    pub fn load(resources: &crate::resources::Resources) -> Self {
+        let shell = resources
+            .setting("shellPath")
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let prefix = resources
+            .setting("shellCommandPrefix")
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        Self {
+            shell,
+            prefix,
+            cwd: resources.cwd.clone(),
+            session_env: Vec::new(),
+        }
+    }
+
+    fn executable(&self) -> Result<PathBuf, Error> {
+        if let Some(shell) = &self.shell {
+            let shell = crate::path_input::normalize(shell)?;
+            if !shell.exists() {
+                return Err(format!("Custom shell path not found: {}", shell.display()).into());
+            }
+            return Ok(shell);
+        }
+        #[cfg(unix)]
+        {
+            if Path::new("/bin/bash").exists() {
+                return Ok("/bin/bash".into());
+            }
+            let mut query = crate::process_env::command("which");
+            query.arg("bash");
+            Ok(first_shell_lookup_result(query).unwrap_or_else(|| "sh".into()))
+        }
+        #[cfg(windows)]
+        {
+            let paths: Vec<_> = ["ProgramFiles", "ProgramFiles(x86)"]
+                .into_iter()
+                .filter_map(std::env::var_os)
+                .filter(|directory| !directory.is_empty())
+                .map(|directory| PathBuf::from(directory).join(r"Git\bin\bash.exe"))
+                .collect();
+            if let Some(shell) = paths.iter().find(|path| path.exists()) {
+                return Ok(shell.clone());
+            }
+            if let Some(shell) = find_windows_executable("bash.exe") {
+                return Ok(shell);
+            }
+            let searched = paths
+                .iter()
+                .map(|path| format!("  {}", path.display()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Err(format!("No bash shell found. Options:\n  1. Install Git for Windows: https://git-scm.com/download/win\n  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n  3. Set shellPath in settings.json\n\nSearched Git Bash in:\n{searched}").into())
+        }
+        #[cfg(not(any(unix, windows)))]
+        Ok("bash".into())
+    }
+}
+
+#[cfg(windows)]
+fn find_windows_executable(executable: &str) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut query = crate::process_env::command("where.exe");
+    query.arg(executable).creation_flags(CREATE_NO_WINDOW);
+    let path = first_shell_lookup_result(query)?;
+    path.exists().then_some(path)
+}
+
+#[cfg(any(unix, windows))]
+fn first_shell_lookup_result(query: Command) -> Option<PathBuf> {
+    let stdout =
+        crate::connection::bounded_command(query, std::time::Duration::from_secs(5)).ok()?;
+    stdout.lines().next().map(PathBuf::from)
+}
+
+#[cfg(any(windows, test))]
+fn is_legacy_wsl_bash(path: &Path) -> bool {
+    let path = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let Some((drive, path)) = path.split_once(':') else {
+        return false;
+    };
+    drive.len() == 1
+        && drive.as_bytes()[0].is_ascii_alphabetic()
+        && matches!(
+            path,
+            "/windows/system32/bash.exe" | "/windows/sysnative/bash.exe"
+        )
+}
+
+fn find_powershell() -> Result<PathBuf, Error> {
+    #[cfg(windows)]
+    return ["pwsh.exe", "powershell.exe"]
+        .into_iter()
+        .find_map(find_windows_executable)
+        .ok_or_else(|| "No PowerShell executable found. Install PowerShell or add powershell.exe/pwsh.exe to PATH.".into());
+    #[cfg(not(windows))]
+    Err("The powershell tool is only available on Windows.".into())
+}
+
+fn powershell_command(executable: &Path, script: &str) -> Command {
+    let mut cmd = crate::process_env::command(executable);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+    ])
+    .arg(format!(
+        "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{script}"
+    ));
+    cmd
+}
+
+pub fn run(
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
+    on_chunk: impl FnMut(&str) + Send + 'static,
+) -> Result<Value, Error> {
+    run_command(settings, script, timeout, cancel, on_chunk, None)
+}
+
+// Windows keeps the process ID reserved through the child's open handle.
+// On Linux and macOS, leave the child waitable until the reader finishes.
+const KEEP_EXITED_SHELL_ID: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+
+fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        match waitid(WaitId::Pid(Pid::from_child(child)), options) {
+            Ok(status) => Ok(status.is_some()),
+            Err(rustix::io::Errno::INTR) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    child.try_wait().map(|status| status.is_some())
+}
+
+fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
+    if let Some(code) = status.code() {
+        #[cfg(windows)]
+        let code = code as u32;
+        return i64::from(code);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return i64::from(128 + signal);
+        }
+    }
+    1
+}
+
+fn prepend_agent_bin(bin_dir: &Path, inherited: &OsStr) -> Option<OsString> {
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    if inherited
+        .as_encoded_bytes()
+        .split(|&byte| byte == separator.as_bytes()[0])
+        .any(|entry| entry == bin_dir.as_os_str().as_encoded_bytes())
+    {
+        return None;
+    }
+    let mut path = bin_dir.as_os_str().to_os_string();
+    if !inherited.is_empty() {
+        path.push(separator);
+        path.push(inherited);
+    }
+    Some(path)
+}
+
+fn run_command(
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
+    on_chunk: impl FnMut(&str) + Send + 'static,
+    tool_name: Option<&'static str>,
+) -> Result<Value, Error> {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
+    let timeout = if let Some(seconds) = timeout {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return Err("Invalid timeout: must be a finite number of seconds".into());
+        }
+        let milliseconds = seconds * 1000.0;
+        if milliseconds > MAX_TIMEOUT_MS {
+            return Err(format!(
+                "Invalid timeout: maximum is {} seconds",
+                MAX_TIMEOUT_MS / 1000.0
+            )
+            .into());
+        }
+        Some((seconds, Duration::from_millis(milliseconds.max(1.0) as u64)))
+    } else {
+        None
+    };
+    if cancel.aborted() {
+        return Ok(object! {output:"",cancelled:true,truncated:false});
+    }
+    let tool = tool_name.is_some();
+    let powershell = tool_name == Some("powershell");
+    #[cfg(windows)]
+    let mut stdin_script = None;
+    let mut cmd = if powershell {
+        let executable = find_powershell()?;
+        let mut cmd = powershell_command(&executable, script);
+        cmd.stdin(Stdio::null());
+        cmd
+    } else {
+        let executable = settings.executable()?;
+        #[cfg(windows)]
+        let program = if executable.is_relative()
+            && executable
+                .as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .any(|byte| matches!(byte, b'/' | b'\\'))
+        {
+            // Windows resolves the executable before creating the child in its workspace.
+            settings.cwd.join(&executable)
+        } else {
+            executable.clone()
+        };
+        #[cfg(windows)]
+        let mut cmd = crate::process_env::command(&program);
+        #[cfg(not(windows))]
+        let mut cmd = crate::process_env::command(&executable);
+        let script = settings.prefixed(script);
+        #[cfg(windows)]
+        if is_legacy_wsl_bash(&executable) {
+            cmd.arg("-s").stdin(Stdio::piped());
+            stdin_script = Some(script.as_ref().to_owned());
+        }
+        #[cfg(windows)]
+        let use_argv = stdin_script.is_none();
+        #[cfg(not(windows))]
+        let use_argv = true;
+        if use_argv {
+            cmd.arg("-c").arg(script.as_ref()).stdin(Stdio::null());
+        }
+        cmd
+    };
+    if tool {
+        for (key, value) in &settings.session_env {
+            if let Some(value) = value {
+                cmd.env(key, value);
+            } else {
+                cmd.env_remove(key);
+            }
+        }
+    }
+    if !settings.cwd.as_os_str().is_empty() {
+        if !settings.cwd.exists() {
+            let shell = if powershell { "PowerShell" } else { "bash" };
+            return Err(format!(
+                "Working directory does not exist: {}\nCannot execute {shell} commands.",
+                settings.cwd.display()
+            )
+            .into());
+        }
+        cmd.current_dir(&settings.cwd);
+    }
+    let bin_dir = crate::resources::agent_dir()?.join("bin");
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    if let Some(path) = prepend_agent_bin(&bin_dir, &inherited) {
+        cmd.env("PATH", path);
+    }
+    let (pipe, writer) = io::pipe()?;
+    let drain = output_pipe::OutputDrain::default();
+    let mut pipe = drain.reader(pipe)?;
+    cmd.stdout(writer.try_clone()?).stderr(writer);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(any(unix, windows))]
+    let mut bash_input = if tool {
+        None
+    } else {
+        crate::terminal::BashInput::active()?
+    };
+    if cancel.aborted() {
+        return Ok(object! {output:"",cancelled:true,truncated:false});
+    }
+    #[cfg(windows)]
+    let (mut child, job) = windows_shell_job::spawn(cmd)?;
+    #[cfg(not(windows))]
+    let mut child = {
+        let child = cmd.spawn()?;
+        drop(cmd);
+        child
+    };
+    let reader = thread::spawn(move || capture(&mut pipe, tool_name, on_chunk));
+    #[cfg(windows)]
+    if let Some(script) = stdin_script
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        thread::spawn(move || {
+            let _ = stdin.write_all(script.as_bytes());
+        });
+    }
+    let start = Instant::now();
+    let mut exited = false;
+    let (status, stopped) = loop {
+        #[cfg(any(unix, windows))]
+        if let Some(input) = &mut bash_input
+            && input.poll(cancel).is_err()
+        {
+            cancel.abort();
+        }
+        if !exited && shell_exited(&mut child)? {
+            drain.exited();
+            exited = true;
+        }
+        let cancelled = cancel.aborted();
+        if !cancelled && exited && reader.is_finished() {
+            break (child.wait()?, None);
+        }
+        let remaining =
+            timeout.map(|(seconds, duration)| (seconds, duration.saturating_sub(start.elapsed())));
+        let stopped = if cancelled {
+            Some("Command aborted".into())
+        } else if let Some((seconds, _)) = remaining.filter(|(_, wait)| wait.is_zero()) {
+            Some(format!("Command timed out after {seconds} seconds"))
+        } else {
+            None
+        };
+        if stopped.is_some() {
+            if exited && !KEEP_EXITED_SHELL_ID {
+                drain.stop();
+                break (child.wait()?, stopped);
+            }
+            #[cfg(unix)]
+            {
+                let group = rustix::process::Pid::from_child(&child);
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            }
+            #[cfg(windows)]
+            if !job.as_ref().is_some_and(|job| job.terminate().is_ok()) {
+                let system = std::env::var_os("SystemRoot")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+                let _ = Command::new(system.join("System32/taskkill.exe"))
+                    .args(["/F", "/T", "/PID", &child.id().to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = child.kill();
+            let status = child.wait()?;
+            drain.stop();
+            break (status, stopped);
+        }
+        let poll_interval = Duration::from_millis(10);
+        thread::sleep(remaining.map_or(poll_interval, |(_, wait)| wait.min(poll_interval)));
+    };
+    let mut result = reader.join().map_err(|_| "Shell output reader failed")??;
+    let cancelled = cancel.aborted();
+    result["cancelled"] = cancelled.into();
+    if !cancelled {
+        result["exitCode"] = shell_exit_code(status).into();
+    }
+    if let Some(reason) = stopped
+        && !cancelled
+    {
+        let output = if tool {
+            display_tool_output(&result, "")
+        } else {
+            result["output"].to_string()
+        };
+        return Err(format!("{output}\n\n{reason}").trim().to_owned().into());
+    }
+    Ok(result)
+}
+
+fn size(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes}B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1}KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1}MB", bytes as f64 / 1048576.0)
+    }
+}
+
+fn display_tool_output(result: &Value, empty: &str) -> String {
+    let mut text = result["output"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(empty)
+        .to_owned();
+    let t = &result["truncation"];
+    if let Some(end) = t["totalLines"].as_usize() {
+        let path = &result["fullOutputPath"];
+        if t["lastLinePartial"] == true {
+            text.push_str(&format!(
+                "\n\n[Showing last {} of line {end} (line is {}). Full output: {path}]",
+                size(t["outputBytes"].as_usize().unwrap()),
+                size(result["lastLineBytes"].as_usize().unwrap())
+            ));
+        } else {
+            let start = end + 1 - t["outputLines"].as_usize().unwrap();
+            let limit = if t["truncatedBy"] == "bytes" {
+                " (50.0KB limit)"
+            } else {
+                ""
+            };
+            text.push_str(&format!(
+                "\n\n[Showing lines {start}-{end} of {end}{limit}. Full output: {path}]"
+            ));
+        }
+    }
+    text
+}
+
+fn decode_bytes(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned()
+}
+
+fn structured_output(result: &Value) -> Result<Value, Error> {
+    const LIMIT: usize = 1024 * 1024;
+    let Some(path) = result["fullOutputPath"].as_str() else {
+        return Ok(object! {output:result["output"].clone(),truncated:false});
+    };
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if len <= LIMIT as u64 {
+        let mut bytes = Vec::with_capacity(len as usize);
+        file.read_to_end(&mut bytes)?;
+        return Ok(object! {output:decode_bytes(&bytes),truncated:false});
+    }
+    let mut head = vec![0; LIMIT / 2];
+    file.read_exact(&mut head)?;
+    // A streaming decoder holds back a partial UTF-8 character at the cut.
+    let mut boundary = head.len();
+    let mut at = boundary - 1;
+    while at > 0 && head[at] & 0xc0 == 0x80 && boundary - at < 4 {
+        at -= 1;
+    }
+    if std::str::from_utf8(&head[at..]).is_err_and(|e| e.error_len().is_none()) {
+        boundary = at;
+    }
+    let mut tail = vec![0; LIMIT / 2];
+    file.seek(SeekFrom::End(-(tail.len() as i64)))?;
+    file.read_exact(&mut tail)?;
+    let start = tail
+        .iter()
+        .position(|b| b & 0xc0 != 0x80)
+        .unwrap_or(tail.len());
+    let text = format!(
+        "{}\n\n[... {} bytes omitted ...]\n\n{}",
+        decode_bytes(&head[..boundary]),
+        len - LIMIT as u64,
+        decode_bytes(&tail[start..])
+    );
+    Ok(object! {output:text,truncated:true,full_output_path:path})
+}
+
+pub fn tool(
+    powershell: bool,
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
+) -> Result<Value, Error> {
+    let started = std::time::Instant::now();
+    let result = run_command(
+        settings,
+        script,
+        timeout,
+        cancel,
+        |_| {},
+        Some(if powershell { "powershell" } else { "bash" }),
+    )?;
+    if result["cancelled"] == true {
+        return Err(
+            format!("{}\n\nCommand aborted", display_tool_output(&result, ""))
+                .trim()
+                .to_owned()
+                .into(),
+        );
+    }
+    let mut text = display_tool_output(&result, "(no output)");
+    let code = result["exitCode"]
+        .as_i64()
+        .ok_or_else(|| format!("{text}\n\nCommand terminated without an exit code"))?;
+    let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    let mut structured = structured_output(&result)?;
+    structured["exit_code"] = code.into();
+    structured["wall_time_seconds"] = seconds.into();
+    if code != 0 {
+        text.push_str(&format!("\n\nCommand exited with code {code}"));
+    }
+    let mut response = object! {content:json::array![object!{"type":"text",text:text.as_str()}],structuredContent:structured};
+    if code != 0 {
+        response["isError"] = true.into();
+    }
+    if result["truncation"].is_object() {
+        response["details"] = object! {truncation:result["truncation"].clone(),fullOutputPath:result["fullOutputPath"].clone()};
+    }
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_path_preserves_empty_entries_when_prepending_agent_bin() {
+        let bin = Path::new("agent-bin");
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        let inherited = format!("{separator}first{separator}{separator}second{separator}");
+        let expected = format!("agent-bin{separator}{inherited}");
+        assert_eq!(
+            prepend_agent_bin(bin, OsStr::new(&inherited)),
+            Some(expected.as_str().into())
+        );
+        assert_eq!(
+            prepend_agent_bin(bin, OsStr::new("")),
+            Some("agent-bin".into())
+        );
+        assert_eq!(prepend_agent_bin(bin, OsStr::new(&expected)), None);
+    }
+
+    #[test]
+    fn cancelled_shell_calls_skip_setup() {
+        let settings = Settings {
+            shell: Some("file://host/%2f".into()),
+            ..Settings::default()
+        };
+        let cancel = crate::provider::Cancellation::default();
+        cancel.abort();
+
+        let result = run(&settings, "exit 0", None, &cancel, |_| {
+            panic!("cancelled shell returned output")
+        })
+        .unwrap();
+        assert_eq!(result, object! {output:"",cancelled:true,truncated:false});
+        for powershell in [false, true] {
+            let error = tool(powershell, &settings, "exit 0", None, &cancel).unwrap_err();
+            assert_eq!(error.to_string(), "Command aborted");
+        }
+    }
+
+    #[test]
+    fn bash_reports_a_missing_working_directory() {
+        let settings = Settings {
+            cwd: std::env::temp_dir().join(format!(
+                "pi-missing-shell-dir-{}-{}",
+                std::process::id(),
+                crate::session::millis()
+            )),
+            shell: Some(
+                std::env::current_exe()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+            ),
+            ..Settings::default()
+        };
+        let error = run(
+            &settings,
+            "exit 0",
+            None,
+            &crate::provider::Cancellation::default(),
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Working directory does not exist: {}\nCannot execute bash commands.",
+                settings.cwd.display()
+            )
+        );
+    }
+
+    #[test]
+    fn shell_tools_reject_invalid_timeouts_before_launch() {
+        let settings = Settings::default();
+        let cancel = crate::provider::Cancellation::default();
+        for powershell in [false, true] {
+            for (timeout, message) in [
+                (0.0, "Invalid timeout: must be a finite number of seconds"),
+                (-1.0, "Invalid timeout: must be a finite number of seconds"),
+                (
+                    f64::INFINITY,
+                    "Invalid timeout: must be a finite number of seconds",
+                ),
+                (
+                    f64::NAN,
+                    "Invalid timeout: must be a finite number of seconds",
+                ),
+                (
+                    2_147_483.648,
+                    "Invalid timeout: maximum is 2147483.647 seconds",
+                ),
+            ] {
+                let error =
+                    tool(powershell, &settings, "exit 0", Some(timeout), &cancel).unwrap_err();
+                assert_eq!(error.to_string(), message);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_exit_codes_keep_all_32_bits() {
+        use std::os::windows::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        for code in [0, 7, 0x8000_0000, 0xc000_013a, u32::MAX] {
+            assert_eq!(shell_exit_code(ExitStatus::from_raw(code)), i64::from(code));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_can_cancel_after_shell_exit_and_keeps_background_jobs_on_success() {
+        use std::{
+            fs,
+            sync::mpsc,
+            thread,
+            time::{Duration, Instant},
+        };
+        const ROLE: &str = "PI_PORT_TEST_WINDOWS_JOB_ROLE";
+        let fixture = |role| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "shell::tests::windows_job_can_cancel_after_shell_exit_and_keeps_background_jobs_on_success",
+                    "--nocapture",
+                ])
+                .env(ROLE, role);
+            command
+        };
+        if let Ok(role) = std::env::var(ROLE) {
+            if role == "shell" {
+                // The fixture must exit while its background child is still running.
+                let _ = fixture("background").spawn().unwrap();
+            } else {
+                let until = Instant::now() + Duration::from_secs(10);
+                while !Path::new("release").exists() && Instant::now() < until {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                println!("background finished");
+            }
+            return;
+        }
+
+        for cancel in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "pi-windows-job-{}",
+                crate::session::uuid().unwrap()
+            ));
+            fs::create_dir(&dir).unwrap();
+            let mut command = fixture("shell");
+            command.current_dir(&dir).stdout(Stdio::piped());
+            let (mut child, job) = windows_shell_job::spawn(command).unwrap();
+            let mut stdout = child.stdout.take().unwrap();
+            let (send, received) = mpsc::channel();
+            thread::spawn(move || {
+                let mut text = String::new();
+                let _ = send.send(stdout.read_to_string(&mut text).map(|_| text));
+            });
+            assert!(child.wait().unwrap().success());
+            let job = job.expect("the test requires Windows job objects");
+            if cancel {
+                job.terminate().unwrap();
+            }
+            drop(job);
+            if !cancel {
+                fs::write(dir.join("release"), []).unwrap();
+            }
+            let result = received.recv_timeout(Duration::from_secs(5));
+            fs::remove_dir_all(dir).unwrap();
+            let output = result.unwrap().unwrap();
+            assert_eq!(output.contains("background finished"), !cancel, "{output}");
+        }
+    }
+
+    struct Fragmented<'a>(&'a [u8]);
+    impl Read for Fragmented<'_> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            self.0.read(&mut out[..1])
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn powershell_discovery_uses_windows_lookup_order() {
+        const CHECK: &str = "PI_TEST_POWERSHELL_DISCOVERY_CHILD";
+        if let Some(dir) = std::env::var_os(CHECK) {
+            let original = std::env::current_dir().unwrap();
+            std::env::set_current_dir(&dir).unwrap();
+            let executable = find_powershell();
+            std::env::set_current_dir(original).unwrap();
+            let expected = PathBuf::from(dir).join("pwsh.exe");
+            assert_eq!(
+                executable.unwrap().canonicalize().unwrap(),
+                expected.canonicalize().unwrap()
+            );
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "pi-powershell-discovery-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("pwsh.exe"), []).unwrap();
+        let output = crate::process_env::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "shell::tests::powershell_discovery_uses_windows_lookup_order",
+            ])
+            .env(CHECK, &dir)
+            .output()
+            .unwrap();
+        // Wine can hold a directory handle briefly after the lookup process exits.
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn powershell_command_transport() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pi-powershell-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let executable = dir.join("pwsh.exe");
+        std::fs::write(&executable, "#!/bin/sh\nprintf '%s\\0' \"$@\"\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let script = "Write-Output 'two words'\nWrite-Output $env:PI_MODEL";
+        let out = powershell_command(&executable, script).output().unwrap();
+        assert!(out.status.success());
+        let args = std::str::from_utf8(&out.stdout)
+            .unwrap()
+            .split_terminator('\0')
+            .collect::<Vec<_>>();
+        assert_eq!(
+            &args[..5],
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command"
+            ]
+        );
+        assert_eq!(
+            args[5..],
+            [format!(
+                "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{script}"
+            )]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn decodes_character_and_escape_sequences_across_reads() {
+        let data = b"\xff\x1b[31m\xe2\x82\xac\x1b[0m\0\r\t\x1b]0;hidden\x1b\\ok\xf0\x9f";
+        let mut streamed = String::new();
+        let result = capture(&mut Fragmented(data), None, |s| streamed.push_str(s)).unwrap();
+        assert_eq!(streamed, "�€\tok");
+        assert_eq!(result["output"], streamed.as_str());
+        assert_eq!(result["truncated"], false);
+    }
+
+    #[test]
+    fn strips_split_character_set_escapes_without_losing_plain_text() {
+        let bytes = b"before\x1b(B\x1b[mnormal\x1b(0|line\x1b)Bafter\x1bX";
+        let mut streamed = String::new();
+        let result = capture(&mut Fragmented(bytes), None, |text| streamed.push_str(text)).unwrap();
+        assert_eq!(streamed, "beforenormal|lineafterX");
+        assert_eq!(result["output"].as_str(), Some(streamed.as_str()));
+    }
+
+    #[test]
+    fn shell_output_strips_split_initial_bom_and_only_tools_flush_incomplete_utf8() {
+        let bytes = b"\xef\xbb\xbfhello\xef\xbb\xbfworld\xe2\x82";
+        for (tool, expected) in [
+            (None, "hello\u{feff}world"),
+            (Some("bash"), "hello\u{feff}world�"),
+        ] {
+            let mut streamed = String::new();
+            let result =
+                capture(&mut Fragmented(bytes), tool, |text| streamed.push_str(text)).unwrap();
+            assert_eq!(streamed, expected);
+            assert_eq!(result["output"], expected);
+        }
+    }
+
+    #[test]
+    fn line_limit_ignores_final_newline_and_spools_complete_output() {
+        let exact = "a\n".repeat(MAX_LINES);
+        let result = capture(&mut exact.as_bytes(), None, |_| {}).unwrap();
+        assert_eq!(result["output"], exact.as_str());
+        assert_eq!(result["truncated"], false);
+        let overflow = format!("discard\n{exact}");
+        let result = capture(&mut overflow.as_bytes(), None, |_| {}).unwrap();
+        assert_eq!(result["output"], exact.trim_end());
+        let path = result["fullOutputPath"].as_str().unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), overflow);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn tool_snapshot_separates_display_and_structured_output_limits() {
+        let long = "€".repeat(400_000);
+        let result = capture(&mut long.as_bytes(), Some("bash"), |_| {}).unwrap();
+        let path = result["fullOutputPath"].as_str().unwrap();
+        let structured = structured_output(&result).unwrap();
+        assert_eq!(structured["truncated"], true);
+        assert_eq!(structured["full_output_path"], path);
+        let text = structured["output"].as_str().unwrap();
+        assert!(!text.contains(char::REPLACEMENT_CHARACTER));
+        assert!(text.contains("[... 151424 bytes omitted ...]"));
+        let truncation = &result["truncation"];
+        assert_eq!(truncation["lastLinePartial"], true);
+        assert_eq!(truncation["totalBytes"], 1_200_000);
+        assert_eq!(truncation["outputBytes"], 51_198);
+        assert_eq!(truncation["outputLines"], 1);
+        assert!(
+            display_tool_output(&result, "")
+                .contains("[Showing last 50.0KB of line 1 (line is 1.1MB). Full output:")
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn tool_spools_original_bytes_across_lossy_decoding() {
+        let mut raw = b"\x1b[31mred\x1b[0m\n".to_vec();
+        raw.extend(vec![0xff; MAX_BYTES]);
+        let result = capture(&mut raw.as_slice(), Some("bash"), |_| {}).unwrap();
+        let path = result["fullOutputPath"].as_str().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), raw);
+        let structured = structured_output(&result).unwrap();
+        assert_eq!(structured["output"], String::from_utf8_lossy(&raw).as_ref());
+        assert_eq!(structured["truncated"], false);
+        assert!(!structured.has_key("full_output_path"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn byte_limit_prefers_whole_lines_and_respects_utf8_boundaries() {
+        let long = "€".repeat(MAX_BYTES / 3 + 20);
+        for (input, expected) in [
+            (format!("{long}\nend\n"), "end".to_owned()),
+            (format!("{long}\n"), "€".repeat(MAX_BYTES / 3)),
+        ] {
+            let result = capture(&mut input.as_bytes(), None, |_| {}).unwrap();
+            assert_eq!(result["output"], expected.as_str());
+            std::fs::remove_file(result["fullOutputPath"].as_str().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_legacy_wsl_launchers_receive_shell_commands_on_stdin() {
+        for path in [
+            r"C:\Windows\System32\bash.exe",
+            "d:/WINDOWS/Sysnative/Bash.EXE",
+        ] {
+            assert!(is_legacy_wsl_bash(Path::new(path)), "{path}");
+        }
+        for path in [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"\\server\Windows\System32\bash.exe",
+            r"C:\custom\Windows\System32\bash.exe",
+            r"C:\Windows\System32\bash.cmd",
+        ] {
+            assert!(!is_legacy_wsl_bash(Path::new(path)), "{path}");
+        }
+    }
+}

@@ -1,0 +1,395 @@
+use super::{http::Http, stdio::StdioTransport};
+use crate::Error;
+use json::{JsonValue as Value, object};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+type ProgressCallback<'a> = dyn FnMut(&Value) -> Result<(), Error> + 'a;
+
+enum Transport {
+    Stdio(StdioTransport),
+    Http(Box<Http>),
+}
+pub(super) struct Client {
+    server_name: String,
+    pub(super) instructions: String,
+    pub(super) offered_tools: Vec<String>,
+    transport: Transport,
+    root: Value,
+    next_id: u64,
+    tools_changed: bool,
+    timeout: Duration,
+}
+fn workspace_root(cwd: &Path) -> Value {
+    let name = cwd.file_name().unwrap_or_default().to_string_lossy();
+    let path = cwd.to_string_lossy();
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    let mut uri = String::from("file://");
+    if !path.starts_with('/') {
+        uri.push('/');
+    }
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"!$&'()*+,-./:;=@_".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            write!(uri, "%{byte:02X}").expect("formatting into a string");
+        }
+    }
+    object! {uri:uri,name:name.as_ref()}
+}
+
+impl Client {
+    fn send(&mut self, msg: Value) -> Result<(), Error> {
+        match &mut self.transport {
+            Transport::Stdio(s) => s.send(msg),
+            Transport::Http(h) => h.send(msg),
+        }
+    }
+    pub fn connect(
+        name: &str,
+        config: &Value,
+        session_credentials: Option<&crate::catalog::ProviderRegistrations>,
+        cwd: &Path,
+    ) -> Result<(Self, Value, Vec<Value>), Error> {
+        for delay in [250, 1000] {
+            match Self::connect_once(name, config, session_credentials, cwd) {
+                Err(e)
+                    if e.downcast_ref::<super::http::HttpError>()
+                        .is_some_and(|http| http.transient()) =>
+                {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                outcome => return outcome,
+            }
+        }
+        Self::connect_once(name, config, session_credentials, cwd)
+    }
+
+    fn connect_once(
+        name: &str,
+        config: &Value,
+        session_credentials: Option<&crate::catalog::ProviderRegistrations>,
+        cwd: &Path,
+    ) -> Result<(Self, Value, Vec<Value>), Error> {
+        let transport = if config["url"].is_string() && config["type"] != "stdio" {
+            Transport::Http(Box::new(Http::new(name, config, session_credentials)?))
+        } else {
+            Transport::Stdio(StdioTransport::start(config, cwd)?)
+        };
+        let mut client = Self {
+            server_name: name.to_owned(),
+            instructions: String::new(),
+            offered_tools: Vec::new(),
+            transport,
+            root: workspace_root(cwd),
+            next_id: 0,
+            tools_changed: false,
+            timeout: Duration::try_from_secs_f64(config["timeout"].as_f64().unwrap_or(60.0))?,
+        };
+        let setup = (|| -> Result<_, Error> {
+            let caps = client.initialize()?["capabilities"].clone();
+            let tools = if caps.has_key("tools") {
+                client.pages("tools/list", "tools")?
+            } else {
+                Vec::new()
+            };
+            Ok((caps, tools))
+        })();
+        match setup {
+            Ok((caps, tools)) => {
+                client.remember_offered_tools(&tools);
+                Ok((client, caps, tools))
+            }
+            Err(error) => Err(match &mut client.transport {
+                Transport::Stdio(s) => s.setup_error(error),
+                Transport::Http(_) => error,
+            }),
+        }
+    }
+
+    pub fn initialize(&mut self) -> Result<Value, Error> {
+        let result = self.request("initialize",object!{
+            protocolVersion:"2025-11-25",capabilities:{roots:{}},clientInfo:{name:"pi-port",version:env!("CARGO_PKG_VERSION")}
+        })?;
+        if !result["protocolVersion"].is_string()
+            || !result["capabilities"].is_object()
+            || !result["serverInfo"]["name"].is_string()
+            || !result["serverInfo"]["version"].is_string()
+            || (result.has_key("instructions") && !result["instructions"].is_string())
+        {
+            return Err("Invalid MCP initialize result".into());
+        }
+        let version = result["protocolVersion"]
+            .as_str()
+            .expect("validated version");
+        if !matches!(
+            version,
+            "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"
+        ) {
+            return Err(
+                format!("MCP server selected unsupported protocol version {version}").into(),
+            );
+        }
+        self.instructions = result["instructions"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if let Transport::Http(http) = &mut self.transport {
+            http.set_version(result["protocolVersion"].as_str());
+        }
+        self.send(object! {jsonrpc:"2.0",method:"notifications/initialized"})?;
+        Ok(result)
+    }
+
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
+        self.request_with_cancel(method, params, None)
+    }
+
+    pub fn request_with_cancel(
+        &mut self,
+        method: &str,
+        params: Value,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<Value, Error> {
+        self.request_with_progress(method, params, cancel, None)
+    }
+
+    pub(super) fn request_with_progress(
+        &mut self,
+        method: &str,
+        mut params: Value,
+        cancel: Option<&crate::provider::Cancellation>,
+        mut progress: Option<&mut ProgressCallback<'_>>,
+    ) -> Result<Value, Error> {
+        if cancel.is_some_and(|c| c.aborted()) {
+            return Err("MCP request aborted".into());
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        if progress.is_some() {
+            params["_meta"]["progressToken"] = id.into();
+        }
+        self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
+        let mut start = Instant::now();
+        loop {
+            let remaining = self.timeout.checked_sub(start.elapsed());
+            let aborted = cancel.is_some_and(|c| c.aborted());
+            if aborted || remaining.is_none() {
+                if method != "initialize" {
+                    let reason = if aborted {
+                        "Aborted"
+                    } else {
+                        "Request timed out"
+                    };
+                    let _ = self.send(object!{jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}});
+                }
+                return Err(if aborted {
+                    "MCP request aborted".into()
+                } else {
+                    format!(
+                        "MCP request timed out after {}ms",
+                        self.timeout.as_secs_f64() * 1000.0
+                    )
+                    .into()
+                });
+            }
+            let wait = remaining.expect("checked remaining request time");
+            let interval = if cancel.is_some() {
+                wait.min(Duration::from_millis(50))
+            } else {
+                wait
+            };
+            let received = match &self.transport {
+                Transport::Stdio(s) => s.messages.recv_timeout(interval),
+                Transport::Http(h) => h.recv(interval),
+            };
+            let line = match received {
+                Ok(line) => line?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err("MCP server closed the response stream".into()),
+            };
+            let msg = json::parse(&line)?;
+            if msg["jsonrpc"] != "2.0" {
+                return Err("Invalid JSON-RPC version".into());
+            }
+            if let Some(method) = msg["method"].as_str() {
+                if method == "notifications/progress"
+                    && msg["params"]["progressToken"].as_u64() == Some(id)
+                    && msg["params"]["progress"].is_number()
+                    && let Some(callback) = progress.as_mut()
+                {
+                    start = Instant::now();
+                    callback(&msg["params"])?;
+                }
+                self.handle_method(method, &msg)?;
+                continue;
+            }
+            if msg["id"].as_u64() != Some(id) {
+                continue;
+            }
+            if msg.has_key("error") {
+                if method == "resources/templates/list"
+                    && msg["error"]["code"].as_i32() == Some(-32601)
+                {
+                    return Ok(object! {resourceTemplates:[]});
+                }
+                return Err(msg["error"]["message"]
+                    .as_str()
+                    .unwrap_or("MCP request failed")
+                    .into());
+            }
+            if !msg.has_key("result") {
+                return Err("Missing MCP result".into());
+            }
+            return validated_result(method, msg["result"].clone());
+        }
+    }
+
+    fn handle_method(&mut self, method: &str, msg: &Value) -> Result<(), Error> {
+        if !msg.has_key("id")
+            && method == "notifications/message"
+            && let Ok(dir) = crate::resources::agent_dir()
+        {
+            let _ = super::log::append(&dir, &self.server_name, msg);
+        }
+        if !msg.has_key("id") && method == "notifications/tools/list_changed" {
+            self.tools_changed = true;
+        }
+        if msg.has_key("id") {
+            let mut reply = object! {jsonrpc:"2.0",id:msg["id"].clone()};
+            if method == "ping" {
+                reply["result"] = Value::new_object();
+            } else if method == "roots/list" {
+                reply["result"] = object! {roots:vec![self.root.clone()]};
+            } else {
+                reply["error"] = object! {code:-32601,message:"Method not found"};
+            }
+            self.send(reply)?;
+        }
+        Ok(())
+    }
+
+    pub fn changed_tools(
+        &mut self,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<Option<Vec<Value>>, Error> {
+        // While a model request is running, server messages may accumulate on the transport.
+        // Poll only at a request boundary, when no client request is awaiting its reply.
+        for _ in 0..256 {
+            let received = match &self.transport {
+                Transport::Stdio(s) => s.messages.recv_timeout(Duration::ZERO),
+                Transport::Http(h) => h.recv(Duration::ZERO),
+            };
+            let Ok(line) = received else { break };
+            let msg = json::parse(&line?)?;
+            if msg["jsonrpc"] == "2.0"
+                && let Some(method) = msg["method"].as_str()
+            {
+                self.handle_method(method, &msg)?;
+            }
+        }
+        if !std::mem::take(&mut self.tools_changed) {
+            return Ok(None);
+        }
+        let tools = self.pages_with_cancel("tools/list", "tools", Some(cancel))?;
+        self.remember_offered_tools(&tools);
+        Ok(Some(tools))
+    }
+
+    fn remember_offered_tools(&mut self, tools: &[Value]) {
+        self.offered_tools = tools
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+            .collect();
+    }
+
+    pub fn pages(&mut self, method: &str, key: &str) -> Result<Vec<Value>, Error> {
+        self.pages_with_cancel(method, key, None)
+    }
+    pub(super) fn pages_with_cancel(
+        &mut self,
+        method: &str,
+        key: &str,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<Vec<Value>, Error> {
+        let mut params = Value::new_object();
+        let mut seen = std::collections::HashSet::new();
+        let mut items = Vec::new();
+        for _ in 0..1000 {
+            let result = self.request_with_cancel(method, params.clone(), cancel)?;
+            items.extend(result[key].members().cloned());
+            let Some(cursor) = result["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+                return Ok(items);
+            };
+            if !seen.insert(cursor.to_owned()) {
+                return Err(format!("MCP {method} returned duplicate cursor: {cursor}").into());
+            }
+            params["cursor"] = cursor.into();
+        }
+        Err(format!("MCP {method} exceeded 1000 pages").into())
+    }
+}
+
+fn validated_result(method: &str, mut result: Value) -> Result<Value, Error> {
+    let key = match method {
+        "tools/list" => "tools",
+        "resources/list" => "resources",
+        "resources/templates/list" => "resourceTemplates",
+        "resources/read" => {
+            if !result["contents"].is_array() {
+                return Err("Invalid MCP resources/read result".into());
+            }
+            if result["contents"].members().any(|item| {
+                !item["uri"].is_string() || !(item["text"].is_string() || item["blob"].is_string())
+            }) {
+                return Err("Invalid contents in MCP resources/read result".into());
+            }
+            return Ok(result);
+        }
+        "tools/call" => {
+            if !result.is_object() || (result.has_key("content") && !result["content"].is_array()) {
+                return Err("Invalid MCP tools/call result".into());
+            }
+            if result.has_key("structuredContent") && !result["structuredContent"].is_object() {
+                return Err("Invalid MCP tools/call structured content".into());
+            }
+            if !result.has_key("content") {
+                result["content"] = Value::new_array();
+            }
+            return Ok(result);
+        }
+        _ => return Ok(result),
+    };
+    if !result[key].is_array() {
+        return Err(format!("Invalid MCP {method} result").into());
+    }
+    for item in result[key].members_mut() {
+        let valid = if key == "tools" {
+            item["name"].is_string() && item["inputSchema"].is_object()
+        } else {
+            let uri = if key == "resources" {
+                "uri"
+            } else {
+                "uriTemplate"
+            };
+            if item[uri].is_string() && !item.has_key("name") {
+                item["name"] = item[uri].clone();
+            }
+            item[uri].is_string() && item["name"].is_string()
+        };
+        if !valid {
+            return Err(format!("Invalid entry in MCP {method} result").into());
+        }
+    }
+    if result["nextCursor"].is_null() || result["nextCursor"].as_str() == Some("") {
+        result.remove("nextCursor");
+    } else if !result["nextCursor"].is_string() {
+        return Err(format!("Invalid MCP {method} cursor").into());
+    }
+    Ok(result)
+}

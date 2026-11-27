@@ -1,0 +1,41 @@
+use std::process::Command;
+
+#[test]
+fn config_help_and_errors_follow_the_subcommand_parser() {
+    let bin = env!("CARGO_BIN_EXE_pi-port");
+    for (args, ok, message) in [
+        (vec!["config", "--unknown", "-h"], true, "Press Tab"),
+        (
+            vec!["config", "--unknown"],
+            false,
+            "Unknown option --unknown for \"config\".",
+        ),
+        (vec!["config", "extra"], false, "Unexpected argument extra."),
+        (
+            vec!["config", "-l", "--approve", "-na"],
+            false,
+            "Project is not trusted.",
+        ),
+    ] {
+        let output = Command::new(bin).args(args).output().unwrap();
+        assert_eq!(output.status.success(), ok);
+        assert!(
+            String::from_utf8_lossy(if ok { &output.stdout } else { &output.stderr })
+                .contains(message)
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn config_toggles_package_and_discovered_resources_across_scopes() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/package_config.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

@@ -1,0 +1,110 @@
+{"name": "should replace $ARGUMENTS with all args joined", "actual": {"type": "substitute", "input": "Test: $ARGUMENTS", "args": ["a", "b", "c"]}, "expected": "Test: a b c"}
+{"name": "should replace $@ with all args joined", "actual": {"type": "substitute", "input": "Test: $@", "args": ["a", "b", "c"]}, "expected": "Test: a b c"}
+{"name": "should replace $@ and $ARGUMENTS identically", "actual": {"type": "substitute", "input": "Test: $@", "args": ["foo", "bar", "baz"]}, "expected": {"type": "substitute", "input": "Test: $ARGUMENTS", "args": ["foo", "bar", "baz"]}}
+{"name": "should NOT recursively substitute patterns in argument values", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["$1", "$ARGUMENTS"]}, "expected": "$1 $ARGUMENTS"}
+{"name": "should NOT recursively substitute patterns in argument values", "actual": {"type": "substitute", "input": "$@", "args": ["$100", "$1"]}, "expected": "$100 $1"}
+{"name": "should NOT recursively substitute patterns in argument values", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["$100", "$1"]}, "expected": "$100 $1"}
+{"name": "should support mixed $1, $2, and $ARGUMENTS", "actual": {"type": "substitute", "input": "$1: $ARGUMENTS", "args": ["prefix", "a", "b"]}, "expected": "prefix: prefix a b"}
+{"name": "should support mixed $1, $2, and $@", "actual": {"type": "substitute", "input": "$1: $@", "args": ["prefix", "a", "b"]}, "expected": "prefix: prefix a b"}
+{"name": "should handle empty arguments array with $ARGUMENTS", "actual": {"type": "substitute", "input": "Test: $ARGUMENTS", "args": []}, "expected": "Test: "}
+{"name": "should handle empty arguments array with $@", "actual": {"type": "substitute", "input": "Test: $@", "args": []}, "expected": "Test: "}
+{"name": "should handle empty arguments array with $1", "actual": {"type": "substitute", "input": "Test: $1", "args": []}, "expected": "Test: "}
+{"name": "should handle multiple occurrences of $ARGUMENTS", "actual": {"type": "substitute", "input": "$ARGUMENTS and $ARGUMENTS", "args": ["a", "b"]}, "expected": "a b and a b"}
+{"name": "should handle multiple occurrences of $@", "actual": {"type": "substitute", "input": "$@ and $@", "args": ["a", "b"]}, "expected": "a b and a b"}
+{"name": "should handle mixed occurrences of $@ and $ARGUMENTS", "actual": {"type": "substitute", "input": "$@ and $ARGUMENTS", "args": ["a", "b"]}, "expected": "a b and a b"}
+{"name": "should handle special characters in arguments", "actual": {"type": "substitute", "input": "$1 $2: $ARGUMENTS", "args": ["arg100", "@user"]}, "expected": "arg100 @user: arg100 @user"}
+{"name": "should handle out-of-range numbered placeholders", "actual": {"type": "substitute", "input": "$1 $2 $3 $4 $5", "args": ["a", "b"]}, "expected": "a b   "}
+{"name": "should handle unicode characters", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["日本語", "🎉", "café"]}, "expected": "日本語 🎉 café"}
+{"name": "should preserve newlines and tabs in argument values", "actual": {"type": "substitute", "input": "$1 $2", "args": ["line1\nline2", "tab\tthere"]}, "expected": "line1\nline2 tab\tthere"}
+{"name": "should handle consecutive dollar patterns", "actual": {"type": "substitute", "input": "$1$2", "args": ["a", "b"]}, "expected": "ab"}
+{"name": "should handle quoted arguments with spaces", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["first arg", "second arg"]}, "expected": "first arg second arg"}
+{"name": "should handle single argument with $ARGUMENTS", "actual": {"type": "substitute", "input": "Test: $ARGUMENTS", "args": ["only"]}, "expected": "Test: only"}
+{"name": "should handle single argument with $@", "actual": {"type": "substitute", "input": "Test: $@", "args": ["only"]}, "expected": "Test: only"}
+{"name": "should handle $0 (zero index)", "actual": {"type": "substitute", "input": "$0", "args": ["a", "b"]}, "expected": ""}
+{"name": "should handle decimal number in pattern (only integer part matches)", "actual": {"type": "substitute", "input": "$1.5", "args": ["a"]}, "expected": "a.5"}
+{"name": "should handle $ARGUMENTS as part of word", "actual": {"type": "substitute", "input": "pre$ARGUMENTS", "args": ["a", "b"]}, "expected": "prea b"}
+{"name": "should handle $@ as part of word", "actual": {"type": "substitute", "input": "pre$@", "args": ["a", "b"]}, "expected": "prea b"}
+{"name": "should handle empty arguments in middle of list", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["a", "", "c"]}, "expected": "a  c"}
+{"name": "should handle trailing and leading spaces in arguments", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["  leading  ", "trailing  "]}, "expected": "  leading   trailing  "}
+{"name": "should handle argument containing pattern partially", "actual": {"type": "substitute", "input": "Prefix $ARGUMENTS suffix", "args": ["ARGUMENTS"]}, "expected": "Prefix ARGUMENTS suffix"}
+{"name": "should handle non-matching patterns", "actual": {"type": "substitute", "input": "$A $$ $ $ARGS", "args": ["a"]}, "expected": "$A $$ $ $ARGS"}
+{"name": "should handle case variations (case-sensitive)", "actual": {"type": "substitute", "input": "$arguments $Arguments $ARGUMENTS", "args": ["a", "b"]}, "expected": "$arguments $Arguments a b"}
+{"name": "should handle both syntaxes in same command with same result", "actual": {"type": "substitute", "input": "$@ and $ARGUMENTS", "args": ["x", "y", "z"]}, "expected": {"type": "substitute", "input": "$ARGUMENTS and $@", "args": ["x", "y", "z"]}}
+{"name": "should handle both syntaxes in same command with same result", "actual": {"type": "substitute", "input": "$@ and $ARGUMENTS", "args": ["x", "y", "z"]}, "expected": "x y z and x y z"}
+{"name": "should handle very long argument lists", "actual": {"type": "substitute", "input": "$ARGUMENTS", "args": ["arg0", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7", "arg8", "arg9", "arg10", "arg11", "arg12", "arg13", "arg14", "arg15", "arg16", "arg17", "arg18", "arg19", "arg20", "arg21", "arg22", "arg23", "arg24", "arg25", "arg26", "arg27", "arg28", "arg29", "arg30", "arg31", "arg32", "arg33", "arg34", "arg35", "arg36", "arg37", "arg38", "arg39", "arg40", "arg41", "arg42", "arg43", "arg44", "arg45", "arg46", "arg47", "arg48", "arg49", "arg50", "arg51", "arg52", "arg53", "arg54", "arg55", "arg56", "arg57", "arg58", "arg59", "arg60", "arg61", "arg62", "arg63", "arg64", "arg65", "arg66", "arg67", "arg68", "arg69", "arg70", "arg71", "arg72", "arg73", "arg74", "arg75", "arg76", "arg77", "arg78", "arg79", "arg80", "arg81", "arg82", "arg83", "arg84", "arg85", "arg86", "arg87", "arg88", "arg89", "arg90", "arg91", "arg92", "arg93", "arg94", "arg95", "arg96", "arg97", "arg98", "arg99"]}, "expected": "arg0 arg1 arg2 arg3 arg4 arg5 arg6 arg7 arg8 arg9 arg10 arg11 arg12 arg13 arg14 arg15 arg16 arg17 arg18 arg19 arg20 arg21 arg22 arg23 arg24 arg25 arg26 arg27 arg28 arg29 arg30 arg31 arg32 arg33 arg34 arg35 arg36 arg37 arg38 arg39 arg40 arg41 arg42 arg43 arg44 arg45 arg46 arg47 arg48 arg49 arg50 arg51 arg52 arg53 arg54 arg55 arg56 arg57 arg58 arg59 arg60 arg61 arg62 arg63 arg64 arg65 arg66 arg67 arg68 arg69 arg70 arg71 arg72 arg73 arg74 arg75 arg76 arg77 arg78 arg79 arg80 arg81 arg82 arg83 arg84 arg85 arg86 arg87 arg88 arg89 arg90 arg91 arg92 arg93 arg94 arg95 arg96 arg97 arg98 arg99"}
+{"name": "should handle numbered placeholders with single digit", "actual": {"type": "substitute", "input": "$1 $2 $3", "args": ["a", "b", "c"]}, "expected": "a b c"}
+{"name": "should handle numbered placeholders with multiple digits", "actual": {"type": "substitute", "input": "$10 $12 $15", "args": ["val0", "val1", "val2", "val3", "val4", "val5", "val6", "val7", "val8", "val9", "val10", "val11", "val12", "val13", "val14"]}, "expected": "val9 val11 val14"}
+{"name": "should handle escaped dollar signs (literal backslash preserved)", "actual": {"type": "substitute", "input": "Price: \\$100", "args": []}, "expected": "Price: \\"}
+{"name": "should handle mixed numbered and wildcard placeholders", "actual": {"type": "substitute", "input": "$1: $@ ($ARGUMENTS)", "args": ["first", "second", "third"]}, "expected": "first: first second third (first second third)"}
+{"name": "should handle command with no placeholders", "actual": {"type": "substitute", "input": "Just plain text", "args": ["a", "b"]}, "expected": "Just plain text"}
+{"name": "should handle command with only placeholders", "actual": {"type": "substitute", "input": "$1 $2 $@", "args": ["a", "b", "c"]}, "expected": "a b a b c"}
+{"name": "should use default when positional arg is missing", "actual": {"type": "substitute", "input": "List exactly ${1:-7} next steps", "args": []}, "expected": "List exactly 7 next steps"}
+{"name": "should support defaults for all arguments", "actual": {"type": "substitute", "input": "${@:-default}\n${ARGUMENTS:-default}", "args": []}, "expected": "default\ndefault"}
+{"name": "should support defaults for all arguments", "actual": {"type": "substitute", "input": "${@:-default}\n${ARGUMENTS:-default}", "args": ["This", "would", "be", "the", "arguments"]}, "expected": "This would be the arguments\nThis would be the arguments"}
+{"name": "should use positional arg when present", "actual": {"type": "substitute", "input": "List exactly ${1:-7} next steps", "args": ["3"]}, "expected": "List exactly 3 next steps"}
+{"name": "should use default when positional arg is empty", "actual": {"type": "substitute", "input": "Mode: ${1:-brief}", "args": [""]}, "expected": "Mode: brief"}
+{"name": "should support multiple positional defaults", "actual": {"type": "substitute", "input": "${1:-7} ${2:-brief}", "args": []}, "expected": "7 brief"}
+{"name": "should support multiple positional defaults", "actual": {"type": "substitute", "input": "${1:-7} ${2:-brief}", "args": ["3"]}, "expected": "3 brief"}
+{"name": "should support multiple positional defaults", "actual": {"type": "substitute", "input": "${1:-7} ${2:-brief}", "args": ["3", "verbose"]}, "expected": "3 verbose"}
+{"name": "should not recursively substitute patterns in arg values", "actual": {"type": "substitute", "input": "${1:-7}", "args": ["$ARGUMENTS"]}, "expected": "$ARGUMENTS"}
+{"name": "should not recursively substitute patterns in arg values", "actual": {"type": "substitute", "input": "${1:-7}", "args": ["$1"]}, "expected": "$1"}
+{"name": "should not recursively substitute patterns in default values", "actual": {"type": "substitute", "input": "${1:-$ARGUMENTS}", "args": ["a", "b"]}, "expected": "a"}
+{"name": "should not recursively substitute patterns in default values", "actual": {"type": "substitute", "input": "${3:-$ARGUMENTS}", "args": ["a", "b"]}, "expected": "$ARGUMENTS"}
+{"name": "should support defaults with spaces", "actual": {"type": "substitute", "input": "${1:-seven steps}", "args": []}, "expected": "seven steps"}
+{"name": "should support out-of-range positional defaults", "actual": {"type": "substitute", "input": "${3:-fallback}", "args": ["a", "b"]}, "expected": "fallback"}
+{"name": "should mix positional defaults with existing placeholders", "actual": {"type": "substitute", "input": "$1 ${2:-x} $ARGUMENTS", "args": ["a"]}, "expected": "a x a"}
+{"name": "should slice from index (${@:N})", "actual": {"type": "substitute", "input": "${@:2}", "args": ["a", "b", "c", "d"]}, "expected": "b c d"}
+{"name": "should slice from index (${@:N})", "actual": {"type": "substitute", "input": "${@:1}", "args": ["a", "b", "c"]}, "expected": "a b c"}
+{"name": "should slice from index (${@:N})", "actual": {"type": "substitute", "input": "${@:3}", "args": ["a", "b", "c", "d"]}, "expected": "c d"}
+{"name": "should slice with length (${@:N:L})", "actual": {"type": "substitute", "input": "${@:2:2}", "args": ["a", "b", "c", "d"]}, "expected": "b c"}
+{"name": "should slice with length (${@:N:L})", "actual": {"type": "substitute", "input": "${@:1:1}", "args": ["a", "b", "c"]}, "expected": "a"}
+{"name": "should slice with length (${@:N:L})", "actual": {"type": "substitute", "input": "${@:3:1}", "args": ["a", "b", "c", "d"]}, "expected": "c"}
+{"name": "should slice with length (${@:N:L})", "actual": {"type": "substitute", "input": "${@:2:3}", "args": ["a", "b", "c", "d", "e"]}, "expected": "b c d"}
+{"name": "should handle out of range slices", "actual": {"type": "substitute", "input": "${@:99}", "args": ["a", "b"]}, "expected": ""}
+{"name": "should handle out of range slices", "actual": {"type": "substitute", "input": "${@:5}", "args": ["a", "b"]}, "expected": ""}
+{"name": "should handle out of range slices", "actual": {"type": "substitute", "input": "${@:10:5}", "args": ["a", "b"]}, "expected": ""}
+{"name": "should handle zero-length slices", "actual": {"type": "substitute", "input": "${@:2:0}", "args": ["a", "b", "c"]}, "expected": ""}
+{"name": "should handle zero-length slices", "actual": {"type": "substitute", "input": "${@:1:0}", "args": ["a", "b"]}, "expected": ""}
+{"name": "should handle length exceeding array", "actual": {"type": "substitute", "input": "${@:2:99}", "args": ["a", "b", "c"]}, "expected": "b c"}
+{"name": "should handle length exceeding array", "actual": {"type": "substitute", "input": "${@:1:10}", "args": ["a", "b"]}, "expected": "a b"}
+{"name": "should process slice before simple $@", "actual": {"type": "substitute", "input": "${@:2} vs $@", "args": ["a", "b", "c"]}, "expected": "b c vs a b c"}
+{"name": "should process slice before simple $@", "actual": {"type": "substitute", "input": "First: ${@:1:1}, All: $@", "args": ["x", "y", "z"]}, "expected": "First: x, All: x y z"}
+{"name": "should not recursively substitute slice patterns in args", "actual": {"type": "substitute", "input": "${@:1}", "args": ["${@:2}", "test"]}, "expected": "${@:2} test"}
+{"name": "should not recursively substitute slice patterns in args", "actual": {"type": "substitute", "input": "${@:2}", "args": ["a", "${@:3}", "c"]}, "expected": "${@:3} c"}
+{"name": "should handle mixed usage with positional args", "actual": {"type": "substitute", "input": "$1: ${@:2}", "args": ["cmd", "arg1", "arg2"]}, "expected": "cmd: arg1 arg2"}
+{"name": "should handle mixed usage with positional args", "actual": {"type": "substitute", "input": "$1 $2 ${@:3}", "args": ["a", "b", "c", "d"]}, "expected": "a b c d"}
+{"name": "should treat ${@:0} as all args", "actual": {"type": "substitute", "input": "${@:0}", "args": ["a", "b", "c"]}, "expected": "a b c"}
+{"name": "should handle empty args array", "actual": {"type": "substitute", "input": "${@:2}", "args": []}, "expected": ""}
+{"name": "should handle empty args array", "actual": {"type": "substitute", "input": "${@:1}", "args": []}, "expected": ""}
+{"name": "should handle single arg array", "actual": {"type": "substitute", "input": "${@:1}", "args": ["only"]}, "expected": "only"}
+{"name": "should handle single arg array", "actual": {"type": "substitute", "input": "${@:2}", "args": ["only"]}, "expected": ""}
+{"name": "should handle slice in middle of text", "actual": {"type": "substitute", "input": "Process ${@:2} with $1", "args": ["tool", "file1", "file2"]}, "expected": "Process file1 file2 with tool"}
+{"name": "should handle multiple slices in one template", "actual": {"type": "substitute", "input": "${@:1:1} and ${@:2}", "args": ["a", "b", "c"]}, "expected": "a and b c"}
+{"name": "should handle multiple slices in one template", "actual": {"type": "substitute", "input": "${@:1:2} vs ${@:3:2}", "args": ["a", "b", "c", "d", "e"]}, "expected": "a b vs c d"}
+{"name": "should handle quoted arguments in slices", "actual": {"type": "substitute", "input": "${@:2}", "args": ["cmd", "first arg", "second arg"]}, "expected": "first arg second arg"}
+{"name": "should handle special characters in sliced args", "actual": {"type": "substitute", "input": "${@:2}", "args": ["cmd", "$100", "@user", "#tag"]}, "expected": "$100 @user #tag"}
+{"name": "should handle unicode in sliced args", "actual": {"type": "substitute", "input": "${@:1}", "args": ["日本語", "🎉", "café"]}, "expected": "日本語 🎉 café"}
+{"name": "should combine positional, slice, and wildcard placeholders", "actual": {"type": "substitute", "input": "Run $1 on ${@:2:2}, then process $@", "args": ["eslint", "file1.ts", "file2.ts", "file3.ts"]}, "expected": "Run eslint on file1.ts file2.ts, then process eslint file1.ts file2.ts file3.ts"}
+{"name": "should handle slice with no spacing", "actual": {"type": "substitute", "input": "prefix${@:2}suffix", "args": ["a", "b", "c"]}, "expected": "prefixb csuffix"}
+{"name": "should handle large slice lengths gracefully", "actual": {"type": "substitute", "input": "${@:5:100}", "args": ["arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7", "arg8", "arg9", "arg10"]}, "expected": "arg5 arg6 arg7 arg8 arg9 arg10"}
+{"name": "should parse simple space-separated arguments", "actual": {"type": "parse", "input": "a b c"}, "expected": ["a", "b", "c"]}
+{"name": "should parse quoted arguments with spaces", "actual": {"type": "parse", "input": "\"first arg\" second"}, "expected": ["first arg", "second"]}
+{"name": "should parse single-quoted arguments", "actual": {"type": "parse", "input": "'first arg' second"}, "expected": ["first arg", "second"]}
+{"name": "should parse mixed quote styles", "actual": {"type": "parse", "input": "\"double\" 'single' \"double again\""}, "expected": ["double", "single", "double again"]}
+{"name": "should handle empty string", "actual": {"type": "parse", "input": ""}, "expected": []}
+{"name": "should handle extra spaces", "actual": {"type": "parse", "input": "a  b   c"}, "expected": ["a", "b", "c"]}
+{"name": "should handle tabs as separators", "actual": {"type": "parse", "input": "a\tb\tc"}, "expected": ["a", "b", "c"]}
+{"name": "should handle quoted empty string", "actual": {"type": "parse", "input": "\"\" \" \""}, "expected": [" "]}
+{"name": "should handle arguments with special characters", "actual": {"type": "parse", "input": "$100 @user #tag"}, "expected": ["$100", "@user", "#tag"]}
+{"name": "should handle unicode characters", "actual": {"type": "parse", "input": "日本語 🎉 café"}, "expected": ["日本語", "🎉", "café"]}
+{"name": "should handle newlines in quoted arguments", "actual": {"type": "parse", "input": "\"line1\nline2\" second"}, "expected": ["line1\nline2", "second"]}
+{"name": "should treat unquoted newlines as separators", "actual": {"type": "parse", "input": "label-2\n\nHere is some description #2."}, "expected": ["label-2", "Here", "is", "some", "description", "#2."]}
+{"name": "should collapse mixed unquoted whitespace", "actual": {"type": "parse", "input": "a\n\n\tb  c"}, "expected": ["a", "b", "c"]}
+{"name": "should handle escaped quotes inside quoted strings", "actual": {"type": "parse", "input": "\"quoted \\\"text\\\"\""}, "expected": ["quoted \\text\\"]}
+{"name": "should handle trailing spaces", "actual": {"type": "parse", "input": "a b c   "}, "expected": ["a", "b", "c"]}
+{"name": "should handle leading spaces", "actual": {"type": "parse", "input": "   a b c"}, "expected": ["a", "b", "c"]}
+{"name": "should split template arguments on unquoted newlines", "actual": {"type": "expand", "input": "/arg-test label-2\n\nHere is some description #2.", "args": [{"name": "arg-test", "description": "test", "content": "- arg1: $1\n- rest: ${@:2}", "sourceInfo": {"path": "/tmp/arg-test.md", "source": "local", "scope": "temporary", "origin": "top-level"}, "filePath": "/tmp/arg-test.md"}]}, "expected": "- arg1: label-2\n- rest: Here is some description #2."}
+{"name": "should support template command separated from args by newline", "actual": {"type": "expand", "input": "/arg-test\nlabel-2", "args": [{"name": "arg-test", "description": "test", "content": "arg1: $1", "sourceInfo": {"path": "/tmp/arg-test.md", "source": "local", "scope": "temporary", "origin": "top-level"}, "filePath": "/tmp/arg-test.md"}]}, "expected": "arg1: label-2"}
+{"name": "should parse and substitute together correctly", "actual": {"type": "substitute", "input": "Create component $1 with features: $ARGUMENTS", "args": {"type": "parse", "input": "Button \"onClick handler\" \"disabled support\""}}, "expected": "Create component Button with features: Button onClick handler disabled support"}
+{"name": "should handle the example from README", "actual": {"type": "substitute", "input": "Create a React component named $1 with features: $ARGUMENTS", "args": {"type": "parse", "input": "Button \"onClick handler\" \"disabled support\""}}, "expected": "Create a React component named Button with features: Button onClick handler disabled support"}
+{"name": "should produce same result with $@ and $ARGUMENTS", "actual": {"type": "substitute", "input": "Implement: $@", "args": {"type": "parse", "input": "feature1 feature2 feature3"}}, "expected": {"type": "substitute", "input": "Implement: $ARGUMENTS", "args": {"type": "parse", "input": "feature1 feature2 feature3"}}}

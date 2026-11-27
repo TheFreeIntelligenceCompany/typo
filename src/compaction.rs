@@ -1,0 +1,613 @@
+//! Manual transcript compaction. Summary prompts are from MIT-licensed Pi 1.0.
+use crate::{
+    Error, connection::Connection, context, events::Events, provider, session::Session,
+    session_message, stream::Stream,
+};
+use json::{JsonValue as Value, object};
+use std::collections::BTreeSet;
+
+#[derive(Debug)]
+pub struct Failure {
+    pub message: String,
+    pub from_extension: bool,
+}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.message.fmt(f)
+    }
+}
+impl std::error::Error for Failure {}
+impl Failure {
+    pub fn aborted(&self, cancel: &provider::Cancellation) -> bool {
+        cancel.aborted() || self.message == "Compaction cancelled"
+    }
+    pub fn event(&self, reason: &str, aborted: bool, will_retry: bool) -> Value {
+        let mut event = object! {"type":"session_compact_failed",reason:reason,aborted:aborted,willRetry:will_retry,fromExtension:self.from_extension};
+        if !aborted {
+            let prefix = match reason {
+                "overflow" => "Context overflow recovery failed",
+                "threshold" => "Auto-compaction failed",
+                _ => "Compaction failed",
+            };
+            event["errorMessage"] = format!("{prefix}: {}", self.message).into();
+        }
+        event
+    }
+}
+pub struct Settings(pub Value);
+
+impl Settings {
+    pub fn tokens(&self, field: &str, connection: &Connection) -> Result<u64, Error> {
+        self.model_tokens(
+            field,
+            &format!("{}/{}", connection.provider, connection.model),
+        )
+    }
+
+    fn model_tokens(&self, field: &str, model: &str) -> Result<u64, Error> {
+        let read = |object: &Value, path: &str| -> Result<Option<u64>, Error> {
+            if !object.has_key(field) {
+                return Ok(None);
+            }
+            let value = &object[field];
+            let number = value.as_f64().filter(|n|
+                (0.0..=9_007_199_254_740_991.0).contains(n) && n.fract() == 0.0
+            ).ok_or_else(|| format!("Invalid {path}.{field} setting: {value}. Expected a non-negative safe integer."))?;
+            Ok(Some(number as u64))
+        };
+        let ordinary = read(&self.0, "compaction")?;
+        let overrides = &self.0["modelOverrides"];
+        if overrides.has_key(model) {
+            let entry = &overrides[model];
+            let path = format!("compaction.modelOverrides[\"{model}\"]");
+            if !entry.is_object() {
+                return Err(format!("Invalid {path} setting: {entry}. Expected an object.").into());
+            }
+            if let Some(value) = read(entry, &path)? {
+                return Ok(value);
+            }
+        }
+        Ok(ordinary.unwrap_or(if field == "reserveTokens" {
+            16384
+        } else {
+            20000
+        }))
+    }
+}
+
+type Row<'a> = (&'a Value, Value);
+
+fn summarize(
+    connection: &Connection,
+    prompt: String,
+    limit: u64,
+    cancel: &provider::Cancellation,
+    route: &impl Fn(&Connection, &Value) -> Result<Connection, Error>,
+) -> Result<(String, Value), Error> {
+    let messages = json::array![
+        object! {role:"system",content:include_str!("../assets/compaction/system.txt").trim_end()},
+        object! {role:"user",content:prompt.as_str()}
+    ];
+    let connection = route(connection, &messages)?;
+    let mut stream = Stream::default();
+    let mut events = Events::new(false);
+    events.cancel = cancel.clone();
+    let limit = limit.max(1).min(
+        connection.descriptor["maxTokens"]
+            .as_u64()
+            .unwrap_or(16384)
+            .max(1),
+    );
+    let (reply, reason) = provider::complete(
+        &connection,
+        &messages,
+        &Value::new_array(),
+        &provider::RequestOptions {
+            observer: None,
+            message_start: None,
+            output_limit: limit,
+            block_images: true,
+            cache_session: None,
+        },
+        &mut stream,
+        &mut events,
+    )?;
+    if reason == "length" {
+        return Err(
+            "Summarization failed: generation hit the token cap and the summary is incomplete"
+                .into(),
+        );
+    }
+    if !reply["tool_calls"].is_empty() {
+        return Err("Summarization attempted to call a tool".into());
+    }
+    if !matches!(reason.as_str(), "stop" | "end") {
+        return Err(format!("Summarization failed: {reason}").into());
+    }
+    let text = reply["content"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("Empty compaction summary")?;
+    let mut msg =
+        object! {usage:session_message::normalized_usage(&Value::Null,&connection.descriptor)};
+    stream.finish_message(&mut msg, &connection.descriptor);
+    Ok((text.into(), msg["usage"].clone()))
+}
+
+fn conversation(rows: &[Row]) -> Result<String, Error> {
+    serialize_conversation(rows.iter().map(|(_, m)| m))
+}
+
+pub(crate) fn serialize_conversation<'a>(
+    messages: impl Iterator<Item = &'a Value>,
+) -> Result<String, Error> {
+    let mut parts = Vec::new();
+    for message in messages {
+        let Some(wire) = session_message::decode(message)? else {
+            continue;
+        };
+        if let Some(reasoning) = wire["reasoning"].as_str() {
+            parts.push(format!("[Assistant thinking]: {reasoning}"));
+        }
+        let label = match wire["role"].as_str() {
+            Some("user") => "User",
+            Some("assistant") => "Assistant",
+            Some("tool") => "Tool result",
+            _ => continue,
+        };
+        let mut text = wire["content"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                wire["content"]
+                    .members()
+                    .filter_map(|part| part["text"].as_str())
+                    .collect()
+            });
+        if label == "Tool result" && text.encode_utf16().count() > 2000 {
+            let count = text.encode_utf16().count() - 2000;
+            text = format!(
+                "{}\n\n[... {count} more characters truncated]",
+                String::from_utf16_lossy(&text.encode_utf16().take(2000).collect::<Vec<_>>())
+            );
+        }
+        if !text.is_empty() {
+            parts.push(format!("[{label}]: {text}"));
+        }
+        let calls: Vec<_> = message["content"]
+            .members()
+            .filter(|b| b["type"] == "toolCall")
+            .map(|b| {
+                let args = b["arguments"]
+                    .entries()
+                    .map(|(k, v)| format!("{k}={}", v.dump()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({args})", b["name"])
+            })
+            .collect();
+        if !calls.is_empty() {
+            parts.push(format!("[Assistant tool calls]: {}", calls.join("; ")));
+        }
+    }
+    Ok(parts.join("\n\n"))
+}
+
+#[cfg(any(unix, windows))]
+pub fn branch_summary(
+    entries: &[&Value],
+    connection: &Connection,
+    instructions: &str,
+    replace: bool,
+    reserve: u64,
+    cancel: &provider::Cancellation,
+    route: impl Fn(&Connection, &Value) -> Result<Connection, Error>,
+) -> Result<Value, Error> {
+    let mut rows = Vec::new();
+    let mut read = BTreeSet::new();
+    let mut modified = BTreeSet::new();
+    for e in entries
+        .iter()
+        .filter(|e| e["type"] == "branch_summary" && e["fromHook"] != true)
+    {
+        read.extend(
+            e["details"]["readFiles"]
+                .members()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
+        modified.extend(
+            e["details"]["modifiedFiles"]
+                .members()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
+    }
+    let budget = connection.descriptor["contextWindow"]
+        .as_u64()
+        .unwrap_or(128000)
+        .saturating_sub(reserve);
+    let mut total = 0u64;
+    for e in entries.iter().rev() {
+        let Some((_, message)) = session_message::project_with_sources(vec![*e]).pop() else {
+            continue;
+        };
+        for call in message["content"]
+            .members()
+            .filter(|c| c["type"] == "toolCall")
+        {
+            if let Some(path) = call["arguments"]["path"].as_str() {
+                match call["name"].as_str() {
+                    Some("read") => {
+                        read.insert(path.to_owned());
+                    }
+                    Some("edit" | "write") => {
+                        modified.insert(path.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let cost = context::message_tokens(&message);
+        if budget > 0 && total.saturating_add(cost) > budget {
+            if matches!(e["type"].as_str(), Some("compaction" | "branch_summary"))
+                && total < budget.saturating_mul(9) / 10
+            {
+                rows.push((*e, message));
+            }
+            break;
+        }
+        rows.push((*e, message));
+        total = total.saturating_add(cost);
+    }
+    if rows.is_empty() {
+        return Ok(object! {summary:"No content to summarize"});
+    }
+    rows.reverse();
+    let mut prompt = format!(
+        "<conversation>\n{}\n</conversation>\n\n",
+        conversation(&rows)?
+    );
+    if replace && !instructions.is_empty() {
+        prompt.push_str(instructions);
+    } else {
+        prompt.push_str(include_str!("../assets/compaction/branch.txt").trim_end());
+        if !instructions.is_empty() {
+            prompt.push_str(&format!("\n\nAdditional focus: {instructions}"));
+        }
+    }
+    let (summary, usage) = summarize(connection, prompt, 4096, cancel, &route)?;
+    let mut summary = format!(
+        "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n{summary}"
+    );
+    read.retain(|p| !modified.contains(p));
+    let read: Vec<_> = read.into_iter().collect();
+    let modified: Vec<_> = modified.into_iter().collect();
+    for (tag, files) in [("read-files", &read), ("modified-files", &modified)] {
+        if !files.is_empty() {
+            summary.push_str(&format!("\n\n<{tag}>\n{}\n</{tag}>", files.join("\n")));
+        }
+    }
+    Ok(object! {summary:summary,usage:usage,details:{readFiles:read,modifiedFiles:modified}})
+}
+
+pub(crate) struct Hooks<Start, Before, Route> {
+    pub on_start: Start,
+    pub before: Option<Before>,
+    pub route: Route,
+}
+
+pub fn checkpoint(
+    session: &Session,
+    connection: Option<&Connection>,
+    settings: &Settings,
+    instructions: &str,
+    cancel: &provider::Cancellation,
+    hooks: Hooks<
+        impl FnOnce() -> Result<(), Error>,
+        impl FnOnce(Value, &[&Value]) -> Result<Option<Value>, Error>,
+        impl Fn(&Connection, &Value) -> Result<Connection, Error>,
+    >,
+) -> Result<Value, Error> {
+    let Hooks {
+        on_start,
+        before,
+        route,
+    } = hooks;
+    let mut branch: Vec<_> = session.branch_entries().collect();
+    branch.reverse();
+    if branch.last().is_some_and(|e| e["type"] == "compaction") {
+        return Err("Already compacted".into());
+    }
+    let projection = session_message::project_with_sources(branch.clone());
+    let model = connection.map(|c| format!("{}/{}", c.provider, c.model));
+    let model = model.as_deref().unwrap_or("unknown/unknown");
+    let keep = settings.model_tokens("keepRecentTokens", model)?;
+    let reserve = settings.model_tokens("reserveTokens", model)?;
+    let tokens_before = context::projected_usage(&branch, &projection).tokens;
+    let previous = projection
+        .first()
+        .map(|r| r.0)
+        .filter(|e| e["type"] == "compaction");
+    let rows: Vec<_> = projection
+        .into_iter()
+        .skip_while(|r| r.0["type"] == "compaction")
+        .filter(|(_, message)| message["role"] != "system")
+        .collect();
+    let candidates: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, m))| {
+            matches!(
+                m["role"].as_str(),
+                Some(
+                    "user"
+                        | "custom"
+                        | "assistant"
+                        | "bashExecution"
+                        | "branchSummary"
+                        | "compactionSummary"
+                )
+            )
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut cut = *candidates
+        .first()
+        .ok_or("Nothing to compact (session too small)")?;
+    let mut tokens = 0u64;
+    for (i, (_, message)) in rows.iter().enumerate().rev() {
+        let size = context::message_tokens(message);
+        if size == 0 {
+            continue;
+        }
+        tokens = tokens.saturating_add(size);
+        if tokens >= keep {
+            cut = *candidates
+                .iter()
+                .find(|n| **n >= i)
+                .unwrap_or(candidates.last().unwrap());
+            break;
+        }
+    }
+    let raw_index = branch
+        .iter()
+        .position(|e| e["id"] == rows[cut].0["id"])
+        .unwrap();
+    let suffix = &branch[raw_index + 1..];
+    // An oversized final user message can itself be summarized when the only following
+    // messages are failed attempts explicitly removed from the projection.
+    let omitted: BTreeSet<_> = suffix
+        .iter()
+        .filter(|e| e["type"] == "context_edit" && e["replacement"].is_null())
+        .filter_map(|e| e["targetId"].as_str())
+        .collect();
+    let closed = tokens >= keep
+        && cut + 1 == rows.len()
+        && suffix.iter().any(|e| {
+            e["message"]["role"] == "assistant"
+                && e["id"].as_str().is_some_and(|id| omitted.contains(id))
+        })
+        && suffix.iter().all(|e| match e["type"].as_str() {
+            Some("context_edit") => {
+                e["replacement"].is_null()
+                    || e["targetId"]
+                        .as_str()
+                        .is_some_and(|id| omitted.contains(id))
+            }
+            Some("message" | "custom_message" | "branch_summary") => {
+                e["id"].as_str().is_some_and(|id| omitted.contains(id))
+            }
+            Some("compaction") => false,
+            _ => true,
+        });
+    let first_kept = if closed {
+        cut += 1;
+        &suffix[0]["id"]
+    } else {
+        &rows[cut].0["id"]
+    };
+    if cut == 0 {
+        return Err("Nothing to compact (session too small)".into());
+    }
+    on_start()?;
+    let prefix = if rows.get(cut).is_some_and(|r| r.1["role"] == "assistant") {
+        rows[..cut]
+            .iter()
+            .rposition(|(_, m)| {
+                matches!(
+                    m["role"].as_str(),
+                    Some(
+                        "user" | "custom" | "bashExecution" | "branchSummary" | "compactionSummary"
+                    )
+                )
+            })
+            .unwrap_or(cut)
+    } else {
+        cut
+    };
+    let mut read = BTreeSet::new();
+    let mut written = BTreeSet::new();
+    let mut edited = BTreeSet::new();
+    let mut modified = BTreeSet::new();
+    if let Some(e) = previous.filter(|entry| entry["fromHook"] != true) {
+        read.extend(
+            e["details"]["readFiles"]
+                .members()
+                .filter_map(Value::as_str),
+        );
+        edited.extend(
+            e["details"]["modifiedFiles"]
+                .members()
+                .filter_map(Value::as_str),
+        );
+        modified.extend(
+            e["details"]["modifiedFiles"]
+                .members()
+                .filter_map(Value::as_str),
+        );
+    }
+    for (_, message) in &rows[..cut] {
+        let calls = message["content"]
+            .members()
+            .filter(|c| message["role"] == "assistant" && c["type"] == "toolCall")
+            .chain(
+                message["nestedCalls"]["calls"]
+                    .members()
+                    .filter(|_| message["role"] == "toolResult"),
+            );
+        for call in calls {
+            let Some(path) = call["arguments"]["path"].as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            match call["name"].as_str() {
+                Some("read") => {
+                    read.insert(path);
+                }
+                Some("write") => {
+                    written.insert(path);
+                    modified.insert(path);
+                }
+                Some("edit") => {
+                    edited.insert(path);
+                    modified.insert(path);
+                }
+                _ => {}
+            }
+        }
+    }
+    let previous_text = previous.and_then(|p| p["summary"].as_str());
+    if let Some(before) = before {
+        let messages = |rows: &[Row<'_>]| {
+            rows.iter()
+                .map(|(_, message)| message.clone())
+                .collect::<Vec<_>>()
+        };
+        let ops = object! {
+            read:read.iter().copied().collect::<Vec<_>>(),
+            written:written.into_iter().collect::<Vec<_>>(),
+            edited:edited.into_iter().collect::<Vec<_>>()
+        };
+        let mut preparation = object! {
+            firstKeptEntryId:first_kept.clone(),
+            messagesToSummarize:messages(&rows[..prefix]),
+            turnPrefixMessages:messages(&rows[prefix..cut]),
+            isSplitTurn:prefix<cut, tokensBefore:tokens_before,
+            fileOps:ops, settings:object!{reserveTokens:reserve,keepRecentTokens:keep}
+        };
+        if let Some(previous) = previous_text {
+            preparation["previousSummary"] = previous.into();
+        }
+        if let Some(result) = before(preparation, &branch)? {
+            return Ok(result);
+        }
+        if cancel.aborted() {
+            return Err("Compaction cancelled".into());
+        }
+    }
+    let connection = connection.ok_or("No model selected")?;
+    let mut summary = previous_text.unwrap_or("No prior history.").to_owned();
+    let mut usage = session_message::normalized_usage(&Value::Null, &connection.descriptor);
+    if prefix > 0 {
+        let transcript = conversation(&rows[..prefix])?;
+        let mut prompt = format!("<conversation>\n{transcript}\n</conversation>\n\n");
+        if let Some(prev) = previous_text {
+            prompt.push_str(&format!("<previous-summary>\n{prev}\n</previous-summary>\n\nThe messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.\n\n"));
+            prompt.push_str(include_str!("../assets/compaction/update.txt").trim_end());
+        } else {
+            prompt.push_str(include_str!("../assets/compaction/summary.txt").trim_end());
+        }
+        if !instructions.is_empty() {
+            prompt.push_str(&format!("\n\nAdditional focus: {instructions}"));
+        }
+        (summary, usage) = summarize(
+            connection,
+            prompt,
+            reserve.saturating_mul(4) / 5,
+            cancel,
+            &route,
+        )?;
+    }
+    if prefix < cut {
+        let prompt = format!(
+            "# Conversation\n{}\n\n# Instructions\n{}",
+            conversation(&rows[prefix..cut])?,
+            include_str!("../assets/compaction/prefix.txt").trim_end()
+        );
+        let (text, extra) = summarize(connection, prompt, reserve / 2, cancel, &route)?;
+        summary.push_str(&format!(
+            "\n\n---\n\n**Turn Context (split turn):**\n\n{text}"
+        ));
+        for (k, v) in extra.entries() {
+            if let Some(n) = v.as_u64() {
+                usage[k] = usage[k].as_u64().unwrap_or(0).saturating_add(n).into();
+            }
+        }
+        for (k, v) in extra["cost"].entries() {
+            usage["cost"][k] =
+                (usage["cost"][k].as_f64().unwrap_or(0.) + v.as_f64().unwrap_or(0.)).into();
+        }
+    }
+    read.retain(|p| !modified.contains(p));
+    let read: Vec<_> = read.into_iter().collect();
+    let modified: Vec<_> = modified.into_iter().collect();
+    for (tag, files) in [("read-files", &read), ("modified-files", &modified)] {
+        if !files.is_empty() {
+            summary.push_str(&format!("\n\n<{tag}>\n{}\n</{tag}>", files.join("\n")));
+        }
+    }
+    Ok(
+        object! {summary:summary,firstKeptEntryId:first_kept.clone(),tokensBefore:tokens_before,usage:usage,details:object!{readFiles:read,modifiedFiles:modified}},
+    )
+}
+
+/// Match Pi's context-limit errors, excluding throttling messages with similar wording.
+pub fn overflow_error(error: &str, provider: &str) -> bool {
+    static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"(?i)prompt (?:is )?too long|prompt exceeds max length|request_too_large|input is too long for requested model|exceeds the context window|exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))|input token count.*exceeds the maximum|maximum prompt length is \d+|reduce the length of the messages|maximum context length is \d+ tokens|exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?|input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)|exceeds the limit of \d+|exceeds the available context size|greater than the context length|context window exceeds limit|exceeded model token limit|too large for model with \d+ maximum context length|prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?|model_context_window_exceeded|prompt too long; exceeded (?:max )?context length|range of input length should be|context[_ ]length[_ ]exceeded|too many tokens|token limit exceeded").unwrap()
+    });
+    let lower = error.to_ascii_lowercase();
+    if lower.starts_with("throttling error:")
+        || lower.starts_with("service unavailable:")
+        || lower.contains("rate limit")
+        || lower.contains("too many requests")
+    {
+        return false;
+    }
+    PATTERN.is_match(error)
+        || (provider == "cerebras"
+            && [
+                "400 (no body)",
+                "413 (no body)",
+                "400 status code (no body)",
+                "413 status code (no body)",
+            ]
+            .iter()
+            .any(|p| lower.starts_with(p)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_token_settings_validate_both_levels_and_accept_integral_json_numbers() {
+        let cfg = Settings(
+            json::parse(
+                r#"{"reserveTokens":4.2e2,"modelOverrides":{"a/b":{"reserveTokens":3e2}}}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(cfg.model_tokens("reserveTokens", "a/b").unwrap(), 300);
+        assert_eq!(cfg.model_tokens("reserveTokens", "a/c").unwrap(), 420);
+        assert_eq!(cfg.model_tokens("keepRecentTokens", "a/b").unwrap(), 20000);
+        for cfg in [
+            object! {reserveTokens:-1,modelOverrides:{"a/b":{reserveTokens:10}}},
+            object! {modelOverrides:{"a/b":null}},
+            object! {modelOverrides:{"a/b":{reserveTokens:0.1}}},
+            object! {reserveTokens:9007199254740992_u64},
+        ] {
+            assert!(Settings(cfg).model_tokens("reserveTokens", "a/b").is_err());
+        }
+    }
+}

@@ -1,0 +1,3605 @@
+mod selection;
+use crate::{
+    Error, connection::Connection, events::Events, provider, resources, session, session_message,
+    skills, system_prompt, templates, tools,
+};
+use json::{JsonValue as Value, object};
+use pi_port::Args;
+pub(crate) use selection::ActiveRun;
+
+#[derive(Debug)]
+pub(crate) struct AssistantFailure(String);
+
+impl std::fmt::Display for AssistantFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AssistantFailure {}
+
+struct ToolInvocation<'a> {
+    name: &'a str,
+    id: &'a Value,
+    nested: Option<(&'a Value, &'a Value)>, // Parent call ID and nested function declaration.
+}
+fn failed_tool(message: impl ToString) -> Value {
+    object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
+}
+pub struct Agent {
+    rpc_selection: Option<std::sync::Arc<std::sync::Mutex<selection::PendingSelection>>>,
+    pub(crate) cache_warmer: std::sync::Arc<crate::cache_warmer::CacheWarmer>,
+    pub session: Option<session::Session>,
+    pub connection: Option<Connection>,
+    pub scope: Vec<crate::model_scope::ScopedModel>,
+    pub settings: AgentSettings,
+    mcp: crate::mcp::Registry,
+    extensions: crate::extensions::Extensions,
+    configured_tools: Vec<String>,
+    definitions: Value,
+    prepared_loadout: Value,
+    unfiltered_tool_section: Option<Value>,
+    next_turn_custom: Vec<Value>,
+    deferred_custom: Vec<Value>,
+    triggered_messages: std::collections::VecDeque<crate::rpc::StartedInput>,
+    messages: Value,
+    estimate: crate::context::Estimate,
+    pub prompt_resources: std::sync::Arc<PromptResources>,
+}
+
+pub struct AgentSettings {
+    pub shell: crate::shell::Settings,
+    #[cfg(any(unix, windows))]
+    pub external_editor: String,
+    pub fullscreen: bool,
+    pub show_startup_header: bool,
+    pub show_startup_details: bool,
+    pub verbose: bool,
+    #[cfg(any(unix, windows))]
+    pub skill_commands: bool,
+    #[cfg(any(unix, windows))]
+    pub autocomplete_max_visible: usize,
+    pub hide_thinking: bool,
+    pub output_pad: usize,
+    pub show_images: bool,
+    pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
+    pub theme: Option<String>,
+    pub theme_files: crate::export::ThemeFiles,
+    pub transport: String,
+    pub(crate) http_timeouts: crate::provider::http_idle::Timeouts,
+    pub(crate) provider_retries: crate::provider::RetrySettings,
+    pub show_terminal_progress: bool,
+    pub exit_transcript: bool,
+    pub cache_warming_mode: &'static str,
+    pub retry: crate::retry::Retry,
+    pub queue_modes: crate::rpc::QueueModes,
+    pub auto_compaction: crate::resources::EnabledSetting,
+    compaction: crate::compaction::Settings,
+    pub resize_images: bool,
+    pub block_images: bool,
+}
+impl AgentSettings {
+    fn load(resources: &resources::Resources, args: &Args) -> Result<Self, Error> {
+        Ok(Self {
+            shell: crate::shell::Settings::load(resources),
+            verbose: args.verbose,
+            show_startup_details: args.verbose
+                || !matches!(resources.setting("quietStartup").as_str(), Some("header"))
+                    && *resources.setting("quietStartup") != true,
+            show_startup_header: args.verbose
+                || resources.setting("quietStartup").as_bool() != Some(true),
+            #[cfg(any(unix, windows))]
+            external_editor: resources
+                .setting("externalEditor")
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    ["VISUAL", "EDITOR"]
+                        .iter()
+                        .find_map(|key| std::env::var(key).ok().filter(|s| !s.is_empty()))
+                })
+                .unwrap_or_else(|| {
+                    if cfg!(windows) {
+                        "notepad".into()
+                    } else {
+                        "nano".into()
+                    }
+                }),
+            show_terminal_progress: resources.setting("terminal")["showTerminalProgress"]
+                .as_bool()
+                .unwrap_or(false),
+            theme_files: crate::export::theme_files(resources, args),
+            theme: resources.initial_theme(args).map(str::to_owned),
+            http_timeouts: crate::provider::http_idle::Timeouts::load(
+                resources.effective_settings(),
+            )?,
+            provider_retries: crate::provider::RetrySettings::load(resources.effective_settings()),
+            transport: resources
+                .setting("transport")
+                .as_str()
+                .unwrap_or("auto")
+                .into(),
+            #[cfg(any(unix, windows))]
+            skill_commands: *resources.setting("enableSkillCommands") != false,
+            #[cfg(any(unix, windows))]
+            autocomplete_max_visible: resources
+                .setting("autocompleteMaxVisible")
+                .as_usize()
+                .unwrap_or(5)
+                .clamp(3, 20),
+            fullscreen: *resources.setting("tuiMode") != "regular",
+            hide_thinking: resources.setting("hideThinkingBlock") == true,
+            output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
+            show_images: resources.setting("terminal")["showImages"] != false,
+            transcript_display: resources
+                .bootstrap_host
+                .as_ref()
+                .map(|h| h.transcript_display.clone())
+                .unwrap_or_default(),
+            cache_warming_mode: match resources.user_settings["cacheWarming"].as_str() {
+                Some("off") => "off",
+                Some("idle") => "idle",
+                _ => "streaming",
+            },
+            exit_transcript: *resources.setting("fullscreenExitOutput") != "resume-hint",
+            queue_modes: crate::rpc::QueueModes {
+                all_steer: *resources.setting("steeringMode") == "all",
+                all_follow: *resources.setting("followUpMode") == "all",
+            },
+            retry: crate::retry::Retry::load(
+                resources.setting("retry"),
+                crate::resources::EnabledSetting::new(
+                    "retry",
+                    &resources.user_settings,
+                    &resources.project_settings,
+                ),
+            ),
+            block_images: resources.setting("images")["blockImages"]
+                .as_bool()
+                .unwrap_or(false),
+            resize_images: resources.setting("images")["autoResize"]
+                .as_bool()
+                .unwrap_or(true),
+            auto_compaction: crate::resources::EnabledSetting::new(
+                "compaction",
+                &resources.user_settings,
+                &resources.project_settings,
+            ),
+            compaction: crate::compaction::Settings(resources.setting("compaction").clone()),
+        })
+    }
+}
+
+pub struct PromptResources {
+    pub providers: crate::catalog::ProviderRegistrations,
+    pub resolved_project_trust: bool,
+    pub trusted: bool,
+    system: String,
+    system_message: Value,
+    enabled: Vec<&'static str>,
+    available_builtins: Vec<&'static str>,
+    pub(crate) context_paths: Vec<std::path::PathBuf>,
+    pub(crate) extension_sources: Vec<Value>,
+    pub(crate) templates: templates::Templates,
+    pub(crate) skills: skills::Skills,
+}
+impl PromptResources {
+    pub fn expand(
+        &self,
+        text: String,
+        report: impl FnOnce(Value) -> Result<(), Error>,
+    ) -> Result<String, Error> {
+        Ok(self.templates.expand(self.skills.expand(text, report)?))
+    }
+
+    fn load(
+        args: &Args,
+        resources: &resources::Resources,
+        selected: &[String],
+        scope: &[crate::model_scope::ScopedModel],
+    ) -> Result<
+        (
+            Self,
+            crate::mcp::Registry,
+            crate::extensions::Extensions,
+            Value,
+        ),
+        Error,
+    > {
+        let enabled: Vec<_> = tools::NAMES
+            .into_iter()
+            .filter(|name| {
+                !args.no_builtin_tools
+                    && !args.exclude_tools.iter().any(|s| s == name)
+                    && selected.iter().any(|s| s == name)
+            })
+            .collect();
+        let templates =
+            templates::Templates::load(resources, args.no_prompt_templates, &args.prompt_template);
+        let skills = skills::Skills::load(resources, args.no_skills, &args.skill);
+        let mut definitions = tools::definitions(&enabled);
+        let initialization = crate::extensions::Extensions::initialize(
+            resources,
+            args,
+            templates.commands.iter().chain(&skills.commands),
+            scope,
+        )?;
+        let extension_sources = initialization.1["loadedExtensions"]
+            .members()
+            .cloned()
+            .collect();
+        let mut mcp = crate::mcp::Registry::load(
+            args,
+            resources,
+            selected,
+            &mut definitions,
+            &initialization.1,
+            initialization.0.is_some(),
+        );
+        let extensions = crate::extensions::Extensions::load(
+            resources,
+            args,
+            selected,
+            &mut definitions,
+            initialization,
+        )?;
+        let declared: Vec<_> = definitions
+            .members()
+            .filter_map(|d| d["function"]["name"].as_str())
+            .collect();
+        let (mut sections, context_paths) = system_prompt::build(
+            resources,
+            &declared,
+            &extensions.prompt,
+            args.system_prompt.as_deref(),
+            &args.append_system_prompt,
+            args.no_context_files,
+            &skills.section(&declared),
+        );
+        mcp.append_servers_section(&mut sections);
+        let system = sections
+            .entries()
+            .filter_map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let mut system_message = object! {role:"system",content:"",timestamp:0,sections:sections};
+        if !definitions.is_empty() {
+            system_message["toolsAdded"] = definitions
+                .members()
+                .map(provider::transcript_tool)
+                .collect::<Vec<_>>()
+                .into();
+        }
+        Ok((
+            Self {
+                system,
+                system_message,
+                context_paths,
+                extension_sources,
+                enabled,
+                available_builtins: tools::NAMES
+                    .into_iter()
+                    .filter(|name| {
+                        !args.no_builtin_tools
+                            && !args.exclude_tools.iter().any(|excluded| excluded == name)
+                            && (!(args.tool_allowlist || args.no_tools)
+                                || selected.iter().any(|allowed| allowed == name))
+                            && !extensions.registered.contains(*name)
+                    })
+                    .collect(),
+                trusted: resources.trusted,
+                resolved_project_trust: resources.resolved_project_trust,
+                providers: resources.providers(),
+                skills,
+                templates,
+            },
+            mcp,
+            extensions,
+            definitions,
+        ))
+    }
+}
+
+fn loadout_tool(definition: &Value, loadout: &Value) -> Value {
+    let mut tool = provider::transcript_tool(definition);
+    if let Some(name) = tool["name"].as_str()
+        && let Some(description) = loadout["descriptions"][name].as_str()
+    {
+        tool["description"] = description.into();
+    }
+    tool
+}
+
+fn hide_tool_declarations(message: &mut Value, loadout: &Value) {
+    let hidden = |name: &Value| {
+        loadout["hiddenDeclarations"]
+            .members()
+            .any(|tool| tool == name)
+    };
+    for field in ["toolsAdded", "toolsRemoved"] {
+        if !message.has_key(field) {
+            continue;
+        }
+        let tools: Vec<_> = message[field]
+            .members()
+            .filter(|tool| !hidden(&tool["name"]))
+            .cloned()
+            .collect();
+        if tools.is_empty() {
+            message.remove(field);
+        } else {
+            message[field] = tools.into();
+        }
+    }
+}
+
+fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
+    if let Some(text) = section.as_str() {
+        let mut removed = false;
+        let mut lines: Vec<_> = text
+            .split('\n')
+            .filter(|line| {
+                let omit = line
+                    .strip_prefix("- ")
+                    .and_then(|item| item.split_once(": "))
+                    .is_some_and(|(name, _)| {
+                        loadout["hiddenDeclarations"]
+                            .members()
+                            .any(|tool| tool == name)
+                    });
+                removed |= omit;
+                !omit
+            })
+            .collect();
+        if removed {
+            if lines.first() == Some(&"<tools>") && lines.get(1) == Some(&"") {
+                lines.insert(1, "(none)");
+            }
+            *section = lines.join("\n").into();
+        }
+    }
+}
+
+impl Agent {
+    fn model_scope(
+        args: &Args,
+        resources: &resources::Resources,
+    ) -> Result<Vec<crate::model_scope::ScopedModel>, Error> {
+        let patterns: Vec<_> = if args.models.is_empty() {
+            resources
+                .setting("enabledModels")
+                .members()
+                .filter_map(Value::as_str)
+                .collect()
+        } else {
+            args.models.iter().map(String::as_str).collect()
+        };
+        Ok(if patterns.is_empty() {
+            Vec::new()
+        } else {
+            let (scope, warnings) = crate::model_scope::resolve(
+                &crate::catalog::available(&resources.providers())?,
+                &patterns,
+            );
+            for warning in warnings {
+                eprintln!("Warning: {warning}");
+            }
+            scope
+        })
+    }
+
+    pub fn load(args: &Args, session: Option<session::Session>) -> Result<Self, Error> {
+        let cwd = match &session {
+            Some(s) => s.workspace()?,
+            None => std::env::current_dir()?,
+        };
+        Self::load_in(args, session, &cwd)
+    }
+    pub(crate) fn load_in(
+        args: &Args,
+        mut session: Option<session::Session>,
+        cwd: &std::path::Path,
+    ) -> Result<Self, Error> {
+        if session.is_none() {
+            session = Some(session::Session::memory(args.session_id.as_deref())?);
+        }
+        let mut resources = resources::Resources::for_session(cwd, args)?;
+        crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
+        let scope = Self::model_scope(args, &resources)?;
+        let existing = session.as_ref().is_some_and(|s| !s.history.is_empty());
+        let initial = if args.model.is_none() && args.provider.is_none() && !existing {
+            scope
+                .iter()
+                .find(|s| {
+                    s.model["provider"] == *resources.setting("defaultProvider")
+                        && s.model["id"] == *resources.setting("defaultModel")
+                })
+                .or(scope.first())
+        } else {
+            None
+        };
+        let cli = if let Some(model) = args.model.as_deref() {
+            let (all, auth) = crate::catalog::enumerate(false, &resources.providers())?;
+            let selected = crate::model_scope::cli_model(
+                &all,
+                &auth,
+                args.provider.as_deref(),
+                model,
+                args.thinking.as_deref(),
+            )?;
+            if selected.fallback_template.is_some() {
+                eprintln!(
+                    "Warning: Model \"{}\" not found for provider \"{}\". Using custom model id.",
+                    selected.id, selected.provider
+                );
+            }
+            Some(selected)
+        } else if let Some(p) = args.provider.as_deref() {
+            return Err(format!(
+                "Error: --provider requires --model (for example: --provider {p} --model <pattern>)"
+            )
+            .into());
+        } else {
+            None
+        };
+        if let Some(key) = args.api_key.as_deref().filter(|key| !key.is_empty()) {
+            let provider = cli.as_ref().map(|model| model.provider.as_str())
+                .or_else(|| initial?.model["provider"].as_str())
+                .ok_or("--api-key requires a model to be specified via --model, --provider/--model, or --models")?;
+            resources.runtime_key =
+                Some(std::sync::Arc::new((provider.to_owned(), key.to_owned())));
+        }
+        let saved = session
+            .as_ref()
+            .filter(|_| existing)
+            .and_then(session::Session::thinking);
+        let selected = if let Some(m) = cli.as_ref() {
+            Some((m.provider.clone(), m.id.clone()))
+        } else if let Some(m) = initial {
+            Some((m.model["provider"].to_string(), m.model["id"].to_string()))
+        } else {
+            let models = crate::catalog::available(&resources.providers())?;
+            let resumed = session.as_ref().filter(|_| existing).and_then(|s| {
+                s.branch_model(|p, id| resources.providers().virtual_model(p, id).is_some())
+            });
+            let restored = resumed.filter(|(provider, id)| {
+                models
+                    .iter()
+                    .any(|m| m["provider"] == *provider && m["id"] == *id)
+            });
+            let chosen = restored
+                .map(|(p, id)| (p.to_owned(), id.to_owned()))
+                .or_else(|| {
+                    crate::catalog::startup_default(
+                        &models,
+                        resources.setting("defaultProvider").as_str(),
+                        resources.setting("defaultModel").as_str(),
+                    )
+                });
+            if restored.is_none()
+                && let Some((p, id)) = resumed
+            {
+                let fallback = chosen
+                    .as_ref()
+                    .map(|(p, id)| format!(". Using {p}/{id}"))
+                    .unwrap_or_default();
+                eprintln!("Warning: Could not restore model {p}/{id}{fallback}");
+            }
+            chosen
+        };
+        let connection = selected
+            .map(|(p, id)| -> Result<_, Error> {
+                let mut conn = Connection::load(
+                    &p,
+                    &id,
+                    cli.as_ref().and_then(|m| m.fallback_template.as_deref()),
+                    &resources.providers(),
+                )?;
+                if cli.as_ref().is_some_and(|m| {
+                    m.fallback_template.is_some()
+                        && args
+                            .thinking
+                            .as_deref()
+                            .or(m.level)
+                            .is_some_and(|l| l != "off")
+                }) {
+                    conn.descriptor["reasoning"] = true.into();
+                }
+                let requested = args
+                    .thinking
+                    .as_deref()
+                    .or_else(|| cli.as_ref()?.level)
+                    .or_else(|| initial?.level)
+                    .or(saved)
+                    .or_else(|| {
+                        (!existing)
+                            .then_some(conn.model_default_thinking.as_deref())
+                            .flatten()
+                    })
+                    .or(conn.global_thinking.as_deref())
+                    .unwrap_or("medium");
+                conn.thinking = crate::thinking::clamp(&conn.descriptor, requested);
+                Ok(conn)
+            })
+            .transpose()?;
+        let effective_level = connection.as_ref().map_or("off", |c| c.thinking);
+        let record_thinking = saved != Some(effective_level);
+        if let Some(s) = session.as_mut() {
+            if !existing && let Some(conn) = &connection {
+                s.select_model(&conn.provider, &conn.model)?;
+            }
+            if record_thinking {
+                s.record_thinking(effective_level)?;
+            }
+        }
+        let selected = resources.initial_tool_names(args);
+        let (prompt_resources, mut mcp, extensions, mut definitions) =
+            PromptResources::load(args, &resources, &selected, &scope)?;
+        if let Some(system) = session
+            .as_ref()
+            .and_then(|s| session_message::current_system(s.history.iter()))
+        {
+            for tool in system["toolsAdded"].members() {
+                if let Some(name) = tool["name"].as_str() {
+                    mcp.activate(name, &mut definitions);
+                }
+            }
+        }
+        extensions.update_mcp_catalog(&mcp)?;
+        extensions.bind_runtime(
+            &definitions,
+            effective_level,
+            session.as_ref(),
+            resources.effective_settings(),
+        )?;
+        let mut messages =
+            json::array![object! {role:"system",content:prompt_resources.system.as_str()}];
+        let mut estimate = crate::context::Estimate::system(&prompt_resources.system, &definitions);
+        if let Some(s) = session.as_mut() {
+            for m in s.history.drain(..) {
+                if m["role"] == "system" {
+                    continue;
+                }
+                if let Some(decoded) = session_message::decode(&m)? {
+                    let counted = if matches!(m["role"].as_str(), Some("bashExecution" | "custom"))
+                    {
+                        &decoded
+                    } else {
+                        &m
+                    };
+                    estimate.observe(counted, m["timestamp"].as_u64().unwrap_or(0));
+                    messages.push(decoded)?;
+                }
+            }
+        }
+        Ok(Self {
+            session,
+            connection,
+            scope,
+            cache_warmer: Default::default(),
+            settings: AgentSettings::load(&resources, args)?,
+            messages,
+            rpc_selection: None,
+            mcp,
+            extensions,
+            configured_tools: selected,
+            definitions,
+            prepared_loadout: Value::Null,
+            unfiltered_tool_section: None,
+            next_turn_custom: Vec::new(),
+            deferred_custom: Vec::new(),
+            triggered_messages: Default::default(),
+            estimate,
+            prompt_resources: prompt_resources.into(),
+        })
+    }
+    pub fn listens(&self, event: &str) -> bool {
+        self.extensions.listens(event)
+    }
+
+    pub fn rename_session(&mut self, name: &str) -> Result<&session::Session, Error> {
+        let session = self.session.as_mut().ok_or("Missing session")?;
+        session.rename(name)?;
+        self.extensions.update_session_name(session)?;
+        Ok(session)
+    }
+
+    pub(crate) fn update_extension_session_name(&self) -> Result<(), Error> {
+        self.extensions
+            .update_session_name(self.session.as_ref().ok_or("Missing session")?)
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn update_footer_providers(&self) -> Result<(), Error> {
+        let Some(host) = self.extension_commands().widget_host() else {
+            return Ok(());
+        };
+        let providers: std::collections::HashSet<String> = if self.scope.is_empty() {
+            crate::catalog::available(&self.prompt_resources.providers)?
+                .iter()
+                .filter_map(|m| m["provider"].as_str().map(str::to_owned))
+                .collect()
+        } else {
+            self.scope
+                .iter()
+                .filter_map(|m| m.model["provider"].as_str().map(str::to_owned))
+                .collect()
+        };
+        host.footer_provider_count(providers.len())
+    }
+
+    pub fn session_event(&mut self, event: Value, sink: &Events) -> Result<(), Error> {
+        if event["type"] == "session_shutdown" {
+            self.cache_warmer.cancel("inactive");
+        }
+        if sink.mode() == "tui" {
+            if event["type"] == "session_start" {
+                sink.configure_terminal_progress(self.settings.show_terminal_progress);
+            }
+            if matches!(
+                event["type"].as_str(),
+                Some("session_start" | "session_info_changed")
+            ) && let Some(session) = &self.session
+            {
+                crate::interactive::session_title(session, &self.settings.shell.cwd)?;
+            }
+            if event["type"] == "session_shutdown" && event["reason"] == "quit" {
+                sink.set_terminal_progress(false)?;
+            }
+        }
+        #[cfg(any(unix, windows))]
+        if sink.mode() == "tui" && event["type"] == "session_start" {
+            self.update_footer_providers()?;
+            crate::terminal::set_input_host(self.extension_commands().widget_host());
+        }
+        let clear_widgets = sink.mode() == "tui" && event["type"] == "session_shutdown";
+        let result = if self.listens(event["type"].as_str().unwrap_or("")) {
+            let context = self.extension_context(sink)?;
+            self.lifecycle_with_session_actions(event, context, sink)
+                .map(|_| ())
+        } else {
+            Ok(())
+        };
+        if clear_widgets {
+            self.extension_commands().clear_widgets()?;
+        }
+        result
+    }
+
+    pub fn before_fork(entry_id: &str, clone: bool) -> Value {
+        object! {"type":"session_before_fork",entryId:entry_id,position:if clone {"at"} else {"before"}}
+    }
+
+    pub fn before_switch(target: Option<&std::path::Path>) -> Value {
+        let mut event = object! {"type":"session_before_switch",reason:if target.is_some() {"resume"} else {"new"}};
+        if let Some(path) = target {
+            event["targetSessionFile"] = path.to_string_lossy().as_ref().into();
+        }
+        event
+    }
+
+    pub fn session_event_result(&self, event: Value, sink: &Events) -> Result<Value, Error> {
+        if !self.listens(event["type"].as_str().unwrap_or("")) {
+            return Ok(Value::Null);
+        }
+        self.extensions.lifecycle(
+            &event,
+            self.extension_context(sink)?,
+            &sink.cancel,
+            |update| sink.emit(update),
+        )
+    }
+
+    pub fn replace_session(
+        &mut self,
+        next: Self,
+        reason: &str,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        let (shutdown, start) = self.replacement_events(next.session.as_ref(), reason);
+        self.session_event(shutdown, sink)?;
+        self.publish_cache_warms(sink)?;
+        let expanded = self.settings.transcript_display.lock().unwrap().expanded;
+        *self = next;
+        self.set_tools_expanded(expanded)?;
+        self.session_event(start, sink)
+    }
+
+    pub fn replacement_events(
+        &self,
+        next: Option<&session::Session>,
+        reason: &str,
+    ) -> (Value, Value) {
+        let mut shutdown = object! {"type":"session_shutdown",reason:reason};
+        let mut start = object! {"type":"session_start",reason:reason};
+        for (session, event, key) in [
+            (self.session.as_ref(), &mut start, "previousSessionFile"),
+            (next, &mut shutdown, "targetSessionFile"),
+        ] {
+            if let Some(file) = session
+                .and_then(|s| s.path.to_str())
+                .filter(|p| !p.is_empty())
+            {
+                event[key] = file.into();
+            }
+        }
+        (shutdown, start)
+    }
+
+    pub fn reload(&mut self, args: &Args, sink: &Events) -> Result<(), Error> {
+        let previous = self.extension_commands().settings_snapshot();
+        let mut resources = resources::Resources::session_settings(
+            &self.settings.shell.cwd,
+            args,
+            previous.as_ref().map(|s| (&s.global, &s.project)),
+        )?;
+        resources.runtime_key = self.prompt_resources.providers.runtime_key.clone();
+        crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
+        let scope = Self::model_scope(args, &resources)?;
+        let configured = resources.initial_tool_names(args);
+        let mut selected: Vec<_> = configured
+            .iter()
+            .filter(|name| args.tool_allowlist || !self.configured_tools.contains(name))
+            .cloned()
+            .collect();
+        selected.extend(
+            self.prompt_resources
+                .enabled
+                .iter()
+                .map(|s| (*s).to_owned()),
+        );
+        selected.extend(self.mcp.active_names());
+        let (next, mcp, extensions, definitions) =
+            PromptResources::load(args, &resources, &selected, &scope)?;
+        extensions.update_mcp_catalog(&mcp)?;
+        extensions.bind_runtime(
+            &definitions,
+            self.thinking(),
+            self.session.as_ref(),
+            resources.effective_settings(),
+        )?;
+        self.session_event(object! {"type":"session_shutdown",reason:"reload"}, sink)?;
+        let tools_expanded = self.settings.transcript_display.lock().unwrap().expanded;
+        self.mcp = mcp;
+        self.extensions = extensions;
+        self.configured_tools = configured;
+        self.estimate.replace_system(
+            self.messages[0]["content"].as_str().unwrap_or_default(),
+            &self.definitions,
+            &next.system,
+            &definitions,
+        );
+        self.messages[0]["content"] = next.system.as_str().into();
+        self.prompt_resources = next.into();
+        self.definitions = definitions;
+        self.prepared_loadout = Value::Null;
+        self.unfiltered_tool_section = None;
+        self.scope = scope;
+        self.settings = AgentSettings::load(&resources, args)?;
+        self.set_tools_expanded(tools_expanded)?;
+        self.session_event(object! {"type":"session_start",reason:"reload"}, sink)
+    }
+    pub(crate) fn set_tools_expanded(&self, expanded: bool) -> Result<(), Error> {
+        self.settings.transcript_display.lock().unwrap().expanded = expanded;
+        self.extension_commands().set_tools_expanded(expanded)
+    }
+    pub fn selected(&self) -> Result<&Connection, Error> {
+        self.connection.as_ref().ok_or_else(|| {
+            format!(
+                "No model selected.\n\n{}\n\nThen use /model to select a model.",
+                crate::catalog::LOGIN_HELP
+            )
+            .into()
+        })
+    }
+    fn context_window(&self) -> Option<u64> {
+        crate::context::model_window(
+            &self.connection.as_ref()?.descriptor,
+            self.session
+                .iter()
+                .flat_map(session::Session::branch_entries),
+            &self.prompt_resources.providers,
+        )
+    }
+    pub fn model_description(&self) -> Value {
+        selection::Selection::describe(self.connection.as_ref())
+    }
+    pub fn thinking(&self) -> &'static str {
+        self.connection.as_ref().map_or("off", |c| c.thinking)
+    }
+    fn selection(&mut self) -> selection::Selection<'_> {
+        selection::Selection {
+            connection: &mut self.connection,
+            session: self.session.as_mut(),
+            extensions: &self.extensions,
+            providers: &self.prompt_resources.providers,
+        }
+    }
+    pub fn set_thinking(&mut self, requested: &str) -> Result<Option<Value>, Error> {
+        self.selection().set_thinking(requested)
+    }
+    pub fn switch_model(
+        &mut self,
+        model: &Value,
+        level: Option<&str>,
+        source: &str,
+    ) -> Result<Vec<Value>, Error> {
+        let events = self.selection().switch_model(model, level, source)?;
+        if events.iter().any(|e| e["type"] == "model_select") {
+            self.cache_warmer.cancel("conversation context changed");
+        }
+        Ok(events)
+    }
+
+    pub(crate) fn apply_extension_model(
+        &mut self,
+        model: &Value,
+    ) -> Result<Option<(Value, Vec<Value>)>, Error> {
+        self.sync_rpc_selection();
+        let Some(events) = self.selection().switch_extension_model(model)? else {
+            return Ok(None);
+        };
+        if events.iter().any(|event| event["type"] == "model_select") {
+            self.cache_warmer.cancel("conversation context changed");
+        }
+        Ok(Some((self.model_description(), events)))
+    }
+
+    fn handle_extension_action(
+        &mut self,
+        request: crate::extensions::SessionAction,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        if sink.cancel.aborted() {
+            return Err("Request aborted".into());
+        }
+        let model = match request {
+            crate::extensions::SessionAction::Model(model) => model,
+            crate::extensions::SessionAction::PreflightTurn(input) => {
+                self.run_preflight_turn(input, sink)?;
+                return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::Thinking(level) => {
+                self.sync_rpc_selection();
+                if let Some(event) = self.set_thinking(&level)? {
+                    if sink.channel.is_some() {
+                        self.publish_extension_selection(sink, Some(event))?;
+                    } else {
+                        self.session_event(event, sink)?;
+                    }
+                }
+                return Ok(self.thinking().into());
+            }
+            crate::extensions::SessionAction::AppendEntry(entry) => {
+                let session = self.session.as_mut().ok_or("Missing session")?;
+                session.append_extension_entry(entry)?;
+                let saved = session.transcript.last().unwrap().clone();
+                if saved["type"] == "custom" {
+                    Self::publish_appended_entry(saved.clone(), sink)?;
+                } else if saved["type"] == "session_info" {
+                    let event = object! {"type":"session_info_changed",name:session.name()};
+                    self.update_extension_session_name()?;
+                    sink.emit(event.clone())?;
+                    if sink.channel.is_none() {
+                        self.session_event(event, sink)?;
+                    }
+                } else if let Some(channel) = &sink.channel {
+                    channel
+                        .send(crate::rpc::Input::Entry(saved.clone(), None))
+                        .map_err(|_| "RPC output closed")?;
+                }
+                return Ok(saved);
+            }
+            crate::extensions::SessionAction::SendMessage {
+                draft,
+                options,
+                busy,
+                settled,
+            } => {
+                if busy && options["deliverAs"] != "nextTurn" && options["triggerTurn"] != false {
+                    let message = Self::custom_turn_input(&draft)?;
+                    let queue = sink.queue.as_ref().ok_or("Missing turn queue")?;
+                    let mut queue = queue.lock().unwrap();
+                    queue.push_custom(message, options["deliverAs"] == "followUp");
+                    let event = queue.event();
+                    drop(queue);
+                    sink.emit(event)?;
+                    return Ok(Value::Null);
+                }
+                if settled && options["deliverAs"] != "nextTurn" && options["triggerTurn"] == true {
+                    self.schedule_extension_input(
+                        crate::rpc::StartedInput::Custom(Self::custom_turn_input(&draft)?),
+                        true,
+                        sink,
+                    )?;
+                    return Ok(Value::Null);
+                }
+                if let Some(message) = self.receive_custom_message(draft, &options, busy)? {
+                    self.emit_custom_message(&message, sink)?;
+                }
+                return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::SendUserMessage {
+                content,
+                options,
+                busy,
+                settled,
+            } => {
+                let prompt = crate::input::extension_prompt(&content)?;
+                let expand = options["expandPromptTemplates"] == true;
+                if busy {
+                    let Some(mut prompt) = self.intercept_prompt(
+                        prompt,
+                        "extension",
+                        &options["deliverAs"],
+                        true,
+                        sink,
+                    )?
+                    else {
+                        return Ok(Value::Null);
+                    };
+                    if expand {
+                        prompt.0 = self.expand_prompt(prompt.0, sink)?;
+                    }
+                    let queue = sink.queue.as_ref().ok_or("Missing turn queue")?;
+                    let mut queue = queue.lock().unwrap();
+                    queue.push_user(prompt, &options["deliverAs"])?;
+                    let event = queue.event();
+                    drop(queue);
+                    sink.emit(event)?;
+                } else {
+                    self.schedule_extension_input(
+                        crate::rpc::StartedInput::ExtensionUser(prompt, expand),
+                        settled,
+                        sink,
+                    )?;
+                }
+                return Ok(Value::Null);
+            }
+        };
+        let Some((description, events)) = self.apply_extension_model(&model)? else {
+            return Ok(Value::Null);
+        };
+        self.extension_commands().rpc_model_changed(&description)?;
+        self.publish_extension_selection(sink, None)?;
+        for event in events {
+            self.session_event(event, sink)?;
+        }
+        Ok(description)
+    }
+
+    fn schedule_extension_input(
+        &mut self,
+        input: crate::rpc::StartedInput,
+        after_settled: bool,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        if after_settled && let Some(channel) = &sink.channel {
+            channel
+                .send(crate::rpc::Input::LaunchAfterSettled(
+                    crate::rpc::PreflightInput {
+                        input,
+                        request: None,
+                    },
+                ))
+                .map_err(|_| "RPC output closed")?;
+        } else {
+            self.triggered_messages.push_back(input);
+        }
+        Ok(())
+    }
+
+    fn publish_extension_selection(
+        &self,
+        sink: &Events,
+        thinking_event: Option<Value>,
+    ) -> Result<(), Error> {
+        if let (Some(channel), Some(connection)) = (&sink.channel, &self.connection) {
+            channel
+                .send(crate::rpc::Input::ExtensionSelectionChanged(
+                    Box::new(connection.clone()),
+                    thinking_event,
+                ))
+                .map_err(|_| "RPC output closed")?;
+        }
+        Ok(())
+    }
+
+    fn sync_rpc_selection(&mut self) {
+        if let Some(changes) = &self.rpc_selection {
+            let update = std::mem::take(&mut *changes.lock().unwrap());
+            if let Some(model) = update.model {
+                self.connection = Some(model);
+            }
+            if let (Some(level), Some(connection)) = (update.thinking, self.connection.as_mut()) {
+                connection.thinking = level;
+            }
+            if let Some(session) = &mut self.session {
+                session.sync_run_journal();
+            }
+        }
+    }
+    pub(crate) fn finish_rpc_run(&mut self) {
+        self.sync_rpc_selection();
+        self.rpc_selection = None;
+        if let Some(session) = &mut self.session {
+            session.finish_run_journal();
+        }
+    }
+    pub fn compact(
+        &mut self,
+        instructions: Option<&str>,
+        sink: &Events,
+    ) -> Result<Value, crate::compaction::Failure> {
+        self.compact_with(instructions, sink, "manual", false, || Ok(()))
+    }
+    fn compact_with(
+        &mut self,
+        instructions: Option<&str>,
+        sink: &Events,
+        reason: &str,
+        will_retry: bool,
+        on_start: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Value, crate::compaction::Failure> {
+        let mut from_extension = false;
+        let result = (|| -> Result<Value, Error> {
+            let cancel = &sink.cancel;
+            let session = self
+                .session
+                .as_ref()
+                .ok_or("Nothing to compact (session too small)")?;
+
+            let run_before =
+                |mut preparation: Value, branch: &[&Value]| -> Result<Option<Value>, Error> {
+                    preparation["settings"]["enabled"] = self.settings.auto_compaction.get().into();
+                    let entries: Vec<_> = branch.iter().map(|entry| (*entry).clone()).collect();
+                    let mut event = object! {
+                        "type":"session_before_compact",
+                        preparation:preparation, branchEntries:entries,
+                        reason:reason, willRetry:will_retry
+                    };
+                    if let Some(instructions) = instructions {
+                        event["customInstructions"] = instructions.into();
+                    }
+                    let reply = self.session_event_result(event, sink)?;
+                    if reply["cancel"] == true {
+                        return Err("Compaction cancelled".into());
+                    }
+                    let data = &reply["compaction"];
+                    if !data.is_object() {
+                        return Ok(None);
+                    }
+                    from_extension = true;
+                    if !data["summary"].is_string()
+                        || !data["firstKeptEntryId"].is_string()
+                        || !data["tokensBefore"].is_number()
+                    {
+                        return Err("Invalid extension compaction result".into());
+                    }
+                    let mut result = Value::new_object();
+                    for key in [
+                        "summary",
+                        "firstKeptEntryId",
+                        "tokensBefore",
+                        "details",
+                        "usage",
+                    ] {
+                        if data.has_key(key) {
+                            result[key] = data[key].clone();
+                        }
+                    }
+                    Ok(Some(result))
+                };
+            let before = self.listens("session_before_compact").then_some(run_before);
+            let mut result = crate::compaction::checkpoint(
+                session,
+                self.connection.as_ref(),
+                &self.settings.compaction,
+                instructions.unwrap_or(""),
+                cancel,
+                crate::compaction::Hooks {
+                    on_start,
+                    before,
+                    route: |selected: &Connection, messages: &Value| {
+                        self.direct_model(selected, messages, sink, cancel)
+                    },
+                },
+            )?;
+            let session = self.session.as_mut().unwrap();
+            session.sync_run_journal();
+            if cancel.aborted() {
+                return Err("Compaction cancelled".into());
+            }
+            let mut entry = result.clone();
+            entry["type"] = "compaction".into();
+            entry["timestamp"] = session::timestamp(session::millis()).into();
+            let mut branch: Vec<_> = session.branch_entries().collect();
+            branch.reverse();
+            let previous = session_message::project(branch.clone())?;
+            if let Some(system) = session_message::current_system(previous.iter()) {
+                entry["systemMessage"] = system;
+            }
+            branch.push(&entry);
+            let history = session_message::project_with_sources(branch);
+            let mut messages = json::array![self.messages[0].clone()];
+            let mut estimate = crate::context::Estimate::system(
+                self.messages[0]["content"].as_str().unwrap_or(""),
+                &self.definitions,
+            );
+            let mut after = 0u64;
+            for (_, message) in history {
+                after = after.saturating_add(crate::context::message_tokens(&message));
+                if message["role"] == "system" {
+                    continue;
+                }
+                if let Some(decoded) = session_message::decode(&message)? {
+                    estimate.observe(&message, message["timestamp"].as_u64().unwrap_or(0));
+                    messages.push(decoded)?;
+                }
+            }
+            entry["fromHook"] = from_extension.into();
+            session.append_entry(entry)?;
+            self.cache_warmer.cancel("conversation context changed");
+            self.messages = messages;
+            self.estimate = estimate;
+            result["estimatedTokensAfter"] = after.into();
+            let stored = self
+                .extensions
+                .listens("session_compact")
+                .then(|| session.transcript.last().unwrap().clone());
+            self.publish_projection(sink)?;
+            if let Some(stored) = stored {
+                self.session_event_result(object!{"type":"session_compact",compactionEntry:stored,reason:reason,willRetry:will_retry,fromExtension:from_extension},sink)?;
+            }
+            Ok(result)
+        })();
+        result.map_err(|error| crate::compaction::Failure {
+            message: error.to_string(),
+            from_extension,
+        })
+    }
+
+    fn check_threshold(&mut self, sink: &Events) -> Result<(), Error> {
+        if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
+            return Ok(());
+        }
+        let window = self.context_window().unwrap_or(0);
+        let reserve = self
+            .settings
+            .compaction
+            .tokens("reserveTokens", self.selected()?)?;
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let assistant = session
+            .branch_entries()
+            .take_while(|e| e["type"] != "compaction")
+            .find(|e| e["message"]["role"] == "assistant");
+        let Some(assistant) = assistant else {
+            return Ok(());
+        };
+        let edited = session
+            .branch_entries()
+            .take_while(|e| e["type"] != "compaction")
+            .any(|e| e["type"] == "context_edit");
+        let usage = assistant["message"]["usage"]["totalTokens"]
+            .as_u64()
+            .filter(|n| *n > 0 && !edited && assistant["message"]["stopReason"] != "error");
+        let tokens = if let Some(tokens) = usage {
+            tokens
+        } else {
+            // The system prompt sent on the wire is not necessarily a source entry.
+            // Count the same projected messages that are eligible for summarization.
+            let mut branch: Vec<_> = session.branch_entries().collect();
+            branch.reverse();
+            let projection = session_message::project_with_sources(branch.clone());
+            let estimate = crate::context::projected_usage(&branch, &projection);
+            if estimate.retained_stale_usage && !edited {
+                return Ok(());
+            }
+            estimate.tokens
+        };
+        if window == 0 || u128::from(tokens) + u128::from(reserve) <= u128::from(window) {
+            return Ok(());
+        }
+        let m = &assistant["message"];
+        let input = m["usage"]["input"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_add(m["usage"]["cacheRead"].as_u64().unwrap_or(0));
+        let reason = if m["stopReason"] == "stop"
+            && input > window
+            && m["model"] == self.selected()?.model.as_str()
+            && m["provider"] == self.selected()?.provider.as_str()
+        {
+            "overflow"
+        } else {
+            "threshold"
+        };
+        self.auto_compact(sink, reason, false)?;
+        Ok(())
+    }
+
+    fn auto_compact(
+        &mut self,
+        sink: &Events,
+        reason: &str,
+        will_retry: bool,
+    ) -> Result<bool, Error> {
+        let mut started = false;
+        let result = self.compact_with(None, sink, reason, will_retry, || {
+            started = true;
+            sink.emit(object! {"type":"compaction_start",reason:reason})
+        });
+        if !started {
+            return Ok(false);
+        }
+        let failure = result.as_ref().err();
+        let aborted = failure.is_some_and(|e| e.aborted(&sink.cancel));
+        let expect_retry = will_retry && result.is_ok();
+        let failed_event = failure.map(|f| f.event(reason, aborted, expect_retry));
+        let mut event =
+            object! {"type":"compaction_end",reason:reason,aborted:aborted,willRetry:expect_retry};
+        let success = result.is_ok();
+        if let Ok(data) = result {
+            event["result"] = data;
+        }
+        if let Some(failed) = &failed_event
+            && failed.has_key("errorMessage")
+        {
+            event["errorMessage"] = failed["errorMessage"].clone();
+        }
+        sink.emit(event)?;
+        if let Some(failed) = failed_event {
+            self.session_event_result(failed, sink)?;
+        }
+        Ok(success)
+    }
+
+    fn publish_projection(&self, sink: &Events) -> Result<(), Error> {
+        if let (Some(session), Some(channel)) = (&self.session, &sink.channel) {
+            channel
+                .send(crate::rpc::Input::Projection(
+                    session.transcript.last().unwrap().clone(),
+                    session.projected_messages()?,
+                ))
+                .map_err(|_| "RPC output closed")?;
+        }
+        Ok(())
+    }
+
+    fn omit_last_attempt(&mut self, sink: &Events) -> Result<(), Error> {
+        if let Some(session) = self.session.as_mut() {
+            session.omit_last_attempt()?;
+            let entry = session.transcript.last().unwrap().clone();
+            self.rebuild_session_history()?;
+            self.publish_projection(sink)?;
+            sink.emit(object! {"type":"entry_appended",entry:entry})?;
+        }
+        Ok(())
+    }
+
+    fn recover_overflow(
+        &mut self,
+        sink: &Events,
+        attempted: &mut bool,
+        truncated: bool,
+    ) -> Result<bool, Error> {
+        if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
+            return Ok(false);
+        }
+        if *attempted {
+            let message = if truncated {
+                "Truncated response recovery failed after one compact-and-retry attempt."
+            } else {
+                "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model."
+            };
+            sink.emit(object!{"type":"compaction_end",reason:"overflow",aborted:false,willRetry:false,errorMessage:message})?;
+            self.session_event_result(object!{"type":"session_compact_failed",reason:"overflow",aborted:false,willRetry:false,fromExtension:false,errorMessage:message}, sink)?;
+            return Ok(false);
+        }
+        *attempted = true;
+        self.omit_last_attempt(sink)?;
+        self.auto_compact(sink, "overflow", true)
+    }
+
+    pub(crate) fn message_count(&self) -> usize {
+        self.messages.len()
+    }
+    pub fn export_context(&self) -> (&Value, &Value) {
+        (&self.messages[0]["content"], &self.definitions)
+    }
+    pub fn export_html(
+        &self,
+        output: Option<&str>,
+        theme: Option<&str>,
+    ) -> Result<std::path::PathBuf, Error> {
+        crate::export::html(
+            self.session
+                .as_ref()
+                .ok_or("Cannot export in-memory session to HTML")?
+                .into(),
+            output,
+            theme
+                .or(self
+                    .extensions
+                    .commands
+                    .active_theme()
+                    .as_deref()
+                    .filter(|name| {
+                        matches!(*name, "dark" | "light" | "system")
+                            || self.settings.theme_files.contains_key(*name)
+                    }))
+                .or(self.settings.theme.as_deref()),
+            &self.settings.theme_files,
+            Some(self.export_context()),
+        )
+    }
+    pub fn extension_commands(&self) -> &crate::extensions::Commands {
+        &self.extensions.commands
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn extension_shortcut(&mut self, index: usize, sink: &Events) -> Result<(), Error> {
+        let context = self.extension_context(sink)?;
+        let commands = self.extensions.commands.clone();
+        commands.shortcut(index, context, sink, &mut |selection| {
+            self.handle_extension_action(selection, sink)
+        })
+    }
+    pub(crate) fn mcp_status(&self) -> Option<String> {
+        self.mcp.status()
+    }
+    pub(crate) fn mcp_command(
+        &mut self,
+        args: &str,
+        sink: &Events,
+    ) -> Result<Option<(&'static str, String)>, Error> {
+        let mut next = self.definitions.clone();
+        let notice = self
+            .mcp
+            .command_notice(args, &mut next, sink.mode() == "tui", &|name| {
+                self.extensions.model_only(name)
+            });
+        let next = (next != self.definitions).then_some(next);
+        self.apply_mcp_changes(next, sink)?;
+        Ok(notice)
+    }
+    pub fn commands(&self) -> Vec<Value> {
+        let llama = self
+            .prompt_resources
+            .providers
+            .llama
+            .then(crate::llama::command);
+        let mcp = self.mcp_status().map(|_| crate::mcp::command_metadata());
+        self.extensions
+            .commands
+            .entries
+            .iter()
+            .chain(llama.as_ref())
+            .chain(mcp.as_ref())
+            .chain(&self.prompt_resources.templates.commands)
+            .chain(&self.prompt_resources.skills.commands)
+            .cloned()
+            .collect()
+    }
+    pub fn record_bash(&mut self, message: &Value) -> Result<(), Error> {
+        if let Some(session) = self.session.as_mut() {
+            session.record(message)?
+        }
+        if let Some(m) = session_message::decode(message)? {
+            self.estimate
+                .observe(&m, message["timestamp"].as_u64().unwrap_or(0));
+            self.messages.push(m)?
+        }
+        Ok(())
+    }
+    fn tool_context(&self, sink: &Events) -> Result<Value, Error> {
+        let mut context = self.extension_context(sink)?;
+        context["busy"] = true.into();
+        context["pending"] = sink
+            .queue
+            .as_ref()
+            .is_some_and(|q| q.lock().unwrap().has_messages())
+            .into();
+        Ok(context)
+    }
+    fn execute_builtin(
+        &self,
+        name: &str,
+        args: Value,
+        cancel: &provider::Cancellation,
+    ) -> Result<Value, Error> {
+        let connection = self.selected()?;
+        let shell = if matches!(name, "bash" | "powershell") {
+            let mut contextual = self.settings.shell.clone();
+            let session = self.session.as_ref();
+            contextual.session_env = vec![
+                (
+                    "PI_SESSION_ID",
+                    session
+                        .and_then(|s| s.header["id"].as_str())
+                        .map(str::to_owned),
+                ),
+                (
+                    "PI_SESSION_FILE",
+                    session
+                        .and_then(|s| s.path.to_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                ),
+                ("PI_PROVIDER", Some(connection.provider.clone())),
+                ("PI_MODEL", Some(connection.model.clone())),
+                ("PI_REASONING_LEVEL", Some(self.thinking().to_owned())),
+            ];
+            Some(contextual)
+        } else {
+            None
+        };
+        let routed_model = if name == "read" {
+            crate::context::routed_model(
+                &connection.descriptor,
+                self.session
+                    .iter()
+                    .flat_map(session::Session::branch_entries),
+                &self.prompt_resources.providers,
+            )
+        } else {
+            None
+        };
+        tools::execute(
+            name,
+            args,
+            cancel,
+            routed_model.as_ref().unwrap_or(&connection.descriptor),
+            self.settings.resize_images,
+            shell.as_ref().unwrap_or(&self.settings.shell),
+        )
+    }
+    fn dispatch_nested(
+        &mut self,
+        nested: &str,
+        nested_id: &Value,
+        args: Value,
+        cancel: &provider::Cancellation,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        if self
+            .extensions
+            .script_functions()
+            .iter()
+            .any(|f| f["name"] == nested)
+        {
+            let context = self.tool_context(sink)?;
+            let extensions = self.extensions.clone();
+            extensions.call(
+                nested,
+                nested_id,
+                args,
+                context,
+                cancel,
+                |event| {
+                    if event.has_key("partialResult") {
+                        Ok(())
+                    } else {
+                        sink.emit(event)
+                    }
+                },
+                &mut |selection| self.handle_extension_action(selection, sink),
+            )
+        } else if self.prompt_resources.enabled.contains(&nested) {
+            self.execute_builtin(nested, args, cancel)
+        } else {
+            self.mcp.call(nested, args, cancel, |_| Ok(()))
+        }
+    }
+    fn dispatch_tool(
+        &mut self,
+        call: &Value,
+        name: &str,
+        arguments: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        if sink.cancel.aborted() {
+            return Err("Request aborted".into());
+        }
+        if !self
+            .definitions
+            .members()
+            .any(|tool| tool["function"]["name"] == name)
+        {
+            return Err(format!("Tool {name} not found").into());
+        }
+        if name == "codemode" && self.mcp.codemode {
+            let mut available = self.mcp.script_tools(&self.prompt_resources.enabled);
+            available.retain(|f| {
+                !self
+                    .extensions
+                    .registered
+                    .contains(f["name"].as_str().unwrap_or(""))
+            });
+            available.extend_from_slice(self.extensions.script_functions());
+            let store = crate::codemode::store(self.session.as_ref());
+            let (result, writes) = crate::codemode::execute(
+                arguments.clone(),
+                crate::codemode::Bindings {
+                    tools: available,
+                    store,
+                    providers: self.prompt_resources.providers.clone(),
+                },
+                call["id"].as_str().unwrap_or(""),
+                &sink.cancel,
+                |calls| sink.tool_update(call, &arguments, calls),
+                |function, nested_id, args, cancel| {
+                    let nested = function["name"]
+                        .as_str()
+                        .ok_or("Missing nested tool name")?;
+                    self.with_tool_hooks(
+                        ToolInvocation {
+                            name: nested,
+                            id: nested_id,
+                            nested: Some((&call["id"], function)),
+                        },
+                        args,
+                        cancel,
+                        sink,
+                        |agent, args| agent.dispatch_nested(nested, nested_id, args, cancel, sink),
+                    )
+                },
+            )?;
+            if let Some(session) = &mut self.session
+                && (!writes["set"].is_empty() || !writes["delete"].is_empty())
+            {
+                session.append_entry(
+                    object! {"type":"custom",customType:"codemode-store",data:writes},
+                )?;
+                let entry = session.transcript.last().unwrap().clone();
+                sink.emit(object! {"type":"entry_appended",entry:entry})?;
+            }
+            return Ok(result);
+        }
+        if self.extensions.contains(name) {
+            let mut context = self.tool_context(sink)?;
+            if sink.fullscreen() && self.extension_commands().renders_tool(name) {
+                context["toolDisplay"] = crate::interactive::tool_display(self);
+            }
+            let extensions = self.extensions.clone();
+            return extensions.call(name, &call["id"], arguments.clone(), context, &sink.cancel, |mut event| {
+                if event.has_key("partialResult") {
+                    let mut update=object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:event.remove("partialResult")};
+                    if sink.fullscreen() && event["rendered"].is_object() { update["rendered"]=event.remove("rendered"); }
+                    sink.emit(update)
+                } else {
+                    sink.emit(event)
+                }
+            }, &mut |selection| self.handle_extension_action(selection, sink));
+        }
+        if self.extensions.registered.contains(name) {
+            return Err(format!("Tool {name} not found").into());
+        }
+        if self.mcp.can_search(name) {
+            return self.search_tools(arguments, sink);
+        }
+        if self.mcp.contains(name) {
+            return self.mcp.call(name, arguments.clone(), &sink.cancel, |partial| {
+                sink.emit(object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial})
+            });
+        }
+        self.execute_builtin(name, arguments, &sink.cancel)
+    }
+    fn with_tool_hooks(
+        &mut self,
+        call: ToolInvocation,
+        arguments: Value,
+        cancel: &provider::Cancellation,
+        sink: &Events,
+        execute: impl FnOnce(&mut Self, Value) -> Result<Value, Error>,
+    ) -> Result<Value, Error> {
+        let mut result = self.run_tool_with_hooks(call, arguments, cancel, sink, execute)?;
+        if result["content"]
+            .members()
+            .any(|block| block["type"] == "image")
+        {
+            let selected = self
+                .connection
+                .as_ref()
+                .map(|connection| &connection.descriptor);
+            let routed = selected.and_then(|descriptor| {
+                crate::context::routed_model(
+                    descriptor,
+                    self.session
+                        .iter()
+                        .flat_map(session::Session::branch_entries),
+                    &self.prompt_resources.providers,
+                )
+            });
+            let limits = &routed.as_ref().or(selected).unwrap_or(&Value::Null)["inputLimits"]["images"]
+                ["resize"];
+            crate::image::normalize_tool_result_images(
+                &mut result["content"],
+                limits,
+                self.settings.resize_images,
+            );
+        }
+        Ok(result)
+    }
+
+    fn run_tool_with_hooks(
+        &mut self,
+        call: ToolInvocation,
+        arguments: Value,
+        cancel: &provider::Cancellation,
+        sink: &Events,
+        execute: impl FnOnce(&mut Self, Value) -> Result<Value, Error>,
+    ) -> Result<Value, Error> {
+        let before = self.extensions.listens("tool_call");
+        let after = self.extensions.listens("tool_result");
+        if !before && !after {
+            return execute(self, arguments);
+        }
+        let function = match call.nested {
+            Some((_, function)) => function,
+            None => self
+                .definitions
+                .members()
+                .find(|f| f["function"]["name"] == call.name)
+                .map(|f| &f["function"])
+                .ok_or_else(|| format!("Tool {} not found", call.name))?,
+        };
+        let mut input = if self.extensions.registered.contains(call.name) {
+            self.extensions
+                .validate_tool(call.name, arguments, cancel)?
+        } else if self.mcp.is_server_tool(call.name) {
+            self.mcp.validate_arguments(call.name, arguments)?
+        } else {
+            crate::tool_arguments::validate(call.name, arguments, &function["parameters"])?
+        };
+        let mut event = object! {toolName:call.name,toolCallId:call.id.clone(),input:input.clone()};
+        if let Some((parent, _)) = call.nested {
+            event["parentToolCallId"] = parent.clone();
+        }
+        if before {
+            event["type"] = "tool_call".into();
+            let mut reply = self.run_tool_hook(event.clone(), cancel, sink)?;
+            if reply["decision"]["block"] == true {
+                let mut blocked = failed_tool(
+                    reply["decision"]["reason"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Tool execution was blocked"),
+                );
+                if reply["decision"]["terminate"] == true {
+                    blocked["terminate"] = true.into();
+                }
+                return Ok(blocked);
+            }
+            input = reply.remove("input");
+            event["input"] = input.clone();
+        }
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        let outcome = execute(self, input);
+        if !after {
+            return outcome;
+        }
+        let mut result = outcome.unwrap_or_else(failed_tool);
+        event["type"] = "tool_result".into();
+        event["isError"] = (result["isError"] == true).into();
+        for key in ["content", "details", "structuredContent", "usage"] {
+            if result.has_key(key) {
+                event[key] = result[key].clone();
+            }
+        }
+        let patch = self.run_tool_hook(event, cancel, sink)?;
+        for (key, value) in patch.entries() {
+            if key == "structuredContent" && value.is_null() {
+                result.remove(key);
+            } else {
+                result[key] = value.clone();
+            }
+        }
+        Ok(result)
+    }
+    fn run_tool_hook(
+        &mut self,
+        event: Value,
+        cancel: &provider::Cancellation,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let context = self.tool_context(sink)?;
+        let extensions = self.extensions.clone();
+        extensions.emit(
+            event,
+            context,
+            cancel,
+            |update| sink.emit(update),
+            &mut |selection| self.handle_extension_action(selection, sink),
+        )
+    }
+    fn refresh_mcp_tools(&mut self, sink: &Events) -> Result<bool, Error> {
+        let next = self.mcp.refresh(
+            &self.definitions,
+            &sink.cancel,
+            self.extensions.take_mcp_servers(),
+            |name| self.extensions.model_only(name),
+        );
+        self.apply_mcp_changes(next, sink)?;
+        self.apply_pending_loadout()
+    }
+    fn apply_mcp_changes(&mut self, next: Option<Value>, sink: &Events) -> Result<(), Error> {
+        if self.mcp.take_catalog_change() {
+            self.extensions.update_mcp_catalog(&self.mcp)?;
+        }
+        let section_changed = self.mcp.take_section_change();
+        if next.is_none() && !section_changed {
+            return Ok(());
+        }
+        let mut update = object! {role:"system",content:"",timestamp:session::millis()};
+        if section_changed {
+            let mut sections = self.current_system()?["sections"].clone();
+            self.mcp.append_servers_section(&mut sections);
+            let prompt = sections
+                .entries()
+                .filter_map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let previous = self.messages[0]["content"].as_str().unwrap_or_default();
+            if previous != prompt {
+                update["sections"]["mcp_servers"] = sections["mcp_servers"].clone();
+                self.estimate.replace_system(
+                    previous,
+                    &self.definitions,
+                    &prompt,
+                    &self.definitions,
+                );
+                self.messages[0]["content"] = prompt.into();
+            }
+        }
+        let Some(next) = next else {
+            return if update.has_key("sections") {
+                self.record(&update, sink)
+            } else {
+                Ok(())
+            };
+        };
+        self.extensions.update_tools(&next)?;
+        let previous = std::mem::replace(&mut self.definitions, next);
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+        self.estimate
+            .replace_system(prompt, &previous, prompt, &self.definitions);
+        let changed = |source: &Value, target: &Value| {
+            source
+                .members()
+                .filter(|d| !target.members().any(|other| other == *d))
+                .map(provider::transcript_tool)
+                .collect::<Vec<_>>()
+        };
+        let added = changed(&self.definitions, &previous);
+        let removed = changed(&previous, &self.definitions);
+        if !added.is_empty() || !removed.is_empty() {
+            update["toolsAdded"] = added.into();
+            update["toolsRemoved"] = removed.into();
+        }
+        if update.has_key("sections") || update.has_key("toolsAdded") {
+            self.record(&update, sink)?;
+        }
+        Ok(())
+    }
+    fn search_tools(&mut self, arguments: Value, sink: &Events) -> Result<Value, Error> {
+        let result = self.mcp.search(arguments)?;
+        let loaded = &result["details"]["loaded"];
+        if loaded.is_empty() {
+            return Ok(result);
+        }
+        let added: Vec<_> = loaded
+            .members()
+            .filter_map(Value::as_str)
+            .map(|name| self.mcp.declaration(name))
+            .collect();
+        let previous = self.definitions.clone();
+        for name in loaded.members().filter_map(Value::as_str) {
+            self.mcp.activate(name, &mut self.definitions);
+        }
+        self.extensions.update_tools(&self.definitions)?;
+        self.estimate.replace_system(
+            self.messages[0]["content"].as_str().unwrap_or_default(),
+            &previous,
+            self.messages[0]["content"].as_str().unwrap_or_default(),
+            &self.definitions,
+        );
+        self.record(
+            &object! {role:"system",content:"",timestamp:session::millis(),toolsAdded:added},
+            sink,
+        )?;
+        Ok(result)
+    }
+    pub(crate) fn drain_cache_warms(&mut self) -> Vec<Value> {
+        let mut entries = Vec::new();
+        for (id, entry) in self.cache_warmer.take() {
+            if let Some(session) = self.session.as_mut()
+                && session.header["id"] == id.as_str()
+                && session.append_entry(entry).is_ok()
+            {
+                entries.push(session.transcript.last().unwrap().clone());
+            }
+        }
+        entries
+    }
+    pub(crate) fn publish_cache_warms(&mut self, sink: &Events) -> Result<(), Error> {
+        for entry in self.drain_cache_warms() {
+            Self::publish_appended_entry(entry, sink)?;
+        }
+        Ok(())
+    }
+
+    fn publish_appended_entry(entry: Value, sink: &Events) -> Result<(), Error> {
+        if let Some(tx) = &sink.channel {
+            tx.send(crate::rpc::Input::Entry(entry.clone(), None))
+                .map_err(|_| "RPC output closed")?;
+        }
+        sink.emit(object! {"type":"entry_appended",entry:entry})
+    }
+
+    fn record(&mut self, msg: &Value, sink: &Events) -> Result<(), Error> {
+        self.record_message(msg, sink, false)
+    }
+
+    fn record_message(&mut self, msg: &Value, sink: &Events, emitted: bool) -> Result<(), Error> {
+        if let Some(s) = self.session.as_mut() {
+            s.record(msg)?;
+            if let Some(ch) = &sink.channel {
+                ch.send(crate::rpc::Input::Entry(
+                    s.transcript.last().unwrap().clone(),
+                    (msg["role"] == "system").then(|| {
+                        (
+                            self.messages[0]["content"].clone(),
+                            self.definitions.clone(),
+                            emitted,
+                        )
+                    }),
+                ))
+                .map_err(|_| "RPC output closed")?
+            }
+        }
+        Ok(())
+    }
+    fn user(
+        &mut self,
+        prompt: String,
+        mut images: Vec<Value>,
+        sink: &mut Events,
+        new_messages: &mut Value,
+    ) -> Result<(), Error> {
+        let mut parts = vec![object! {"type":"text",text:prompt}];
+        parts.append(&mut images);
+        let mut user = object! {role:"user",content:parts};
+        let mut user_message =
+            session_message::encode(&user, self.selected()?, session::millis(), None, None)?;
+        self.start_message(&user_message, sink)?;
+        if self.end_message(&mut user_message, sink)? {
+            user = session_message::decode(&user_message)?.ok_or("Missing user message")?;
+        }
+        self.record(&user_message, sink)?;
+        self.estimate.observe(
+            &user_message,
+            user_message["timestamp"].as_u64().unwrap_or(0),
+        );
+        new_messages.push(user_message)?;
+        self.messages.push(user)?;
+        Ok(())
+    }
+
+    fn append_prompt_message(
+        &mut self,
+        draft: &Value,
+        sink: &mut Events,
+        new_messages: &mut Value,
+    ) -> Result<(), Error> {
+        if !draft["customType"].is_string() {
+            return Ok(());
+        }
+        let mut message = Self::custom_message(draft);
+        self.start_message(&message, sink)?;
+        self.end_message(&mut message, sink)?;
+        self.store_custom_message(&message)?;
+        self.publish_custom_message_entry(sink)?;
+        new_messages.push(message)?;
+        Ok(())
+    }
+
+    fn custom_message(draft: &Value) -> Value {
+        let content = if draft["content"].is_null() {
+            Value::new_array()
+        } else {
+            draft["content"].clone()
+        };
+        let mut message = object! {role:"custom", customType:draft["customType"].clone(), content:content,
+        timestamp:draft["timestamp"].as_u64().unwrap_or_else(session::millis)};
+        for field in ["display", "details"] {
+            if draft.has_key(field) {
+                message[field] = draft[field].clone();
+            }
+        }
+        message
+    }
+    pub(crate) fn custom_turn_input(draft: &Value) -> Result<Value, Error> {
+        if !draft["customType"].is_string() {
+            return Err("Missing custom message type".into());
+        }
+        Ok(Self::custom_message(draft))
+    }
+
+    pub(crate) fn receive_custom_message(
+        &mut self,
+        draft: Value,
+        options: &Value,
+        busy: bool,
+    ) -> Result<Option<Value>, Error> {
+        let message = Self::custom_turn_input(&draft)?;
+        if options["deliverAs"] == "nextTurn" {
+            self.next_turn_custom.push(message);
+            return Ok(None);
+        }
+        if busy && options["triggerTurn"] == false {
+            self.deferred_custom.push(message);
+            return Ok(None);
+        }
+        if options["triggerTurn"] == true {
+            self.triggered_messages
+                .push_back(crate::rpc::StartedInput::Custom(message));
+            return Ok(None);
+        }
+        self.store_custom_message(&message)?;
+        Ok(Some(message))
+    }
+
+    fn store_custom_message(&mut self, message: &Value) -> Result<(), Error> {
+        self.session
+            .as_mut()
+            .ok_or("Missing session")?
+            .append_custom_message(message)?;
+        self.estimate
+            .observe(message, message["timestamp"].as_u64().unwrap_or_default());
+        if let Some(decoded) = session_message::decode(message)? {
+            self.messages.push(decoded)?;
+        }
+        Ok(())
+    }
+
+    fn publish_custom_message_entry(&self, sink: &Events) -> Result<(), Error> {
+        if let (Some(channel), Some(session)) = (&sink.channel, &self.session) {
+            channel
+                .send(crate::rpc::Input::Entry(
+                    session.transcript.last().unwrap().clone(),
+                    None,
+                ))
+                .map_err(|_| "RPC output closed")?;
+        }
+        Ok(())
+    }
+
+    fn append_turn_input(
+        &mut self,
+        input: crate::rpc::TurnInput,
+        sink: &mut Events,
+        new_messages: &mut Value,
+    ) -> Result<(), Error> {
+        match input {
+            crate::rpc::TurnInput::User((text, images)) => {
+                self.user(text, images, sink, new_messages)
+            }
+            crate::rpc::TurnInput::Custom(message) => {
+                self.append_prompt_message(&message, sink, new_messages)
+            }
+        }
+    }
+    fn emit_custom_message(&self, message: &Value, sink: &Events) -> Result<(), Error> {
+        self.publish_custom_message_entry(sink)?;
+        sink.emit(object! {"type":"message_start",message:message.clone()})?;
+        sink.end(message)
+    }
+
+    fn flush_deferred_custom(&mut self, sink: &Events) -> Result<(), Error> {
+        let rpc_custom = sink.queue.as_ref().map_or_else(Vec::new, |queue| {
+            std::mem::take(&mut queue.lock().unwrap().deferred_custom)
+        });
+        for draft in rpc_custom
+            .into_iter()
+            .chain(std::mem::take(&mut self.deferred_custom))
+        {
+            let message = Self::custom_message(&draft);
+            self.store_custom_message(&message)?;
+            self.emit_custom_message(&message, sink)?;
+        }
+        Ok(())
+    }
+
+    fn prompt_loadout(&self, names: &Value) -> Value {
+        if !names.is_array() {
+            return self.definitions.clone();
+        }
+        names
+            .members()
+            .filter_map(Value::as_str)
+            .filter_map(|name| {
+                self.definitions
+                    .members()
+                    .find(|d| d["function"]["name"] == name)
+                    .cloned()
+                    .or_else(|| self.extensions.direct_definition(name))
+                    .or_else(|| self.mcp.active_definition(name))
+                    .or_else(|| {
+                        self.prompt_resources
+                            .available_builtins
+                            .iter()
+                            .find(|tool| **tool == name)
+                            .map(|tool| tools::definitions(&[*tool]).array_remove(0))
+                    })
+            })
+            .collect::<Vec<_>>()
+            .into()
+    }
+
+    fn current_system(&self) -> Result<Value, Error> {
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let history = session.projected_messages()?;
+        Ok(self.system_from_history(&history))
+    }
+
+    fn synthetic_system_head(&self, history: &[Value]) -> Option<&Value> {
+        // Pi transcripts can carry the initial prompt and loadout in one message.
+        // Sessions that begin with deltas still need their configured baseline.
+        let has_head = history.first().is_some_and(|message| {
+            message["role"] == "system"
+                && message["sections"]["preamble"].is_string()
+                && message["sections"]["cwd"].is_string()
+        });
+        (!has_head).then_some(&self.prompt_resources.system_message)
+    }
+
+    fn system_from_history(&self, history: &[Value]) -> Value {
+        session_message::current_system(
+            self.synthetic_system_head(history)
+                .into_iter()
+                .chain(history.iter()),
+        )
+        .unwrap_or(Value::Null)
+    }
+
+    fn apply_pending_loadout(&mut self) -> Result<bool, Error> {
+        let Some(names) = self.extensions.take_active_tools() else {
+            return Ok(false);
+        };
+        let definitions = self.prompt_loadout(&names);
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+        self.estimate
+            .replace_system(prompt, &self.definitions, prompt, &definitions);
+        self.definitions = definitions;
+        self.extensions.update_tools(&self.definitions)?;
+        Ok(true)
+    }
+
+    fn prepare_prompt_options(
+        &mut self,
+        options: &Value,
+        update_sections: bool,
+        sink: &Events,
+    ) -> Result<Option<Value>, Error> {
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let history = session.projected_messages()?;
+        let current = session_message::current_system(history.iter()).unwrap_or(Value::Null);
+        let mut sections = if options["sections"].is_object() {
+            options["sections"].clone()
+        } else {
+            let mut sections = if update_sections {
+                let mut sections = self.prompt_resources.system_message["sections"].clone();
+                self.mcp.append_servers_section(&mut sections);
+                if sections.has_key("tools") {
+                    let selected: Vec<_> = self
+                        .definitions
+                        .members()
+                        .filter_map(|definition| definition["function"]["name"].as_str())
+                        .collect();
+                    system_prompt::tool_sections(&mut sections, &selected, &self.extensions.prompt);
+                }
+                sections
+            } else {
+                current["sections"].clone()
+            };
+            if !update_sections
+                && sections.has_key("tools")
+                && let Some(tools) = &self.unfiltered_tool_section
+            {
+                sections["tools"] = tools.clone();
+            }
+            sections
+        };
+        let definitions = self.prompt_loadout(&options["selectedTools"]);
+        if !update_sections && !options["sections"].is_object() && sections.has_key("tools") {
+            let selected: Vec<_> = definitions
+                .members()
+                .filter_map(|definition| definition["function"]["name"].as_str())
+                .collect();
+            let declared: Vec<_> = current["toolsAdded"]
+                .members()
+                .filter_map(|tool| tool["name"].as_str())
+                .collect();
+            if selected != declared {
+                system_prompt::tool_sections(&mut sections, &selected, &self.extensions.prompt);
+            }
+        }
+        let loadout = self.extensions.prepare_loadout(&definitions, sink)?;
+        if self.extensions.has_loadout_hooks() {
+            self.unfiltered_tool_section =
+                sections.has_key("tools").then(|| sections["tools"].clone());
+            if sections.has_key("tools") && !loadout["hiddenDeclarations"].is_empty() {
+                hide_tool_snippets(&mut sections["tools"], &loadout);
+            }
+        }
+        let mut changed = Value::new_object();
+        for (name, content) in sections.entries() {
+            if current["sections"][name] != *content {
+                changed[name] = content.clone();
+            }
+        }
+        for (name, _) in current["sections"].entries() {
+            if !sections.has_key(name) {
+                changed[name] = Value::Null;
+            }
+        }
+        let mut update = object! {role:"system", content:"", timestamp:session::millis()};
+        if !changed.is_empty() {
+            update["sections"] = changed;
+        }
+        let previous = &current["toolsAdded"];
+        let added: Vec<_> = definitions
+            .members()
+            .map(|definition| loadout_tool(definition, &loadout))
+            .filter(|tool| !previous.members().any(|p| p == tool))
+            .collect();
+        let removed: Vec<_> = previous
+            .members()
+            .filter(|tool| {
+                !definitions
+                    .members()
+                    .any(|d| d["function"]["name"] == tool["name"])
+            })
+            .map(|tool| object! {name:tool["name"].clone()})
+            .collect();
+        if !added.is_empty() {
+            update["toolsAdded"] = added.into();
+        }
+        if !removed.is_empty() {
+            update["toolsRemoved"] = removed.into();
+        }
+        let mut rendered =
+            object! {role:"system",content:current["content"].as_str().unwrap_or_default()};
+        rendered["sections"] = sections;
+        let system = session_message::decode(&rendered)?.ok_or("Missing system prompt")?;
+        self.estimate.replace_system(
+            self.messages[0]["content"].as_str().unwrap_or_default(),
+            &self.definitions,
+            system["content"].as_str().unwrap_or_default(),
+            &definitions,
+        );
+        self.messages[0] = system;
+        self.definitions = definitions;
+        self.prepared_loadout = loadout;
+        self.extensions.update_tools(&self.definitions)?;
+        Ok((update.has_key("sections")
+            || update.has_key("toolsAdded")
+            || update.has_key("toolsRemoved"))
+        .then_some(update))
+    }
+
+    fn publish_prompt_update(
+        &mut self,
+        mut update: Value,
+        sink: &mut Events,
+        messages: &mut Value,
+    ) -> Result<(), Error> {
+        self.start_message(&update, sink)?;
+        if self.end_message(&mut update, sink)? {
+            let history = self
+                .session
+                .as_ref()
+                .ok_or("Missing session")?
+                .projected_messages()?;
+            let system =
+                session_message::current_system(history.iter().chain(std::iter::once(&update)))
+                    .ok_or("Missing system prompt")?;
+            let rendered = session_message::decode(&system)?.ok_or("Missing system prompt")?;
+            self.estimate.replace_system(
+                self.messages[0]["content"].as_str().unwrap_or_default(),
+                &self.definitions,
+                rendered["content"].as_str().unwrap_or_default(),
+                &self.definitions,
+            );
+            self.messages[0] = rendered;
+        }
+        self.record_message(&update, sink, true)?;
+        messages.push(update)?;
+        Ok(())
+    }
+
+    pub(crate) fn extension_context(&self, sink: &Events) -> Result<Value, Error> {
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let context = object! {
+            mode:sink.mode(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
+            projection:session_message::extension_projection(&session.transcript,session.leaf_id().as_str(),self.context_window()),labels:session::resolved_labels(&session.transcript),
+            file:session.path.to_str().filter(|p|!p.is_empty()),sessionName:session.name(),thinkingLevel:self.thinking(),
+            model:self.model_description(),systemPrompt:self.messages[0]["content"].clone(),busy:false,pending:false,trusted:self.prompt_resources.trusted
+        };
+        let mut context = context;
+        if sink.mode() == "tui" {
+            let (width, height) = crate::interactive::terminal_dimensions();
+            context["terminalSize"] = object! {columns:width,rows:height};
+            #[cfg(any(unix, windows))]
+            {
+                context["editorDraft"] = sink.editor_context();
+                context["externalEditor"] = self.settings.external_editor.as_str().into();
+            }
+        }
+        Ok(context)
+    }
+    fn route_virtual_request(
+        &mut self,
+        selected: &Connection,
+        failed: Option<(&Connection, &Value)>,
+        sink: &Events,
+    ) -> Result<Connection, Error> {
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let history = session.projected_messages()?;
+        let mut messages = Vec::new();
+        for message in &history {
+            if let Some(message) = session_message::router_message(message)? {
+                messages.push(message);
+            }
+        }
+        let mut request = object! {
+            model:selected.descriptor.clone(),thinkingLevel:selected.thinking,
+            reason:if failed.is_some() {"retry"} else if history.iter().rev()
+                .take_while(|message| message["role"] != "assistant")
+                .any(|message| message["role"] == "user") {"user"} else {"continuation"},
+            messages:messages
+        };
+        let providers = &self.prompt_resources.providers;
+        if let Some(previous) = history.iter().rev().find(|message| {
+            message["role"] == "assistant"
+                && message["stopReason"] != "error"
+                && message["stopReason"] != "aborted"
+        }) && let Some((provider, id)) = previous["provider"]
+            .as_str()
+            .zip(previous["model"].as_str())
+            && let Some(model) = crate::catalog::physical_model(provider, id, providers)?
+        {
+            request["previous"] = object! {model:model};
+            if previous.has_key("thinkingLevel") {
+                request["previous"]["thinkingLevel"] = previous["thinkingLevel"].clone();
+            }
+        }
+        if let Some((target, message)) = failed
+            && target.descriptor["api"] != "pi-virtual"
+        {
+            request["failed"] = object! {model:target.descriptor.clone(),thinkingLevel:target.thinking,message:message.clone()};
+        }
+        if let Some(entry) = session.branch_entries().find(|entry| {
+            entry["type"] == "custom"
+                && entry["customType"] == "pi.virtual-model-state"
+                && entry["data"]["provider"] == selected.provider.as_str()
+                && entry["data"]["modelId"] == selected.model.as_str()
+        }) {
+            request["state"] = entry["data"]["state"].clone();
+        }
+        let (target, route) = self.resolve_virtual_route(request, sink, &sink.cancel)?;
+        if route.has_key("state")
+            && let Some(session) = &mut self.session
+        {
+            session.append_entry(object! {
+                "type":"custom",customType:"pi.virtual-model-state",data:{
+                    provider:selected.provider.as_str(),modelId:selected.model.as_str(),state:route["state"].clone()
+                }
+            })?;
+            let entry = session.transcript.last().unwrap().clone();
+            Self::publish_appended_entry(entry, sink)?;
+        }
+        Ok(target)
+    }
+
+    fn resolve_virtual_route(
+        &self,
+        request: Value,
+        sink: &Events,
+        cancel: &provider::Cancellation,
+    ) -> Result<(Connection, Value), Error> {
+        let providers = &self.prompt_resources.providers;
+        let route = self.extensions.route_virtual_model(
+            request,
+            self.extension_context(sink)?,
+            cancel,
+            |event| sink.emit(event),
+        )?;
+        let target = Self::virtual_target(&route, providers, self.selected()?)?;
+        Ok((target, route))
+    }
+
+    fn virtual_target(
+        route: &Value,
+        providers: &crate::catalog::ProviderRegistrations,
+        selected: &Connection,
+    ) -> Result<Connection, Error> {
+        let provider = route["model"]["provider"]
+            .as_str()
+            .ok_or("Missing route provider")?;
+        let id = route["model"]["id"].as_str().ok_or("Missing route model")?;
+        let descriptor =
+            crate::catalog::physical_route(provider, id, providers).map_err(|error| {
+                format!(
+                    "Virtual model {}/{} routed to {error}",
+                    selected.provider, selected.model
+                )
+            })?;
+        let mut target = Connection::catalog_model(&descriptor, providers)?;
+        target.thinking = crate::thinking::clamp(
+            &target.descriptor,
+            route["thinkingLevel"].as_str().unwrap_or("off"),
+        );
+        target.transport.clone_from(&selected.transport);
+        target.http_timeouts = selected.http_timeouts;
+        target.provider_retries = selected.provider_retries;
+        Ok(target)
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn branch_summary_router(
+        &self,
+        sink: &Events,
+        cancel: provider::Cancellation,
+    ) -> Result<impl Fn(&Connection, &Value) -> Result<Connection, Error> + Send + use<>, Error>
+    {
+        let context = if self.selected()?.descriptor["api"] == "pi-virtual" {
+            Some(self.extension_context(sink)?)
+        } else {
+            None
+        };
+        let extensions = self.extensions.clone();
+        let providers = self.prompt_resources.providers.clone();
+        Ok(move |selected: &Connection, messages: &Value| {
+            let Some(context) = &context else {
+                return Ok(selected.clone());
+            };
+            let route = extensions.route_virtual_model(
+                Self::direct_route_request(selected, messages),
+                context.clone(),
+                &cancel,
+                |_| Ok(()),
+            )?;
+            Self::virtual_target(&route, &providers, selected)
+        })
+    }
+
+    fn direct_route_request(selected: &Connection, messages: &Value) -> Value {
+        object! {model:selected.descriptor.clone(),thinkingLevel:selected.thinking,
+        reason:"direct",messages:messages.clone()}
+    }
+
+    pub(crate) fn direct_model(
+        &self,
+        selected: &Connection,
+        messages: &Value,
+        sink: &Events,
+        cancel: &provider::Cancellation,
+    ) -> Result<Connection, Error> {
+        if selected.descriptor["api"] != "pi-virtual" {
+            return Ok(selected.clone());
+        }
+        self.resolve_virtual_route(Self::direct_route_request(selected, messages), sink, cancel)
+            .map(|(target, _)| target)
+    }
+
+    fn request_context(
+        &self,
+        connection: &Connection,
+        observer: Option<&crate::extensions::ProviderObserver>,
+        forced_prompt: Option<&str>,
+        sink: &Events,
+    ) -> Result<Option<(Value, Value)>, Error> {
+        let model = &connection.descriptor;
+        let transcript_api = connection.stream_host.is_some() || model["api"] == "pi-messages";
+        let hook = observer.filter(|h| h.listens("context") || h.listens("context_with_system"));
+        let loadout = &self.prepared_loadout;
+        let project_loadout =
+            !loadout["hiddenDeclarations"].is_empty() || !loadout["descriptions"].is_empty();
+        if !transcript_api
+            && hook.is_none()
+            && forced_prompt.is_none()
+            && !project_loadout
+            && model["compat"]["supportsMidConvoSystemMessages"] != true
+            && !self.messages[0]["content"].is_empty()
+        {
+            return Ok(None);
+        }
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let mut history = session.projected_messages()?;
+        let mut patch = Value::Null;
+        {
+            let system = session_message::current_system(history.iter()).unwrap_or(Value::Null);
+            let previous = &system["toolsAdded"];
+            let added: Vec<_> = self
+                .definitions
+                .members()
+                .map(|definition| loadout_tool(definition, loadout))
+                .filter(|tool| !previous.members().any(|p| p == tool))
+                .collect();
+            let removed: Vec<_> = previous
+                .members()
+                .filter(|tool| {
+                    !self
+                        .definitions
+                        .members()
+                        .any(|d| d["function"]["name"] == tool["name"])
+                })
+                .map(|tool| object! {name:tool["name"].clone()})
+                .collect();
+            if !added.is_empty() || !removed.is_empty() {
+                patch = object! {role:"system",content:"",toolsAdded:added,toolsRemoved:removed,timestamp:session::millis()};
+            }
+        }
+        let mut transcript = if let Some(hook) = hook {
+            hook.dispatch(&object! {"type":"context",patch:patch}, sink)?
+        } else {
+            if !patch.is_null() {
+                history.push(patch);
+            }
+            Value::from(history)
+        };
+        if !transcript.is_array() {
+            return Err("Expected an array of context messages".into());
+        }
+        if project_loadout {
+            for message in transcript
+                .members_mut()
+                .filter(|message| message["role"] == "system")
+            {
+                hide_tool_declarations(message, loadout);
+            }
+        }
+        if let Some(prompt) = forced_prompt {
+            let system =
+                session_message::current_system(transcript.members()).unwrap_or(Value::Null);
+            let mut head = object! {role:"system",content:prompt,timestamp:system["timestamp"].as_u64().unwrap_or_else(session::millis)};
+            if system.has_key("toolsAdded") {
+                head["toolsAdded"] = system["toolsAdded"].clone();
+            }
+            transcript = std::iter::once(head)
+                .chain(
+                    transcript
+                        .members()
+                        .filter(|message| message["role"] != "system")
+                        .cloned(),
+                )
+                .collect::<Vec<_>>()
+                .into();
+        }
+        if transcript_api {
+            let definitions = if !loadout.is_null() {
+                let mut projected = object! {toolsAdded:self.definitions.members().map(|definition| loadout_tool(definition,loadout)).collect::<Vec<_>>()};
+                hide_tool_declarations(&mut projected, loadout);
+                provider::tool_declarations(&projected["toolsAdded"])
+            } else {
+                self.definitions.clone()
+            };
+            Ok(Some((transcript, definitions)))
+        } else {
+            Ok(Some(provider::wire_context(&transcript, model)?))
+        }
+    }
+    fn notify_lifecycle(&self, event: &Value, sink: &Events) -> Result<Value, Error> {
+        if self
+            .extensions
+            .listens(event["type"].as_str().unwrap_or(""))
+        {
+            return self.extensions.lifecycle(
+                event,
+                self.lifecycle_context(event, sink)?,
+                &sink.cancel,
+                |update| sink.emit(update),
+            );
+        }
+        Ok(Value::Null)
+    }
+    fn lifecycle_context(&self, event: &Value, sink: &Events) -> Result<Value, Error> {
+        let mut context = self.tool_context(sink)?;
+        context["busy"] = (event["type"] != "agent_settled").into();
+        Ok(context)
+    }
+    fn emit_lifecycle(&self, mut event: Value, sink: &Events) -> Result<(), Error> {
+        self.notify_lifecycle(&event, sink)?;
+        if sink.fullscreen()
+            && matches!(
+                event["type"].as_str(),
+                Some("tool_execution_start" | "tool_execution_end")
+            )
+            && let Some(name) = event["toolName"].as_str()
+            && self.extension_commands().renders_tool(name)
+            && let Some(id) = event["toolCallId"].as_str()
+        {
+            let row = object! {id:id,name:name,args:event["args"].clone(),partial:event["type"]=="tool_execution_start",result:event["result"].clone(),error:event["isError"].clone()};
+            event["rendered"] = self
+                .extension_commands()
+                .render_tools(vec![row], crate::interactive::tool_display(self))[id]
+                .clone();
+        }
+        sink.emit(event)
+    }
+    fn start_turn(&mut self, index: &mut usize, sink: &Events) -> Result<(), Error> {
+        self.sync_rpc_selection();
+        if self.extensions.listens("turn_start") {
+            let context = self.tool_context(sink)?;
+            self.lifecycle_with_session_actions(
+                object! {"type":"turn_start",turnIndex:*index,timestamp:session::millis()},
+                context,
+                sink,
+            )?;
+        }
+        *index += 1;
+        sink.emit(object! {"type":"turn_start"})
+    }
+    fn lifecycle_with_session_actions(
+        &mut self,
+        event: Value,
+        context: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let commands = self.extension_commands().clone();
+        commands.lifecycle_with_session_actions(
+            event,
+            context,
+            &sink.cancel,
+            |update| sink.emit(update),
+            &mut |selection| self.handle_extension_action(selection, sink),
+        )
+    }
+    fn start_message(&self, message: &Value, sink: &Events) -> Result<(), Error> {
+        sink.set_usage(message["usage"].clone());
+        self.emit_lifecycle(
+            object! {"type":"message_start",message:message.clone()},
+            sink,
+        )
+    }
+    fn end_message(&mut self, message: &mut Value, sink: &Events) -> Result<bool, Error> {
+        let mut changed = false;
+        if self.extensions.listens("message_end") {
+            let event = object! {"type":"message_end",message:message.clone()};
+            let context = self.lifecycle_context(&event, sink)?;
+            let mut replacement = self.lifecycle_with_session_actions(event, context, sink)?;
+            if !replacement.is_null() {
+                if replacement["content"].is_null() {
+                    replacement["content"] = Value::new_array();
+                }
+                *message = replacement;
+                changed = true;
+            }
+        }
+        sink.end(message)?;
+        Ok(changed)
+    }
+    pub fn prompt(
+        &mut self,
+        prompt: String,
+        images: Vec<Value>,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        self.run_triggered_messages(sink)?;
+        let text = self.submit_prompt((prompt, images), "interactive", true, sink)?;
+        self.run_triggered_messages(sink)?;
+        Ok(text)
+    }
+
+    pub(crate) fn run_started_input(
+        &mut self,
+        input: crate::rpc::StartedInput,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        match input {
+            crate::rpc::StartedInput::User((prompt, images), expand) => {
+                self.prompt_ready_with_expansion(prompt, images, expand, sink)
+            }
+            crate::rpc::StartedInput::ExtensionUser(prompt, expand) => {
+                self.submit_prompt(prompt, "extension", expand, sink)
+            }
+            crate::rpc::StartedInput::Custom(message) => self.prompt_custom(message, sink),
+        }
+    }
+
+    fn submit_prompt(
+        &mut self,
+        prompt: crate::rpc::Prompt,
+        source: &str,
+        expand: bool,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        if expand && let Some((name, args)) = self.extensions.commands.resolve(&prompt.0) {
+            let context = self.extension_context(sink)?;
+            let commands = self.extensions.commands.clone();
+            commands.invoke(
+                name,
+                args,
+                context,
+                &sink.cancel,
+                |event| sink.emit(event),
+                &mut |selection| self.handle_extension_action(selection, sink),
+            )?;
+            return Ok(String::new());
+        }
+        if expand
+            && self.prompt_resources.providers.llama
+            && crate::llama::handles_command(&prompt.0)
+        {
+            eprintln!("/llama is available in interactive mode");
+            return Ok(String::new());
+        }
+        if expand
+            && let Some(args) = crate::mcp::command_arguments(&prompt.0)
+            && let Some((_, status)) = self.mcp_command(args, sink)?
+        {
+            if !status.is_empty() {
+                eprintln!("{status}");
+            }
+            return Ok(String::new());
+        }
+        let Some((text, images)) =
+            self.intercept_prompt(prompt, source, &Value::Null, false, sink)?
+        else {
+            return Ok(String::new());
+        };
+        self.prompt_ready_with_expansion(text, images, expand, sink)
+    }
+
+    fn intercept_prompt(
+        &mut self,
+        prompt: crate::rpc::Prompt,
+        source: &str,
+        delivery: &Value,
+        busy: bool,
+        sink: &Events,
+    ) -> Result<Option<crate::rpc::Prompt>, Error> {
+        if !self.extensions.commands.intercepts_input {
+            return Ok(Some(prompt));
+        }
+        let (text, images) = prompt;
+        let mut event = object! {"type":"input",text:text,source:source};
+        if !images.is_empty() {
+            event["images"] = session_message::blocks(&Value::from(images))?;
+        }
+        if let Some(delivery) = delivery.as_str() {
+            event["streamingBehavior"] = delivery.into();
+        }
+        let mut context = self.extension_context(sink)?;
+        context["busy"] = busy.into();
+        let commands = self.extensions.commands.clone();
+        let result = commands.input(
+            event,
+            context,
+            &sink.cancel,
+            |event| sink.emit(event),
+            &mut |selection| self.handle_extension_action(selection, sink),
+        )?;
+        if result["action"] == "handled" {
+            return Ok(None);
+        }
+        Ok(Some(crate::input::prompt_parts(
+            &result["text"],
+            &result["images"],
+        )?))
+    }
+
+    fn expand_prompt(&self, prompt: String, sink: &Events) -> Result<String, Error> {
+        self.prompt_resources.expand(prompt, |error| {
+            if sink.mode() == "rpc" {
+                return sink.emit(error);
+            }
+            eprintln!(
+                "Extension error ({}): {}",
+                error["extensionPath"], error["error"]
+            );
+            Ok(())
+        })
+    }
+
+    fn prompt_ready_with_expansion(
+        &mut self,
+        prompt: String,
+        mut images: Vec<Value>,
+        expand: bool,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        let mut prompt = if expand {
+            self.expand_prompt(prompt, sink)?
+        } else {
+            prompt
+        };
+        let Some(connection) = &self.connection else {
+            return Err(crate::catalog::missing_api_key("unknown").into());
+        };
+        connection.preflight()?;
+        if connection.descriptor["api"] != "pi-virtual" {
+            self.check_threshold(sink)?;
+        }
+        self.apply_pending_loadout()?;
+        let before_start = if self.extensions.listens("before_agent_start") {
+            let mut base = self.prompt_resources.system_message["sections"].clone();
+            self.mcp.append_servers_section(&mut base);
+            let mut available: Vec<_> = self
+                .definitions
+                .members()
+                .filter_map(|tool| tool["function"]["name"].as_str())
+                .collect();
+            let selected = available.clone();
+            available.extend(self.prompt_resources.available_builtins.iter().copied());
+            available.extend(self.extensions.direct_names());
+            let mcp_active = self.mcp.active_names();
+            available.extend(mcp_active.iter().map(String::as_str));
+            let mut snippets = Value::new_object();
+            let mut guidelines = Value::new_object();
+            for name in &available {
+                if let Some(prompt) = self.extensions.prompt.get(*name) {
+                    snippets[*name] = prompt["snippet"].clone();
+                    guidelines[*name] = prompt["guidelines"].clone();
+                } else if let Some((snippet, rules)) = system_prompt::builtin_prompt(name) {
+                    snippets[*name] = snippet.into();
+                    guidelines[*name] = rules.to_vec().into();
+                }
+            }
+            let mut event = object! {"type":"before_agent_start",prompt:prompt.as_str(),systemPromptOptions:object!{
+                cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
+                selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
+            },baseSections:base,availableTools:available};
+            if !images.is_empty() {
+                event["images"] = session_message::blocks(&Value::from(images.clone()))?;
+            }
+            let context = self.extension_context(sink)?;
+            if let (Some(turns), Some(channel)) = (&sink.preflight_turns, &sink.channel) {
+                use std::sync::{
+                    Arc,
+                    atomic::{AtomicBool, Ordering},
+                };
+                let discarded = Arc::new(AtomicBool::new(false));
+                let watch = crate::extensions::PreflightWatch::new(
+                    channel.clone(),
+                    crate::rpc::PreflightCompletion {
+                        nested: sink.preflight_turn,
+                        request: sink.preflight_request.clone(),
+                        discarded: discarded.clone(),
+                    },
+                    sink.cancel.clone(),
+                );
+                let commands = self.extension_commands().clone();
+                let result = commands.lifecycle_with_preflight(
+                    event,
+                    context,
+                    &sink.cancel,
+                    |update| sink.emit(update),
+                    &mut |selection| self.handle_extension_action(selection, sink),
+                    Some((turns, watch)),
+                )?;
+                if discarded.load(Ordering::Acquire) {
+                    return Ok(String::new());
+                }
+                result
+            } else {
+                self.lifecycle_with_session_actions(event, context, sink)?
+            }
+        } else {
+            Value::Null
+        };
+        if !images.is_empty() {
+            let selected = &self.selected()?.descriptor;
+            let routed = crate::context::routed_model(
+                selected,
+                self.session
+                    .iter()
+                    .flat_map(session::Session::branch_entries),
+                &self.prompt_resources.providers,
+            );
+            let limits = &routed.as_ref().unwrap_or(selected)["inputLimits"]["images"]["resize"];
+            crate::input::normalize_prompt_images(
+                &mut prompt,
+                &mut images,
+                limits,
+                self.settings.resize_images,
+            );
+        }
+        self.run_inference(
+            crate::rpc::TurnInput::User((prompt, images)),
+            &before_start,
+            sink,
+        )
+    }
+
+    pub(crate) fn prompt_custom(
+        &mut self,
+        message: Value,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        self.selected()?.preflight()?;
+        self.apply_pending_loadout()?;
+        self.run_inference(crate::rpc::TurnInput::Custom(message), &Value::Null, sink)
+    }
+
+    pub(crate) fn run_triggered_messages(&mut self, sink: &mut Events) -> Result<(), Error> {
+        if sink.channel.is_none()
+            && let Some(queue) = &sink.queue
+        {
+            queue.lock().unwrap().modes = self.settings.queue_modes;
+        }
+        while !sink.cancel.aborted() {
+            let Some(message) = self.triggered_messages.pop_front() else {
+                break;
+            };
+            self.run_started_input(message, sink)?;
+        }
+        Ok(())
+    }
+
+    fn run_preflight_turn(
+        &mut self,
+        turn: crate::rpc::PreflightInput,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        use crate::rpc::{Input, PreflightFailure, StartedInput};
+        let channel = sink.channel.as_ref().ok_or("Missing RPC channel")?;
+        let event = match turn.input {
+            StartedInput::Custom(_) => "send_message",
+            _ => "send_user_message",
+        };
+        let mut nested = Events::new(true);
+        nested.channel = Some(channel.clone());
+        nested.cancel = sink.cancel.clone();
+        nested.queue = sink.queue.clone();
+        nested.preflight_turns = sink.preflight_turns.clone();
+        nested.preflight_turn = true;
+        let rpc_prompt = turn.request.is_some();
+        nested.preflight_request = turn.request;
+        let error = self
+            .run_started_input(turn.input, &mut nested)
+            .err()
+            .and_then(|error| {
+                if rpc_prompt {
+                    nested
+                        .preflight_request
+                        .take()
+                        .map(|cmd| PreflightFailure::Prompt(cmd, error.to_string()))
+                } else {
+                    Some(PreflightFailure::Extension(event, error.to_string()))
+                }
+            });
+        let (finished, ready) = std::sync::mpsc::sync_channel(1);
+        channel
+            .send(Input::PreflightTurnFinished(error, finished))
+            .map_err(|_| "RPC output closed")?;
+        ready.recv()?;
+        Ok(())
+    }
+
+    pub(crate) fn release_preflight_turns(&self, sink: &Events) {
+        if let (Some(turns), Some(channel)) = (&sink.preflight_turns, &sink.channel) {
+            let remaining = turns.lock().unwrap().take().unwrap_or_default();
+            for input in remaining {
+                if channel
+                    .send(crate::rpc::Input::LaunchAfterSettled(input))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn run_inference(
+        &mut self,
+        input: crate::rpc::TurnInput,
+        before_start: &Value,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        if !sink.preflight_turn
+            && let Some(turns) = &sink.preflight_turns
+        {
+            // Stop accepting preflight turns and run everything queued before
+            // the prompt crosses into the streaming phase.
+            let pending = turns.lock().unwrap().take().unwrap_or_default();
+            for input in pending {
+                if sink.cancel.aborted() {
+                    sink.channel
+                        .as_ref()
+                        .ok_or("Missing RPC channel")?
+                        .send(crate::rpc::Input::LaunchAfterSettled(input))
+                        .map_err(|_| "RPC output closed")?;
+                } else {
+                    self.run_preflight_turn(input, sink)?;
+                }
+            }
+        }
+        if let Some(tx) = &sink.channel {
+            let (started, ready) = std::sync::mpsc::sync_channel(1);
+            tx.send(crate::rpc::Input::PromptStarted(
+                started,
+                sink.preflight_turn,
+                sink.preflight_request.take(),
+            ))
+            .map_err(|_| "RPC output closed")?;
+            if ready.recv()? {
+                self.session.as_mut().unwrap().sync_run_journal();
+                self.rebuild_session_history()?;
+            }
+        }
+        let mut result = self.run_turns(Some(input), before_start, sink);
+        while !sink.cancel.aborted() {
+            // Input may arrive during automatic compaction after the turn's
+            // last queue check. Deliver it before the agent_before_settle hook.
+            let pending = result.is_ok()
+                && sink
+                    .queue
+                    .as_ref()
+                    .is_some_and(|queue| queue.lock().unwrap().has_messages());
+            if !pending {
+                if !self.extensions.listens("agent_before_settle") {
+                    break;
+                }
+                let aborted = result.is_err()
+                    && self
+                        .session
+                        .as_ref()
+                        .and_then(|session| {
+                            session
+                                .transcript
+                                .iter()
+                                .rev()
+                                .find(|entry| entry["message"]["role"] == "assistant")
+                        })
+                        .is_some_and(|entry| entry["message"]["stopReason"] == "aborted");
+                let outcome = if aborted {
+                    "aborted"
+                } else if result.is_err() {
+                    "error"
+                } else {
+                    "completed"
+                };
+                if !self
+                    .run_boundary(object! {"type":"agent_before_settle",outcome:outcome}, sink)?
+                {
+                    break;
+                }
+            }
+            result = self.run_turns(None, before_start, sink);
+        }
+        self.sync_rpc_selection();
+        self.cache_warmer
+            .update_context(|| self.extension_context(sink));
+        self.cache_warmer
+            .reconcile(self.settings.cache_warming_mode, true);
+        self.publish_cache_warms(sink)?;
+        self.flush_deferred_custom(sink)?;
+        if self.extensions.listens("agent_settled") {
+            if let Some(tx) = &sink.channel {
+                tx.send(crate::rpc::Input::Settling)
+                    .map_err(|_| "RPC output closed")?;
+            }
+            let event = object! {"type":"agent_settled"};
+            let context = self.lifecycle_context(&event, sink)?;
+            self.lifecycle_with_session_actions(event, context, sink)?;
+        }
+        result
+    }
+    fn run_boundary(&mut self, mut event: Value, sink: &Events) -> Result<bool, Error> {
+        use crate::extensions::boundary;
+        let kind = if event["type"] == "turn_end" {
+            "turn_end"
+        } else {
+            "agent_before_settle"
+        };
+        let mut drafts = Value::new_array();
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let mut context = boundary::preview(session, &drafts, sink, kind)?;
+        let mut should_continue = false;
+        for index in 0usize.. {
+            event["handlerIndex"] = index.into();
+            event["entries"] = drafts;
+            event["continue"] = should_continue.into();
+            event["context"] = context.clone();
+            let extension_context = self.lifecycle_context(&event, sink)?;
+            let response =
+                self.lifecycle_with_session_actions(event.clone(), extension_context, sink)?;
+            drafts = response["entries"].clone();
+            should_continue = response["continue"].as_bool().unwrap_or(false);
+            let session = self.session.as_ref().ok_or("Missing session")?;
+            match boundary::preview(session, &drafts, sink, kind) {
+                Ok(next) => context = next,
+                Err(error) => {
+                    boundary::report(
+                        sink,
+                        kind,
+                        &response["path"],
+                        format!("Invalid boundary entries: {error}"),
+                    )?;
+                    if response["more"] != true {
+                        drafts = Value::new_array();
+                        should_continue = false;
+                        context = boundary::preview(session, &drafts, sink, kind)?;
+                    }
+                }
+            }
+            if response["more"] != true {
+                break;
+            }
+        }
+        for draft in drafts.members() {
+            let session = self.session.as_mut().ok_or("Missing session")?;
+            let previous = session.transcript.len();
+            boundary::append(session, draft)?;
+            if previous != session.transcript.len() {
+                let entry = session.transcript.last().unwrap().clone();
+                self.publish_projection(sink)?;
+                sink.emit(object! {"type":"entry_appended",entry:entry})?;
+            }
+        }
+        if !drafts.is_empty() {
+            self.rebuild_session_history()?;
+        }
+        if should_continue && context["canContinue"] != true {
+            boundary::report(
+                sink,
+                kind,
+                &Value::from("<boundary>"),
+                format!("{kind} requested continuation without runnable model context"),
+            )?;
+        }
+        Ok(!sink.cancel.aborted()
+            && context["canContinue"] == true
+            && (should_continue
+                || kind == "agent_before_settle" && !context["pendingMessages"].is_empty()))
+    }
+    pub(crate) fn rebuild_session_history(&mut self) -> Result<(), Error> {
+        let mut messages = json::array![self.messages[0].clone()];
+        let mut estimate = crate::context::Estimate::system(
+            self.messages[0]["content"].as_str().unwrap_or(""),
+            &self.definitions,
+        );
+        for message in self.session.as_ref().unwrap().projected_messages()? {
+            if message["role"] == "system" {
+                continue;
+            }
+            if let Some(decoded) = session_message::decode(&message)? {
+                estimate.observe(&message, message["timestamp"].as_u64().unwrap_or(0));
+                messages.push(decoded)?;
+            }
+        }
+        self.cache_warmer.cancel("conversation context changed");
+        self.messages = messages;
+        self.estimate = estimate;
+        Ok(())
+    }
+
+    pub(crate) fn restore_tree_loadout(&mut self) -> Result<(), Error> {
+        let history = self
+            .session
+            .as_ref()
+            .ok_or("Missing session")?
+            .projected_messages()?;
+        let Some(first) = history.iter().find(|message| message["role"] == "system") else {
+            return Ok(());
+        };
+        // Tagged Pi starts with a full prompt. Older local sessions store
+        // their first change relative to the configured prompt.
+        let full_prompt = first["sections"].has_key("cwd")
+            || (first["sections"].is_null()
+                && first["content"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+                && first["toolsRemoved"].is_null());
+        let base = (!full_prompt).then_some(&self.prompt_resources.system_message);
+        let Some(system) = session_message::current_system(base.into_iter().chain(history.iter()))
+        else {
+            return Ok(());
+        };
+        let names: Value = system["toolsAdded"]
+            .members()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect::<Vec<_>>()
+            .into();
+        for name in names.members().filter_map(Value::as_str) {
+            self.mcp.activate(name, &mut self.definitions);
+        }
+        self.definitions = self.prompt_loadout(&names);
+        self.messages[0] = session_message::decode(&system)?.ok_or("Missing system prompt")?;
+        self.prepared_loadout = Value::Null;
+        self.unfiltered_tool_section = None;
+        self.extensions.take_active_tools();
+        self.extensions.update_tools(&self.definitions)?;
+        Ok(())
+    }
+
+    fn finish_turn(
+        &mut self,
+        next_index: usize,
+        message: &Value,
+        results: Value,
+        sink: &Events,
+    ) -> Result<bool, Error> {
+        self.sync_rpc_selection();
+        let mut requested = false;
+        if self.extensions.listens("turn_end") {
+            let session = self.session.as_ref().ok_or("Missing session")?;
+            // Only this turn's tool results and non-message session entries
+            // can follow its persisted assistant message.
+            let mut result_ids = Vec::new();
+            let assistant = session.transcript.iter().rev().find(|entry| {
+                if entry["type"] != "message" {
+                    return false;
+                }
+                if entry["message"]["role"] == "toolResult" {
+                    result_ids.push(entry["id"].clone());
+                }
+                entry["message"]["role"] == "assistant"
+            });
+            if let Some(entry) = assistant.filter(|entry| entry["message"] == *message) {
+                let id = entry["id"].clone();
+                result_ids.reverse();
+                let outcome = match message["stopReason"].as_str() {
+                    Some("error") => "error",
+                    Some("aborted") => "aborted",
+                    _ => "completed",
+                };
+                requested = self.run_boundary(object!{"type":"turn_end",turnIndex:next_index-1,
+                    message:message.clone(),toolResults:results.clone(),messageEntryId:id,toolResultEntryIds:result_ids,outcome:outcome},sink)?;
+            } else {
+                crate::extensions::boundary::report(
+                    sink,
+                    "turn_end",
+                    &Value::from("<boundary>"),
+                    "turn_end could not resolve the persisted assistant entry ID".to_owned(),
+                )?;
+            }
+        }
+        sink.turn_end(message, results)?;
+        self.flush_deferred_custom(sink)?;
+        Ok(requested)
+    }
+    fn run_turns(
+        &mut self,
+        prompt: Option<crate::rpc::TurnInput>,
+        before_start: &Value,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        let providers = &self.prompt_resources.providers;
+        if providers.has_virtual_models()
+            && let (Some(session), Some(selected)) = (&mut self.session, &self.connection)
+            && let Some((provider, id)) =
+                session.branch_model(|p, id| providers.virtual_model(p, id).is_some())
+            && (provider != selected.provider || id != selected.model)
+            && (selected.descriptor["api"] == "pi-virtual"
+                || providers.virtual_model(provider, id).is_some())
+        {
+            session.select_model(&selected.provider, &selected.model)?;
+        }
+        let prepare_before_start = prompt.is_some() && self.extensions.has_loadout_hooks();
+        let user_prompt = matches!(&prompt, Some(crate::rpc::TurnInput::User(_)));
+        let prepared = if prepare_before_start {
+            self.prepare_prompt_options(before_start, user_prompt, sink)?
+        } else {
+            None
+        };
+        self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+        let mut turn_index = 0;
+        self.start_turn(&mut turn_index, sink)?;
+        let mut new_messages = Value::new_array();
+        let allow_follow = prompt.is_none();
+        if let Some(input) = prompt {
+            let update = if prepare_before_start {
+                prepared
+            } else {
+                self.prepare_prompt_options(before_start, user_prompt, sink)?
+            };
+            if let Some(update) = update {
+                self.publish_prompt_update(update, sink, &mut new_messages)?;
+            }
+            self.append_turn_input(input, sink, &mut new_messages)?;
+            if user_prompt {
+                let rpc_custom = sink.queue.as_ref().map_or_else(Vec::new, |queue| {
+                    std::mem::take(&mut queue.lock().unwrap().next_turn_custom)
+                });
+                for draft in rpc_custom
+                    .into_iter()
+                    .chain(std::mem::take(&mut self.next_turn_custom))
+                {
+                    self.append_prompt_message(&draft, sink, &mut new_messages)?;
+                }
+                for draft in before_start["messages"].members() {
+                    self.append_prompt_message(draft, sink, &mut new_messages)?;
+                }
+            }
+        }
+        for input in sink.dequeue(allow_follow)? {
+            self.append_turn_input(input, sink, &mut new_messages)?;
+        }
+        let mut attempts = 0;
+        let mut overflow_attempted = false;
+        let mut failed_route: Option<(Connection, Value)> = None;
+        let mut loadout_prepared = !allow_follow;
+        loop {
+            self.sync_rpc_selection();
+            let changed = self.refresh_mcp_tools(sink)?;
+            if (!loadout_prepared || changed)
+                && let Some(update) = self.prepare_prompt_options(&Value::Null, false, sink)?
+            {
+                self.publish_prompt_update(update, sink, &mut new_messages)?;
+            }
+            loadout_prepared = false;
+            if let Some(connection) = self.connection.as_mut() {
+                connection.refresh_registration(&self.prompt_resources.providers)?;
+                connection.transport.clone_from(&self.settings.transport);
+                connection.http_timeouts = self.settings.http_timeouts;
+                connection.provider_retries = self.settings.provider_retries;
+            }
+            let selected = self.selected()?.clone();
+            let virtual_model = selected.descriptor["api"] == "pi-virtual";
+            let (conn, route_error) = if virtual_model {
+                match self.route_virtual_request(
+                    &selected,
+                    failed_route
+                        .as_ref()
+                        .map(|(target, message)| (target, message)),
+                    sink,
+                ) {
+                    Ok(target) => (target, None),
+                    Err(error) => (selected, Some(error)),
+                }
+            } else {
+                (selected, None)
+            };
+            failed_route = None;
+            if virtual_model
+                && route_error.is_none()
+                && self.settings.auto_compaction.get()
+                && let Some(window) = conn.descriptor["contextWindow"].as_u64().filter(|n| *n > 0)
+                && let Some(session) = &self.session
+                && session
+                    .branch_entries()
+                    .take_while(|entry| entry["type"] != "compaction")
+                    .any(|entry| entry["message"]["role"] == "assistant")
+            {
+                let mut branch: Vec<_> = session.branch_entries().collect();
+                branch.reverse();
+                let projection = session_message::project_with_sources(branch.clone());
+                let tokens = crate::context::projected_usage(&branch, &projection).tokens;
+                let reserve = self
+                    .settings
+                    .compaction
+                    .tokens("reserveTokens", self.selected()?)?;
+                if tokens.saturating_add(reserve) > window {
+                    self.auto_compact(sink, "threshold", false)?;
+                }
+            }
+            let now = session::millis();
+            let empty = object! {role:"assistant",content:json::JsonValue::Null};
+            let initial = session_message::encode(&empty, &conn, now, None, None)?;
+            let publish_start = |message: &Value, sink: &Events| self.start_message(message, sink);
+            let start = provider::MessageStart::new(&initial, &publish_start);
+            let mut stream = crate::stream::Stream::default();
+            let response = if let Some(error) = route_error {
+                Err(error)
+            } else {
+                let observer = self.extensions.observe_provider(
+                    || self.extension_context(sink),
+                    &sink.cancel,
+                    true,
+                )?;
+                let context = self.request_context(
+                    &conn,
+                    observer.as_ref(),
+                    before_start["systemPrompt"].as_str(),
+                    sink,
+                )?;
+                let (messages, definitions) = context
+                    .as_ref()
+                    .map(|(m, d)| (m, d))
+                    .unwrap_or((&self.messages, &self.definitions));
+                if let Some(session) = &self.session
+                    && let Some(id) = session.header["id"].as_str()
+                {
+                    let last = session
+                        .branch_entries()
+                        .find(|e| e["type"] == "message" && e["message"]["role"] == "assistant");
+                    let tokens = last.map_or(0, |e| {
+                        crate::cache_warmer::prompt_tokens(&e["message"]["usage"])
+                    });
+                    self.cache_warmer.start(
+                        self.settings.cache_warming_mode,
+                        &conn,
+                        tokens,
+                        || {
+                            Ok(crate::cache_warmer::Replay {
+                                connection: conn.clone(),
+                                messages: messages.clone(),
+                                tools: definitions.clone(),
+                                session_id: id.to_owned(),
+                                block_images: self.settings.block_images,
+                                extensions: if observer.is_some()
+                                    || self.extensions.listens("cache_warming_decision")
+                                {
+                                    Some((
+                                        self.extensions.clone(),
+                                        std::sync::Arc::new(std::sync::Mutex::new(
+                                            self.extension_context(sink)?,
+                                        )),
+                                    ))
+                                } else {
+                                    None
+                                },
+                                notify: sink.channel.clone(),
+                            })
+                        },
+                    );
+                }
+                sink.set_message_update_hook(
+                    observer
+                        .as_ref()
+                        .and_then(|hook| hook.message_update_context()),
+                    &initial,
+                );
+                sink.run_with_message_updates(|| {
+                    provider::complete(
+                        &conn,
+                        messages,
+                        definitions,
+                        &provider::RequestOptions {
+                            observer: observer.as_ref(),
+                            message_start: Some(&start),
+                            output_limit: self.estimate.output_limit(&conn.descriptor),
+                            block_images: self.settings.block_images,
+                            cache_session: self
+                                .session
+                                .as_ref()
+                                .and_then(|s| s.header["id"].as_str()),
+                        },
+                        &mut stream,
+                        sink,
+                    )
+                })
+            };
+            let needs_start = !start.emitted();
+            let mut assistant = initial;
+            stream.finish_message(&mut assistant, &conn.descriptor);
+            let transport_failed = response.is_err();
+            let mut reply = match response {
+                Ok((reply, reason)) => {
+                    assistant["stopReason"] = match reason.as_str() {
+                        "stop" | "end" => "stop",
+                        "length" => "length",
+                        "function_call" | "tool_calls" => "toolUse",
+                        _ => {
+                            assistant["errorMessage"] =
+                                format!("Provider finish_reason: {reason}").into();
+                            "error"
+                        }
+                    }
+                    .into();
+                    reply
+                }
+                Err(error) => {
+                    assistant["stopReason"] =
+                        if sink.cancel.aborted() || assistant["stopReason"] == "aborted" {
+                            "aborted"
+                        } else {
+                            "error"
+                        }
+                        .into();
+                    assistant["errorMessage"] = error.to_string().into();
+                    Value::Null
+                }
+            };
+            assistant["thinkingLevel"] = conn.thinking.into();
+            let start_result = if needs_start {
+                self.start_message(&assistant, sink)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = start_result {
+                sink.set_message_update_hook(None, &assistant);
+                return Err(error);
+            }
+            let stream_edited = sink.finish_message_updates(&mut assistant)?;
+            sink.flush_updates()?;
+            if (self.end_message(&mut assistant, sink)? || stream_edited)
+                && let Some(decoded) = session_message::decode(&assistant)?
+            {
+                reply = decoded;
+            }
+            let stop = assistant["stopReason"].as_str().unwrap_or("stop");
+            if !transport_failed || !matches!(stop, "aborted" | "error") {
+                self.estimate.observe(&assistant, now);
+            }
+            self.publish_cache_warms(sink)?;
+            self.cache_warmer
+                .tokens(crate::cache_warmer::prompt_tokens(&assistant["usage"]));
+            self.record(&assistant, sink)?;
+            new_messages.push(assistant.clone())?;
+            if transport_failed && matches!(stop, "aborted" | "error") {
+                if virtual_model {
+                    failed_route = Some((conn.clone(), assistant.clone()));
+                }
+                self.finish_turn(turn_index, &assistant, Value::new_array(), sink)?;
+                let error = assistant["errorMessage"]
+                    .as_str()
+                    .unwrap_or("Request failed")
+                    .to_owned();
+                if crate::compaction::overflow_error(
+                    &error,
+                    assistant["provider"].as_str().unwrap_or(""),
+                ) {
+                    if self.recover_overflow(sink, &mut overflow_attempted, false)? {
+                        self.start_turn(&mut turn_index, sink)?;
+                        continue;
+                    }
+                } else if !sink.cancel.aborted()
+                    && let Some(delay) = self.settings.retry.delay(attempts, &error)
+                {
+                    let rpc = sink.mode() == "rpc";
+                    if rpc {
+                        let messages = std::mem::replace(&mut new_messages, Value::new_array());
+                        let mut event = object! {"type":"agent_end",messages:messages};
+                        self.notify_lifecycle(&event, sink)?;
+                        let will_retry =
+                            !sink.cancel.aborted() && self.settings.retry.enabled.get();
+                        event["willRetry"] = will_retry.into();
+                        sink.emit(event)?;
+                        if !will_retry {
+                            return Err(error.into());
+                        }
+                    }
+                    attempts += 1;
+                    sink.cancel.begin_retry();
+                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.max,delayMs:delay,errorMessage:error.as_str()})?;
+                    self.omit_last_attempt(sink)?;
+                    if sink.cancel.wait_for_retry(delay) {
+                        if rpc {
+                            self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+                            turn_index = 0;
+                        }
+                        self.start_turn(&mut turn_index, sink)?;
+                        continue;
+                    }
+                    sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:"Retry cancelled"})?;
+                    if rpc {
+                        return Err(error.into());
+                    }
+                } else if attempts > 0 {
+                    sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;
+                }
+                self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                return Err(AssistantFailure(error).into());
+            }
+            let mut results = json::JsonValue::new_array();
+            if attempts > 0 {
+                let mut event = object! {"type":"auto_retry_end",success:!matches!(stop,"error"|"aborted"),attempt:attempts};
+                if matches!(stop, "error" | "aborted") {
+                    event["finalError"] = assistant["errorMessage"].clone();
+                }
+                sink.emit(event)?;
+                attempts = 0;
+            }
+            let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
+            let cut_short = stop == "length"
+                && reply["tool_calls"].is_empty()
+                && assistant["usage"]["output"].as_u64().unwrap_or(0) < desired;
+            let overflow = stop == "error"
+                && crate::compaction::overflow_error(
+                    assistant["errorMessage"].as_str().unwrap_or(""),
+                    &conn.provider,
+                );
+            if !matches!(stop, "error" | "aborted") {
+                self.messages.push(
+                    session_message::decode(&assistant)?.ok_or("Missing assistant message")?,
+                )?;
+            }
+            if reply["tool_calls"].is_empty() || matches!(stop, "error" | "aborted") {
+                let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
+                if (cut_short || overflow)
+                    && self.recover_overflow(sink, &mut overflow_attempted, cut_short)?
+                {
+                    if virtual_model {
+                        failed_route = Some((conn.clone(), assistant.clone()));
+                    }
+                    self.start_turn(&mut turn_index, sink)?;
+                    continue;
+                }
+                if matches!(stop, "error" | "aborted") {
+                    self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                    return Err(AssistantFailure(assistant["errorMessage"].to_string()).into());
+                }
+                let final_text = reply["content"]
+                    .as_str()
+                    .ok_or("Missing assistant text")?
+                    .to_owned();
+                let pending = sink.dequeue(true)?;
+                if pending.is_empty() && !requested {
+                    self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                    self.check_threshold(sink)?;
+                    return Ok(final_text);
+                }
+                self.start_turn(&mut turn_index, sink)?;
+                for input in pending {
+                    self.append_turn_input(input, sink, &mut new_messages)?;
+                }
+                continue;
+            }
+            let mut terminate_batch = true;
+            for call in reply["tool_calls"].members() {
+                self.sync_rpc_selection();
+                self.refresh_mcp_tools(sink)?;
+                let name = call["function"]["name"]
+                    .as_str()
+                    .ok_or("Missing tool name")?;
+                let arguments = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
+                    .unwrap_or_else(|_| json::JsonValue::new_object());
+                self.emit_lifecycle(object!{"type":"tool_execution_start",toolName:name,toolCallId:call["id"].clone(),args:arguments.clone()},sink)?;
+                let invocation = ToolInvocation {
+                    name,
+                    id: &call["id"],
+                    nested: None,
+                };
+                let result = if stop == "length" {
+                    Err(format!("Tool call \"{name}\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.").into())
+                } else {
+                    self.with_tool_hooks(
+                        invocation,
+                        arguments,
+                        &sink.cancel,
+                        sink,
+                        |agent, args| agent.dispatch_tool(call, name, args, sink),
+                    )
+                };
+                let is_error = result.as_ref().map_or(true, |r| r["isError"] == true);
+                let payload = result.unwrap_or_else(|e|object!{content:json::array![object!{"type":"text",text:e.to_string()}],details:Value::new_object()});
+                self.emit_lifecycle(object!{"type":"tool_execution_end",toolName:name,toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error},sink)?;
+                terminate_batch &= payload["terminate"] == true;
+                let mut result = payload;
+                result.remove("terminate");
+                result.remove("structuredContent");
+                result["role"] = "toolResult".into();
+                result["toolName"] = name.into();
+                result["toolCallId"] = call["id"].clone();
+                result["timestamp"] = session::millis().into();
+                result["isError"] = is_error.into();
+                self.start_message(&result, sink)?;
+                self.end_message(&mut result, sink)?;
+                let tool = session_message::decode(&result)?.ok_or("Unknown tool result")?;
+                self.estimate
+                    .observe(&result, result["timestamp"].as_u64().unwrap_or(0));
+                self.record(&result, sink)?;
+                results.push(result.clone())?;
+                new_messages.push(result)?;
+                self.messages.push(tool)?;
+            }
+            let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
+            let pending = if terminate_batch {
+                sink.dequeue(true)?
+            } else {
+                Vec::new()
+            };
+            if terminate_batch && pending.is_empty() && !requested {
+                self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                self.check_threshold(sink)?;
+                return Ok(reply["content"].as_str().unwrap_or("").to_owned());
+            }
+            self.start_turn(&mut turn_index, sink)?;
+            let pending = if terminate_batch {
+                pending
+            } else {
+                sink.dequeue(false)?
+            };
+            for input in pending {
+                self.append_turn_input(input, sink, &mut new_messages)?;
+            }
+        }
+    }
+}

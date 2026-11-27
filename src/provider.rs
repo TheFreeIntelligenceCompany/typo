@@ -1,0 +1,1522 @@
+pub(crate) mod classifier_http;
+pub(crate) mod http_idle;
+use crate::Error;
+use json::{JsonValue as Value, object};
+use std::process::Child;
+use std::sync::{Arc, Mutex};
+use std::{
+    io::{Read, Write},
+    process::Stdio,
+};
+
+pub(crate) fn truncate_error_body(body: &str) -> std::borrow::Cow<'_, str> {
+    const MAX_BODY_CHARS: usize = 4000;
+    let length = body.encode_utf16().count();
+    if length <= MAX_BODY_CHARS {
+        return body.into();
+    }
+    let prefix: Vec<_> = body.encode_utf16().take(MAX_BODY_CHARS).collect();
+    format!(
+        "{}... [truncated {} chars]",
+        String::from_utf16_lossy(&prefix),
+        length - MAX_BODY_CHARS
+    )
+    .into()
+}
+
+pub(crate) fn error_value_present(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Boolean(value) => *value,
+        Value::Number(_) => value.as_f64().is_some_and(|number| number != 0.0),
+        _ => value.as_str().is_none_or(|text| !text.is_empty()),
+    }
+}
+
+pub(crate) fn sdk_error_payload(value: &Value) -> std::borrow::Cow<'_, str> {
+    if !error_value_present(value) {
+        return "".into();
+    }
+    let message = &value["message"];
+    if !error_value_present(message) {
+        value.dump().into()
+    } else if let Some(text) = message.as_str() {
+        text.into()
+    } else {
+        message.dump().into()
+    }
+}
+
+pub(crate) fn responses_error_message(model: &Value, mut message: String) -> String {
+    if model["api"] == "openai-responses"
+        && message.contains("subscription_sharing_usage_limit_exceeded")
+    {
+        message.push_str("\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage");
+    }
+    message
+}
+
+fn sdk_http_message(status: u16, body: &str, payload: Option<&Value>) -> String {
+    let text = payload.map_or_else(|| body.into(), sdk_error_payload);
+    if text.is_empty() {
+        format!("{status} status code (no body)")
+    } else {
+        format!("{status} {text}")
+    }
+}
+
+fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Error {
+    let response = json::parse(body).ok();
+    if crate::google::uses_api(model) {
+        return response
+            .map_or_else(
+                || object! {error:{message:body,code:status,status:reason}}.dump(),
+                |value| value.dump(),
+            )
+            .into();
+    }
+    if model["api"] == "anthropic-messages" {
+        return sdk_http_message(status, body, response.as_ref()).into();
+    }
+    let payload = response.as_ref().map(|value| {
+        if value["error"].is_null() {
+            value
+        } else {
+            &value["error"]
+        }
+    });
+    let sdk_message = sdk_http_message(status, body, payload);
+    let normalized_body = payload
+        .filter(|value| value.is_object() && !value.is_empty())
+        .map(Value::dump);
+    let body = normalized_body.as_deref().map(truncate_error_body);
+    let separate = body.as_deref().filter(|body| !sdk_message.contains(*body));
+    match model["api"].as_str() {
+        Some("openai-responses" | "azure-openai-responses") => {
+            let provider = if model["api"] == "azure-openai-responses" {
+                "Azure OpenAI"
+            } else if model["provider"] == "openai" {
+                "OpenAI"
+            } else {
+                model["provider"].as_str().unwrap_or("")
+            };
+            let message = separate.unwrap_or(&sdk_message);
+            responses_error_message(model, format!("{provider} API error ({status}): {message}"))
+                .into()
+        }
+        _ => {
+            let mut message = separate.map_or(sdk_message, |body| format!("{status}: {body}"));
+            if let Some(raw) = payload.and_then(|value| value["metadata"]["raw"].as_str())
+                && !message.contains(raw)
+            {
+                message.push('\n');
+                message.push_str(raw);
+            }
+            message.into()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RetrySettings {
+    max_retries: u32,
+    max_delay_ms: u64,
+}
+
+impl RetrySettings {
+    pub(crate) fn load(settings: &json::JsonValue) -> Self {
+        let provider = &settings["retry"]["provider"];
+        Self {
+            max_retries: provider["maxRetries"].as_u32().unwrap_or_default(),
+            max_delay_ms: provider["maxRetryDelayMs"].as_u64().unwrap_or(60_000),
+        }
+    }
+
+    pub(crate) fn apply(&mut self, options: &json::JsonValue) {
+        if let Some(retries) = options["maxRetries"].as_u32() {
+            self.max_retries = retries;
+        }
+        if let Some(delay) = options["maxRetryDelayMs"].as_u64() {
+            self.max_delay_ms = delay;
+        }
+    }
+}
+#[derive(Default)]
+struct ActiveRequest {
+    retry_wait: bool,
+    aborted: bool,
+    children: Vec<Arc<Mutex<Child>>>,
+}
+
+pub(crate) struct ActiveTransport<'a> {
+    cancel: &'a Cancellation,
+    child: Arc<Mutex<Child>>,
+}
+
+impl Drop for ActiveTransport<'_> {
+    fn drop(&mut self) {
+        self.cancel
+            .0
+            .lock()
+            .unwrap()
+            .children
+            .retain(|child| !Arc::ptr_eq(child, &self.child));
+    }
+}
+#[derive(Default, Clone)]
+pub struct Cancellation(
+    Arc<Mutex<ActiveRequest>>,
+    Arc<std::sync::Condvar>,
+    Option<std::time::Instant>,
+);
+impl Cancellation {
+    pub(crate) fn with_timeout(duration: std::time::Duration) -> Self {
+        Self(
+            Default::default(),
+            Default::default(),
+            std::time::Instant::now().checked_add(duration),
+        )
+    }
+
+    pub fn abort(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.aborted = true;
+        self.1.notify_all();
+        for child in &state.children {
+            let _ = child.lock().unwrap().kill();
+        }
+    }
+
+    pub(crate) fn track(&self, child: &Arc<Mutex<Child>>) -> Result<ActiveTransport<'_>, Error> {
+        let mut state = self.0.lock().unwrap();
+        if state.aborted || self.deadline_exceeded() {
+            let mut child = child.lock().unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Request aborted".into());
+        }
+        state.children.push(child.clone());
+        Ok(ActiveTransport {
+            cancel: self,
+            child: child.clone(),
+        })
+    }
+    pub fn begin_retry(&self) {
+        self.0.lock().unwrap().retry_wait = true;
+    }
+    pub fn abort_retry(&self) {
+        self.0.lock().unwrap().retry_wait = false;
+        self.1.notify_all();
+    }
+    pub fn wait_for_retry(&self, delay: u64) -> bool {
+        let state = self.0.lock().unwrap();
+        let (mut state, _) = self
+            .1
+            .wait_timeout_while(state, std::time::Duration::from_millis(delay), |s| {
+                s.retry_wait && !s.aborted
+            })
+            .unwrap();
+        let proceed = state.retry_wait && !state.aborted;
+        state.retry_wait = false;
+        proceed
+    }
+    pub fn aborted(&self) -> bool {
+        self.0.lock().unwrap().aborted || self.deadline_exceeded()
+    }
+
+    fn deadline_exceeded(&self) -> bool {
+        self.2
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+    }
+}
+pub(crate) fn config_value(s: &str) -> String {
+    format!(
+        "\"{}\"",
+        s.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    )
+}
+
+fn is_image_block(part: &json::JsonValue) -> bool {
+    matches!(part["type"].as_str(), Some("image_url" | "image"))
+}
+
+pub(crate) fn filter_images<'a>(
+    content: &'a json::JsonValue,
+    vision: bool,
+    blocked: bool,
+    tool: bool,
+) -> std::borrow::Cow<'a, json::JsonValue> {
+    if (!blocked && vision) || !content.members().any(is_image_block) {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    let note = if blocked {
+        "Image reading is disabled."
+    } else if tool {
+        "(tool image omitted: model does not support images)"
+    } else {
+        "(image omitted: model does not support images)"
+    };
+    let mut parts = Vec::new();
+    let mut previous = false;
+    for part in content.members() {
+        if is_image_block(part) {
+            if !previous {
+                parts.push(object! {"type":"text",text:note});
+            }
+            previous = true;
+        } else {
+            previous = part["text"] == note;
+            parts.push(part.clone());
+        }
+    }
+    std::borrow::Cow::Owned(parts.into())
+}
+fn chat_tools(
+    mut tools: json::JsonValue,
+    model: &json::JsonValue,
+) -> Result<json::JsonValue, Error> {
+    for tool in tools.members_mut() {
+        if let Some(grammar) = crate::responses::GrammarTool::resolve(model, tool)? {
+            *tool = object! {
+                "type":"custom", custom:{
+                    name:grammar.name,
+                    description:tool["function"]["description"].clone(),
+                    format:{"type":"grammar",grammar:{syntax:grammar.syntax,definition:grammar.definition}}
+                }
+            };
+            continue;
+        }
+        tool.remove("constrainedSampling");
+        if model["compat"]["supportsStrictMode"] == true {
+            let function = &mut tool["function"];
+            let strict = crate::tools::prefers_strict(function);
+            function["strict"] = strict.into();
+            if strict {
+                crate::tools::close_builtin_schema(&mut function["parameters"]);
+            }
+        }
+    }
+    Ok(tools)
+}
+
+fn wire_messages(
+    messages: &json::JsonValue,
+    model: &json::JsonValue,
+    blocked: bool,
+    developer_role: bool,
+    grammar_properties: &std::collections::BTreeMap<String, String>,
+) -> Result<json::JsonValue, Error> {
+    let vision = model["input"].members().any(|v| v == "image");
+    let mut out = Vec::new();
+    let mut messages = messages.members().peekable();
+    while let Some(msg) = messages.next() {
+        if msg["role"] != "tool" {
+            let mut wire = msg.clone();
+            let source = wire.remove("_sourceBlocks");
+            wire.remove("_chatGrammarTools");
+            if msg["role"] == "assistant" {
+                wire.remove("reasoning");
+                crate::chat_reasoning::assistant_content(&mut wire, &source, model);
+                if wire["content"].is_empty() && wire["tool_calls"].is_empty() {
+                    continue;
+                }
+                if !grammar_properties.is_empty() && wire["tool_calls"].is_array() {
+                    for call in wire["tool_calls"].members_mut() {
+                        let name = &call["function"]["name"];
+                        let Some(property) =
+                            name.as_str().and_then(|name| grammar_properties.get(name))
+                        else {
+                            continue;
+                        };
+                        let arguments =
+                            json::parse(call["function"]["arguments"].as_str().unwrap_or(""))?;
+                        let input = arguments[property].as_str().ok_or_else(|| {
+                            format!("Grammar tool call \"{name}\" requires argument \"{property}\" to be a string.")
+                        })?;
+                        *call = object! {id:call["id"].clone(),"type":"custom",custom:{name:name.clone(),input:input}};
+                    }
+                }
+                let deepseek = model["provider"] == "deepseek"
+                    || model["baseUrl"]
+                        .as_str()
+                        .is_some_and(|url| url.to_ascii_lowercase().contains("deepseek.com"));
+                if model["reasoning"] == true
+                    && model["compat"]["requiresReasoningContentOnAssistantMessages"]
+                        .as_bool()
+                        .unwrap_or(deepseek)
+                    && !wire.has_key("reasoning_content")
+                {
+                    wire["reasoning_content"] = "".into();
+                }
+            }
+            if msg["role"] == "system" {
+                if msg.has_key("tools") {
+                    wire["tools"] = chat_tools(wire.remove("tools"), model)?;
+                } else if developer_role {
+                    wire["role"] = "developer".into();
+                }
+            }
+            if msg["role"] == "user" && msg["content"].is_array() {
+                let filtered = filter_images(&msg["content"], vision, blocked, false);
+                let parts: Vec<_> = filtered
+                    .members()
+                    .filter(|part| part["type"] != "text" || part["text"].as_str() != Some(""))
+                    .cloned()
+                    .collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                wire["content"] = parts.into();
+            }
+            out.push(wire);
+            continue;
+        }
+        let mut tool = msg;
+        let mut images = Vec::new();
+        loop {
+            let content = filter_images(&tool["content"], vision, blocked, true);
+            let text = content.as_str().map(str::to_owned).unwrap_or_else(|| {
+                content
+                    .members()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            let has_images = content.members().any(|p| p["type"] == "image_url");
+            let text = if !text.is_empty() {
+                text
+            } else if has_images {
+                "(see attached image)".into()
+            } else {
+                "(no tool output)".into()
+            };
+            let mut entry =
+                object! {role:"tool",tool_call_id:tool["tool_call_id"].clone(),content:text};
+            if model["compat"]["requiresToolResultName"] == true && tool["name"].is_string() {
+                entry["name"] = tool["name"].clone();
+            }
+            out.push(entry);
+            if vision && !blocked {
+                images.extend(
+                    content
+                        .members()
+                        .filter(|p| p["type"] == "image_url")
+                        .cloned(),
+                );
+            }
+            if let Some(next) = messages.next_if(|m| m["role"] == "tool") {
+                tool = next;
+            } else {
+                break;
+            }
+        }
+        if model["compat"]["requiresAssistantAfterToolResult"] == true
+            && (!images.is_empty() || messages.peek().is_some_and(|m| m["role"] == "user"))
+        {
+            out.push(object! {role:"assistant",content:"I have processed the tool results."});
+        }
+        if !images.is_empty() {
+            let mut content =
+                vec![object! {"type":"text",text:"Attached image(s) from tool result:"}];
+            content.append(&mut images);
+            out.push(object! {role:"user",content:content});
+        }
+    }
+    Ok(out.into())
+}
+pub struct MessageStart<'a> {
+    initial: &'a json::JsonValue,
+    emit: &'a dyn Fn(&json::JsonValue, &crate::events::Events) -> Result<(), Error>,
+    emitted: std::cell::Cell<bool>,
+}
+
+impl<'a> MessageStart<'a> {
+    pub fn new(
+        initial: &'a json::JsonValue,
+        emit: &'a dyn Fn(&json::JsonValue, &crate::events::Events) -> Result<(), Error>,
+    ) -> Self {
+        Self {
+            initial,
+            emit,
+            emitted: std::cell::Cell::new(false),
+        }
+    }
+
+    pub fn emitted(&self) -> bool {
+        self.emitted.get()
+    }
+
+    pub fn publish(
+        &self,
+        partial: Option<&json::JsonValue>,
+        sink: &crate::events::Events,
+    ) -> Result<(), Error> {
+        if self.emitted.replace(true) {
+            return Ok(());
+        }
+        if let Some(partial) = partial {
+            (self.emit)(partial, sink)
+        } else {
+            let mut partial = self.initial.clone();
+            partial["stopReason"] = "pending".into();
+            (self.emit)(&partial, sink)
+        }
+    }
+}
+pub struct RequestOptions<'a> {
+    pub message_start: Option<&'a MessageStart<'a>>,
+    pub observer: Option<&'a crate::extensions::ProviderObserver<'a>>,
+    pub output_limit: u64,
+    pub block_images: bool,
+    /// Summaries are one-off requests and do not write a prompt cache.
+    pub cache_session: Option<&'a str>,
+}
+
+impl RequestOptions<'_> {
+    pub fn long_cache(&self, supported: bool) -> bool {
+        self.cache_session.is_some()
+            && supported
+            && std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long")
+    }
+
+    pub fn cache_control(&self, supports_long: bool) -> Option<json::JsonValue> {
+        self.cache_session?;
+        let mut control = object! {"type":"ephemeral"};
+        if self.long_cache(supports_long) {
+            control["ttl"] = "1h".into();
+        }
+        Some(control)
+    }
+}
+
+fn mark_cached_text(message: &mut json::JsonValue, control: &json::JsonValue) -> bool {
+    let content = &mut message["content"];
+    if let Some(text) = content.as_str() {
+        if text.is_empty() {
+            return false;
+        }
+        *content = json::array![object! {"type":"text",text:text,cache_control:control.clone()}];
+        return true;
+    }
+    if let Some(part) = content.members_mut().rfind(|p| p["type"] == "text") {
+        part["cache_control"] = control.clone();
+        return true;
+    }
+    false
+}
+
+fn mark_cached_prompt(request: &mut json::JsonValue, control: &json::JsonValue) {
+    if let Some(system) = request["messages"]
+        .members_mut()
+        .find(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
+    {
+        mark_cached_text(system, control);
+    }
+    for message in request["messages"].members_mut().rev() {
+        if matches!(
+            message["role"].as_str(),
+            Some("assistant" | "user" | "tool")
+        ) && mark_cached_text(message, control)
+        {
+            break;
+        }
+    }
+    if request.has_key("tools")
+        && let Some(tool) = request["tools"].members_mut().last()
+    {
+        tool["cache_control"] = control.clone();
+    }
+}
+
+fn openai_request(
+    connection: &crate::connection::Connection,
+    messages: &json::JsonValue,
+    definitions: &json::JsonValue,
+    options: &RequestOptions,
+    grammar_properties: &std::collections::BTreeMap<String, String>,
+) -> Result<json::JsonValue, Error> {
+    let model = &connection.descriptor;
+    let compat = &model["compat"];
+    let legacy = matches!(
+        connection.provider.as_str(),
+        "deepseek"
+            | "moonshotai"
+            | "moonshotai-cn"
+            | "cloudflare-ai-gateway"
+            | "together"
+            | "nvidia"
+            | "ant-ling"
+            | "zai"
+            | "zai-coding-cn"
+    ) || [
+        "chutes.ai",
+        "api.moonshot.",
+        "gateway.ai.cloudflare.com",
+        "api.together.ai",
+        "api.together.xyz",
+        "integrate.api.nvidia.com",
+        "api.ant-ling.com",
+        "api.z.ai",
+        "open.bigmodel.cn",
+    ]
+    .iter()
+    .any(|host| connection.url.contains(host))
+        || connection.url.to_ascii_lowercase().contains("deepseek.com");
+    let nonstandard = legacy
+        || matches!(
+            connection.provider.as_str(),
+            "xai" | "cerebras" | "opencode" | "cloudflare-workers-ai"
+        )
+        || [
+            "api.x.ai",
+            "cerebras.ai",
+            "opencode.ai",
+            "api.cloudflare.com",
+        ]
+        .iter()
+        .any(|host| connection.url.contains(host));
+    let openrouter =
+        connection.provider == "openrouter" || connection.url.contains("openrouter.ai");
+    let developer_role = model["reasoning"] == true
+        && compat["supportsDeveloperRole"]
+            .as_bool()
+            .unwrap_or(if openrouter {
+                connection.model.starts_with("anthropic/")
+                    || connection.model.starts_with("openai/")
+            } else {
+                !nonstandard
+            });
+    let mut request = object! {model: connection.model.as_str(), messages: wire_messages(messages,model,options.block_images,developer_role,grammar_properties)?, stream:true};
+    if compat["supportsUsageInStreaming"] != false {
+        request["stream_options"] = object! {include_usage:true};
+    }
+    if compat["supportsStore"].as_bool().unwrap_or(!nonstandard) {
+        request["store"] = false.into();
+    }
+    let field = match compat["maxTokensField"].as_str() {
+        Some("max_tokens") => "max_tokens",
+        None if legacy => "max_tokens",
+        _ => "max_completion_tokens",
+    };
+    request[field] = options.output_limit.into();
+    if !definitions.is_empty()
+        || messages
+            .members()
+            .any(|m| m["role"] == "tool" || !m["tool_calls"].is_empty())
+    {
+        request["tools"] = chat_tools(definitions.clone(), model)?;
+        if !definitions.is_empty() && compat["zaiToolStream"] == true {
+            request["tool_stream"] = true.into();
+        }
+    }
+    if compat["vllmPriority"].is_number() {
+        request["priority"] = compat["vllmPriority"].clone();
+    }
+    if let Some(choice) = &connection.operation_tool_choice
+        && (choice.is_object() || choice.as_str().is_some_and(|s| !s.is_empty()))
+    {
+        request["tool_choice"] = choice.clone();
+    }
+    let supports_long = compat["supportsLongCacheRetention"]
+        .as_bool()
+        .unwrap_or_else(|| {
+            !matches!(
+                connection.provider.as_str(),
+                "together"
+                    | "cloudflare-workers-ai"
+                    | "cloudflare-ai-gateway"
+                    | "nvidia"
+                    | "ant-ling"
+            ) && ![
+                "api.together.ai",
+                "api.together.xyz",
+                "api.cloudflare.com",
+                "gateway.ai.cloudflare.com",
+                "integrate.api.nvidia.com",
+                "api.ant-ling.com",
+            ]
+            .iter()
+            .any(|host| connection.url.contains(host))
+        });
+    let long_cache = options.long_cache(supports_long);
+    if let Some(session) = options.cache_session
+        && (connection.url.contains("api.openai.com") || long_cache)
+    {
+        request["prompt_cache_key"] = session.chars().take(64).collect::<String>().into();
+    }
+    if long_cache {
+        request["prompt_cache_retention"] = "24h".into();
+    }
+    let anthropic_cache = compat["cacheControlFormat"].as_str().map_or_else(
+        || connection.provider == "openrouter" && connection.model.starts_with("anthropic/"),
+        |format| format == "anthropic",
+    );
+    if anthropic_cache && let Some(control) = options.cache_control(supports_long) {
+        mark_cached_prompt(&mut request, &control);
+    }
+    crate::thinking::configure(
+        &mut request,
+        &connection.descriptor,
+        connection.thinking,
+        &connection.thinking_budgets,
+    );
+    if compat["openRouterRouting"].is_object() {
+        request["provider"] = compat["openRouterRouting"].clone();
+    }
+    let mut gateway = json::JsonValue::new_object();
+    for field in ["only", "order"] {
+        if compat["vercelGatewayRouting"][field].is_array() {
+            gateway[field] = compat["vercelGatewayRouting"][field].clone();
+        }
+    }
+    if !gateway.is_empty() {
+        request["providerOptions"] = object! {gateway:gateway};
+    }
+    for (key, value) in model["samplingParams"].entries() {
+        request[key] = value.clone();
+    }
+    Ok(request)
+}
+pub(crate) fn transcript_tool(definition: &json::JsonValue) -> json::JsonValue {
+    let mut tool = definition["function"].clone();
+    if definition.has_key("constrainedSampling") {
+        tool["constrainedSampling"] = definition["constrainedSampling"].clone();
+    }
+    tool
+}
+
+pub(crate) fn tool_declarations(tools: &json::JsonValue) -> json::JsonValue {
+    tools
+        .members()
+        .map(|tool| {
+            let mut f = tool.clone();
+            let sampling = f.remove("constrainedSampling");
+            let mut definition = object! {type:"function",function:f};
+            if !sampling.is_null() {
+                definition["constrainedSampling"] = sampling;
+            }
+            definition
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+pub fn wire_context(
+    transcript: &json::JsonValue,
+    model: &json::JsonValue,
+) -> Result<(json::JsonValue, json::JsonValue), Error> {
+    let system = crate::session_message::current_system(transcript.members());
+    let collapse = model["compat"]["supportsMidConvoSystemMessages"] != true;
+    let mut names = std::collections::HashSet::new();
+    let anchored = !collapse
+        && ((model["api"] == "openai-completions"
+            && model["compat"]["supportsMidConvoToolAdditions"] == true)
+            || (crate::responses::uses_api(model)
+                && (model["compat"]["supportsAdditionalTools"] == true
+                    || model["compat"]["supportsToolSearch"] == true)))
+        && transcript
+            .members()
+            .filter(|m| m["role"] == "system")
+            .all(|m| {
+                m["toolsRemoved"].is_empty()
+                    && m["toolsAdded"]
+                        .members()
+                        .all(|tool| names.insert(tool["name"].as_str()))
+            });
+    let initial = transcript
+        .members()
+        .next()
+        .filter(|m| m["role"] == "system");
+    let anthropic_changes = model["api"] == "anthropic-messages"
+        && !collapse
+        && model["compat"]["supportsMidConvoToolChanges"] == true;
+    let mut declared = std::collections::HashMap::new();
+    let native_changes = anthropic_changes
+        && initial.is_some_and(|m| !m["toolsAdded"].is_empty())
+        && transcript
+            .members()
+            .filter(|m| m["role"] == "system")
+            .flat_map(|m| m["toolsAdded"].members())
+            .all(|tool| {
+                declared
+                    .insert(tool["name"].as_str(), tool)
+                    .is_none_or(|previous| previous == tool)
+            });
+    let declarations = if anchored || native_changes {
+        initial
+    } else {
+        system.as_ref()
+    }
+    .map(|m| tool_declarations(&m["toolsAdded"]))
+    .unwrap_or_else(json::JsonValue::new_array);
+    let mut output = Vec::new();
+    if collapse
+        && let Some(system) = system
+        && let Some(message) = crate::session_message::decode(&system)?
+        && !message["content"].is_empty()
+    {
+        output.push(message);
+    }
+    for (index, message) in transcript.members().enumerate() {
+        if message["role"] == "system" {
+            if collapse {
+                continue;
+            }
+            if index > 0 {
+                if anchored
+                    && model["api"] == "openai-completions"
+                    && !message["toolsAdded"].is_empty()
+                {
+                    output.push(
+                        object! {role:"system",tools:tool_declarations(&message["toolsAdded"])},
+                    );
+                }
+                let text = crate::session_message::system_update(message);
+                let responses_tools = anchored
+                    && crate::responses::uses_api(model)
+                    && !message["toolsAdded"].is_empty();
+                if responses_tools
+                    || !text.is_empty()
+                    || (native_changes
+                        && (!message["toolsAdded"].is_empty()
+                            || !message["toolsRemoved"].is_empty()))
+                {
+                    let mut update = object! {role:"system",content:text};
+                    if responses_tools {
+                        update["_responseTools"] = tool_declarations(&message["toolsAdded"]);
+                        update["_systemUpdate"] = true.into();
+                    }
+                    if matches!(
+                        model["api"].as_str(),
+                        Some("anthropic-messages" | "openai-codex-responses")
+                    ) {
+                        update["_systemUpdate"] = true.into();
+                        if native_changes {
+                            update["toolsAdded"] = message["toolsAdded"].clone();
+                            update["toolsRemoved"] = message["toolsRemoved"].clone();
+                        }
+                    }
+                    output.push(update);
+                }
+                continue;
+            }
+        }
+        if let Some(decoded) = crate::session_message::decode(message)?
+            && (decoded["role"] != "system" || !decoded["content"].is_empty())
+        {
+            output.push(decoded);
+        }
+    }
+    if anthropic_changes && let Some(first) = output.first_mut() {
+        first["_nativeToolChanges"] = native_changes.into();
+    }
+    if model["api"] == "openai-completions"
+        && model["compat"]["supportsOpenAIGrammarTools"] == true
+        && !collapse
+        && let Some(first) = output.first_mut()
+    {
+        let mut tools = std::collections::BTreeMap::new();
+        for message in transcript.members().filter(|m| m["role"] == "system") {
+            for tool in message["toolsAdded"].members() {
+                tools.insert(tool["name"].as_str(), tool);
+            }
+        }
+        let grammars = tools
+            .into_values()
+            .filter(|tool| tool["constrainedSampling"]["type"] == "grammar")
+            .cloned()
+            .collect::<Vec<_>>();
+        first["_chatGrammarTools"] = tool_declarations(&grammars.into());
+    }
+    Ok((output.into(), declarations))
+}
+
+fn copilot_headers(options: &mut json::JsonValue, messages: &json::JsonValue) {
+    let agent = messages
+        .members()
+        .last()
+        .is_some_and(|m| m["role"] != "user");
+    let vision = messages.members().any(|m| {
+        matches!(m["role"].as_str(), Some("user" | "tool"))
+            && m["content"]
+                .members()
+                .any(|part| part["type"] == "image_url")
+    });
+    for (name, value) in [
+        ("X-Initiator", if agent { "agent" } else { "user" }),
+        ("Openai-Intent", "conversation-edits"),
+        ("Copilot-Vision-Request", "true"),
+    ] {
+        if (name != "Copilot-Vision-Request" || vision)
+            && !options.entries().any(|(k, _)| k.eq_ignore_ascii_case(name))
+        {
+            options[name] = value.into();
+        }
+    }
+}
+
+pub fn complete(
+    connection: &crate::connection::Connection,
+    messages: &json::JsonValue,
+    definitions: &json::JsonValue,
+    options: &RequestOptions,
+    stream: &mut crate::stream::Stream,
+    sink: &crate::events::Events,
+) -> Result<(json::JsonValue, String), Error> {
+    complete_inner(
+        connection,
+        messages,
+        definitions,
+        options,
+        stream,
+        sink,
+        false,
+    )
+}
+pub(crate) fn complete_warm(
+    connection: &crate::connection::Connection,
+    messages: &json::JsonValue,
+    definitions: &json::JsonValue,
+    options: &RequestOptions,
+    stream: &mut crate::stream::Stream,
+    sink: &crate::events::Events,
+) -> Result<(json::JsonValue, String), Error> {
+    complete_inner(
+        connection,
+        messages,
+        definitions,
+        options,
+        stream,
+        sink,
+        true,
+    )
+}
+fn complete_inner(
+    connection: &crate::connection::Connection,
+    messages: &json::JsonValue,
+    definitions: &json::JsonValue,
+    options: &RequestOptions,
+    stream: &mut crate::stream::Stream,
+    sink: &crate::events::Events,
+    warming: bool,
+) -> Result<(json::JsonValue, String), Error> {
+    let model = &connection.descriptor;
+    let observer = options.observer;
+    let (key, mut header_options) =
+        connection.prepare_headers(options.cache_session, &sink.cancel)?;
+    if let Some(hook) = observer.filter(|h| h.listens("before_provider_headers")) {
+        header_options = hook.dispatch(
+            &object! {"type":"before_provider_headers",headers:header_options},
+            sink,
+        )?;
+    }
+    if let Some(host) = &connection.stream_host {
+        let host = host.upgrade().ok_or("Custom provider host exited")?;
+        let mut options_json = object! {apiKey:key,timeoutMs:connection.http_timeouts.request_ms(),headers:header_options,maxTokens:options.output_limit,transport:connection.transport.as_str()};
+        if model["samplingParams"]["temperature"].is_number() {
+            options_json["temperature"] = model["samplingParams"]["temperature"].clone();
+        }
+        if warming {
+            options_json["maxRetries"] = 0.into();
+        }
+        if connection.thinking != "off" {
+            options_json["reasoning"] = connection.thinking.into();
+        }
+        if !connection.thinking_budgets.is_null() {
+            options_json["thinkingBudgets"] = connection.thinking_budgets.clone();
+        }
+        if let Some(id) = options.cache_session {
+            options_json["sessionId"] = id.into();
+        }
+        let vision = model["input"].members().any(|kind| kind == "image");
+        let filtered;
+        let messages = if vision && !options.block_images
+            || !messages
+                .members()
+                .any(|message| message["content"].members().any(is_image_block))
+        {
+            messages
+        } else {
+            filtered = json::JsonValue::from(
+                messages
+                    .members()
+                    .cloned()
+                    .map(|mut message| {
+                        let content = filter_images(
+                            &message["content"],
+                            vision,
+                            options.block_images,
+                            message["role"] == "toolResult",
+                        );
+                        if let std::borrow::Cow::Owned(content) = content {
+                            message["content"] = content;
+                        }
+                        message
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            &filtered
+        };
+        return host.stream_provider(
+            connection.description(),
+            messages,
+            options_json,
+            options.message_start,
+            stream,
+            sink,
+        );
+    }
+    let prepared;
+    let messages = if model["api"] == "pi-messages" {
+        messages
+    } else {
+        prepared = crate::tool_history::prepare(messages, model);
+        &prepared
+    };
+    if connection.provider == "github-copilot" {
+        copilot_headers(&mut header_options, messages);
+    }
+    let mut request = if model["api"] == "pi-messages" {
+        crate::pi_messages::request(connection, messages, options)
+    } else if crate::responses::uses_api(model) {
+        stream.responses.grammars = crate::responses::GrammarTools::resolve(model, definitions)?;
+        if model["api"] == "openai-responses" {
+            stream.responses.requested_service_tier = connection
+                .operation_service_tier
+                .as_ref()
+                .and_then(json::JsonValue::as_str)
+                .map(str::to_owned);
+        }
+        for msg in messages
+            .members()
+            .filter(|m| !m["_responseTools"].is_empty())
+        {
+            stream
+                .responses
+                .grammars
+                .extend(model, &msg["_responseTools"])?;
+        }
+        crate::responses::request(
+            connection,
+            messages,
+            definitions,
+            options,
+            &stream.responses.grammars,
+            &key,
+        )?
+    } else if crate::google::uses_api(model) {
+        crate::google::request(connection, messages, definitions, options)?
+    } else if model["api"] == "bedrock-converse-stream" {
+        crate::bedrock::request(connection, messages, definitions, options)?
+    } else if model["api"] == "mistral-conversations" {
+        crate::mistral::request(connection, messages, definitions, options)?
+    } else if model["api"] == "anthropic-messages" {
+        let subscription = crate::anthropic::subscription::active(&connection.provider, &key);
+        if subscription {
+            stream.anthropic.subscription_tools =
+                crate::anthropic::subscription::current_tools(definitions, messages);
+        }
+        let mut params =
+            crate::anthropic::request(connection, messages, definitions, options, subscription)?;
+        let betas = crate::anthropic::betas(model, &params, &header_options, subscription);
+        if !betas.is_empty() {
+            params["betas"] = betas.into();
+        }
+        params
+    } else {
+        if model["compat"]["supportsOpenAIGrammarTools"] == true {
+            let history = messages[0]["_chatGrammarTools"].members();
+            let tools = if messages[0].has_key("_chatGrammarTools") {
+                history
+            } else {
+                definitions.members()
+            };
+            for tool in tools {
+                if let Some(grammar) = crate::responses::GrammarTool::resolve(model, tool)? {
+                    stream
+                        .chat_grammar_properties
+                        .insert(grammar.name.to_owned(), grammar.property.to_owned());
+                }
+            }
+        }
+        openai_request(
+            connection,
+            messages,
+            definitions,
+            options,
+            &stream.chat_grammar_properties,
+        )?
+    };
+    if let Some(hook) = observer.filter(|h| h.listens("before_provider_request")) {
+        request = hook.dispatch(
+            &object! {"type":"before_provider_request",payload:request},
+            sink,
+        )?;
+    }
+    if model["api"] == "mistral-conversations" {
+        crate::mistral::wire(&mut request);
+    }
+    let response_hook = observer.filter(|h| h.listens("after_provider_response"));
+    let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));
+    let headers =
+        connection.finish_headers(&request, options.cache_session, &key, &header_options)?;
+    if model["api"] == "anthropic-messages" {
+        request.remove("betas");
+        request["stream"] = true.into();
+    }
+    let cancel = sink.cancel.clone();
+    let mistral = model["api"] == "mistral-conversations";
+    let bedrock = model["api"] == "bedrock-converse-stream";
+    let codex = model["api"] == "openai-codex-responses";
+    let pi_messages = model["api"] == "pi-messages";
+    let openai_nonstream =
+        crate::stream::uses_openai_sdk(model) && !error_value_present(&request["stream"]);
+    let include_headers =
+        pi_messages || bedrock || mistral || codex || openai_nonstream || response_hook.is_some();
+    let url = if bedrock {
+        let id = request.remove("modelId");
+        crate::bedrock::auth::endpoint(
+            model["baseUrl"].as_str(),
+            id.as_str().ok_or("Missing Bedrock modelId")?,
+            &connection.credential_env,
+        )?
+    } else {
+        connection.inference_url(&key)?
+    };
+    if codex && connection.transport != "sse" {
+        use crate::codex_responses::websocket;
+        let account = crate::codex_responses::account_id(&key)
+            .ok_or("Failed to extract accountId from token")?;
+        let ws = websocket::Options::new(connection, options.cache_session, &headers, &account)?;
+        if let Some(result) = websocket::complete(
+            ws,
+            &request,
+            &mut stream.responses,
+            model,
+            sink,
+            stream_hook,
+            options.message_start,
+        )? {
+            return Ok(result);
+        }
+    }
+    let retry_provider_request =
+        crate::google::uses_api(model) || model["api"] == "openai-completions";
+    let max_retries = if retry_provider_request && !warming {
+        connection.provider_retries.max_retries
+    } else {
+        0
+    };
+    for attempt in 0..=max_retries {
+        let mut retry = false;
+        let mut server_delay = None;
+        let response = post_with_headers(
+            connection,
+            &url,
+            &request,
+            headers.clone(),
+            include_headers,
+            &cancel,
+            |mut reader, head| {
+                let accepted = head
+                    .as_ref()
+                    .is_some_and(|(status, _, _)| (200..300).contains(status));
+                let headerless = head.is_none();
+                if let Some((status, reason, headers)) = head {
+                    if accepted && openai_nonstream {
+                        let body = crate::stream::read_openai_nonstream_response(
+                            &mut reader,
+                            model,
+                            status,
+                            &headers,
+                        )?;
+                        if let Some(hook) = response_hook {
+                            hook.dispatch(
+                                &object! {"type":"after_provider_response",status:status,headers:headers},
+                                sink,
+                            )?;
+                        }
+                        return crate::stream::consume_openai_nonstream_response(
+                            body,
+                            stream,
+                            model,
+                            sink,
+                            stream_hook,
+                            options.message_start,
+                        );
+                    }
+                    if bedrock {
+                        stream.bedrock.set_request_id(&headers["x-amzn-requestid"]);
+                    }
+                    if let Some(hook) = response_hook {
+                        hook.dispatch(
+                            &object! {"type":"after_provider_response",status:status,headers:headers.clone()},
+                            sink,
+                        )?;
+                    }
+                    if !accepted {
+                        if retry_provider_request && attempt < max_retries {
+                            retry = match headers["x-should-retry"].as_str() {
+                                Some("true") => true,
+                                Some("false") => false,
+                                _ => matches!(status, 408 | 409 | 429 | 500..),
+                            };
+                            if retry {
+                                server_delay = classifier_http::server_delay(&headers);
+                            }
+                        }
+                        let mut body = Vec::new();
+                        reader.read_to_end(&mut body)?;
+                        let body = String::from_utf8_lossy(&body);
+                        return Err(if pi_messages {
+                            stream
+                                .pi_messages
+                                .http_error(status, &reason, &body, &url, model)
+                        } else if codex {
+                            crate::codex_responses::http_error(status, &reason, &body)
+                        } else if bedrock {
+                            stream.bedrock.http_error(status, &reason, &headers, &body)
+                        } else if mistral {
+                            crate::mistral::http_error(status, &reason, &body).into()
+                        } else {
+                            native_http_error(model, status, &reason, &body)
+                        });
+                    }
+                }
+                if accepted
+                    && !bedrock
+                    && !pi_messages
+                    && let Some(start) = options.message_start
+                {
+                    start.publish(None, sink)?;
+                }
+                crate::stream::read(
+                    stream,
+                    reader,
+                    model,
+                    sink,
+                    stream_hook,
+                    options.message_start,
+                    headerless,
+                )
+            },
+        );
+        if response.is_ok() || !retry || cancel.aborted() {
+            return response;
+        }
+        let max_delay = connection.provider_retries.max_delay_ms;
+        if let Some(delay) = server_delay
+            && max_delay > 0
+            && delay > max_delay as f64
+        {
+            let error = response.unwrap_err();
+            return Err(format!(
+                "Server requested {}s retry delay (max: {}s). {error}",
+                (delay / 1000.0).ceil(),
+                max_delay.div_ceil(1000)
+            )
+            .into());
+        }
+        let delay = server_delay.unwrap_or_else(|| {
+            let mut random = [0u8];
+            let _ = getrandom::getrandom(&mut random);
+            f64::from(500 << attempt.min(4)) * (1.0 - f64::from(random[0]) / 1020.0)
+        }) as u64;
+        cancel.begin_retry();
+        if !cancel.wait_for_retry(delay) {
+            return Err("Request aborted".into());
+        }
+    }
+    unreachable!("the final attempt returns its response")
+}
+
+pub(crate) fn post<T>(
+    connection: &crate::connection::Connection,
+    request: &json::JsonValue,
+    cache_session: Option<&str>,
+    cancel: &Cancellation,
+    read: impl FnOnce(std::io::BufReader<http_idle::Reader>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let headers = connection.request_headers(request, cache_session)?;
+    post_with_headers(
+        connection,
+        &connection.url,
+        request,
+        headers,
+        false,
+        cancel,
+        |reader, _| read(reader),
+    )
+}
+
+pub(crate) fn response_headers(
+    reader: &mut impl std::io::BufRead,
+) -> Result<(u16, String, json::JsonValue), Error> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line)?;
+        let status = String::from_utf8_lossy(&line);
+        let mut fields = status.split_ascii_whitespace();
+        let protocol = fields.next().unwrap_or_default();
+        if !protocol.starts_with("HTTP/") {
+            return Err("Expected HTTP response status".into());
+        }
+        let code: u16 = fields
+            .next()
+            .ok_or("Missing HTTP response status")?
+            .parse()?;
+        let reason = fields.collect::<Vec<_>>().join(" ");
+        let mut headers = json::JsonValue::new_object();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                return Err("Incomplete HTTP response headers".into());
+            }
+            if line == b"\r\n" || line == b"\n" {
+                break;
+            }
+            let header = String::from_utf8_lossy(&line);
+            if let Some((name, value)) = header.split_once(':') {
+                let name = name.to_ascii_lowercase();
+                let value = value.trim();
+                headers[&name] = if let Some(previous) = headers[&name].as_str() {
+                    format!("{previous}, {value}").into()
+                } else {
+                    value.into()
+                };
+            }
+        }
+        if !(100..200).contains(&code) || code == 101 {
+            return Ok((code, reason, headers));
+        }
+    }
+}
+
+fn post_with_headers<T>(
+    connection: &crate::connection::Connection,
+    url: &str,
+    request: &json::JsonValue,
+    headers: Vec<String>,
+    include_headers: bool,
+    cancel: &Cancellation,
+    read: impl FnOnce(
+        std::io::BufReader<http_idle::Reader>,
+        Option<(u16, String, json::JsonValue)>,
+    ) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let payload = request.dump();
+    let mut config = if connection.descriptor["api"] == "bedrock-converse-stream" {
+        let bearer = headers
+            .iter()
+            .any(|h| h.starts_with("Authorization: Bearer "));
+        crate::bedrock::auth::transport(&connection.credential_env, url, bearer)?
+    } else {
+        String::new()
+    };
+    for h in headers {
+        config.push_str(&format!("header = {}\n", config_value(&h)))
+    }
+    config.push_str(&format!("data-binary = {}\n", config_value(&payload)));
+    let mut command = crate::process_env::command("curl");
+    command.arg("--disable");
+    if include_headers {
+        command.args(["--include", "--suppress-connect-headers"]);
+    } else {
+        command.args(["--dump-header", "-", "--suppress-connect-headers"]);
+    }
+    let mut child = command
+        .args([
+            "--silent",
+            "--no-buffer",
+            "--show-error",
+            "--fail-with-body",
+            "--config",
+            "-",
+            url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("Missing transport pipe")?;
+    let stdout = child.stdout.take().ok_or("Missing response pipe")?;
+    let child = Arc::new(Mutex::new(child));
+    let _active = cancel.track(&child)?;
+    let watch = match http_idle::Watch::new(
+        child.clone(),
+        connection.http_timeouts,
+        connection.descriptor["api"].as_str().unwrap_or(""),
+    ) {
+        Ok(watch) => watch,
+        Err(e) => {
+            let mut c = child.lock().unwrap();
+            let _ = c.kill();
+            let _ = c.wait();
+            return Err(e);
+        }
+    };
+    let response = (|| {
+        stdin.write_all(config.as_bytes())?;
+        drop(stdin);
+        let mut reader = watch.reader(stdout);
+        use std::io::BufRead;
+        let start = reader.fill_buf()?;
+        let has_headers =
+            !start.is_empty() && (start.starts_with(b"HTTP/") || b"HTTP/".starts_with(start));
+        let head = if include_headers || has_headers {
+            Some(response_headers(&mut reader)?)
+        } else {
+            None
+        };
+        watch.headers_received();
+        read(reader, head)
+    })();
+    let mut c = child.lock().unwrap();
+    // Release transports that finish at a terminal event while their server keeps the socket open.
+    let terminal_event_received = matches!(
+        connection.descriptor["api"].as_str(),
+        Some("openai-codex-responses" | "pi-messages")
+    ) && response.is_ok();
+    if response.is_err() || terminal_event_received {
+        let _ = c.kill();
+    }
+    drop(c);
+    // Release the process mutex between polls so abort can interrupt a transport
+    // that has closed stdout but has not exited yet.
+    let status = loop {
+        if let Some(status) = child.lock().unwrap().try_wait()? {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    if cancel.aborted() {
+        return Err("Request aborted".into());
+    }
+    if let Some(failure) = watch.failure() {
+        return Err(failure.into());
+    }
+    if !status.success() && response.is_ok() && !terminal_event_received {
+        return Err(format!("Provider request failed ({status})").into());
+    }
+    response
+}
+
+#[cfg(test)]
+mod transcript_tests {
+    use super::*;
+    use json::{JsonValue as Value, array};
+
+    #[test]
+    fn chat_omits_empty_text_in_user_image_messages() {
+        let model = object! {api:"openai-completions",input:["text","image"]};
+        let transcript = array![object! {role:"user",content:[
+            {type:"text",text:""},
+            {type:"image",mimeType:"image/png",data:"ZmFrZQ=="},
+            {type:"text",text:"describe this"}
+        ]}];
+        let (messages, _) = wire_context(&transcript, &model).unwrap();
+        let wire = wire_messages(&messages, &model, false, false, &Default::default()).unwrap();
+        assert_eq!(
+            wire,
+            array![object! {role:"user",content:[
+                {type:"image_url",image_url:{url:"data:image/png;base64,ZmFrZQ=="}},
+                {type:"text",text:"describe this"}
+            ]}]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_tracks_each_concurrent_transport_until_it_exits() {
+        let cancel = Cancellation::default();
+        let spawn = |command: &str, args: &[&str]| {
+            Arc::new(Mutex::new(
+                std::process::Command::new(command)
+                    .args(args)
+                    .spawn()
+                    .unwrap(),
+            ))
+        };
+        let retired = spawn("/bin/sh", &["-c", "exit 0"]);
+        let first = spawn("/bin/sleep", &["5"]);
+        let second = spawn("/bin/sleep", &["5"]);
+        let retired_transport = cancel.track(&retired).unwrap();
+        let _first = cancel.track(&first).unwrap();
+        let _second = cancel.track(&second).unwrap();
+        assert!(retired.lock().unwrap().wait().unwrap().success());
+        drop(retired_transport);
+        cancel.abort();
+        assert!(!first.lock().unwrap().wait().unwrap().success());
+        assert!(!second.lock().unwrap().wait().unwrap().success());
+    }
+
+    #[test]
+    fn filters_pi_image_blocks_for_text_only_extension_providers() {
+        let content = json::array![
+            object! {"type":"image",mimeType:"image/png",data:"fixture"},
+            object! {"type":"text",text:"kept"}
+        ];
+        assert_eq!(
+            filter_images(&content, false, false, true).into_owned(),
+            json::array![
+                object! {"type":"text",text:"(tool image omitted: model does not support images)"},
+                object! {"type":"text",text:"kept"}
+            ]
+        );
+        assert_eq!(
+            filter_images(&content, true, false, true).as_ref(),
+            &content
+        );
+    }
+
+    #[test]
+    fn copilot_marks_tool_followups_and_images_and_keeps_overrides() {
+        let messages = array![
+            object! {role:"user",content:"analyze"},
+            object! {role:"tool",content:[{type:"image_url"}]}
+        ];
+        let mut options = object! {"openai-intent":"custom"};
+        copilot_headers(&mut options, &messages);
+        assert_eq!(
+            options,
+            object! {"openai-intent":"custom","X-Initiator":"agent","Copilot-Vision-Request":"true"}
+        );
+        let mut options = object! {};
+        copilot_headers(&mut options, &Value::new_array());
+        assert_eq!(
+            options,
+            object! {"Openai-Intent":"conversation-edits","X-Initiator":"user"}
+        );
+    }
+
+    #[test]
+    fn midconversation_sections_and_tools_follow_model_capabilities() {
+        let model = object! {api:"openai-completions",compat:{supportsMidConvoSystemMessages:true,supportsMidConvoToolAdditions:true}};
+        let mut transcript = array![
+            object! {role:"system",content:"start",timestamp:0,sections:{note:"original"},toolsAdded:array![object!{name:"read"}]},
+            object! {role:"user",content:"hello"},
+            object! {role:"system",content:"",timestamp:1,sections:{note:Value::Null,another:"replacement"},toolsAdded:array![object!{name:"write"}]}
+        ];
+        let (messages, tools) = wire_context(&transcript, &model).unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["function"]["name"], "read");
+        assert_eq!(messages[2]["role"], "system");
+        assert_eq!(messages[2]["tools"][0]["function"]["name"], "write");
+        assert_eq!(
+            messages[3]["content"],
+            "Removed system prompt section \"note\".\n\nUpdated system prompt section \"another\":\n\nreplacement"
+        );
+        transcript[2]["toolsRemoved"] = array![object! {name:"read"}];
+        let (messages, tools) = wire_context(&transcript, &model).unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["function"]["name"], "write");
+        let (messages, tools) = wire_context(&transcript, &Value::Null).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["content"], "start\n\nreplacement");
+        assert_eq!(tools[0]["function"]["name"], "write");
+    }
+}

@@ -1,0 +1,2233 @@
+//! Discover Pi extension modules and keep their Node host alive for the agent session.
+pub(crate) mod boundary;
+#[cfg(any(unix, windows))]
+mod custom_ui;
+pub(crate) mod oauth;
+use crate::{Error, events::Events, provider::Cancellation, resource_paths, resources::Resources};
+use json::{JsonValue as Value, object};
+use pi_port::Args;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{BufRead, BufReader, BufWriter, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError, SyncSender},
+    },
+    time::{Duration, Instant},
+};
+
+pub(crate) enum SessionAction {
+    Model(Value),
+    Thinking(String),
+    AppendEntry(Value),
+    PreflightTurn(crate::rpc::PreflightInput),
+    SendMessage {
+        draft: Value,
+        options: Value,
+        busy: bool,
+        settled: bool,
+    },
+    SendUserMessage {
+        content: Value,
+        options: Value,
+        busy: bool,
+        settled: bool,
+    },
+}
+
+impl SessionAction {
+    pub(crate) fn from_operation(operation: &Value, settled: bool) -> Option<Self> {
+        let args = &operation["args"];
+        Some(match operation["name"].as_str()? {
+            "session.setModel" => Self::Model(args[0].clone()),
+            "session.setThinkingLevel" => {
+                Self::Thinking(args[0].as_str().unwrap_or("off").to_owned())
+            }
+            "session.appendEntry" => Self::AppendEntry(args[0].clone()),
+            "session.sendMessage" => Self::SendMessage {
+                draft: args[0].clone(),
+                options: args[1].clone(),
+                busy: args[2]["busy"] == true,
+                settled,
+            },
+            "session.sendUserMessage" => Self::SendUserMessage {
+                content: args[0].clone(),
+                options: args[1].clone(),
+                busy: args[2]["busy"] == true,
+                settled,
+            },
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn message_error_event(&self) -> Option<&'static str> {
+        match self {
+            Self::SendMessage { .. } => Some("send_message"),
+            Self::SendUserMessage { .. } => Some("send_user_message"),
+            _ => None,
+        }
+    }
+}
+
+type HandleSessionAction<'a> = dyn FnMut(SessionAction) -> Result<Value, Error> + 'a;
+
+pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
+    let manifest = fs::read_to_string(dir.join("package.json"))
+        .ok()
+        .and_then(|s| json::parse(&s).ok());
+    if let Some(manifest) = manifest {
+        let paths: Vec<_> = manifest["pi"]["extensions"]
+            .members()
+            .filter_map(Value::as_str)
+            .map(|p| dir.join(p))
+            .filter(|p| p.is_file())
+            .collect();
+        if !paths.is_empty() {
+            return paths;
+        }
+    }
+    ["index.ts", "index.js"]
+        .iter()
+        .map(|p| dir.join(p))
+        .find(|p| p.is_file())
+        .into_iter()
+        .collect()
+}
+fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
+    let mut paths = Vec::new();
+    let mut seen = HashSet::new();
+    for root in resource_paths::roots(resources, "extensions", args.no_extensions, &[]) {
+        let mut candidates = Vec::new();
+        if root.path.is_file() {
+            candidates.push(root.path.clone());
+        } else if root.path.is_dir() {
+            if root.source != "auto" {
+                candidates = package(&root.path);
+            }
+            if candidates.is_empty()
+                && let Ok(dir) = root.path.read_dir()
+            {
+                let mut entries: Vec<_> = dir.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for entry in entries {
+                    if entry.is_dir() {
+                        candidates.extend(package(&entry));
+                    } else if matches!(
+                        entry.extension().and_then(|e| e.to_str()),
+                        Some("js" | "ts")
+                    ) {
+                        candidates.push(entry);
+                    }
+                }
+            }
+        } else if root.source == "local"
+            && !root
+                .path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("builtin:"))
+        {
+            eprintln!("Extension not found: {}", root.path.display());
+        }
+        for entry in candidates {
+            if root.enabled(&entry)
+                && seen.insert(entry.canonicalize().unwrap_or_else(|_| entry.clone()))
+            {
+                paths.push(root.info(&entry));
+            }
+        }
+    }
+    paths
+}
+
+#[derive(Clone)]
+pub(crate) struct PreflightWatch {
+    channel: SyncSender<crate::rpc::Input>,
+    completion: crate::rpc::PreflightCompletion,
+    suspended: Arc<std::sync::atomic::AtomicBool>,
+    cancel: Cancellation,
+    operations: Arc<ModelOperations>,
+}
+
+impl PreflightWatch {
+    pub(crate) fn new(
+        channel: SyncSender<crate::rpc::Input>,
+        completion: crate::rpc::PreflightCompletion,
+        cancel: Cancellation,
+    ) -> Self {
+        Self {
+            channel,
+            completion,
+            cancel,
+            suspended: Default::default(),
+            operations: Default::default(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RequestRoute {
+    replies: SyncSender<Value>,
+    preflight: Option<PreflightWatch>,
+}
+
+type Routes = Arc<Mutex<Option<HashMap<u64, RequestRoute>>>>;
+
+#[derive(PartialEq)]
+struct RegistryVersion {
+    registrations: u64,
+    files: [Option<(std::time::SystemTime, u64)>; 3],
+}
+struct RegistrySnapshot {
+    version: RegistryVersion,
+    data: Arc<Value>,
+}
+#[derive(Default)]
+pub struct ModelOperations(Arc<Mutex<HashMap<u64, Cancellation>>>);
+
+impl ModelOperations {
+    pub(crate) fn cancel(&self, id: u64) {
+        if let Some(operation) = self.0.lock().unwrap().remove(&id) {
+            operation.abort();
+        }
+    }
+
+    fn cancel_all(&self) {
+        for (_, operation) in self.0.lock().unwrap().drain() {
+            operation.abort();
+        }
+    }
+}
+
+impl Drop for ModelOperations {
+    fn drop(&mut self) {
+        self.cancel_all();
+    }
+}
+
+pub(crate) struct Host {
+    child: Mutex<Child>,
+    input: Mutex<BufWriter<ChildStdin>>,
+    routes: Routes,
+    sequence: AtomicU64,
+    input_listeners: Arc<std::sync::atomic::AtomicBool>,
+    widget_layout: Arc<Mutex<(u64, Value)>>,
+    active_theme: Arc<Mutex<Option<String>>>,
+    pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
+    mcp_servers: Arc<Mutex<Option<Value>>>,
+    active_tools: Arc<Mutex<Option<Value>>>,
+    pub providers: crate::catalog::ProviderRegistrations,
+    operation_registry: Mutex<Option<crate::catalog::ProviderRegistrations>>,
+    registry_snapshot: Mutex<Option<RegistrySnapshot>>,
+}
+impl Drop for Host {
+    fn drop(&mut self) {
+        let child = self.child.get_mut().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+impl Host {
+    #[cfg(any(unix, windows))]
+    pub(crate) fn working_frame(&self, active: bool, frame: &str, message: &str, verbatim: bool) {
+        let _=self.send(&object!{op:"working_frame",active:active,frame:frame,message:message,verbatim:verbatim});
+    }
+    pub(crate) fn has_input_listeners(&self) -> bool {
+        self.input_listeners
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn terminal_input(&self, data: &str) -> Result<String, Error> {
+        let response = self.request(
+            object! {op:"terminal_input",data:data},
+            &Cancellation::default(),
+            |_| Ok(()),
+        )?;
+        response
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Invalid terminal input listener response".into())
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn editor_event(&self, text: &str, data: Option<&str>) -> Result<Value, Error> {
+        let mut message = object! {op:"editor_event",text:text};
+        if let Some(data) = data {
+            message["data"] = data.into();
+        }
+        self.request(message, &Cancellation::default(), |_| Ok(()))
+    }
+    pub fn widget_layout(&self, revision: u64) -> Option<(u64, Value)> {
+        let current = self.widget_layout.lock().unwrap();
+        (current.0 != revision).then(|| current.clone())
+    }
+    #[cfg(any(unix, windows))]
+    pub fn resize_widgets(&self, width: usize, height: usize) -> Result<(), Error> {
+        self.send(&object! {op:"widget_resize",columns:width,rows:height})
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn footer_provider_count(&self, count: usize) -> Result<(), Error> {
+        self.send(&object! {op:"footer_provider_count",count:count})
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn completion_query(&self, mut message: Value) -> Result<u64, Error> {
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        message["id"] = id.into();
+        self.send(&message)?;
+        Ok(id)
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn reply_completion_base(
+        &self,
+        id: u64,
+        token: u64,
+        result: Value,
+    ) -> Result<(), Error> {
+        self.send(&object! {op:"completion_base",id:id,token:token,result:result})
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn cancel_completion(&self, id: u64) {
+        let _ = self.send(&object! {op:"completion_cancel",id:id});
+    }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn apply_completion(&self, id: u64, index: usize) -> Result<Value, Error> {
+        self.request(
+            object! {op:"completion_apply",id:id,index:index},
+            &Cancellation::default(),
+            |_| Ok(()),
+        )
+    }
+    fn new(cwd: &Path) -> Result<Self, Error> {
+        let host = include_str!("extensions/host.cjs");
+        let tool_html = include_str!("extensions/tool-html.cjs");
+        // Read the embedded modules before handing stdin to the request loop.
+        // The source itself can exceed the platform's command line limits.
+        let mut child = crate::process_env::command("node")
+            .args([
+                "-e",
+                r#"const source = Buffer.alloc(Number(process.argv.splice(1, 1)[0]));
+const {readSync} = require('node:fs');
+for (let offset = 0; offset < source.length;) {
+    const count = readSync(0, source, offset, source.length - offset, null);
+    if (count === 0) throw Error('Incomplete extension host source');
+    offset += count;
+}
+eval(source.toString('utf8'));"#,
+                &(tool_html.len() + host.len()).to_string(),
+            ])
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = BufWriter::new(child.stdin.take().unwrap());
+        if let Err(error) = input
+            .write_all(tool_html.as_bytes())
+            .and_then(|()| input.write_all(host.as_bytes()))
+            .and_then(|()| input.flush())
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
+        let input = Mutex::new(input);
+        let stdout = child.stdout.take().unwrap();
+        let routes: Routes = Arc::new(Mutex::new(Some(HashMap::new())));
+        let reader = routes.clone();
+        let mcp_servers = Arc::new(Mutex::new(None));
+        let active_tools = Arc::new(Mutex::new(None));
+        let tool_updates = Arc::clone(&active_tools);
+        let providers = crate::catalog::ProviderRegistrations::default();
+        let provider_updates = providers.clone();
+        let server_updates = Arc::clone(&mcp_servers);
+        let widget_layout = Arc::new(Mutex::new((0u64, Value::Null)));
+        let widget_updates = Arc::clone(&widget_layout);
+        let active_theme = Arc::new(Mutex::new(None));
+        let theme_updates = Arc::clone(&active_theme);
+        let transcript_display = crate::interactive::transcript::SharedDisplay::default();
+        let display_updates = Arc::clone(&transcript_display);
+        let input_listeners = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let input_updates = Arc::clone(&input_listeners);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let Ok(mut frame) = json::parse(&line) else {
+                    break;
+                };
+                if frame["workingStatus"].is_object() {
+                    #[cfg(any(unix, windows))]
+                    let _ = crate::working_indicator::configure(&frame["workingStatus"]);
+                    continue;
+                }
+                if let Some(n) = frame["terminalInputListeners"].as_u64() {
+                    input_updates.store(n > 0, std::sync::atomic::Ordering::Release);
+                    continue;
+                }
+                if let Some(expanded) = frame["toolsExpanded"].as_bool() {
+                    display_updates.lock().unwrap().expanded = expanded;
+                    continue;
+                }
+                if frame.has_key("hiddenThinkingLabel") {
+                    display_updates.lock().unwrap().hidden_label = frame["hiddenThinkingLabel"]
+                        .as_str()
+                        .map(crate::interactive::transcript::renderer_text)
+                        .map(Arc::from);
+                    continue;
+                }
+                if frame["themeSelection"].is_object() {
+                    let selected = &frame["themeSelection"];
+                    *theme_updates.lock().unwrap() = selected["name"].as_str().map(str::to_owned);
+                    if let Some(name) = selected["persist"].as_str()
+                        && let Err(error) = crate::resources::update_global_settings(|settings| {
+                            settings["theme"] = name.into();
+                            Ok(())
+                        })
+                    {
+                        eprintln!("Could not save theme: {error}");
+                    }
+                    continue;
+                }
+                if frame["widgetLayout"].is_object() {
+                    let mut current = widget_updates.lock().unwrap();
+                    current.0 = current.0.wrapping_add(1);
+                    current.1 = frame["widgetLayout"].clone();
+                    continue;
+                }
+                if frame["providers"].is_object() {
+                    provider_updates.replace(frame["providers"].clone());
+                    continue;
+                }
+                if frame["virtualModels"].is_object() {
+                    provider_updates.replace_virtual_models(frame["virtualModels"].clone());
+                    continue;
+                }
+                if frame["mcpServers"].is_array() {
+                    *server_updates.lock().unwrap() = Some(frame["mcpServers"].clone());
+                    continue;
+                }
+                if frame["activeToolsSelection"].is_array() {
+                    *tool_updates.lock().unwrap() = Some(frame["activeToolsSelection"].clone());
+                    continue;
+                }
+                let Some(id) = frame["requestId"].as_u64() else {
+                    break;
+                };
+                let target = reader
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|m| m.get(&id))
+                    .cloned();
+                if let Some(route) = target {
+                    if let Some(watch) = route.preflight
+                        && watch.suspended.load(Ordering::Acquire)
+                    {
+                        // The extension can finish preflight while the agent
+                        // worker is blocked inside another turn's transport.
+                        if frame.has_key("result") {
+                            let _ = watch
+                                .channel
+                                .send(crate::rpc::Input::PreflightHookCompleted(watch.completion));
+                        } else if frame.has_key("update") {
+                            let event = frame.remove("update");
+                            if event["type"] == "extension_abort" {
+                                watch.cancel.abort();
+                            } else {
+                                let _ = watch.channel.send(crate::rpc::Input::Event(event));
+                            }
+                            continue;
+                        } else if frame["modelOperation"].is_object()
+                            || frame["cancelModelOperation"].is_number()
+                        {
+                            let _ = watch.channel.send(crate::rpc::Input::PreflightOperation(
+                                frame,
+                                watch.operations,
+                            ));
+                            continue;
+                        }
+                    }
+                    let _ = route.replies.send(frame);
+                }
+            }
+            reader.lock().unwrap().take();
+        });
+        Ok(Self {
+            child: Mutex::new(child),
+            input,
+            routes,
+            sequence: AtomicU64::new(1),
+            widget_layout,
+            active_theme,
+            transcript_display,
+            input_listeners,
+            mcp_servers,
+            active_tools,
+            providers,
+            operation_registry: Mutex::new(None),
+            registry_snapshot: Mutex::new(None),
+        })
+    }
+    pub fn stream_provider(
+        &self,
+        model: Value,
+        messages: &Value,
+        options: Value,
+        start: Option<&crate::provider::MessageStart>,
+        stream: &mut crate::stream::Stream,
+        sink: &crate::events::Events,
+    ) -> Result<(Value, String), Error> {
+        let cancel = sink.cancel.clone();
+        let result = self.request(
+            object! {op:"provider_stream",model:model,messages:messages.clone(),options:options,messageUpdateContextId:sink.message_update_context_id()},
+            &cancel,
+            |event| {
+                if event["type"] == "provider_hook_update" {
+                    return sink.emit(event["event"].clone());
+                }
+                if event["type"] == "provider_hook_ready" {
+                    return self.send(&object! {op:"provider_ready",requestId:event["streamId"].clone(),pending:sink.has_pending_messages()});
+                }
+                let partial = &event["partial"];
+                if partial.is_object() {
+                    stream.scripted = Some(partial.clone());
+                    sink.set_usage(partial["usage"].clone());
+                }
+                if event["type"] == "start" {
+                    if let Some(start) = start {
+                        start.publish(Some(partial), sink)?;
+                    }
+                    self.send(
+                        &object! {op:"provider_ready",requestId:event["streamId"].clone()},
+                    )?;
+                } else {
+                    sink.scripted_update(event)?;
+                }
+                Ok(())
+            },
+        )?;
+        if result["role"] != "assistant" || !result["content"].is_array() {
+            return Err("Custom provider did not return an assistant message".into());
+        }
+        sink.set_usage(result["usage"].clone());
+        stream.scripted = Some(result.clone());
+        let reason = match result["stopReason"].as_str() {
+            Some("toolUse") => "tool_calls",
+            Some("length") => "length",
+            Some("stop") => "stop",
+            Some("error" | "aborted") => {
+                return Err(result["errorMessage"]
+                    .as_str()
+                    .unwrap_or("Provider request failed")
+                    .to_owned()
+                    .into());
+            }
+            _ => return Err("Invalid custom provider stop reason".into()),
+        };
+        let reply =
+            crate::session_message::decode(&result)?.ok_or("Missing custom provider message")?;
+        Ok((reply, reason.to_owned()))
+    }
+    fn model_operation(&self, operation: Value, operations: &ModelOperations) -> Result<(), Error> {
+        let providers = self
+            .operation_registry
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("Missing model registry")?;
+        let host = providers.host.upgrade().ok_or("Extension host exited")?;
+        let snapshot = self
+            .registry_snapshot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|entry| entry.data.clone());
+        let id = operation["id"]
+            .as_u64()
+            .ok_or("Missing model operation ID")?;
+        let cancel = Cancellation::default();
+        operations.0.lock().unwrap().insert(id, cancel.clone());
+        let active = operations.0.clone();
+        let started = std::thread::Builder::new()
+            .name("extension-model-operation".into())
+            .spawn(move || {
+                let mut reply =
+                    object! {op:"model_operation_result",operationId:operation["id"].clone()};
+                if matches!(
+                    operation["name"].as_str(),
+                    Some(
+                        "models.refreshPhase" | "models.persistRefresh" | "models.resolveRefreshed"
+                    )
+                ) {
+                    let args = &operation["args"];
+                    let result = (|| {
+                        let provider = args[0].as_str().ok_or("Missing provider ID")?;
+                        if operation["name"] == "models.resolveRefreshed" {
+                            return crate::catalog::resolve_refreshed_models(
+                                provider, &args[1], &providers,
+                            );
+                        }
+                        if operation["name"] == "models.persistRefresh" {
+                            return crate::catalog::persist_refresh(provider, &args[1], &cancel)
+                                .map(Value::from);
+                        }
+                        let network = args[1] == true;
+                        let enabled = args[2]["allowNetwork"]
+                            .as_bool()
+                            .unwrap_or_else(crate::process_env::model_network_enabled);
+                        let mut phase = if network && !enabled {
+                            Value::new_object()
+                        } else {
+                            crate::catalog::extension_refresh_phase(
+                                provider, network, &providers, &cancel,
+                            )?
+                        };
+                        phase["networkEnabled"] = enabled.into();
+                        Ok::<_, Error>(phase)
+                    })();
+                    match result {
+                        Ok(result) => reply["result"] = result,
+                        Err(error) => reply["error"] = error.to_string().into(),
+                    }
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
+                if operation["name"] == "models.refresh" {
+                    let result =
+                        host.refresh_model_registry(&operation["args"][2], &providers, &cancel);
+                    match result {
+                        Ok(result) => reply["result"] = result,
+                        Err(error) => reply["error"] = error.to_string().into(),
+                    }
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
+                if operation["name"] == "models.getAvailableOfType" {
+                    let result = (|| {
+                        let kind = operation["args"][0].as_str().ok_or("Missing model type")?;
+                        let provider = operation["args"][1].as_str();
+                        host.sync_registry_snapshot(false, None, Some(&cancel))?;
+                        let snapshot = host
+                            .registry_snapshot
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .map(|entry| entry.data.clone())
+                            .ok_or("Missing registry snapshot")?;
+                        crate::catalog::available_of_type(
+                            kind, provider, &snapshot, &providers, &cancel,
+                        )
+                    })();
+                    match result {
+                        Ok(models) => reply["result"] = models.into(),
+                        Err(error) => reply["error"] = error.to_string().into(),
+                    }
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
+                if operation["name"] == "models.getProviderAuth" {
+                    match crate::catalog::provider_auth_result(
+                        operation["args"][0].as_str().unwrap_or_default(),
+                        &providers,
+                        &cancel,
+                    ) {
+                        Ok(result) => reply["result"] = result.into(),
+                        Err(error) => reply["error"] = error.to_string().into(),
+                    }
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
+                if operation["name"] == "models.getApiKeyAndHeaders" {
+                    let reference = &operation["args"][0];
+                    let kind = reference["type"].as_str().unwrap_or("chat");
+                    let model = snapshot.as_deref().and_then(|snapshot| {
+                        crate::catalog::snapshot_model(
+                            snapshot,
+                            kind,
+                            reference["provider"].as_str()?,
+                            reference["id"].as_str()?,
+                        )
+                    });
+                    let result = model
+                        .ok_or_else(|| "Unknown model".into())
+                        .and_then(|model| {
+                            crate::connection::Connection::catalog_model(model, &providers)
+                        })
+                        .and_then(|connection| connection.operation_auth(&cancel));
+                    reply["result"] =
+                        result.unwrap_or_else(|error| object! {ok:false,error:error.to_string()});
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
+                if matches!(
+                    operation["name"].as_str(),
+                    Some("models.stream" | "models.streamSimple")
+                ) {
+                    let (sender, updates) = mpsc::sync_channel(16);
+                    let mut events = crate::events::Events::new(false);
+                    events.channel = Some(sender);
+                    events.cancel = cancel;
+                    let result = std::thread::scope(|scope| {
+                        scope.spawn(|| {
+                            let mut arguments = HashMap::<usize, String>::new();
+                            for update in updates {
+                                if let crate::rpc::Input::Event(frame) = update
+                                    && frame["assistantMessageEvent"].is_object()
+                                {
+                                    let event = &frame["assistantMessageEvent"];
+                                    let mut reply = object! {op:"model_operation_event",
+                                    operationId:id,event:event.clone()};
+                                    if let Some(index) = event["contentIndex"].as_usize() {
+                                        if event["type"] == "toolcall_delta"
+                                            && let Some(delta) = event["delta"].as_str()
+                                        {
+                                            if frame.has_key("toolCall") {
+                                                reply["toolCall"] = frame["toolCall"].clone();
+                                            } else {
+                                                let buffer = arguments.entry(index).or_default();
+                                                buffer.push_str(delta);
+                                                reply["arguments"] =
+                                                    crate::stream_json::parse(buffer);
+                                            }
+                                        } else if event["type"] == "toolcall_end" {
+                                            arguments.remove(&index);
+                                        }
+                                    }
+                                    let _ = host.send(&reply);
+                                }
+                            }
+                        });
+                        let result =
+                            crate::model_call::chat(&operation["args"], &providers, &mut events);
+                        events.channel.take();
+                        result
+                    });
+                    match result {
+                        Ok(message) => reply["result"] = message,
+                        Err(error) => reply["error"] = error.to_string().into(),
+                    }
+                    active.lock().unwrap().remove(&id);
+                    let _ = host.send(&reply);
+                    return;
+                }
+                let result = operation["name"]
+                    .as_str()
+                    .ok_or_else(|| "Missing model operation".into())
+                    .and_then(|name| {
+                        crate::model_call::Request::prepare(name, &operation["args"], &providers)
+                    });
+                match result {
+                    Ok(request) => reply["result"] = request.execute(&cancel),
+                    Err(error) => {
+                        reply["result"] = crate::model_call::failed_operation(
+                            operation["name"].as_str().unwrap_or_default(),
+                            &operation["args"][0],
+                            &error.to_string(),
+                            cancel.aborted(),
+                        );
+                    }
+                }
+                active.lock().unwrap().remove(&id);
+                let _ = host.send(&reply);
+            });
+        if let Err(error) = started {
+            operations.cancel(id);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    fn send(&self, message: &Value) -> Result<(), Error> {
+        let mut writer = self.input.lock().unwrap();
+        message.write(&mut *writer)?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+        Ok(())
+    }
+    #[cfg(any(unix, windows))]
+    fn text_dialog(
+        &self,
+        request: &Value,
+        cancel: &Cancellation,
+        output: &mpsc::Receiver<Value>,
+        pending: &mut std::collections::VecDeque<Value>,
+    ) -> Result<(), Error> {
+        // JS may close or replace the dialog while the terminal is waiting for a key.
+        let dismisses = |frame: &Value| {
+            let dialog = &frame["terminalDialog"];
+            frame.has_key("error")
+                || frame.has_key("result")
+                || (dialog.is_object()
+                    && (dialog["closed"] != true || dialog["id"] == request["id"]))
+        };
+        let mut closed = pending.iter().any(dismisses);
+        let value = crate::editor::Editor::read_dialog(request, |term| {
+            loop {
+                if closed || cancel.aborted() {
+                    return Ok(crate::terminal::Key::Eof);
+                }
+                if let Some(key) = term.poll_key()? {
+                    return Ok(key);
+                }
+                match output.recv_timeout(Duration::from_millis(15)) {
+                    Ok(frame) => {
+                        closed = dismisses(&frame);
+                        pending.push_back(frame);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err("Extension host exited".into());
+                    }
+                }
+            }
+        })?;
+        self.send(&object! {op:"ui_response",reply:{id:request["id"].clone(),cancelled:value.is_none(),value:value}})
+    }
+
+    fn refresh_model_registry(
+        &self,
+        options: &Value,
+        providers: &crate::catalog::ProviderRegistrations,
+        cancel: &Cancellation,
+    ) -> Result<Value, Error> {
+        let scope = if options["providers"].is_null() {
+            None
+        } else {
+            if !options["providers"].is_array() {
+                return Err("Expected an array of provider IDs".into());
+            }
+            Some(
+                options["providers"]
+                    .members()
+                    .map(|id| {
+                        id.as_str()
+                            .map(str::to_owned)
+                            .ok_or("Expected a provider ID")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        };
+        let allow_network = options["allowNetwork"]
+            .as_bool()
+            .unwrap_or_else(crate::process_env::model_network_enabled);
+        let mut errors = Vec::new();
+        if allow_network && !cancel.aborted() {
+            match crate::catalog::refresh_providers(
+                scope.as_deref(),
+                options["force"] == true,
+                providers,
+                cancel,
+            ) {
+                Ok(refresh_errors) => errors.extend(
+                    refresh_errors
+                        .into_iter()
+                        .map(|(id, message)| json::array![id, message]),
+                ),
+                Err(error) if !cancel.aborted() => return Err(error),
+                Err(_) => {}
+            }
+        }
+        self.sync_registry_snapshot(true, scope.as_deref(), Some(cancel))?;
+        Ok(object! {aborted:cancel.aborted(),errors:errors})
+    }
+
+    fn sync_registry_snapshot(
+        &self,
+        force: bool,
+        scope: Option<&[String]>,
+        cancel: Option<&Cancellation>,
+    ) -> Result<(), Error> {
+        let mut cached = self.registry_snapshot.lock().unwrap();
+        if cancel.is_some_and(Cancellation::aborted) {
+            return Ok(());
+        }
+        let Some(registry) = self.operation_registry.lock().unwrap().clone() else {
+            return Ok(());
+        };
+        let dir = crate::resources::agent_dir()?;
+        let version = RegistryVersion {
+            registrations: registry.revision.load(Ordering::Acquire),
+            files: ["models.json", "auth.json", "models-store.json"].map(|name| {
+                let file = dir.join(name).metadata().ok()?;
+                Some((file.modified().ok()?, file.len()))
+            }),
+        };
+        if force || cached.as_ref().is_none_or(|entry| entry.version != version) {
+            let snapshot = crate::catalog::extension_registry_snapshot(&registry);
+            if cancel.is_some_and(Cancellation::aborted) {
+                return Ok(());
+            }
+            let mut snapshot = snapshot?;
+            if let Some((scope, previous)) = scope.zip(cached.as_ref()) {
+                Self::retain_unselected_providers(&mut snapshot, &previous.data, scope);
+            }
+            let frame = object! {op:"model_registry",snapshot:snapshot};
+            self.send(&frame)?;
+            let mut frame = frame;
+            *cached = Some(RegistrySnapshot {
+                version,
+                data: Arc::new(frame.remove("snapshot")),
+            });
+        }
+        Ok(())
+    }
+
+    fn retain_unselected_providers(snapshot: &mut Value, previous: &Value, scope: &[String]) {
+        use std::collections::{HashMap, HashSet};
+
+        let selected: HashSet<_> = scope.iter().map(String::as_str).collect();
+        let mut replacements: HashMap<_, Vec<_>> = HashMap::new();
+        for entry in snapshot["models"].members() {
+            let provider = entry["provider"].as_str().unwrap_or_default();
+            if selected.contains(provider) {
+                let kind = entry["type"].as_str().unwrap_or("chat");
+                replacements
+                    .entry((kind, provider))
+                    .or_default()
+                    .push(entry.clone());
+            }
+        }
+        let mut models = Vec::new();
+        for entry in previous["models"].members() {
+            let provider = entry["provider"].as_str().unwrap_or_default();
+            if selected.contains(provider) {
+                let kind = entry["type"].as_str().unwrap_or("chat");
+                if let Some(replacement) = replacements.remove(&(kind, provider)) {
+                    models.extend(replacement);
+                }
+            } else {
+                models.push(entry.clone());
+            }
+        }
+        for entry in snapshot["models"].members() {
+            let provider = entry["provider"].as_str().unwrap_or_default();
+            let kind = entry["type"].as_str().unwrap_or("chat");
+            if let Some(replacement) = replacements.remove(&(kind, provider)) {
+                models.extend(replacement);
+            }
+        }
+        snapshot["models"] = models.into();
+        let mut providers = previous["providers"].clone();
+        for id in scope {
+            if snapshot["providers"].has_key(id) {
+                providers[id.as_str()] = snapshot["providers"][id.as_str()].clone();
+            } else {
+                providers.remove(id);
+            }
+        }
+        snapshot["providers"] = providers;
+    }
+
+    fn request(
+        &self,
+        message: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
+        self.request_with_session_actions(message, cancel, update, None)
+    }
+
+    fn request_with_session_actions(
+        &self,
+        message: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: Option<&mut HandleSessionAction<'_>>,
+    ) -> Result<Value, Error> {
+        self.request_with_preflight(message, cancel, update, select_session, None)
+    }
+
+    fn request_with_preflight(
+        &self,
+        mut message: Value,
+        cancel: &Cancellation,
+        mut update: impl FnMut(Value) -> Result<(), Error>,
+        mut select_session: Option<&mut HandleSessionAction<'_>>,
+        preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
+    ) -> Result<Value, Error> {
+        if message.has_key("context") && message["op"] != "project_trust" {
+            self.sync_registry_snapshot(false, None, None)?;
+        }
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let (tx, output) = mpsc::sync_channel(16);
+        let (preflight_turns, watch) = match preflight {
+            Some((turns, watch)) => (Some(turns), Some(watch)),
+            None => (None, None),
+        };
+        let mut operations = watch.as_ref().map(|watch| watch.operations.clone());
+        self.routes
+            .lock()
+            .unwrap()
+            .as_mut()
+            .ok_or("Extension host exited")?
+            .insert(
+                id,
+                RequestRoute {
+                    replies: tx,
+                    preflight: watch.clone(),
+                },
+            );
+        message["requestId"] = id.into();
+        if select_session.is_some() {
+            message["sessionActions"] = true.into();
+        }
+        // Boundary handlers can start after the model transport has already
+        // been aborted. Their first synchronous read must see that signal.
+        if cancel.aborted() {
+            message["aborted"] = true.into();
+        }
+        let outcome = (|| {
+            self.send(&message)?;
+            let mut abort_at = None;
+            #[cfg(any(unix, windows))]
+            let mut pending = std::collections::VecDeque::new();
+            #[cfg(any(unix, windows))]
+            let mut bash_input: Option<crate::terminal::BashInput> = None;
+            #[cfg(any(unix, windows))]
+            let mut summary_terminal = if message["event"]["type"] == "session_before_tree"
+                && message["context"]["mode"] == "tui"
+                && message["event"]["preparation"]["userWantsSummary"] == true
+            {
+                Some(crate::terminal::Terminal::branch_summary()?)
+            } else if message["op"] == "oauth_login" {
+                Some(crate::terminal::Terminal::open(
+                    crate::terminal::Mode::Selector,
+                )?)
+            } else {
+                None
+            };
+            #[cfg(any(unix, windows))]
+            let mut custom = custom_ui::Views::default();
+            #[cfg(any(unix, windows))]
+            let mut dialog: Option<crate::session_picker::ExtensionSelector> = None;
+            loop {
+                if !cancel.aborted()
+                    && let Some(turns) = preflight_turns
+                    && let Some(watch) = &watch
+                    && let Some(select) = &mut select_session
+                {
+                    let input = turns
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .and_then(|queue| queue.pop_front());
+                    if let Some(input) = input {
+                        let suspended = &watch.suspended;
+                        suspended.store(true, Ordering::Release);
+                        let result = select(SessionAction::PreflightTurn(input));
+                        suspended.store(false, Ordering::Release);
+                        result?;
+                        continue;
+                    }
+                }
+                #[cfg(any(unix, windows))]
+                if dialog.is_none()
+                    && !custom.active()
+                    && let Some(terminal) = &mut summary_terminal
+                    && terminal.summary_cancelled()?
+                {
+                    cancel.abort();
+                }
+                #[cfg(any(unix, windows))]
+                if dialog.is_none()
+                    && !custom.active()
+                    && let Some(input) = &mut bash_input
+                {
+                    input.poll(cancel)?;
+                }
+                if cancel.aborted() {
+                    if let Some(operations) = &operations {
+                        operations.cancel_all();
+                    }
+                    if let Some(deadline) = abort_at {
+                        if Instant::now() >= deadline {
+                            let _ = self.child.lock().unwrap().kill();
+                            return Err("Extension operation aborted".into());
+                        }
+                    } else {
+                        self.send(&object! {op:"abort",requestId:id})?;
+                        abort_at = Some(Instant::now() + Duration::from_secs(1));
+                    }
+                }
+                #[cfg(any(unix, windows))]
+                if let Some(selector) = &mut dialog
+                    && let Some(reply) = selector.poll()?
+                {
+                    dialog.take();
+                    self.send(&object! {op:"ui_response",reply:reply})?;
+                }
+                #[cfg(any(unix, windows))]
+                if dialog.is_none()
+                    && let Some(event) = custom.poll()?
+                {
+                    self.send(&event)?;
+                }
+                let poll_ms = 50;
+                #[cfg(any(unix, windows))]
+                let poll_ms = if custom.active() { 16 } else { poll_ms };
+                let receive = || output.recv_timeout(Duration::from_millis(poll_ms));
+                #[cfg(any(unix, windows))]
+                let frame = pending.pop_front().map_or_else(receive, Ok);
+                #[cfg(not(any(unix, windows)))]
+                let frame = receive();
+                match frame {
+                    Ok(mut reply) => {
+                        if let Some(id) = reply["cancelModelOperation"].as_u64() {
+                            if let Some(operations) = &operations {
+                                operations.cancel(id);
+                            }
+                            continue;
+                        }
+                        if reply["modelOperation"].is_object() {
+                            let operation = reply.remove("modelOperation");
+                            let id = operation["id"].clone();
+                            let selection = SessionAction::from_operation(
+                                &operation,
+                                message["event"]["type"] == "agent_settled",
+                            );
+                            if let Some(selection) = selection {
+                                let message_error_event = selection.message_error_event();
+                                let result = if cancel.aborted() {
+                                    Err("Extension operation aborted".into())
+                                } else if let Some(select) = &mut select_session {
+                                    select(selection)
+                                } else {
+                                    Err("Session selection is unavailable in this extension callback"
+                                        .into())
+                                };
+                                let response = match result {
+                                    Ok(value) => {
+                                        object! {op:"model_operation_result",operationId:id,result:value}
+                                    }
+                                    Err(error) => {
+                                        if let Some(event) = message_error_event
+                                            && !cancel.aborted()
+                                        {
+                                            update(
+                                                object! {"type":"extension_error",extensionPath:"<runtime>",
+                                                event:event,error:error.to_string()},
+                                            )?;
+                                        }
+                                        object! {op:"model_operation_result",operationId:id,error:error.to_string()}
+                                    }
+                                };
+                                self.send(&response)?;
+                                continue;
+                            }
+                            if let Err(error) = self.model_operation(
+                                operation,
+                                operations.get_or_insert_with(Default::default),
+                            ) {
+                                self.send(&object! {op:"model_operation_result",operationId:id,error:error.to_string()})?;
+                            }
+                            continue;
+                        }
+                        if let Some(error) = reply["error"].as_str() {
+                            return Err(error.to_owned().into());
+                        }
+                        #[cfg(any(unix, windows))]
+                        if reply.has_key("terminalDialog") {
+                            let request = reply.remove("terminalDialog");
+                            if request["method"] == "custom" {
+                                if let Some(event) = custom.apply(request)? {
+                                    self.send(&event)?;
+                                }
+                                continue;
+                            }
+                            if request["closed"] == true {
+                                if dialog.as_ref().is_some_and(|d| *d.id() == request["id"]) {
+                                    dialog.take();
+                                }
+                            } else {
+                                #[cfg(any(unix, windows))]
+                                if let Some(input) = &mut bash_input {
+                                    input.replay();
+                                }
+                                if let Some(previous) = dialog.take() {
+                                    self.send(&object! {op:"ui_response",reply:{id:previous.id().clone(),cancelled:true}})?;
+                                }
+                                if matches!(request["method"].as_str(), Some("input" | "editor")) {
+                                    self.text_dialog(&request, cancel, &output, &mut pending)?;
+                                } else {
+                                    dialog = Some(crate::session_picker::ExtensionSelector::open(
+                                        request,
+                                    )?);
+                                }
+                            }
+                            continue;
+                        }
+                        if reply.has_key("update") {
+                            let event = reply.remove("update");
+                            if event["bashStarted"] == true
+                                && message["event"]["type"] == "user_bash"
+                            {
+                                #[cfg(any(unix, windows))]
+                                {
+                                    bash_input = crate::terminal::BashInput::active()?;
+                                }
+                            } else {
+                                update(event)?;
+                            }
+                        } else if reply.has_key("result") {
+                            return Ok(reply.remove("result"));
+                        } else {
+                            return Err("Invalid extension response".into());
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err("Extension host exited".into());
+                    }
+                }
+            }
+        })();
+        if outcome.is_err() && message["op"] == "provider_stream" {
+            let _ = self.send(&object! {op:"abort",requestId:id});
+        }
+        if let Some(routes) = self.routes.lock().unwrap().as_mut() {
+            routes.remove(&id);
+        }
+        outcome
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ExtensionSettings {
+    pub global: Value,
+    pub project: Value,
+}
+
+#[derive(Clone, Default)]
+pub struct Commands {
+    settings: Option<Arc<Mutex<ExtensionSettings>>>,
+    host: Option<Arc<Host>>,
+    pub entries: Vec<Value>,
+    pub(crate) llama_command: Option<String>,
+    #[cfg(any(unix, windows))]
+    pub shortcuts: Vec<Value>,
+    pub intercepts_input: bool,
+    renderers: HashSet<String>,
+    message_renderers: HashSet<String>,
+    entry_renderers: HashSet<String>,
+    transforms_markdown: bool,
+}
+#[derive(Clone)]
+pub(crate) struct MarkdownTransformer(Arc<Host>);
+
+impl std::fmt::Debug for MarkdownTransformer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MarkdownTransformer")
+    }
+}
+
+impl MarkdownTransformer {
+    pub(crate) fn transform(
+        &self,
+        src: &str,
+        width: usize,
+        message_type: &str,
+        streaming: bool,
+    ) -> String {
+        self.0
+            .request(
+                object! {op:"transform_markdown", markdown:src, context: {
+                    availableWidth:width, messageType:message_type, isStreaming:streaming
+                }},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )
+            .ok()
+            .and_then(|result| result.as_str().map(str::to_owned))
+            .unwrap_or_else(|| src.to_owned())
+    }
+}
+
+impl Commands {
+    pub(crate) fn markdown_transformer(&self) -> Option<MarkdownTransformer> {
+        self.host
+            .as_ref()
+            .filter(|_| self.transforms_markdown)
+            .cloned()
+            .map(MarkdownTransformer)
+    }
+
+    pub(crate) fn report_extensions(&self) -> Result<Value, Error> {
+        match &self.host {
+            Some(host) => host.request(
+                object! {op:"report_extensions"},
+                &Cancellation::default(),
+                |_| Ok(()),
+            ),
+            None => Ok(object! {extensions:[],errors:[]}),
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn widget_host(&self) -> Option<Arc<Host>> {
+        self.host.clone()
+    }
+    pub fn clear_widgets(&self) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            let published = host.widget_layout.lock().unwrap().0 > 0;
+            if !published && !host.has_input_listeners() {
+                return Ok(());
+            }
+            host.request(
+                object! {op:"clear_widgets"},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?;
+        }
+        Ok(())
+    }
+    pub(crate) fn set_tools_expanded(&self, expanded: bool) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"tools_expanded",expanded:expanded})?;
+        }
+        Ok(())
+    }
+    pub(crate) fn terminal_header(&self) -> Option<Vec<String>> {
+        let layout = self.host.as_ref()?.widget_layout.lock().unwrap();
+        let lines = &layout.1["header"];
+        lines.is_array().then(|| {
+            lines
+                .members()
+                .filter_map(|v| {
+                    v.as_str()
+                        .map(crate::interactive::transcript::renderer_text)
+                })
+                .collect()
+        })
+    }
+    pub(crate) fn active_theme(&self) -> Option<String> {
+        self.host.as_ref()?.active_theme.lock().unwrap().clone()
+    }
+    pub fn has_renderers(&self) -> bool {
+        !self.renderers.is_empty()
+    }
+    pub fn renders_tool(&self, name: &str) -> bool {
+        self.renderers.contains(name)
+    }
+    pub(crate) fn render_custom(
+        &self,
+        item: &Value,
+        expanded: bool,
+        width: usize,
+        output_pad: usize,
+    ) -> Option<String> {
+        let registry = if item["role"] == "custom" {
+            &self.message_renderers
+        } else {
+            &self.entry_renderers
+        };
+        if !registry.contains(item["customType"].as_str()?) {
+            return None;
+        }
+        self.host.as_ref()?.request(
+            object!{op:"render_custom",item:item.clone(),expanded:expanded,width:width,outputPad:output_pad},
+            &Cancellation::default(),
+            |_| Ok(()),
+        ).ok()?.as_str().map(str::to_owned)
+    }
+    pub fn render_tools(&self, items: Vec<Value>, display: Value) -> Value {
+        if items.is_empty() {
+            return Value::Null;
+        }
+        self.host
+            .as_ref()
+            .and_then(|host| {
+                host.request(
+                    object! {op:"render_tools",items:items,display:display},
+                    &Cancellation::default(),
+                    |_| Ok(()),
+                )
+                .ok()
+            })
+            .unwrap_or(Value::Null)
+    }
+
+    pub(crate) fn render_export_tools(&self, entries: &[Value], cwd: &Path) -> Value {
+        if !self.has_renderers() {
+            return Value::Null;
+        }
+        let entries: Vec<_> = entries
+            .iter()
+            .filter(|entry| {
+                if entry["type"] != "message" {
+                    return false;
+                }
+                let message = &entry["message"];
+                match message["role"].as_str() {
+                    Some("assistant") => message["content"].members().any(|part| {
+                        part["type"] == "toolCall"
+                            && part["name"]
+                                .as_str()
+                                .is_some_and(|name| self.renders_tool(name))
+                    }),
+                    Some("toolResult") => message["toolName"]
+                        .as_str()
+                        .is_some_and(|name| self.renders_tool(name)),
+                    _ => false,
+                }
+            })
+            .cloned()
+            .collect();
+        if entries.is_empty() {
+            return Value::Null;
+        }
+        self.host
+            .as_ref()
+            .and_then(|host| {
+                host.request(
+                    object! {op:"render_export_tools",entries:entries,cwd:cwd.to_string_lossy().as_ref()},
+                    &Cancellation::default(),
+                    |_| Ok(()),
+                )
+                .ok()
+            })
+            .unwrap_or(Value::Null)
+    }
+
+    pub(crate) fn settings_snapshot(&self) -> Option<ExtensionSettings> {
+        self.settings
+            .as_ref()
+            .map(|value| value.lock().unwrap().clone())
+    }
+
+    pub fn settings_changed(&self, saved: Value, paths: &[&[&str]]) -> Result<(), Error> {
+        if let Some(settings) = &self.settings {
+            let mut settings = settings.lock().unwrap();
+            // Other harnesses may have written to the same file. Only reload
+            // the fields this session changed until its next explicit reload.
+            for path in paths {
+                let mut source = &saved;
+                let mut target = &mut settings.global;
+                for key in *path {
+                    target = &mut target[*key];
+                    source = &source[*key];
+                }
+                *target = source.clone();
+            }
+            if let Some(host) = &self.host {
+                let effective =
+                    crate::resources::merge_settings(&settings.global, &settings.project);
+                host.send(&object! {op:"runtime_state",fields:{settings:effective}})?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resolve<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
+        let text = text.strip_prefix('/')?;
+        let (name, args) = text.split_once(' ').unwrap_or((text, ""));
+        self.entries
+            .iter()
+            .any(|c| c["name"] == name)
+            .then_some((name, args))
+    }
+    pub fn invoke(
+        &self,
+        name: &str,
+        args: &str,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<(), Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request_with_session_actions(
+                object! {op:"command",name:name,args:args,context:context},
+                cancel,
+                update,
+                Some(select_session),
+            )?;
+        Ok(())
+    }
+    #[cfg(any(unix, windows))]
+    pub fn shortcut(
+        &self,
+        index: usize,
+        context: Value,
+        sink: &crate::events::Events,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<(), Error> {
+        let key = self
+            .shortcuts
+            .get(index)
+            .and_then(|s| s["key"].as_str())
+            .ok_or("Unknown extension shortcut")?;
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request_with_session_actions(
+                object! {op:"shortcut", key:key, context:context},
+                &sink.cancel,
+                |event| sink.emit(event),
+                Some(select_session),
+            )?;
+        Ok(())
+    }
+    pub fn input(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<Value, Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request_with_session_actions(
+                object! {op:"input",event:event,context:context},
+                cancel,
+                update,
+                Some(select_session),
+            )
+    }
+    pub fn lifecycle(
+        &self,
+        event: &Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
+        self.host.as_ref().ok_or("Missing extension host")?.request(
+            object! {op:"lifecycle",event:event.clone(),context:context},
+            cancel,
+            update,
+        )
+    }
+
+    pub(crate) fn lifecycle_with_session_actions(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<Value, Error> {
+        self.lifecycle_with_preflight(event, context, cancel, update, select_session, None)
+    }
+
+    pub(crate) fn lifecycle_with_preflight(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+        preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
+    ) -> Result<Value, Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request_with_preflight(
+                object! {op:"lifecycle",event:event,context:context},
+                cancel,
+                update,
+                Some(select_session),
+                preflight,
+            )
+    }
+    pub fn notify(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request(
+                object! {op:"notification",event:event,context:context},
+                cancel,
+                update,
+            )?;
+        Ok(())
+    }
+    pub fn ui_response(&self, reply: &Value) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"ui_response",reply:reply.clone()})?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn respond_to_session_action(
+        &self,
+        id: Value,
+        result: Result<Value, Error>,
+    ) -> Result<(), Error> {
+        let response = match result {
+            Ok(value) => object! {op:"model_operation_result",operationId:id,result:value},
+            Err(error) => {
+                object! {op:"model_operation_result",operationId:id,error:error.to_string()}
+            }
+        };
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .send(&response)
+    }
+
+    pub(crate) fn dispatch_model_operation(
+        &self,
+        operation: Value,
+        operations: &ModelOperations,
+    ) -> Result<(), Error> {
+        let host = self.host.as_ref().ok_or("Missing extension host")?;
+        let id = operation["id"].clone();
+        if let Err(error) = host.model_operation(operation, operations) {
+            self.respond_to_session_action(id, Err(error))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rpc_model_changed(&self, model: &Value) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"runtime_state",fields:{model:model.clone()}})?;
+        }
+        Ok(())
+    }
+}
+/// The transcript stays fixed throughout a provider request. Send it once even
+/// when the provider produces hundreds of streaming events.
+pub struct ProviderObserver<'a> {
+    events: &'a HashSet<String>,
+    context: Arc<RetainedContext>,
+}
+pub(crate) struct RetainedContext {
+    host: Arc<Host>,
+    context_id: Value,
+}
+impl ProviderObserver<'_> {
+    pub fn listens(&self, kind: &str) -> bool {
+        self.events.contains(kind)
+    }
+    pub fn dispatch(&self, event: &Value, sink: &crate::events::Events) -> Result<Value, Error> {
+        self.context.dispatch(event, sink)
+    }
+    pub(crate) fn message_update_context(&self) -> Option<Arc<RetainedContext>> {
+        self.listens("message_update").then(|| self.context.clone())
+    }
+}
+impl RetainedContext {
+    pub(crate) fn id(&self) -> Value {
+        self.context_id.clone()
+    }
+    pub(crate) fn publish_assistant_partial(
+        &self,
+        partial: &Value,
+        frames: Vec<Value>,
+        chat_sweep_start: Option<usize>,
+        replaced_arguments: Vec<usize>,
+    ) -> Result<(), Error> {
+        let mut request = object! {op:"assistant_partial",contextId:self.context_id.clone(),partial:partial.clone(),frames:frames,chatSweepStart:chat_sweep_start};
+        if !replaced_arguments.is_empty() {
+            request["replacedArguments"] = replaced_arguments.into();
+        }
+        self.host.send(&request)
+    }
+    pub(crate) fn finish_assistant_partial(
+        &self,
+        message: &mut Value,
+        sink: &crate::events::Events,
+    ) -> Result<bool, Error> {
+        let edits = self.host.request(
+            object! {op:"finish_assistant_partial",contextId:self.context_id.clone(),message:message.clone()},
+            &sink.cancel,
+            |update| sink.emit(update),
+        )?;
+        let mut changed = false;
+        for key in edits["remove"].members().filter_map(Value::as_str) {
+            message.remove(key);
+            changed = true;
+        }
+        for (key, value) in edits["set"].entries() {
+            message[key] = value.clone();
+            changed = true;
+        }
+        Ok(changed)
+    }
+    pub(crate) fn dispatch(
+        &self,
+        event: &Value,
+        sink: &crate::events::Events,
+    ) -> Result<Value, Error> {
+        let pending = sink.has_pending_messages();
+        self.host.request(
+            object! {op:"lifecycle",contextId:self.context_id.clone(),pending:pending,event:event.clone()},
+            &sink.cancel,
+            |update| {
+                if update["type"] == "message_update" {
+                    sink.deliver_update(update)
+                } else {
+                    sink.emit(update)
+                }
+            },
+        )
+    }
+}
+impl Drop for RetainedContext {
+    fn drop(&mut self) {
+        let _ = self
+            .host
+            .send(&object! {op:"release_context",contextId:self.context_id.clone()});
+    }
+}
+#[derive(Clone, Default)]
+pub struct Extensions {
+    host: Option<Arc<Host>>,
+    pub commands: Commands,
+    script_functions: Vec<Value>,
+    direct_functions: Vec<Value>,
+    pub prompt: HashMap<String, Value>,
+    pub registered: HashSet<String>,
+    loadout_hooks: HashSet<String>,
+    events: HashSet<String>,
+}
+impl Extensions {
+    pub(crate) fn initialize<'a>(
+        resources: &Resources,
+        args: &Args,
+        resource_commands: impl Iterator<Item = &'a Value>,
+        scope: &[crate::model_scope::ScopedModel],
+    ) -> Result<(Option<Arc<Host>>, Value), Error> {
+        let paths = discover(resources, args);
+        if paths.is_empty() {
+            return Ok((None, Value::new_object()));
+        }
+        let host = match &resources.bootstrap_host {
+            Some(host) => Arc::clone(host),
+            None => Arc::new(Host::new(&resources.cwd)?),
+        };
+        let mut operation_registry = host.providers.clone();
+        operation_registry.host = Arc::downgrade(&host);
+        operation_registry.runtime_key = resources.runtime_key.clone();
+        operation_registry.llama = resources.providers().llama;
+        *host.operation_registry.lock().unwrap() = Some(operation_registry);
+        let scoped_models = scope
+            .iter()
+            .map(|entry| {
+                let mut scoped = object! {model:entry.model.clone()};
+                if let Some(level) = entry.level {
+                    scoped["thinkingLevel"] = level.into();
+                }
+                scoped
+            })
+            .collect::<Vec<_>>();
+        let commands = resources
+            .providers()
+            .llama
+            .then(crate::llama::command)
+            .into_iter()
+            .chain(
+                resources
+                    .builtin_extension_enabled("builtin:mcp")
+                    .then(crate::mcp::command_metadata),
+            )
+            .chain(resource_commands.cloned())
+            .collect::<Vec<_>>();
+        let mut request = object! {
+            op:"initialize",scopedModels:scoped_models,paths:paths,resourceCommands:commands,
+            namespaceBuiltinLlama:args.mode.as_deref() == Some("rpc") && resources.providers().llama
+        };
+        request["componentBindings"] =
+            std::fs::read_to_string(crate::resources::agent_dir()?.join("keybindings.json"))
+                .ok()
+                .and_then(|data| json::parse(&data).ok())
+                .unwrap_or(Value::Null);
+        request["themes"] = crate::export::extension_themes(resources, args);
+        request["themeSetting"] = resources.initial_theme(args).into();
+        request["themeAssetsDir"] = crate::resources::agent_dir()?
+            .join("cache/themes/v1.0.0")
+            .to_string_lossy()
+            .as_ref()
+            .into();
+        if resources.bootstrap_host.is_none() {
+            request["agentDir"] = crate::resources::agent_dir()?
+                .to_string_lossy()
+                .as_ref()
+                .into();
+            request["physicalModelIds"] =
+                crate::catalog::physical_model_ids(&resources.providers())?;
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            request["modules"] = STANDARD
+                .encode(include_bytes!(concat!(
+                    env!("OUT_DIR"),
+                    "/extension-modules.deflate"
+                )))
+                .into();
+        }
+        let all = host.request(request, &Cancellation::default(), |_| Ok(()))?;
+        Ok((Some(host), all))
+    }
+
+    pub fn prepare_providers(resources: &mut Resources, args: &Args) -> Result<(), Error> {
+        let (host, _) = Self::initialize(resources, args, std::iter::empty(), &[])?;
+        resources.bootstrap_host = host;
+        Ok(())
+    }
+    pub fn project_trust(
+        resources: &mut Resources,
+        args: &Args,
+        interactive: bool,
+    ) -> Result<Option<bool>, Error> {
+        let (host, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
+        resources.bootstrap_host = host;
+        if !all["events"]
+            .members()
+            .any(|event| event == "project_trust")
+        {
+            return Ok(None);
+        }
+        let mode = match args.mode.as_deref() {
+            _ if args.help || args.list_models.is_some() => "print",
+            Some("rpc") => "rpc",
+            Some("json") => "json",
+            _ if interactive => "tui",
+            _ => "print",
+        };
+        let decision = resources
+            .bootstrap_host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request(
+                object! {op:"project_trust",mode:mode,hasUI:interactive},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?;
+        let trusted = decision["trusted"].as_bool();
+        if let Some(value) = trusted
+            && decision["remember"] == true
+        {
+            crate::resources::update_json(&resources.agent, "trust.json", |store| {
+                crate::resources::saved_trust(store, &resources.cwd)?;
+                store[resources.cwd.to_string_lossy().as_ref()] = value.into();
+                Ok(())
+            })?;
+        }
+        Ok(trusted)
+    }
+
+    pub fn help(resources: &Resources, args: &Args) -> Result<String, Error> {
+        use std::fmt::Write;
+        let (_, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
+        let mut text = String::new();
+        for flag in all["flags"].members() {
+            if text.is_empty() {
+                text.push_str("\nExtension CLI Flags:\n");
+            }
+            let value = if flag["type"] == "string" {
+                " <value>"
+            } else {
+                ""
+            };
+            let label = format!("  --{}{value}", flag["name"]);
+            let fallback = format!("Registered by {}", flag["extensionPath"]);
+            writeln!(
+                text,
+                "{label:30}{}",
+                flag["description"].as_str().unwrap_or(&fallback)
+            )?;
+        }
+        Ok(text)
+    }
+    pub fn load(
+        resources: &Resources,
+        args: &Args,
+        selected: &[String],
+        defs: &mut Value,
+        initialization: (Option<Arc<Host>>, Value),
+    ) -> Result<Self, Error> {
+        let (host, all) = initialization;
+        let mut errors: Vec<_> = all["errors"]
+            .members()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let load_failed = !errors.is_empty();
+        let types: HashMap<_, _> = all["flags"]
+            .members()
+            .filter_map(|f| Some((f["name"].as_str()?, f["type"].as_str()?)))
+            .collect();
+        let mut values = Vec::new();
+        let mut unknown = Vec::new();
+        for name in &args.flag_order {
+            let value = match types.get(name.as_str()) {
+                None => {
+                    unknown.push(format!("--{name}"));
+                    continue;
+                }
+                Some(&"boolean") => true.into(),
+                Some(_) => match args.unknown_flags.get(name).and_then(Option::as_deref) {
+                    Some(value) => Value::from(value),
+                    None => {
+                        errors.push(format!("Extension flag \"--{name}\" requires a value"));
+                        continue;
+                    }
+                },
+            };
+            values.push(json::array![name.as_str(), value]);
+        }
+        if !unknown.is_empty() {
+            let noun = if unknown.len() == 1 {
+                "option"
+            } else {
+                "options"
+            };
+            errors.push(format!("Error: Unknown {noun}: {}", unknown.join(", ")));
+        }
+        if load_failed {
+            errors.push("Hint: Start without extensions using \"pi-port -ne\".".into());
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("\n").into());
+        }
+        let settings = Some(Arc::new(Mutex::new(ExtensionSettings {
+            global: resources.user_settings.clone(),
+            project: resources.project_settings.clone(),
+        })));
+        let Some(host) = host else {
+            return Ok(Self {
+                commands: Commands {
+                    settings,
+                    ..Commands::default()
+                },
+                ..Self::default()
+            });
+        };
+        if !values.is_empty() {
+            host.request(
+                object! {op:"set_flags",values:values},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?;
+        }
+        let builtins = if args.no_builtin_tools {
+            Value::new_array()
+        } else {
+            crate::tools::definitions(&crate::tools::NAMES)
+                .members()
+                .map(|d| {
+                    Self::builtin_info(
+                        &d["function"],
+                        d["function"]["name"].as_str().unwrap(),
+                        "direct",
+                    )
+                })
+                .collect::<Vec<_>>()
+                .into()
+        };
+        let allowed = (args.tool_allowlist || args.no_tools).then_some(selected);
+        host.send(&object!{op:"runtime_catalog",builtins:builtins,allowed:allowed.map(<[String]>::to_vec),excluded:args.exclude_tools.clone()})?;
+        let mut direct_functions = Vec::new();
+        let mut prompt = HashMap::new();
+        let mut registered = HashSet::new();
+        let mut loadout_hooks = HashSet::new();
+        let mut script_functions = Vec::new();
+        let scripts_only = resources.setting("codemode")["mode"] == "only"
+            && defs.members().any(|f| f["function"]["name"] == "codemode");
+        for function in all["functions"].members() {
+            let Some(name) = function["name"].as_str() else {
+                continue;
+            };
+            registered.insert(name.to_owned());
+            let previous = defs.members().position(|d| d["function"]["name"] == name);
+            if args.exclude_tools.iter().any(|s| s == name)
+                || ((args.tool_allowlist || args.no_tools) && !selected.iter().any(|s| s == name))
+            {
+                continue;
+            }
+            let exposure = function["exposure"].as_str().unwrap_or("direct");
+            let active = selected.iter().any(|s| s == name) || function["defaultActive"] != false;
+            let mut function = function.clone();
+            let has_loadout_hook = function.remove("hasLoadoutHook") == true;
+            function.remove("exposure");
+            function.remove("defaultActive");
+            let snippet = function.remove("promptSnippet");
+            let guidelines = function.remove("promptGuidelines");
+            let can_declare = exposure == "model-only" || exposure == "direct" && !scripts_only;
+            if can_declare {
+                if has_loadout_hook {
+                    loadout_hooks.insert(name.to_owned());
+                }
+                prompt.insert(
+                    name.to_owned(),
+                    object! {snippet:snippet,guidelines:guidelines},
+                );
+                direct_functions.push(function.clone());
+            }
+            if active && can_declare {
+                let definition = object! {"type":"function",function:function.clone()};
+                if let Some(i) = previous {
+                    defs[i] = definition;
+                } else {
+                    defs.push(definition)?;
+                }
+            } else if let Some(i) = previous {
+                defs.array_remove(i);
+            }
+            if matches!(exposure, "codemode" | "deferred") || exposure == "direct" && active {
+                function["jsName"] = name.into();
+                script_functions.push(function);
+            }
+        }
+        Ok(Self {
+            commands: Commands {
+                settings,
+                host: Some(host.clone()),
+                llama_command: all["llamaCommand"].as_str().map(str::to_owned),
+                transforms_markdown: all["transformsMarkdown"] == true,
+                message_renderers: all["messageRenderers"]
+                    .members()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+                entry_renderers: all["entryRenderers"]
+                    .members()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+                renderers: all["renderers"]
+                    .members()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+                intercepts_input: all["events"].members().any(|name| name == "input"),
+                #[cfg(any(unix, windows))]
+                shortcuts: all["shortcuts"].members().cloned().collect(),
+                entries: all["commands"].members().cloned().collect(),
+            },
+            host: Some(host),
+            script_functions,
+            direct_functions,
+            prompt,
+            registered,
+            loadout_hooks,
+            events: all["events"]
+                .members()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+    pub(crate) fn builtin_info(function: &Value, source: &str, exposure: &str) -> Value {
+        let mut info = function.clone();
+        info["exposure"] = exposure.into();
+        info["sourceInfo"] = object! {path:format!("builtin:{source}"),source:"builtin",scope:"temporary",origin:"top-level"};
+        if let Some((_, guidelines)) =
+            crate::system_prompt::builtin_prompt(function["name"].as_str().unwrap_or(""))
+            && !guidelines.is_empty()
+        {
+            info["promptGuidelines"] = guidelines.to_vec().into();
+        }
+        info
+    }
+    pub fn take_mcp_servers(&self) -> Option<Value> {
+        self.host.as_ref()?.mcp_servers.lock().unwrap().take()
+    }
+    pub(crate) fn take_active_tools(&self) -> Option<Value> {
+        self.host.as_ref()?.active_tools.lock().unwrap().take()
+    }
+    fn patch_runtime(&self, fields: impl FnOnce() -> Value) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"runtime_state",fields:fields()})?;
+        }
+        Ok(())
+    }
+
+    fn active_tool_names(definitions: &Value) -> Vec<&str> {
+        definitions
+            .members()
+            .filter_map(|entry| entry["function"]["name"].as_str())
+            .collect()
+    }
+
+    pub fn bind_runtime(
+        &self,
+        definitions: &Value,
+        level: &str,
+        session: Option<&crate::session::Session>,
+        settings: &Value,
+    ) -> Result<(), Error> {
+        self.patch_runtime(|| object! {settings:settings.clone(),activeTools:Self::active_tool_names(definitions),thinkingLevel:level,sessionName:session.and_then(crate::session::Session::name)})
+    }
+
+    pub fn update_session_name(&self, session: &crate::session::Session) -> Result<(), Error> {
+        self.patch_runtime(|| object! {sessionName:session.name()})
+    }
+
+    pub fn update_thinking(&self, level: &str) -> Result<(), Error> {
+        self.patch_runtime(|| object! {thinkingLevel:level})
+    }
+
+    pub fn update_mcp_catalog(&self, mcp: &crate::mcp::Registry) -> Result<(), Error> {
+        self.patch_runtime(|| object! {mcpToolInfo:mcp.tool_info()})
+    }
+
+    pub fn update_tools(&self, definitions: &Value) -> Result<(), Error> {
+        self.patch_runtime(|| object! {activeTools:Self::active_tool_names(definitions)})
+    }
+
+    pub(crate) fn has_loadout_hooks(&self) -> bool {
+        !self.loadout_hooks.is_empty()
+    }
+
+    pub(crate) fn prepare_loadout(
+        &self,
+        definitions: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        if !Self::active_tool_names(definitions)
+            .iter()
+            .any(|name| self.loadout_hooks.contains(*name))
+        {
+            return Ok(Value::Null);
+        }
+        let declared: Vec<_> = definitions
+            .members()
+            .map(crate::provider::transcript_tool)
+            .collect();
+        self.host.as_ref().ok_or("Missing extension host")?.request(
+            object! {op:"prepare_loadout",declared:declared,context:{mode:sink.mode()}},
+            &sink.cancel,
+            |event| sink.emit(event),
+        )
+    }
+
+    pub fn listens(&self, event: &str) -> bool {
+        self.events.contains(event)
+    }
+    pub fn emit(
+        &self,
+        event: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<Value, Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request_with_session_actions(
+                object! {op:"event",event:event,context:context},
+                cancel,
+                update,
+                Some(select_session),
+            )
+    }
+    pub(crate) fn route_virtual_model(
+        &self,
+        request: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
+        self.host.as_ref().ok_or("Missing extension host")?.request(
+            object! {op:"virtual_route",routeRequest:request,context:context},
+            cancel,
+            update,
+        )
+    }
+
+    pub fn observe_provider(
+        &self,
+        context: impl FnOnce() -> Result<Value, Error>,
+        cancel: &Cancellation,
+        observe_message_updates: bool,
+    ) -> Result<Option<ProviderObserver<'_>>, Error> {
+        if ![
+            "context",
+            "context_with_system",
+            "before_provider_request",
+            "before_provider_headers",
+            "after_provider_response",
+            "provider_stream_event",
+        ]
+        .iter()
+        .any(|kind| self.listens(kind))
+            && !(observe_message_updates && self.listens("message_update"))
+        {
+            return Ok(None);
+        }
+        let host = self.host.as_ref().ok_or("Missing extension host")?;
+        let mut context = context()?;
+        context["busy"] = true.into();
+        let context_id = host.request(
+            object! {op:"retain_context",context:context},
+            cancel,
+            |_| Ok(()),
+        )?;
+        Ok(Some(ProviderObserver {
+            events: &self.events,
+            context: Arc::new(RetainedContext {
+                host: host.clone(),
+                context_id,
+            }),
+        }))
+    }
+    pub fn lifecycle(
+        &self,
+        event: &Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
+        self.commands.lifecycle(event, context, cancel, update)
+    }
+    pub fn script_functions(&self) -> &[Value] {
+        &self.script_functions
+    }
+    pub fn model_only(&self, name: &str) -> bool {
+        self.contains(name) && !self.script_functions.iter().any(|f| f["name"] == name)
+    }
+    pub fn contains(&self, name: &str) -> bool {
+        self.direct_functions.iter().any(|f| f["name"] == name)
+    }
+    pub(crate) fn direct_definition(&self, name: &str) -> Option<Value> {
+        self.direct_functions
+            .iter()
+            .find(|f| f["name"] == name)
+            .map(|function| object! {"type":"function",function:function.clone()})
+    }
+    pub(crate) fn direct_names(&self) -> impl Iterator<Item = &str> {
+        self.direct_functions
+            .iter()
+            .filter_map(|f| f["name"].as_str())
+    }
+    pub fn validate_tool(
+        &self,
+        name: &str,
+        args: Value,
+        cancel: &Cancellation,
+    ) -> Result<Value, Error> {
+        self.host.as_ref().ok_or("Missing extension host")?.request(
+            object! {op:"validate_tool",name:name,args:args},
+            cancel,
+            |_| Ok(()),
+        )
+    }
+    pub fn call(
+        &self,
+        name: &str,
+        id: &Value,
+        args: Value,
+        context: Value,
+        cancel: &Cancellation,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<Value, Error> {
+        let validated = self.listens("tool_call") || self.listens("tool_result");
+        self.host.as_ref().ok_or("Missing extension host")?.request_with_session_actions(
+            object! {op:"call",name:name,id:id.clone(),args:args,context:context,validated:validated},
+            cancel,
+            update,
+            Some(select_session),
+        )
+    }
+}

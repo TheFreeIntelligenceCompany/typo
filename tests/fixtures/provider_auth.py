@@ -1,0 +1,134 @@
+"""Exercise credential entry, model selection, rotation and logout on a real PTY."""
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    env = {"HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": folder + ":/usr/bin:/bin", "TERM": "xterm", "FIXTURE_API_KEY":"unbound-fixture-key"}
+    (root / "models.json").write_text(json.dumps({"providers":{"fixture":{"name":"Fixture Cloud","baseUrl":"http://fixture.invalid","models":[{"id":"test"}]}}}))
+    curl = root / "curl"
+    curl.write_text("""#!/bin/sh
+while IFS= read -r arg; do
+    case "$arg" in
+        *"Bearer alpha-fixture-key"*) echo alpha >> calls ;;
+        *"Bearer rotated-fixture-key"*) echo rotated >> calls ;;
+        *"Bearer custom-fixture-key"*) echo custom >> calls ;;
+    esac
+done
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"finish_reason":"stop"}]}'
+""")
+    curl.chmod(0o700)
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([sys.argv[1], "--no-session", "--tui-mode", "regular"], cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    pending, output = bytearray(), bytearray()
+
+    def expect(marker):
+        limit = time.monotonic() + 30
+        while marker not in pending:
+            assert select.select([master], [], [], max(0, limit - time.monotonic()))[0], (marker, bytes(pending[-350:]))
+            chunk = os.read(master, 16384)
+            pending.extend(chunk)
+            output.extend(chunk)
+        del pending[:pending.index(marker) + len(marker)]
+
+    def send(line):
+        os.write(master, line.encode() + b"\r")
+
+    try:
+        expect(b"> ")
+        send("/logout")
+        expect(b"No stored credentials to remove")
+        expect(b"> ")
+        send("/login")
+        expect(b"Sign in with an API key")
+        send("API key")
+        expect(b"Select provider to log in")
+        send("openrouter")
+        expect(b"Enter OpenRouter API key")
+        send("alpha-fixture-key")
+        expect(b"Saved API key for OpenRouter. Selected")
+        expect(b"> ")
+        auth = root / "auth.json"
+        assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key"}}
+        assert stat.S_IMODE(auth.stat().st_mode) == 0o600
+        assert json.loads((root / "settings.json").read_text())["defaultModel"] == "moonshotai/kimi-k2.6"
+        send("first call")
+        expect(b"fixture completed")
+        expect(b"> ")
+        send("/login OPENROUTER\x01")
+        expect(b"Sign in with an API key")
+        send("API key")
+        expect(b"Enter OpenRouter API key")
+        send("rotated-fixture-key")
+        expect(b"Saved API key for OpenRouter.")
+        expect(b"> ")
+        send("second call")
+        expect(b"fixture completed")
+        expect(b"> ")
+        send("/login Fixture Cloud\x01")
+        expect(b"Enter API key")
+        os.write(master,b"\x1b")
+        expect(b"> ")
+        assert list(json.loads(auth.read_text())) == ["openrouter"]
+        send("/login fixture\x01")
+        expect(b"Enter API key")
+        send("custom-fixture-key")
+        expect(b"Saved API key for Fixture Cloud")
+        expect(b"> ")
+        send("/model fixture/test\x01")
+        expect(b"Model: test")
+        expect(b"> ")
+        send("third call")
+        expect(b"fixture completed")
+        expect(b"> ")
+        send("/logout")
+        expect(b"Select provider to log out")
+        send("fixture")
+        expect(b"Removed stored API key for Fixture Cloud")
+        expect(b"> ")
+        send("fourth call")
+        expect(b"No API key found for fixture")
+        expect(b"> ")
+        send("/login Amazon Bedrock\x01")
+        expect(b"Select Amazon Bedrock authentication method")
+        send("AWS profile")
+        expect(b"Enter AWS profile name")
+        send("fixture-profile")
+        expect(b"Saved API key for Amazon Bedrock")
+        expect(b"> ")
+        assert json.loads(auth.read_text())["amazon-bedrock"] == {"type":"api_key", "env":{"AWS_PROFILE":"fixture-profile"}}
+        send("/logout")
+        expect(b"Select provider to log out")
+        send("bedrock")
+        expect(b"Removed stored API key for Amazon Bedrock")
+        expect(b"> ")
+        send("/quit")
+        assert proc.wait(timeout=10) == 0
+        assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"rotated-fixture-key"}}
+        assert (root / "calls").read_text().splitlines() == ["alpha", "rotated", "custom"]
+        assert all(key not in output for key in (b"alpha-fixture-key", b"rotated-fixture-key", b"custom-fixture-key"))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+    # A fresh process discovers the surviving stored credential.
+    def query(kind):
+        result = subprocess.run([sys.argv[1], "--mode", "rpc", "--no-session"], cwd=root, env=env,
+            input=json.dumps({"type":kind})+"\n", capture_output=True, text=True, check=True, timeout=30)
+        return next(f["data"] for f in map(json.loads,result.stdout.splitlines()) if f.get("command") == kind)
+    assert query("get_state")["model"]["provider"] == "openrouter"
+    assert not any(m["provider"] == "fixture" for m in query("get_available_models")["models"])
+    models = json.loads((root / "models.json").read_text())
+    models["providers"]["fixture"]["apiKey"] = "${FIXTURE_API_KEY}"
+    (root / "models.json").write_text(json.dumps(models))
+    assert any(m["provider"] == "fixture" and m["id"] == "test" for m in query("get_available_models")["models"])

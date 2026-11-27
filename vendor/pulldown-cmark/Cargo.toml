@@ -1,0 +1,15 @@
+# Parser-only build of pulldown-cmark v0.13.0, upstream f17d98ae9e7ef9c3be601fcb1c9fbd536d3cb873.
+[package]
+name = "pulldown-cmark"
+version = "0.13.0"
+edition = "2021"
+rust-version = "1.71.1"
+license = "MIT"
+
+[dependencies]
+bitflags = "2"
+memchr = "2.5"
+unicase = "2.6"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }

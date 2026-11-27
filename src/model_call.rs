@@ -1,0 +1,250 @@
+//! Resolve guest model references against host metadata and execute a nested request.
+use crate::{
+    Error, classifier,
+    connection::Connection,
+    events::Events,
+    image_generation,
+    provider::{self, Cancellation},
+};
+use json::{JsonValue as Value, object};
+use std::io::Read;
+
+pub struct Request {
+    model: Value,
+    body: Value,
+    classifier: bool,
+    temperature: f64,
+    retries: u32,
+    timeout_ms: Option<u64>,
+    max_retry_delay: u64,
+    providers: crate::catalog::ProviderRegistrations,
+}
+
+pub(crate) fn failed_operation(name: &str, model: &Value, error: &str, aborted: bool) -> Value {
+    let mut result = object! {
+        api:model["api"].clone(),provider:model["provider"].clone(),model:model["id"].clone(),
+        timestamp:crate::session::millis(),stopReason:if aborted {"aborted"} else {"error"},
+        errorMessage:error
+    };
+    if name == "models.classify" {
+        result["answers"] = Value::new_object();
+    } else {
+        result["output"] = Value::new_array();
+    }
+    result
+}
+
+impl Request {
+    pub fn prepare(
+        name: &str,
+        args: &Value,
+        providers: &crate::catalog::ProviderRegistrations,
+    ) -> Result<Self, Error> {
+        let (classifier, kind) = match name {
+            "models.classify" => (true, "classifier"),
+            "models.generateImages" => (false, "image"),
+            _ => return Err(format!("Unknown model operation \"{name}\"").into()),
+        };
+        let article = if classifier { "a" } else { "an" };
+        let hint = format!("List {kind} models with models.getAvailableOfType(\"{kind}\").");
+        let (Some(provider), Some(id)) = (args[0]["provider"].as_str(), args[0]["id"].as_str())
+        else {
+            return Err(format!(
+                "{name}() expects {article} {kind} model as its first argument. {hint}"
+            )
+            .into());
+        };
+        let model =
+            crate::catalog::script_models(kind, Some(provider), Some(id), false, providers)?
+                .pop()
+                .ok_or_else(|| format!("Unknown {kind} model \"{provider}/{id}\". {hint}"))?;
+        let body = if classifier {
+            classifier::payload(&model, &args[1])?
+        } else {
+            image_generation::payload(&model, &args[1])?
+        };
+        Ok(Self {
+            model,
+            body,
+            classifier,
+            temperature: args[2]["temperature"].as_f64().unwrap_or(1.),
+            timeout_ms: args[2]["timeoutMs"].as_u64(),
+            retries: args[2]["maxRetries"].as_u32().unwrap_or(2),
+            max_retry_delay: args[2]["maxRetryDelayMs"].as_u64().unwrap_or(60000),
+            providers: providers.clone(),
+        })
+    }
+
+    pub fn reference(&self) -> String {
+        format!("{}/{}", self.model["provider"], self.model["id"])
+    }
+
+    pub fn execute(&self, cancel: &Cancellation) -> Value {
+        let mut result = object! {api:self.model["api"].clone(),provider:self.model["provider"].clone(),model:self.model["id"].clone(),timestamp:crate::session::millis(),stopReason:"stop"};
+        if self.classifier {
+            result["answers"] = Value::new_object()
+        } else {
+            result["output"] = Value::new_array()
+        }
+        let outcome =
+            Connection::catalog_model(&self.model, &self.providers).and_then(|mut connection| {
+                if let Some(ms) = self.timeout_ms {
+                    connection.http_timeouts.provider = Some(ms);
+                }
+                if self.model["api"] == "llama-cpp-classify" {
+                    let base = connection.url.trim_end_matches('/');
+                    let root = base.strip_suffix("/v1").unwrap_or(base).to_owned();
+                    result["answers"] = classifier::llama::classify(
+                        &root,
+                        &connection.model,
+                        &self.body,
+                        self.temperature,
+                        |path, payload| {
+                            provider::classifier_http::post(
+                                &connection,
+                                &format!("{root}/{path}"),
+                                payload,
+                                cancel,
+                                self.retries,
+                                self.max_retry_delay,
+                            )
+                        },
+                    )?;
+                    return Ok(());
+                }
+                let response = post(&connection, &self.body, cancel)?;
+                if self.classifier {
+                    classifier::unpack(&mut result, &self.model, &self.body, &response)
+                } else {
+                    image_generation::unpack(&mut result, &self.model, &response)
+                }
+            });
+        if let Err(error) = outcome {
+            result["stopReason"] = if cancel.aborted() { "aborted" } else { "error" }.into();
+            result["errorMessage"] = error.to_string().into();
+        }
+        result
+    }
+}
+
+fn post(connection: &Connection, body: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+    provider::post(connection, body, None, cancel, |mut stdout| {
+        let mut bytes = String::new();
+        stdout.read_to_string(&mut bytes)?;
+        let response = json::parse(&bytes)?;
+        if let Some(error) = response["error"]["message"].as_str() {
+            return Err(error.to_owned().into());
+        }
+        Ok(response)
+    })
+}
+
+pub(crate) fn chat(
+    args: &Value,
+    providers: &crate::catalog::ProviderRegistrations,
+    events: &mut crate::events::Events,
+) -> Result<Value, Error> {
+    let model = &args[0];
+    let context = &args[1];
+    let options = &args[2];
+    let provider = model["provider"].as_str().ok_or("Missing model provider")?;
+    let id = model["id"].as_str().ok_or("Missing model ID")?;
+    let mut registry = providers.clone();
+    if let Some(key) = options["apiKey"].as_str().filter(|key| !key.is_empty()) {
+        registry.runtime_key = Some(std::sync::Arc::new((provider.to_owned(), key.to_owned())));
+    }
+    let descriptor = crate::catalog::physical_route(provider, id, &registry)?;
+    let mut connection = Connection::catalog_model(&descriptor, &registry)?;
+    connection.apply_operation_options(options)?;
+    let accepts_sampling_params = connection.stream_host.is_none()
+        && matches!(
+            descriptor["api"].as_str(),
+            Some("openai-completions" | "openai-responses" | "azure-openai-responses")
+        );
+    if options["temperature"].is_number()
+        && (!accepts_sampling_params || !descriptor["samplingParams"].has_key("temperature"))
+    {
+        connection.descriptor["samplingParams"]["temperature"] = options["temperature"].clone();
+    }
+    if accepts_sampling_params {
+        for (field, value) in options["samplingParams"].entries() {
+            connection.descriptor["samplingParams"][field] = value.clone();
+        }
+    }
+    if connection.stream_host.is_none() && descriptor["api"] == "mistral-conversations" {
+        for field in ["promptMode", "reasoningEffort"] {
+            if let Some(value) = options[field].as_str().filter(|value| !value.is_empty()) {
+                connection.descriptor["samplingParams"][field] = value.into();
+            }
+        }
+    }
+    if let Some(level) = options["reasoning"].as_str() {
+        connection.thinking = crate::thinking::clamp(&descriptor, level);
+    }
+    if let Some(transport) = options["transport"].as_str() {
+        connection.transport = transport.into();
+    }
+    if let Some(timeout) = options["timeoutMs"].as_u64() {
+        connection.http_timeouts.provider = Some(timeout);
+    }
+    let transcript = &context["messages"];
+    if !transcript.is_array() {
+        return Err("Expected transcript messages".into());
+    }
+    let (messages, tools) = provider::wire_context(transcript, &descriptor)?;
+    let messages = if connection.stream_host.is_some() || descriptor["api"] == "pi-messages" {
+        transcript
+    } else {
+        &messages
+    };
+    let mut reply = crate::session_message::encode(
+        &object! {role:"assistant",content:Value::Null},
+        &connection,
+        crate::session::millis(),
+        None,
+        None,
+    )?;
+    let mut stream = crate::stream::Stream::default();
+    let cap = descriptor["maxTokens"].as_u64().unwrap_or(4096).max(1);
+    let publish_start = |message: &Value, sink: &Events| {
+        sink.update(object! {"type":"start",partial:message.clone()})
+    };
+    let start = provider::MessageStart::new(&reply, &publish_start);
+    let result = provider::complete(
+        &connection,
+        messages,
+        &tools,
+        &provider::RequestOptions {
+            observer: None,
+            message_start: Some(&start),
+            output_limit: options["maxTokens"].as_u64().unwrap_or(cap).min(cap),
+            block_images: false,
+            cache_session: options["sessionId"].as_str(),
+        },
+        &mut stream,
+        events,
+    );
+    stream.finish_message(&mut reply, &descriptor);
+    match result {
+        Ok((_, reason)) => {
+            reply["stopReason"] = match reason.as_str() {
+                "stop" | "end" => "stop",
+                "length" => "length",
+                "function_call" | "tool_calls" => "toolUse",
+                _ => "error",
+            }
+            .into();
+        }
+        Err(error) => {
+            reply["stopReason"] = if events.cancel.aborted() {
+                "aborted"
+            } else {
+                "error"
+            }
+            .into();
+            reply["errorMessage"] = error.to_string().into();
+        }
+    }
+    reply["thinkingLevel"] = connection.thinking.into();
+    Ok(reply)
+}

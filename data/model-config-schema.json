@@ -1,0 +1,827 @@
+{
+  "$comment": "Derived from earendil-works/pi v1.0.0, packages/coding-agent/src/core/model-config.ts (MIT).",
+  "type": "object",
+  "properties": {
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ProviderConfigSchema"
+      }
+    }
+  },
+  "required": [
+    "providers"
+  ],
+  "$defs": {
+    "PercentileCutoffsSchema": {
+      "type": "object",
+      "properties": {
+        "p50": {
+          "type": "number"
+        },
+        "p75": {
+          "type": "number"
+        },
+        "p90": {
+          "type": "number"
+        },
+        "p99": {
+          "type": "number"
+        }
+      }
+    },
+    "OpenRouterRoutingSchema": {
+      "type": "object",
+      "properties": {
+        "allow_fallbacks": {
+          "type": "boolean"
+        },
+        "require_parameters": {
+          "type": "boolean"
+        },
+        "data_collection": {
+          "anyOf": [
+            {
+              "const": "deny"
+            },
+            {
+              "const": "allow"
+            }
+          ]
+        },
+        "zdr": {
+          "type": "boolean"
+        },
+        "enforce_distillable_text": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "only": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "quantizations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "by": {
+                  "type": "string"
+                },
+                "partition": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "max_price": {
+          "type": "object",
+          "properties": {
+            "prompt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "completion": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "image": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "audio": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "request": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        "preferred_min_throughput": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/PercentileCutoffsSchema"
+            }
+          ]
+        },
+        "preferred_max_latency": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/PercentileCutoffsSchema"
+            }
+          ]
+        }
+      }
+    },
+    "VercelGatewayRoutingSchema": {
+      "type": "object",
+      "properties": {
+        "only": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ThinkingLevelMapValueSchema": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ThinkingLevelMapSchema": {
+      "type": "object",
+      "properties": {
+        "off": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        },
+        "minimal": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        },
+        "low": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        },
+        "medium": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        },
+        "high": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        },
+        "xhigh": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        },
+        "max": {
+          "$ref": "#/$defs/ThinkingLevelMapValueSchema"
+        }
+      }
+    },
+    "ChatTemplateKwargScalarSchema": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ChatTemplateKwargVariableSchema": {
+      "type": "object",
+      "properties": {
+        "$var": {
+          "anyOf": [
+            {
+              "const": "thinking.enabled"
+            },
+            {
+              "const": "thinking.effort"
+            }
+          ]
+        },
+        "omitWhenOff": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "$var"
+      ]
+    },
+    "ChatTemplateKwargSchema": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChatTemplateKwargScalarSchema"
+        },
+        {
+          "$ref": "#/$defs/ChatTemplateKwargVariableSchema"
+        }
+      ]
+    },
+    "OpenAICompletionsCompatSchema": {
+      "type": "object",
+      "properties": {
+        "supportsStore": {
+          "type": "boolean"
+        },
+        "supportsDeveloperRole": {
+          "type": "boolean"
+        },
+        "supportsReasoningEffort": {
+          "type": "boolean"
+        },
+        "supportsUsageInStreaming": {
+          "type": "boolean"
+        },
+        "supportsFinishReason": {
+          "type": "boolean"
+        },
+        "maxTokensField": {
+          "anyOf": [
+            {
+              "const": "max_completion_tokens"
+            },
+            {
+              "const": "max_tokens"
+            }
+          ]
+        },
+        "requiresToolResultName": {
+          "type": "boolean"
+        },
+        "requiresAssistantAfterToolResult": {
+          "type": "boolean"
+        },
+        "requiresThinkingAsText": {
+          "type": "boolean"
+        },
+        "requiresReasoningContentOnAssistantMessages": {
+          "type": "boolean"
+        },
+        "thinkingFormat": {
+          "anyOf": [
+            {
+              "const": "openai"
+            },
+            {
+              "const": "openrouter"
+            },
+            {
+              "const": "together"
+            },
+            {
+              "const": "baseten"
+            },
+            {
+              "const": "deepseek"
+            },
+            {
+              "const": "zai"
+            },
+            {
+              "const": "qwen"
+            },
+            {
+              "const": "chat-template"
+            },
+            {
+              "const": "qwen-chat-template"
+            },
+            {
+              "const": "string-thinking"
+            },
+            {
+              "const": "ant-ling"
+            }
+          ]
+        },
+        "chatTemplateKwargs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ChatTemplateKwargSchema"
+          }
+        },
+        "chatTemplateArgs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ChatTemplateKwargSchema"
+          }
+        },
+        "cacheControlFormat": {
+          "const": "anthropic"
+        },
+        "openRouterRouting": {
+          "$ref": "#/$defs/OpenRouterRoutingSchema"
+        },
+        "vercelGatewayRouting": {
+          "$ref": "#/$defs/VercelGatewayRoutingSchema"
+        },
+        "supportsOpenAIGrammarTools": {
+          "type": "boolean"
+        },
+        "supportsStrictMode": {
+          "type": "boolean"
+        },
+        "sendSessionAffinityHeaders": {
+          "type": "boolean"
+        },
+        "sessionAffinityFormat": {
+          "anyOf": [
+            {
+              "const": "openai"
+            },
+            {
+              "const": "openai-nosession"
+            },
+            {
+              "const": "openrouter"
+            }
+          ]
+        },
+        "supportsLongCacheRetention": {
+          "type": "boolean"
+        },
+        "vllmPriority": {
+          "type": "number"
+        }
+      }
+    },
+    "OpenAIResponsesCompatSchema": {
+      "type": "object",
+      "properties": {
+        "supportsDeveloperRole": {
+          "type": "boolean"
+        },
+        "sessionAffinityFormat": {
+          "anyOf": [
+            {
+              "const": "openai"
+            },
+            {
+              "const": "openai-nosession"
+            },
+            {
+              "const": "openrouter"
+            }
+          ]
+        },
+        "supportsLongCacheRetention": {
+          "type": "boolean"
+        },
+        "supportsStrictMode": {
+          "type": "boolean"
+        },
+        "supportsOpenAIGrammarTools": {
+          "type": "boolean"
+        },
+        "supportsMaxOutputTokens": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ModelCostTierSchema": {
+      "type": "object",
+      "properties": {
+        "inputTokensAbove": {
+          "type": "number"
+        },
+        "input": {
+          "type": "number"
+        },
+        "output": {
+          "type": "number"
+        },
+        "cacheRead": {
+          "type": "number"
+        },
+        "cacheWrite": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "inputTokensAbove",
+        "input",
+        "output",
+        "cacheRead",
+        "cacheWrite"
+      ]
+    },
+    "ModelCostSchema": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "number"
+        },
+        "output": {
+          "type": "number"
+        },
+        "cacheRead": {
+          "type": "number"
+        },
+        "cacheWrite": {
+          "type": "number"
+        },
+        "tiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelCostTierSchema"
+          }
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cacheRead",
+        "cacheWrite"
+      ]
+    },
+    "ModelPromptCacheSchema": {
+      "type": "object",
+      "properties": {
+        "short": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "long": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "ImageResizeSchema": {
+      "type": "object",
+      "properties": {
+        "maxWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxHeight": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "jpegQuality": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "ModelInputLimitsSchema": {
+      "type": "object",
+      "properties": {
+        "maxRequestBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "images": {
+          "type": "object",
+          "properties": {
+            "resize": {
+              "$ref": "#/$defs/ImageResizeSchema"
+            },
+            "maxPerMessage": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxPerRequest": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "AnthropicMessagesCompatSchema": {
+      "type": "object",
+      "properties": {
+        "supportsEagerToolInputStreaming": {
+          "type": "boolean"
+        },
+        "supportsLongCacheRetention": {
+          "type": "boolean"
+        },
+        "sendSessionAffinityHeaders": {
+          "type": "boolean"
+        },
+        "supportsCacheControlOnTools": {
+          "type": "boolean"
+        },
+        "supportsTemperature": {
+          "type": "boolean"
+        },
+        "forceAdaptiveThinking": {
+          "type": "boolean"
+        },
+        "allowEmptySignature": {
+          "type": "boolean"
+        },
+        "supportsStrictTools": {
+          "type": "boolean"
+        },
+        "supportsMidConvoEffort": {
+          "type": "boolean"
+        },
+        "allowedFallbackModels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cost": {
+                "$ref": "#/$defs/ModelCostSchema"
+              }
+            },
+            "required": [
+              "provider",
+              "model",
+              "cost"
+            ]
+          },
+          "maxItems": 3
+        }
+      }
+    },
+    "ProviderCompatSchema": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenAICompletionsCompatSchema"
+        },
+        {
+          "$ref": "#/$defs/OpenAIResponsesCompatSchema"
+        },
+        {
+          "$ref": "#/$defs/AnthropicMessagesCompatSchema"
+        }
+      ]
+    },
+    "ModelDefinitionSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reasoning": {
+          "type": "boolean"
+        },
+        "thinkingLevelMap": {
+          "$ref": "#/$defs/ThinkingLevelMapSchema"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "const": "text"
+              },
+              {
+                "const": "image"
+              }
+            ]
+          }
+        },
+        "inputLimits": {
+          "$ref": "#/$defs/ModelInputLimitsSchema"
+        },
+        "cost": {
+          "$ref": "#/$defs/ModelCostSchema"
+        },
+        "promptCache": {
+          "$ref": "#/$defs/ModelPromptCacheSchema"
+        },
+        "contextWindow": {
+          "type": "number"
+        },
+        "maxTokens": {
+          "type": "number"
+        },
+        "samplingParams": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "compat": {
+          "$ref": "#/$defs/ProviderCompatSchema"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ModelOverrideSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reasoning": {
+          "type": "boolean"
+        },
+        "thinkingLevelMap": {
+          "$ref": "#/$defs/ThinkingLevelMapSchema"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "const": "text"
+              },
+              {
+                "const": "image"
+              }
+            ]
+          }
+        },
+        "inputLimits": {
+          "$ref": "#/$defs/ModelInputLimitsSchema"
+        },
+        "cost": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number"
+            },
+            "output": {
+              "type": "number"
+            },
+            "cacheRead": {
+              "type": "number"
+            },
+            "cacheWrite": {
+              "type": "number"
+            },
+            "tiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ModelCostTierSchema"
+              }
+            }
+          }
+        },
+        "promptCache": {
+          "$ref": "#/$defs/ModelPromptCacheSchema"
+        },
+        "contextWindow": {
+          "type": "number"
+        },
+        "maxTokens": {
+          "type": "number"
+        },
+        "samplingParams": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "compat": {
+          "$ref": "#/$defs/ProviderCompatSchema"
+        }
+      }
+    },
+    "ProviderConfigSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "apiKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api": {
+          "type": "string",
+          "minLength": 1
+        },
+        "oauth": {
+          "const": "radius"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "compat": {
+          "$ref": "#/$defs/ProviderCompatSchema"
+        },
+        "authHeader": {
+          "type": "boolean"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelDefinitionSchema"
+          }
+        },
+        "modelOverrides": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ModelOverrideSchema"
+          }
+        }
+      }
+    }
+  }
+}

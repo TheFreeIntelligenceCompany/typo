@@ -1,0 +1,1507 @@
+use super::{client::Client, list, resources::ResourceTool, search};
+use crate::{Error, provider::Cancellation, resources::Resources};
+use json::{JsonValue as Value, object};
+use pi_port::Args;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+
+struct Tool {
+    validator: std::sync::OnceLock<Result<super::arguments::Schema, String>>,
+    info: Option<Value>,
+    catalog_only: bool,
+    target: Target,
+    definition: Value,
+    document: search::Document,
+    active: bool,
+    direct: bool,
+}
+
+#[derive(PartialEq, Eq)]
+enum Target {
+    Server { server: String, original: String },
+    Resource(ResourceTool),
+}
+impl Target {
+    fn belongs_to(&self, name: &str) -> bool {
+        matches!(self,Self::Server{server,..} if server==name)
+    }
+}
+
+struct Connection {
+    config_order: usize,
+    server: list::Server,
+    client: Client,
+    resources: bool,
+}
+
+struct PendingSignIn {
+    config_order: usize,
+    server: list::Server,
+    store: super::oauth_store::Store,
+    tokens: Option<[u8; 32]>,
+}
+
+#[derive(Default)]
+struct Selection {
+    explicit: Vec<String>,
+    excluded: Vec<String>,
+    allowlist: bool,
+}
+
+#[derive(Default)]
+struct ExtensionServers {
+    configured: HashSet<String>,
+    current: HashMap<String, Value>,
+    auto_script: bool,
+    auto_search: bool,
+    only_mode: bool,
+}
+
+fn uses(cfg: &Value, exposure: &str) -> bool {
+    cfg["exposure"] == exposure || cfg["toolExposure"].entries().any(|(_, v)| v == exposure)
+}
+fn needs_script(cfg: &Value) -> bool {
+    !cfg.has_key("exposure") || uses(cfg, "codemode") || uses(cfg, "codemode-deferred")
+}
+
+#[derive(Default)]
+pub struct Registry {
+    tool_info: Option<Value>,
+    catalog_changed: bool,
+    extension_servers: Option<ExtensionServers>,
+    searchable: Vec<String>,
+    listed: Vec<(String, String, &'static str)>,
+    section_changed: bool,
+    search_enabled: bool,
+    pub codemode: bool,
+    scripts_only: bool,
+    connections: Vec<Connection>,
+    awaiting_sign_in: Vec<PendingSignIn>,
+    status_entries: Vec<ServerStatus>,
+    status_errors: Vec<String>,
+    cwd: std::path::PathBuf,
+    providers: crate::catalog::ProviderRegistrations,
+    selection: Selection,
+    tools: HashMap<String, Tool>,
+}
+
+struct ServerStatus {
+    order: usize,
+    server: list::Server,
+    exposure: String,
+    disabled: bool,
+    failure: Option<String>,
+    oauth_url: Option<url::Url>,
+}
+
+fn oauth_url(config: &Value) -> Option<url::Url> {
+    config["url"]
+        .as_str()
+        .filter(|_| {
+            !config.has_key("auth")
+                && !config["headers"]
+                    .entries()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+        })
+        .and_then(|url| super::http::server_url(url).ok())
+        .filter(super::http::secure_endpoint)
+}
+
+fn sanitized(server: &str, tool: &str) -> String {
+    format!("mcp__{server}__{tool}")
+        .encode_utf16()
+        .map(|u| {
+            u8::try_from(u)
+                .ok()
+                .filter(u8::is_ascii_alphanumeric)
+                .map(char::from)
+                .unwrap_or('_')
+        })
+        .collect()
+}
+
+fn suffixed(name: &str, server: &str, tool: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(server);
+    hash.update([0]);
+    hash.update(tool);
+    let suffix = format!("{:x}", hash.finalize());
+    format!("{}_{}", &name[..name.len().min(55)], &suffix[..8])
+}
+
+fn mcp_tool_info(
+    definition: &Value,
+    server: &list::Server,
+    tool: &Value,
+    exposure: &str,
+    instructions: &str,
+) -> Value {
+    let cfg = &server.config;
+    let mut info = crate::extensions::Extensions::builtin_info(
+        &definition["function"],
+        "mcp",
+        if exposure == "codemode" {
+            "deferred"
+        } else {
+            exposure
+        },
+    );
+    let mut group = object! {name:format!("mcp__{}",server.name.replace('-',"_"))};
+    if let Some(desc) = cfg["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        group["description"] = desc.into();
+    }
+    if !instructions.is_empty() {
+        group["instructions"] = instructions.into();
+    }
+    info["namespace"] = group;
+    let mut hints = Value::new_object();
+    for key in [
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint",
+    ] {
+        if let Some(flag) = tool["annotations"][key].as_bool() {
+            hints[key] = flag.into();
+        }
+    }
+    if !hints.is_empty() {
+        info["annotations"] = hints;
+    }
+    info
+}
+impl Registry {
+    #[cfg(any(unix, windows))]
+    fn manage(
+        &mut self,
+        definitions: &mut Value,
+        model_only: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<(&'static str, String)>, Error> {
+        use crate::session_picker::select_provider;
+        let mut servers: Vec<_> = self.status_entries.iter().collect();
+        servers.sort_by(|a, b| {
+            (a.disabled, a.failure.is_none(), &a.server.name).cmp(&(
+                b.disabled,
+                b.failure.is_none(),
+                &b.server.name,
+            ))
+        });
+        let labels: Vec<_> = servers
+            .iter()
+            .map(|entry| {
+                let name = &entry.server.name;
+                let state = if entry.disabled {
+                    "disabled"
+                } else if self
+                    .awaiting_sign_in
+                    .iter()
+                    .any(|pending| pending.server.name == *name)
+                {
+                    "needs sign-in"
+                } else if self
+                    .connections
+                    .iter()
+                    .any(|connection| connection.server.name == *name)
+                {
+                    "connected"
+                } else if entry.failure.is_some() {
+                    "failed"
+                } else {
+                    "starting"
+                };
+                format!("{name} · {state} · {}", entry.exposure)
+            })
+            .collect();
+        let Some(selected) = select_provider("MCP servers", &labels, "")? else {
+            return Ok(None);
+        };
+        let entry = servers[selected];
+        let name = entry.server.name.clone();
+        let mut actions = Vec::new();
+        if entry.disabled {
+            actions.push(("Enable", "enable"));
+        } else {
+            if entry.oauth_url.is_some() {
+                if self
+                    .connections
+                    .iter()
+                    .any(|connection| connection.server.name == name)
+                {
+                    actions.push(("Sign out", "logout"));
+                } else {
+                    actions.push(("Sign in", "login"));
+                }
+            }
+            if self
+                .connections
+                .iter()
+                .any(|connection| connection.server.name == name)
+            {
+                actions.push(("Tools", "tools"));
+            }
+            actions.extend([
+                ("Reconnect", "reconnect"),
+                ("Exposure", "exposure"),
+                ("Disable", "disable"),
+            ]);
+        }
+        let labels: Vec<_> = actions
+            .iter()
+            .map(|(label, _)| (*label).to_owned())
+            .collect();
+        let Some(selected) = select_provider(&format!("MCP server {name}"), &labels, "")? else {
+            return Ok(None);
+        };
+        let (key, value) = match actions[selected].1 {
+            "tools" => {
+                let mut tools = self
+                    .connections
+                    .iter()
+                    .find(|connection| connection.server.name == name)
+                    .map(|connection| connection.client.offered_tools.clone())
+                    .unwrap_or_default();
+                tools.sort();
+                if tools.is_empty() {
+                    tools.push("The server offers no tools.".into());
+                }
+                select_provider(&format!("Tools of {name}"), &tools, "")?;
+                return Ok(None);
+            }
+            "enable" => ("enabled", Value::from(true)),
+            "disable" => ("enabled", Value::from(false)),
+            "exposure" => {
+                let choices = ["codemode", "deferred", "direct", "hidden"].map(str::to_owned);
+                let Some(selected) = select_provider(&format!("Exposure of {name}"), &choices, "")?
+                else {
+                    return Ok(None);
+                };
+                ("exposure", Value::from(choices[selected].as_str()))
+            }
+            action => {
+                return Ok(self.command_notice(
+                    &format!("{action} {name}"),
+                    definitions,
+                    true,
+                    model_only,
+                ));
+            }
+        };
+        let order = entry.order;
+        let mut server = entry.server.clone();
+        server.set_option(key, value)?;
+        self.withdraw_servers(&HashSet::from([name.clone()]), definitions);
+        self.status_entries
+            .retain(|entry| entry.server.name != name);
+        self.activate_discovery(std::iter::once(&server), definitions, model_only);
+        let mut errors = Vec::new();
+        self.connect_servers(vec![(order, server)], definitions, &mut errors, true);
+        self.register_resources(definitions);
+        Ok(errors.into_iter().next().map(|error| ("error", error)))
+    }
+
+    pub(crate) fn command_notice(
+        &mut self,
+        arguments: &str,
+        definitions: &mut Value,
+        interactive: bool,
+        model_only: &dyn Fn(&str) -> bool,
+    ) -> Option<(&'static str, String)> {
+        self.extension_servers.as_ref()?;
+        let mut words = arguments.split_whitespace();
+        let Some(action) = words.next() else {
+            #[cfg(any(unix, windows))]
+            if interactive && !self.status_entries.is_empty() {
+                return match self.manage(definitions, model_only) {
+                    Ok(notice) => Some(notice.unwrap_or(("info", String::new()))),
+                    Err(error) => Some(("error", error.to_string())),
+                };
+            }
+            return self.status().map(|status| ("info", status));
+        };
+        let name = words.next();
+        if words.next().is_some() || !matches!(action, "login" | "logout" | "reconnect") {
+            return Some(("warning", super::COMMAND_USAGE.into()));
+        }
+        if let Some(name) = name
+            && !self
+                .status_entries
+                .iter()
+                .any(|entry| entry.server.name == name)
+        {
+            return Some(("error", format!("No MCP server named \"{name}\".")));
+        }
+        let mut candidates = self.status_entries.iter().filter(|entry| {
+            name.is_none_or(|name| entry.server.name == name)
+                && !entry.disabled
+                && (action == "reconnect" || entry.oauth_url.is_some())
+        });
+        let Some(mut server) = candidates.next() else {
+            let level = if name.is_some() { "error" } else { "info" };
+            let message = if action == "reconnect" {
+                "No enabled MCP server to reconnect."
+            } else {
+                "No enabled MCP server uses OAuth. Only HTTP servers without an Authorization header do."
+            };
+            return Some((level, message.into()));
+        };
+        let remaining: Vec<_> = candidates.collect();
+        if !remaining.is_empty() {
+            let all = std::iter::once(server).chain(remaining).collect::<Vec<_>>();
+            let mut preferred = all.iter().filter(|entry| {
+                if action == "reconnect" {
+                    entry.failure.is_some()
+                } else {
+                    self.awaiting_sign_in
+                        .iter()
+                        .any(|pending| pending.server.name == entry.server.name)
+                }
+            });
+            let first = preferred.next();
+            if let Some(first) = first
+                && preferred.next().is_none()
+            {
+                server = first;
+            } else {
+                #[cfg(any(unix, windows))]
+                if interactive {
+                    let labels: Vec<_> =
+                        all.iter().map(|entry| entry.server.name.clone()).collect();
+                    return match crate::session_picker::select_provider("MCP server", &labels, "") {
+                        Ok(Some(index)) => self.command_notice(
+                            &format!("{action} {}", labels[index]),
+                            definitions,
+                            true,
+                            model_only,
+                        ),
+                        Ok(None) => Some(("info", String::new())),
+                        Err(error) => Some(("error", error.to_string())),
+                    };
+                }
+                return Some((
+                    "warning",
+                    format!("Specify an MCP server with /mcp {action} <server>."),
+                ));
+            }
+        }
+        let name = server.server.name.clone();
+        let order = server.order;
+        let config = server.server.clone();
+        let login = action == "login";
+        if login {
+            if !interactive {
+                return Some((
+                    "error",
+                    format!("Signing in to MCP server \"{name}\" requires interactive mode."),
+                ));
+            }
+            if let Err(error) = self.sign_in(&config, server.oauth_url.as_ref().unwrap()) {
+                let level = if error.is::<super::oauth_login::Cancelled>() {
+                    "info"
+                } else {
+                    "error"
+                };
+                return Some((level, error.to_string()));
+            }
+        }
+        match action {
+            "logout" => {
+                let store =
+                    super::oauth_store::Store::new(&name, server.oauth_url.as_ref().unwrap());
+                match store.and_then(|store| store.remove().map(|removed| (store, removed))) {
+                    Ok((store, removed)) => {
+                        self.withdraw_servers(&HashSet::from([name.clone()]), definitions);
+                        self.awaiting_sign_in.push(PendingSignIn {
+                            config_order: order,
+                            server: config,
+                            store,
+                            tokens: None,
+                        });
+                        self.register_resources(definitions);
+                        let message = if removed {
+                            format!("Signed out of MCP server \"{name}\".")
+                        } else {
+                            format!("No stored credentials for MCP server \"{name}\".")
+                        };
+                        Some(("info", message))
+                    }
+                    Err(error) => Some(("error", error.to_string())),
+                }
+            }
+            _ => {
+                let removed = HashSet::from([name.clone()]);
+                self.withdraw_servers(&removed, definitions);
+                self.status_entries
+                    .retain(|entry| entry.server.name != name);
+                let mut errors = Vec::new();
+                self.connect_servers(vec![(order, config)], definitions, &mut errors, true);
+                self.register_resources(definitions);
+                if let Some(error) = errors.first() {
+                    Some(("error", error.clone()))
+                } else if let Some(connection) =
+                    self.connections.iter().find(|c| c.server.name == name)
+                {
+                    let tools = connection.client.offered_tools.len();
+                    let noun = if tools == 1 { "tool" } else { "tools" };
+                    let message = if login {
+                        format!("Signed in to MCP server \"{name}\" ({tools} tools).")
+                    } else {
+                        format!(
+                            "Reconnected to MCP server \"{name}\" (connected · {tools} {noun})."
+                        )
+                    };
+                    Some(("info", message))
+                } else {
+                    Some((
+                        "warning",
+                        format!("MCP server \"{name}\" has no active tool exposure."),
+                    ))
+                }
+            }
+        }
+    }
+    fn sign_in(&self, server: &list::Server, url: &url::Url) -> Result<(), Error> {
+        if self
+            .connections
+            .iter()
+            .any(|connection| connection.server.name == server.name)
+        {
+            return Ok(());
+        }
+        let challenge = match Client::connect(
+            &server.name,
+            &server.config,
+            Some(&self.providers),
+            &self.cwd,
+        ) {
+            Ok(_) => return Ok(()),
+            Err(error) => error.downcast::<super::http::AuthRequired>()?,
+        };
+        super::oauth_login::sign_in_with_cancel(
+            &server.name,
+            url,
+            &server.config["oauth"],
+            &challenge,
+            std::time::Duration::from_secs(300),
+            Some(&Cancellation::default()),
+        )
+    }
+    pub(crate) fn status(&self) -> Option<String> {
+        self.extension_servers.as_ref()?;
+        if self.status_entries.is_empty() && self.status_errors.is_empty() {
+            let path = crate::resources::agent_dir().ok()?.join("mcp.json");
+            return Some(format!(
+                "No MCP servers configured. Add them to {} or .pi/mcp.json.",
+                path.display()
+            ));
+        }
+        let mut entries = self.status_entries.iter().collect::<Vec<_>>();
+        entries.sort_by_key(|entry| entry.order);
+        let mut lines = Vec::new();
+        for entry in entries {
+            let ServerStatus {
+                server,
+                exposure,
+                disabled,
+                failure,
+                ..
+            } = entry;
+            let name = &server.name;
+            let state = if self.awaiting_sign_in.iter().any(|p| p.server.name == *name) {
+                format!("needs sign-in, run /mcp login {name}")
+            } else if let Some(connection) =
+                self.connections.iter().find(|c| c.server.name == *name)
+            {
+                let count = connection.client.offered_tools.len();
+                format!("connected, {count} tools")
+            } else if *disabled {
+                "disabled".to_owned()
+            } else if failure.is_some() {
+                "failed".to_owned()
+            } else {
+                "starting".to_owned()
+            };
+            lines.push(format!("{name}: {state} ({exposure})"));
+            if state == "failed"
+                && let Some(error) = failure
+            {
+                lines.extend(error.lines().map(|line| format!("    {line}")));
+            }
+        }
+        lines.extend(
+            self.status_errors
+                .iter()
+                .map(|error| format!("config error: {error}")),
+        );
+        Some(lines.join("\n"))
+    }
+
+    pub fn load(
+        args: &Args,
+        resources: &Resources,
+        selected_names: &[String],
+        definitions: &mut Value,
+        registrations: &Value,
+        extensions_loaded: bool,
+    ) -> Self {
+        let mut registry = Self {
+            cwd: resources.cwd.clone(),
+            providers: resources.providers(),
+            selection: Selection {
+                explicit: selected_names.to_vec(),
+                excluded: args.exclude_tools.clone(),
+                allowlist: args.tool_allowlist || args.no_tools,
+            },
+            ..Self::default()
+        };
+        let extension = |name: &str| resources.builtin_extension_enabled(name);
+        if extensions_loaded {
+            let mut info = Value::new_object();
+            for (source, definition) in [
+                ("codemode", crate::codemode::definition()),
+                ("tool-search", search::definition()),
+            ] {
+                if extension(&format!("builtin:{source}")) {
+                    let function = &definition["function"];
+                    let name = function["name"].as_str().unwrap();
+                    info[name] =
+                        crate::extensions::Extensions::builtin_info(function, source, "model-only");
+                }
+            }
+            registry.tool_info = Some(info);
+        }
+        let search_allowed = extension("builtin:tool-search")
+            && !args.exclude_tools.iter().any(|n| n == search::NAME);
+        let explicit_search = selected_names.iter().any(|n| n == search::NAME);
+        let defaults = !args.no_tools && !args.tool_allowlist;
+        registry.search_enabled = search_allowed && explicit_search;
+        let mut servers = Vec::new();
+        let mut errors = Vec::new();
+        let replacement = registrations["mcpReplacement"].as_str();
+        let builtin_enabled = extension("builtin:mcp");
+        if builtin_enabled && let Some(path) = replacement {
+            eprintln!(
+                "Warning: Extension {path} registers /mcp, replacing the built-in MCP extension."
+            );
+        }
+        let mut auto = None;
+        if builtin_enabled && replacement.is_none() {
+            auto = list::load(&resources.agent, "global", &mut servers, &mut errors);
+            if resources.trusted {
+                auto = list::load(
+                    &resources.cwd.join(".pi"),
+                    "project",
+                    &mut servers,
+                    &mut errors,
+                )
+                .or(auto);
+            }
+            let configured = servers
+                .iter()
+                .map(|s| s.name.replace('-', "_"))
+                .collect::<HashSet<_>>();
+            let mut current = HashMap::new();
+            for entry in registrations["mcpServers"].members() {
+                match list::Server::registered(entry) {
+                    Ok(server) if !configured.contains(&server.name.replace('-', "_")) => {
+                        current.insert(server.name.clone(), entry.clone());
+                        servers.push(server);
+                    }
+                    Ok(_) => {}
+                    Err(e) => errors.push(e.to_string()),
+                }
+            }
+            registry.extension_servers = Some(ExtensionServers {
+                configured,
+                current,
+                auto_script: defaults
+                    && auto.unwrap_or(true)
+                    && extension("builtin:codemode")
+                    && !args.exclude_tools.iter().any(|n| n == "codemode"),
+                auto_search: defaults && search_allowed,
+                only_mode: resources.setting("codemode")["mode"] == "only",
+            });
+        }
+        registry.codemode = extension("builtin:codemode")
+            && !args.exclude_tools.iter().any(|x| x == "codemode")
+            && (selected_names.iter().any(|x| x == "codemode")
+                || defaults
+                    && auto.unwrap_or(true)
+                    && servers
+                        .iter()
+                        .any(|s| s.config["enabled"] != false && needs_script(&s.config)));
+        registry.scripts_only =
+            registry.codemode && resources.setting("codemode")["mode"] == "only";
+        if registry.scripts_only {
+            *definitions = Value::new_array();
+        }
+        if registry.codemode {
+            definitions
+                .push(crate::codemode::definition())
+                .expect("tool definitions array");
+        }
+        if search_allowed
+            && defaults
+            && servers
+                .iter()
+                .any(|s| s.config["enabled"] != false && uses(&s.config, "deferred"))
+        {
+            registry.search_enabled = true;
+        }
+        if registry.search_enabled {
+            definitions
+                .push(search::definition())
+                .expect("tool definitions array");
+        }
+        registry.status_errors.clone_from(&errors);
+        registry.connect_servers(
+            servers.into_iter().enumerate().collect(),
+            definitions,
+            &mut errors,
+            false,
+        );
+        registry.register_resources(definitions);
+        registry.section_changed = false;
+        for error in errors {
+            eprintln!("Warning: MCP: {error}");
+        }
+        registry
+    }
+
+    fn connect_servers(
+        &mut self,
+        servers: Vec<(usize, list::Server)>,
+        definitions: &mut Value,
+        errors: &mut Vec<String>,
+        force_connect: bool,
+    ) {
+        self.status_entries
+            .extend(servers.iter().map(|(order, server)| {
+                ServerStatus {
+                    order: *order,
+                    server: server.clone(),
+                    exposure: server.config["exposure"]
+                        .as_str()
+                        .unwrap_or("codemode")
+                        .to_owned(),
+                    disabled: server.config["enabled"] == false,
+                    failure: None,
+                    oauth_url: oauth_url(&server.config),
+                }
+            }));
+        let selected_names = &self.selection.explicit;
+        let resource_selected = ResourceTool::ALL
+            .iter()
+            .any(|kind| selected_names.iter().any(|n| n == kind.name()));
+
+        let selected = servers
+            .into_iter()
+            .filter(|(_, server)| {
+                let prefix = sanitized(&server.name, "");
+                let selected = selected_names.iter().any(|n| n.starts_with(&prefix))
+                    || resource_selected && server.config["exposure"] != "hidden";
+                server.config["enabled"] != false
+                    && (force_connect
+                        || self.codemode
+                        || self.search_enabled
+                        || selected
+                        || uses(&server.config, "direct"))
+            })
+            .collect();
+        let cwd = &self.cwd;
+        let connections = super::map_servers(selected, |(config_order, server)| {
+            let oauth = oauth_url(&server.config)
+                .and_then(|url| super::oauth_store::Store::new(&server.name, &url).ok());
+            let before = oauth
+                .as_ref()
+                .and_then(|store| store.token_fingerprint().ok().flatten());
+            let connected =
+                Client::connect(&server.name, &server.config, Some(&self.providers), cwd)
+                    .map_err(|e| (e.is::<super::http::AuthRequired>(), e.to_string()));
+            (config_order, server, oauth, before, connected)
+        });
+        for (config_order, server, oauth, before, connected) in connections {
+            let connected = connected.and_then(|(client, caps, tools)| {
+                let entries = self
+                    .entries(&server, &client.instructions, tools)
+                    .map_err(|e| (false, e.to_string()))?;
+                self.insert(entries, definitions);
+                Ok((
+                    client,
+                    caps.has_key("resources") && server.config["exposure"] != "hidden",
+                ))
+            });
+            let instructions = connected
+                .as_ref()
+                .ok()
+                .map(|(client, _)| client.instructions.as_str());
+            self.update_server_listing(&server, instructions);
+            match connected {
+                Ok((client, resources)) => self.insert_connection(Connection {
+                    config_order,
+                    client,
+                    server,
+                    resources,
+                }),
+                Err((needs_auth, e)) => {
+                    if let Some(status) = self
+                        .status_entries
+                        .iter_mut()
+                        .find(|status| status.server.name == server.name)
+                    {
+                        status.failure = Some(e.clone());
+                    }
+                    errors.push(format!("{}: {e}", server.name));
+                    if needs_auth && let Some(store) = oauth {
+                        self.awaiting_sign_in.push(PendingSignIn {
+                            config_order,
+                            server,
+                            store,
+                            tokens: before,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_server_listing(&mut self, server: &list::Server, instructions: Option<&str>) {
+        let script = needs_script(&server.config);
+        if !script && !uses(&server.config, "deferred") {
+            return;
+        }
+        let namespace = format!("mcp__{}", server.name.replace('-', "_"));
+        let summary = server.config["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|description| !description.is_empty())
+            .or(instructions)
+            .unwrap_or_default()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let route = if script { "codemode" } else { "tool_search" };
+        if let Some((_, previous, previous_route)) = self
+            .listed
+            .iter_mut()
+            .find(|(name, _, _)| name == &namespace)
+        {
+            if *previous != summary || *previous_route != route {
+                *previous = summary;
+                *previous_route = route;
+                self.section_changed = true;
+            }
+        } else {
+            self.listed.push((namespace, summary, route));
+            self.section_changed = true;
+        }
+    }
+
+    fn insert_connection(&mut self, connection: Connection) {
+        let index = self
+            .connections
+            .partition_point(|existing| existing.config_order < connection.config_order);
+        self.connections.insert(index, connection);
+    }
+
+    fn sync_registered(
+        &mut self,
+        entries: &Value,
+        definitions: &mut Value,
+        model_only: impl Fn(&str) -> bool,
+    ) {
+        let Some(state) = self.extension_servers.as_mut() else {
+            return;
+        };
+        let mut current = HashMap::new();
+        let mut added = Vec::new();
+        for (index, entry) in entries.members().enumerate() {
+            let server = match list::Server::registered(entry) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("Warning: MCP: {e}");
+                    continue;
+                }
+            };
+            if state.configured.contains(&server.name.replace('-', "_")) {
+                continue;
+            }
+            current.insert(server.name.clone(), entry.clone());
+            if state.current.get(&server.name) != Some(entry) {
+                added.push((state.configured.len() + index, server));
+            }
+        }
+        let removed = state
+            .current
+            .iter()
+            .filter(|(name, old)| current.get(*name) != Some(*old))
+            .map(|(name, _)| name.clone())
+            .collect::<HashSet<_>>();
+        state.current = current;
+        if removed.is_empty() && added.is_empty() {
+            return;
+        }
+        self.activate_discovery(
+            added.iter().map(|(_, server)| server),
+            definitions,
+            &model_only,
+        );
+        self.withdraw_servers(&removed, definitions);
+        self.status_entries
+            .retain(|status| !removed.contains(&status.server.name));
+        let mut errors = Vec::new();
+        self.connect_servers(added, definitions, &mut errors, false);
+        for e in errors {
+            eprintln!("Warning: MCP: {e}");
+        }
+        self.register_resources(definitions);
+        self.section_changed = true;
+    }
+
+    fn activate_discovery<'a>(
+        &mut self,
+        servers: impl Iterator<Item = &'a list::Server>,
+        definitions: &mut Value,
+        model_only: &dyn Fn(&str) -> bool,
+    ) {
+        let Some(state) = &self.extension_servers else {
+            return;
+        };
+        let mut activate_script = false;
+        let mut activate_search = false;
+        for server in servers.filter(|server| server.config["enabled"] != false) {
+            activate_script |= state.auto_script && needs_script(&server.config);
+            activate_search |= state.auto_search && uses(&server.config, "deferred");
+        }
+        if !self.codemode && activate_script {
+            self.codemode = true;
+            self.scripts_only = state.only_mode;
+            if self.scripts_only
+                && let Value::Array(items) = definitions
+            {
+                items.retain(|def| {
+                    def["function"]["name"]
+                        .as_str()
+                        .is_some_and(|name| name == search::NAME || model_only(name))
+                });
+            }
+            definitions
+                .push(crate::codemode::definition())
+                .expect("tool definitions array");
+        }
+        if !self.search_enabled && activate_search {
+            self.search_enabled = true;
+            definitions
+                .push(search::definition())
+                .expect("tool definitions array");
+        }
+    }
+
+    fn withdraw_servers(&mut self, removed: &HashSet<String>, definitions: &mut Value) {
+        for server in removed {
+            Self::hide_server_tools(&mut self.tool_info, server);
+        }
+        self.connections
+            .retain(|c| !removed.contains(&c.server.name));
+        self.awaiting_sign_in
+            .retain(|p| !removed.contains(&p.server.name));
+        self.listed.retain(|(prefix, _, _)| {
+            !removed
+                .iter()
+                .any(|name| prefix == &format!("mcp__{}", name.replace('-', "_")))
+        });
+        let mut withdrawn = HashSet::new();
+        self.tools.retain(|name, tool| {
+            let drop = match &tool.target {
+                Target::Server { server, .. } => removed.contains(server),
+                Target::Resource(_) => false,
+            };
+            if drop {
+                withdrawn.insert(name.clone());
+            }
+            !drop
+        });
+        self.searchable.retain(|n| !withdrawn.contains(n));
+        if let Value::Array(items) = definitions {
+            items.retain(|d| {
+                !d["function"]["name"]
+                    .as_str()
+                    .is_some_and(|n| withdrawn.contains(n))
+            });
+        }
+        self.section_changed = true;
+        self.catalog_changed = true;
+    }
+
+    fn register_resources(&mut self, definitions: &mut Value) {
+        if !self.connections.iter().any(|c| c.resources) {
+            for kind in ResourceTool::ALL {
+                let name = kind.name();
+                if let Some(catalog) = &mut self.tool_info
+                    && catalog.has_key(name)
+                {
+                    catalog[name]["exposure"] = "hidden".into();
+                }
+                if self.tools.remove(name).is_some() {
+                    self.searchable.retain(|n| n != name);
+                    if let Value::Array(items) = definitions {
+                        items.retain(|d| d["function"]["name"] != name);
+                    }
+                }
+            }
+            return;
+        }
+        let direct = self
+            .connections
+            .iter()
+            .any(|c| c.resources && c.server.config["exposure"] == "direct");
+        let mut entries = Vec::new();
+        for kind in ResourceTool::ALL {
+            let name = kind.name().to_owned();
+            let explicit = self.selection.explicit.contains(&name);
+            if self.selection.excluded.contains(&name)
+                || direct && self.selection.allowlist && !explicit
+            {
+                continue;
+            }
+            let previous = self.tools.get(&name);
+            if previous.is_some_and(|t| t.direct == direct) {
+                continue;
+            }
+            let active = direct || explicit || previous.is_some_and(|t| t.active);
+            if previous.is_some() {
+                self.searchable.retain(|n| n != &name);
+                if let Value::Array(items) = definitions {
+                    items.retain(|d| d["function"]["name"] != name.as_str());
+                }
+            }
+            if !active && !self.codemode && !self.search_enabled {
+                continue;
+            }
+            let definition = kind.definition();
+            let document = search::Document::new(&definition["function"], "", "", "");
+            entries.push((
+                name,
+                Tool {
+                    validator: Default::default(),
+                    catalog_only: false,
+                    info: self.tool_info.as_ref().map(|_| {
+                        crate::extensions::Extensions::builtin_info(
+                            &definition["function"],
+                            "mcp",
+                            if direct { "direct" } else { "deferred" },
+                        )
+                    }),
+                    target: Target::Resource(kind),
+                    direct,
+                    definition,
+                    document,
+                    active,
+                },
+            ));
+        }
+        self.insert(entries, definitions);
+    }
+
+    fn entries(
+        &self,
+        server: &list::Server,
+        instructions: &str,
+        tools: Vec<Value>,
+    ) -> Result<Vec<(String, Tool)>, Error> {
+        let cfg = &server.config;
+        let mut counts = HashMap::new();
+        for tool in &tools {
+            let original = tool["name"].as_str().ok_or("Missing MCP tool name")?;
+            *counts
+                .entry(sanitized(&server.name, original))
+                .or_insert(0usize) += 1;
+        }
+        let mut entries = Vec::new();
+        for tool in tools {
+            let original = tool["name"].as_str().ok_or("Missing MCP tool name")?;
+            let exposure = list::exposure(cfg, original);
+            let mut name = sanitized(&server.name, original);
+            if name.len() > 64 || counts[&name] > 1 {
+                name = suffixed(&name, &server.name, original);
+            }
+            if self.selection.excluded.contains(&name) {
+                continue;
+            }
+            let catalog_only = exposure == "hidden"
+                || exposure != "direct"
+                    && !self.search_enabled
+                    && !self.codemode
+                    && !self.selection.explicit.contains(&name)
+                || exposure == "direct"
+                    && self.selection.allowlist
+                    && !self.selection.explicit.contains(&name);
+            if catalog_only && self.tool_info.is_none() {
+                continue;
+            }
+            let mut schema = tool["inputSchema"].clone();
+            if schema.is_null() {
+                schema = Value::new_object();
+            }
+            if !schema.is_object() {
+                return Err(format!("Invalid input schema for {original}").into());
+            }
+            if !schema.has_key("type") {
+                schema["type"] = "object".into();
+            }
+            if !schema.has_key("properties") {
+                schema["properties"] = Value::new_object();
+            }
+            let desc = tool["description"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or(tool["title"].as_str())
+                .or(tool["annotations"]["title"].as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("MCP tool {original} from server {}", server.name));
+            let definition = object! {"type":"function",function:{name:name.as_str(),description:desc,parameters:schema.clone()}};
+            let document = search::Document::new(
+                &definition["function"],
+                &format!("mcp__{}", server.name.replace('-', "_")),
+                cfg["description"].as_str().unwrap_or(""),
+                instructions,
+            );
+            entries.push((
+                name.clone(),
+                Tool {
+                    validator: Default::default(),
+                    catalog_only,
+                    info: self
+                        .tool_info
+                        .as_ref()
+                        .map(|_| mcp_tool_info(&definition, server, &tool, exposure, instructions)),
+                    target: Target::Server {
+                        server: server.name.clone(),
+                        original: original.into(),
+                    },
+                    direct: exposure == "direct",
+                    active: exposure == "direct" || self.selection.explicit.contains(&name),
+                    document,
+                    definition,
+                },
+            ));
+        }
+        Ok(entries)
+    }
+
+    fn insert(&mut self, entries: Vec<(String, Tool)>, definitions: &mut Value) {
+        for (name, mut tool) in entries {
+            if let (Some(catalog), Some(info)) = (&mut self.tool_info, tool.info.take()) {
+                catalog[&name] = info;
+            }
+            if tool.catalog_only {
+                continue;
+            }
+            if tool.active && !(self.scripts_only && tool.direct) {
+                definitions
+                    .push(tool.definition.clone())
+                    .expect("tool definitions array");
+            } else if !tool.active {
+                self.searchable.push(name.clone());
+            }
+            self.tools.insert(name, tool);
+        }
+    }
+
+    pub fn refresh(
+        &mut self,
+        definitions: &Value,
+        cancel: &Cancellation,
+        registered: Option<Value>,
+        model_only: impl Fn(&str) -> bool,
+    ) -> Option<Value> {
+        let mut next = registered.map(|entries| {
+            let mut defs = definitions.clone();
+            self.sync_registered(&entries, &mut defs, model_only);
+            defs
+        });
+        for i in 0..self.connections.len() {
+            if cancel.aborted() {
+                break;
+            }
+            let changed = self.connections[i].client.changed_tools(cancel);
+            let connection = &self.connections[i];
+            let server = &connection.server;
+            let entries = match changed.and_then(|tools| {
+                tools
+                    .map(|tools| self.entries(server, &connection.client.instructions, tools))
+                    .transpose()
+            }) {
+                Ok(Some(entries)) => entries,
+                Ok(None) => continue,
+                Err(e) => {
+                    eprintln!("Warning: MCP: {}: {e}", server.name);
+                    continue;
+                }
+            };
+            Self::hide_server_tools(&mut self.tool_info, &server.name);
+            let mut entries = entries;
+            for (name, new) in &mut entries {
+                if let Some(old) = self.tools.get(name)
+                    && old.target == new.target
+                {
+                    new.active |= old.active;
+                }
+            }
+            let owned = |name: &str| {
+                self.tools
+                    .get(name)
+                    .is_some_and(|t| t.target.belongs_to(&server.name))
+            };
+            let defs = next.get_or_insert_with(|| definitions.clone());
+            if let Value::Array(items) = defs {
+                items.retain(|def| !def["function"]["name"].as_str().is_some_and(owned));
+            }
+            self.searchable.retain(|name| !owned(name));
+            self.tools.retain(|_, t| !t.target.belongs_to(&server.name));
+            self.insert(entries, defs);
+        }
+        for mut pending in std::mem::take(&mut self.awaiting_sign_in) {
+            let server = &pending.server;
+            if !cancel.aborted()
+                && let Ok(tokens) = pending.store.token_fingerprint()
+                && pending.tokens != tokens
+            {
+                pending.tokens = tokens;
+                let connected = Client::connect(
+                    &server.name,
+                    &server.config,
+                    Some(&self.providers),
+                    &self.cwd,
+                )
+                .and_then(|(client, caps, tools)| {
+                    let entries = self.entries(server, &client.instructions, tools)?;
+                    Ok((client, caps, entries))
+                });
+                match connected {
+                    Ok((client, caps, entries)) => {
+                        let defs = next.get_or_insert_with(|| definitions.clone());
+                        self.insert(entries, defs);
+                        self.update_server_listing(server, Some(&client.instructions));
+                        let resources =
+                            caps.has_key("resources") && server.config["exposure"] != "hidden";
+                        self.insert_connection(Connection {
+                            config_order: pending.config_order,
+                            server: pending.server,
+                            client,
+                            resources,
+                        });
+                        self.register_resources(defs);
+                        continue;
+                    }
+                    Err(error) => {
+                        eprintln!("Warning: MCP: {}: {error}", server.name);
+                        if !error.is::<super::http::AuthRequired>() {
+                            continue;
+                        }
+                    }
+                }
+            }
+            self.awaiting_sign_in.push(pending);
+        }
+        // Keep unchanged declarations in place: their order is part of the provider's cache key.
+        if let Some(Value::Array(items)) = &mut next {
+            let positions: HashMap<_, _> = definitions
+                .members()
+                .enumerate()
+                .filter_map(|(i, def)| Some((def["function"]["name"].as_str()?, i)))
+                .collect();
+            items.sort_by_key(|def| {
+                positions
+                    .get(def["function"]["name"].as_str().unwrap_or(""))
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        self.catalog_changed = self.tool_info.is_some() && next.is_some();
+        next.filter(|defs| defs != definitions)
+    }
+
+    pub fn append_servers_section(&mut self, sections: &mut Value) {
+        if self.listed.is_empty() {
+            sections.remove("mcp_servers");
+        } else {
+            let section = search::servers_section(&mut self.listed);
+            sections["mcp_servers"] = format!("<mcp_servers>\n{section}\n</mcp_servers>").into();
+        }
+    }
+    pub fn take_section_change(&mut self) -> bool {
+        std::mem::take(&mut self.section_changed)
+    }
+    fn hide_server_tools(catalog: &mut Option<Value>, server: &str) {
+        if let Some(catalog) = catalog {
+            let namespace = format!("mcp__{}", server.replace('-', "_"));
+            for (_, info) in catalog.entries_mut() {
+                if info["namespace"]["name"] == namespace.as_str() {
+                    info["exposure"] = "hidden".into();
+                }
+            }
+        }
+    }
+    pub fn take_catalog_change(&mut self) -> bool {
+        std::mem::take(&mut self.catalog_changed)
+    }
+    pub fn tool_info(&self) -> Value {
+        self.tool_info.clone().unwrap_or_else(Value::new_object)
+    }
+    pub fn can_search(&self, name: &str) -> bool {
+        self.search_enabled && name == search::NAME
+    }
+    pub fn declaration(&self, name: &str) -> Value {
+        self.tools[name].definition["function"].clone()
+    }
+    pub(crate) fn active_definition(&self, name: &str) -> Option<Value> {
+        if name == "codemode" && self.codemode {
+            return Some(crate::codemode::definition());
+        }
+        if self.can_search(name) {
+            return Some(search::definition());
+        }
+        self.tools
+            .get(name)
+            .filter(|tool| tool.active)
+            .map(|tool| tool.definition.clone())
+    }
+    pub fn activate(&mut self, name: &str, definitions: &mut Value) {
+        if let Some(tool) = self.tools.get_mut(name)
+            && !tool.active
+        {
+            definitions
+                .push(tool.definition.clone())
+                .expect("tool definitions array");
+            tool.active = true;
+        }
+    }
+    pub fn search(&self, args: Value) -> Result<Value, Error> {
+        let args = crate::tool_arguments::validate(
+            search::NAME,
+            args,
+            &search::definition()["function"]["parameters"],
+        )?;
+        let query = args["query"].as_str().unwrap_or("");
+        if query.trim().is_empty() {
+            return Err("query must not be empty".into());
+        }
+        let limit = args["limit"].as_f64().unwrap_or(8.);
+        if !limit.is_finite() || limit.fract() != 0. || limit <= 0. {
+            return Err("limit must be a positive integer".into());
+        }
+        let candidates: Vec<_> = self
+            .searchable
+            .iter()
+            .filter(|n| !self.tools[*n].active)
+            .collect();
+        let docs: Vec<_> = candidates
+            .iter()
+            .map(|n| &self.tools[*n].document)
+            .collect();
+        let loaded: Vec<_> = search::rank(query, &docs, limit as usize)
+            .into_iter()
+            .map(|i| candidates[i].as_str())
+            .collect();
+        let text = if loaded.is_empty() {
+            "No matching tools found.".to_owned()
+        } else {
+            let lines = loaded
+                .iter()
+                .map(|&n| {
+                    let desc = self.tools[n].definition["function"]["description"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .lines()
+                        .next()
+                        .unwrap_or("");
+                    format!("- {n}: {desc}")
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "Loaded {} tool{}. They are available from your next call:\n{lines}",
+                loaded.len(),
+                if loaded.len() == 1 { "" } else { "s" }
+            )
+        };
+        Ok(object! {content:vec![object!{"type":"text",text:text}],details:{loaded:loaded}})
+    }
+    pub fn script_tools(&self, builtins: &[&str]) -> Vec<Value> {
+        let mut tools: Vec<_> = crate::tools::definitions(builtins)
+            .members()
+            .map(|d| d["function"].clone())
+            .collect();
+        let mut names: Vec<_> = self.tools.keys().collect();
+        names.sort();
+        for name in names {
+            let mut f = self.declaration(name);
+            if let Target::Server { server, .. } = &self.tools[name].target
+                && let Some(conn) = self.connections.iter().find(|c| c.server.name == *server)
+            {
+                f["namespace"] = format!("mcp__{}", server.replace('-', "_")).into();
+                f["namespaceDescription"] = conn.server.config["description"].clone();
+                f["instructions"] = conn.client.instructions.as_str().into();
+            }
+            tools.push(f);
+        }
+        for f in &mut tools {
+            f["jsName"] = f["name"].clone();
+        }
+        tools
+    }
+    pub fn active_names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .tools
+            .iter()
+            .filter(|(_, tool)| tool.active)
+            .map(|(name, _)| name.clone())
+            .collect();
+        if self.codemode {
+            names.push("codemode".into());
+        }
+        if self.search_enabled {
+            names.push(search::NAME.into());
+        }
+        names
+    }
+    pub fn contains(&self, name: &str) -> bool {
+        self.tools.get(name).is_some_and(|tool| tool.active)
+    }
+
+    pub fn is_server_tool(&self, name: &str) -> bool {
+        self.tools
+            .get(name)
+            .is_some_and(|tool| matches!(tool.target, Target::Server { .. }))
+    }
+    pub fn validate_arguments(&self, name: &str, arguments: Value) -> Result<Value, Error> {
+        let tool = self.tools.get(name).ok_or("Unknown MCP tool")?;
+        let schema = &tool.definition["function"]["parameters"];
+        if matches!(tool.target, Target::Resource(_)) {
+            return crate::tool_arguments::validate(name, arguments, schema);
+        }
+        let validator = tool
+            .validator
+            .get_or_init(|| super::arguments::Schema::new(schema));
+        validator
+            .as_ref()
+            .map_err(|e| format!("Invalid input schema for {name}: {e}"))?
+            .validate(name, arguments)
+    }
+
+    pub fn call(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        cancel: &Cancellation,
+        mut update: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
+        let arguments = self.validate_arguments(name, arguments)?;
+        let tool = &self.tools[name];
+        match &tool.target {
+            Target::Resource(kind) => {
+                let servers = self
+                    .connections
+                    .iter_mut()
+                    .filter(|c| c.resources)
+                    .map(|c| (c.server.name.as_str(), &mut c.client))
+                    .collect();
+                kind.execute(servers, &arguments, cancel)
+            }
+            Target::Server { server, original } => {
+                let connection = self
+                    .connections
+                    .iter_mut()
+                    .find(|c| &c.server.name == server)
+                    .ok_or("Missing MCP connection")?;
+                let mut progress = |params: &Value| {
+                    let text = params["message"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            let mut text = format!("Progress {}", params["progress"]);
+                            if params.has_key("total") {
+                                text.push_str(&format!("/{}", params["total"]));
+                            }
+                            text
+                        });
+                    update(
+                        object! {content:vec![object! {"type":"text",text:text}],details:{server:server.as_str(),tool:original.as_str()}},
+                    )
+                };
+                let result = connection.client.request_with_progress(
+                    "tools/call",
+                    object! {name:original.as_str(),arguments:arguments},
+                    Some(cancel),
+                    Some(&mut progress),
+                )?;
+                super::result::convert(server, original, result, connection.resources)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enabling_codemode_only_preserves_discovery_and_model_only_tools() {
+        let mut registry = Registry {
+            extension_servers: Some(ExtensionServers {
+                auto_script: true,
+                auto_search: true,
+                only_mode: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let server = list::Server::registered(&object! {
+            name:"fixture", config:{command:"fixture", exposure:"codemode", toolExposure:{lookup:"deferred"}}
+        }).unwrap();
+        let mut definitions = json::array![
+            object! {function:{name:"read"}},
+            object! {function:{name:"extension_model_tool"}}
+        ];
+        for _ in 0..2 {
+            registry.activate_discovery(std::iter::once(&server), &mut definitions, &|name| {
+                name == "extension_model_tool"
+            });
+        }
+        assert!(registry.scripts_only);
+        let names: Vec<_> = definitions
+            .members()
+            .map(|definition| definition["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["extension_model_tool", "codemode", "tool_search"]);
+    }
+
+    #[test]
+    fn search_requires_query_and_positive_integer_limit() {
+        let registry = Registry::default();
+        for (args, expected) in [
+            (object! {query:"   "}, "query must not be empty"),
+            (
+                object! {query:"file",limit:0},
+                "limit must be a positive integer",
+            ),
+            (
+                object! {query:"file",limit:1.5},
+                "limit must be a positive integer",
+            ),
+        ] {
+            assert_eq!(registry.search(args).unwrap_err().to_string(), expected);
+        }
+        let result = registry.search(object! {query:"file"}).unwrap();
+        assert_eq!(result["content"][0]["text"], "No matching tools found.");
+        assert_eq!(result["details"]["loaded"], Value::new_array());
+    }
+}

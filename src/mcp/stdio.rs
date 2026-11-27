@@ -1,0 +1,239 @@
+use crate::Error;
+use json::JsonValue as Value;
+use std::{
+    collections::VecDeque,
+    env,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::Path,
+    process::{Child, Stdio},
+    sync::mpsc::{Receiver, sync_channel},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub(super) struct StdioTransport {
+    child: Child,
+    pub(super) messages: Receiver<Result<String, std::io::Error>>,
+
+    stderr: Receiver<Vec<u8>>,
+    closed: bool,
+}
+
+fn expand_home(value: &str) -> String {
+    value
+        .strip_prefix("~/")
+        .and_then(|path| {
+            env::var_os("HOME")
+                .map(|home| Path::new(&home).join(path).to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| value.into())
+}
+
+const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_frame(
+    reader: &mut impl BufRead,
+    buffer: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<Option<String>> {
+    loop {
+        buffer.clear();
+        if reader
+            .by_ref()
+            .take(limit as u64 + 1)
+            .read_until(b'\n', buffer)?
+            == 0
+        {
+            return Ok(None);
+        }
+        if buffer.last() != Some(&b'\n') {
+            let message = if buffer.len() > limit {
+                format!("MCP stdio message exceeds {limit} bytes")
+            } else {
+                "MCP stdio server closed with an incomplete JSON-RPC message".into()
+            };
+            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+        }
+        buffer.pop();
+        let line = String::from_utf8_lossy(buffer);
+        if !line.trim().is_empty() {
+            return Ok(Some(line.into_owned()));
+        }
+    }
+}
+
+impl StdioTransport {
+    pub fn start(config: &Value, workspace: &std::path::Path) -> Result<Self, Error> {
+        let program = config["command"].as_str().ok_or("Missing stdio command")?;
+        let mut cmd = crate::process_env::command(expand_home(program));
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        for arg in config["args"].members() {
+            cmd.arg(expand_home(arg.as_str().ok_or("Invalid stdio argument")?));
+        }
+        cmd.current_dir(config["cwd"].as_str().map_or_else(
+            || workspace.to_owned(),
+            |cwd| workspace.join(expand_home(cwd)),
+        ));
+        for (key, v) in config["env"].entries() {
+            cmd.env(
+                key,
+                crate::connection::resolve_value(
+                    v.as_str().ok_or("Invalid stdio environment")?,
+                    &Value::Null,
+                    false,
+                )?,
+            );
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let (send_stderr, stderr_tail) = sync_channel(1);
+        thread::spawn(move || {
+            const MAX_BYTES: usize = 64 * 1024;
+            let mut tail = VecDeque::new();
+            let mut chunk = [0; 8192];
+            loop {
+                match stderr.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        tail.drain(..(tail.len() + n).saturating_sub(MAX_BYTES));
+                        tail.extend(&chunk[..n]);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            let _ = send_stderr.send(Vec::from(tail));
+        });
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (send, messages) = sync_channel(16);
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut buffer = Vec::new();
+            loop {
+                match read_frame(&mut reader, &mut buffer, MAX_MESSAGE_BYTES) {
+                    Ok(Some(line)) => {
+                        if send.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        let _ = send.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            messages,
+
+            stderr: stderr_tail,
+            closed: false,
+        })
+    }
+
+    pub(super) fn setup_error(&mut self, error: Error) -> Error {
+        self.close();
+        let bytes = self
+            .stderr
+            .recv_timeout(Duration::from_millis(100))
+            .unwrap_or_default();
+        let log = String::from_utf8_lossy(&bytes);
+        let log = log.trim();
+        let start = log.char_indices().rev().nth(1999).map_or(0, |(pos, _)| pos);
+        if log.is_empty() {
+            error
+        } else {
+            format!("{error}\n{}", &log[start..]).into()
+        }
+    }
+    pub(super) fn send(&mut self, msg: Value) -> Result<(), Error> {
+        let input = self.child.stdin.as_mut().ok_or("MCP server closed stdin")?;
+        writeln!(input, "{}", msg.dump())?;
+        input.flush()?;
+        Ok(())
+    }
+}
+
+fn wait_for_exit(child: &mut Child, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            _ => return false,
+        }
+    }
+}
+
+impl StdioTransport {
+    fn close(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        drop(self.child.stdin.take());
+        let exited = wait_for_exit(&mut self.child, Duration::from_millis(500));
+        #[cfg(unix)]
+        {
+            use rustix::process::{Signal, kill_process_group};
+            let group = rustix::process::Pid::from_child(&self.child);
+            let _ = kill_process_group(group, Signal::TERM);
+            if !exited && !wait_for_exit(&mut self.child, Duration::from_secs(2)) {
+                let _ = kill_process_group(group, Signal::KILL);
+            }
+        }
+        if !exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+impl Drop for StdioTransport {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stdio_framing_enforces_limit_before_allocating_whole_line() {
+        let mut input = io::Cursor::new(b"\r\n    \nABCD\nXYZ\r\n");
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_frame(&mut input, &mut buf, 4).unwrap().as_deref(),
+            Some("ABCD")
+        );
+        assert_eq!(
+            read_frame(&mut input, &mut buf, 4).unwrap().as_deref(),
+            Some("XYZ\r")
+        );
+        assert!(read_frame(&mut input, &mut buf, 4).unwrap().is_none());
+        let mut too_long = io::Cursor::new(b"123456789\n");
+        assert!(
+            read_frame(&mut too_long, &mut buf, 4)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds 4 bytes")
+        );
+        assert_eq!(too_long.position(), 5);
+        assert!(
+            read_frame(&mut io::Cursor::new(b"abc"), &mut buf, 4)
+                .unwrap_err()
+                .to_string()
+                .contains("incomplete")
+        );
+    }
+}

@@ -1,0 +1,881 @@
+//! Resolve provider configuration from the agent directory and session defaults.
+use crate::Error;
+use json::{JsonValue as Value, object};
+use std::{
+    collections::BTreeMap,
+    env,
+    io::Read,
+    process::{Command, Stdio},
+    sync::{LazyLock, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+fn command_value(script: &str, timeout: Duration) -> Result<String, Error> {
+    #[cfg(unix)]
+    let command = {
+        let mut command = crate::process_env::command("/bin/sh");
+        command.args(["-c", script]);
+        command
+    };
+    #[cfg(not(unix))]
+    let command = {
+        let mut command = crate::process_env::command("cmd");
+        command.args(["/D", "/C", script]);
+        command
+    };
+    bounded_command(command, timeout)
+}
+
+pub(crate) fn bounded_command(mut command: Command, timeout: Duration) -> Result<String, Error> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdout = child.stdout.take().expect("piped credential output");
+    let reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        if reader.is_finished()
+            && let Some(status) = child.try_wait()?
+        {
+            let bytes = reader
+                .join()
+                .map_err(|_| "Provider credential command failed")??;
+            let value = String::from_utf8_lossy(&bytes);
+            if !status.success() || bytes.len() > MAX_BYTES as usize || value.trim().is_empty() {
+                return Err("Provider credential command failed".into());
+            }
+            return Ok(value.trim().to_owned());
+        }
+        if Instant::now() >= deadline {
+            #[cfg(unix)]
+            {
+                use rustix::process::{Pid, Signal, kill_process_group};
+                let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+            }
+            let _ = child.kill();
+            child.wait()?;
+            return Err("Provider credential command timed out".into());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+pub(crate) fn resolve_value(spec: &str, vars: &Value, stored: bool) -> Result<String, Error> {
+    if let Some(command) = spec.strip_prefix('!') {
+        if !stored {
+            return command_value(command, Duration::from_secs(10));
+        }
+        type CommandResults = BTreeMap<String, Result<String, String>>;
+        static RESULTS: LazyLock<Mutex<CommandResults>> = LazyLock::new(Default::default);
+        let mut results = RESULTS.lock().expect("credential command cache");
+        return results
+            .entry(command.to_owned())
+            .or_insert_with(|| {
+                command_value(command, Duration::from_secs(10)).map_err(|e| e.to_string())
+            })
+            .clone()
+            .map_err(Into::into);
+    }
+    expand_environment(spec, vars)
+}
+
+pub fn configured(spec: &str, vars: &Value) -> bool {
+    spec.starts_with('!') || expand_environment(spec, vars).is_ok()
+}
+
+fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
+    let identifier_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
+    let identifier_char = |b: u8| identifier_start(b) || b.is_ascii_digit();
+    let mut value = String::with_capacity(spec.len());
+    let mut rest = spec;
+    while let Some((before, after)) = rest.split_once('$') {
+        value.push_str(before);
+        rest = after;
+        let name = match after.as_bytes().first() {
+            Some(b'$' | b'!') => {
+                value.push(char::from(after.as_bytes()[0]));
+                rest = &after[1..];
+                continue;
+            }
+            Some(b'{') if after.contains('}') => {
+                let (name, next) = after[1..].split_once('}').unwrap();
+                rest = next;
+                if !name.bytes().next().is_some_and(identifier_start)
+                    || !name.bytes().all(identifier_char)
+                {
+                    value.push('$');
+                    value.push_str(&after[..after.len() - next.len()]);
+                    continue;
+                }
+                name
+            }
+            Some(&first) if identifier_start(first) => {
+                let len = after.bytes().take_while(|&b| identifier_char(b)).count();
+                let (name, next) = after.split_at(len);
+                rest = next;
+                name
+            }
+            _ => {
+                value.push('$');
+                continue;
+            }
+        };
+        let resolved = vars[name]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| env::var(name).ok())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| format!("Missing environment variable {name}"))?;
+        value.push_str(&resolved);
+    }
+    value.push_str(rest);
+    Ok(value)
+}
+
+#[derive(Clone, Copy)]
+enum KeySource {
+    Literal,
+    BearerHeader,
+    ProviderConfig,
+    StoredCredential,
+}
+
+fn key_spec(
+    provider: &str,
+    supplied: Option<&str>,
+    descriptor: &Value,
+    stored: &Value,
+) -> Result<(String, KeySource), Error> {
+    if let Some(key) = supplied {
+        return Ok((key.into(), KeySource::Literal));
+    }
+    if provider == crate::llama::ID
+        && descriptor["llamaRouter"] == true
+        && !descriptor["apiKey"].is_string()
+    {
+        return Ok((
+            crate::llama::Client::configured(stored)?
+                .map(|client| client.inference_key().to_owned())
+                .unwrap_or_default(),
+            KeySource::Literal,
+        ));
+    }
+    if stored["type"] == "api_key" {
+        if let Some(key) = stored["key"].as_str().filter(|s| !s.is_empty()) {
+            return Ok((key.into(), KeySource::StoredCredential));
+        }
+        if crate::catalog::provider(provider).is_none()
+            && descriptor["api"] != "bedrock-converse-stream"
+            && descriptor["oauth"] != "radius"
+        {
+            return Err("Missing stored API key".into());
+        }
+    } else if let Some(key) = descriptor["apiKey"].as_str() {
+        return Ok((key.into(), KeySource::ProviderConfig));
+    }
+    if (provider == "amazon-bedrock" || descriptor["api"] == "bedrock-converse-stream")
+        && let Some(token) = crate::bedrock::env_value(&stored["env"], "AWS_BEARER_TOKEN_BEDROCK")
+    {
+        return Ok((token, KeySource::Literal));
+    }
+    if provider == "anthropic"
+        && let Some(token) = anthropic_bearer(stored)
+    {
+        return Ok((token, KeySource::BearerHeader));
+    }
+    Ok((
+        (if descriptor["oauth"] == "radius" {
+            Some("RADIUS_API_KEY".into())
+        } else {
+            crate::catalog::env_name(provider)
+        })
+        .and_then(|name| env::var(name).ok())
+        .unwrap_or_default(),
+        KeySource::Literal,
+    ))
+}
+
+pub(crate) fn stored_token(
+    provider: &str,
+    registry: &crate::catalog::ProviderRegistrations,
+    min_validity: Option<u64>,
+    cancel: &crate::provider::Cancellation,
+) -> Result<Option<String>, Error> {
+    if let Some(key) = registry.api_key(provider) {
+        return Ok(Some(key.to_owned()));
+    }
+    let dir = crate::resources::agent_dir()?;
+    let auth = crate::resources::config(&dir, "auth.json")?;
+    let stored = &auth[provider];
+    let (mut descriptor, registered) = registry.describe_provider(&dir, provider)?;
+    if provider == crate::llama::ID && registry.llama && !registered {
+        descriptor["llamaRouter"] = true.into();
+    }
+    if stored["type"] == "oauth" {
+        if let Some(validity) = min_validity {
+            if !crate::extensions::oauth::supported(provider, &descriptor) {
+                return Ok(None);
+            }
+            return Ok(Some(crate::extensions::oauth::token_with_validity(
+                provider, registry, &dir, cancel, validity,
+            )?));
+        }
+        return Ok(stored["access"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned));
+    }
+    let (spec, source) = key_spec(provider, None, &descriptor, stored)?;
+    let token = source.resolve(&spec, &stored["env"])?;
+    Ok((!token.is_empty()).then_some(token))
+}
+
+pub(crate) fn anthropic_bearer(stored: &Value) -> Option<String> {
+    stored["env"]["ANTHROPIC_AUTH_TOKEN"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| env::var("ANTHROPIC_AUTH_TOKEN").ok())
+        .filter(|token| !token.is_empty())
+}
+
+impl KeySource {
+    fn resolve(self, key: &str, credential_env: &Value) -> Result<String, Error> {
+        match self {
+            Self::Literal | Self::BearerHeader => Ok(key.to_owned()),
+            Self::ProviderConfig => resolve_value(key, &Value::Null, false),
+            Self::StoredCredential => resolve_value(key, credential_env, true),
+        }
+    }
+}
+
+/// MCP asks for the current credential by provider, independently of the selected model.
+pub(crate) fn provider_key(
+    provider: &str,
+    registrations: &crate::catalog::ProviderRegistrations,
+) -> Result<Option<String>, Error> {
+    let dir = crate::resources::agent_dir()?;
+    let (models, _) = registrations.config(&dir)?;
+    let descriptor = &models["providers"][provider];
+    if crate::catalog::provider(provider).is_none() && !descriptor.is_object() {
+        return Ok(None);
+    }
+    let auth = crate::resources::config(&dir, "auth.json")?;
+    let stored = &auth[provider];
+    if stored["type"] == "oauth" && crate::extensions::oauth::supported(provider, descriptor) {
+        return Ok(Some(crate::extensions::oauth::token(
+            provider,
+            registrations,
+            &dir,
+            &Default::default(),
+        )?));
+    }
+    let (key, source) = key_spec(provider, None, descriptor, stored)?;
+    if matches!(source, KeySource::BearerHeader) {
+        return Ok(None);
+    }
+    let resolved = source.resolve(&key, &stored["env"])?;
+    Ok((!resolved.is_empty()).then_some(resolved))
+}
+
+#[derive(Clone)]
+pub struct Connection {
+    pub(crate) codex_socket: std::sync::OnceLock<crate::codex_responses::websocket::SharedCache>,
+    pub stream_host: Option<std::sync::Weak<crate::extensions::Host>>,
+    registration: Value,
+    supplied_key: bool,
+    pub(crate) fallback_template: Option<String>,
+    copilot_oauth: bool,
+    copilot_enterprise: Option<String>,
+    oauth: Option<crate::catalog::ProviderRegistrations>,
+    pub provider: String,
+    pub model: String,
+    pub url: String,
+    pub descriptor: Value,
+    pub thinking: &'static str,
+    pub transport: String,
+    pub(crate) http_timeouts: crate::provider::http_idle::Timeouts,
+    pub(crate) provider_retries: crate::provider::RetrySettings,
+    pub model_default_thinking: Option<String>,
+    pub global_thinking: Option<String>,
+    pub thinking_budgets: Value,
+    key: String,
+    key_source: KeySource,
+    auth_header: bool,
+    pub(crate) credential_env: Value,
+    pub(crate) operation_tool_choice: Option<Value>,
+    pub(crate) operation_service_tier: Option<Value>,
+    vertex_credentials: Option<crate::vertex_auth::Credentials>,
+    headers: Vec<(String, String)>,
+    operation_headers: Value,
+}
+impl Connection {
+    pub fn load(
+        provider: &str,
+        model: &str,
+        fallback_template: Option<&str>,
+        extensions: &crate::catalog::ProviderRegistrations,
+    ) -> Result<Self, Error> {
+        Self::load_entry(provider, model, None, fallback_template, extensions)
+    }
+    pub(crate) fn catalog_model(
+        entry: &Value,
+        extensions: &crate::catalog::ProviderRegistrations,
+    ) -> Result<Self, Error> {
+        Self::load_entry(
+            entry["provider"].as_str().ok_or("Missing provider")?,
+            entry["id"].as_str().ok_or("Missing model id")?,
+            Some(entry),
+            None,
+            extensions,
+        )
+    }
+    fn load_entry(
+        provider: &str,
+        model: &str,
+        catalog_entry: Option<&Value>,
+        fallback_template: Option<&str>,
+        extensions: &crate::catalog::ProviderRegistrations,
+    ) -> Result<Self, Error> {
+        let dir = crate::resources::agent_dir()?;
+        let (models, registrations) = extensions.config(&dir)?;
+        let settings = crate::resources::runtime_settings(&dir);
+        let auth = crate::resources::config(&dir, "auth.json")?;
+        let available = &models["providers"];
+        let descriptor = &available[provider];
+        let source_id = fallback_template.unwrap_or(model);
+        let virtual_model = extensions.virtual_model(provider, source_id);
+        let built_in = crate::catalog::provider(provider);
+        if built_in.is_none()
+            && !descriptor.is_object()
+            && catalog_entry.is_none()
+            && virtual_model.is_none()
+        {
+            return Err(format!("Unknown provider {provider}").into());
+        }
+        let mut entry = catalog_entry
+            .cloned()
+            .or(virtual_model)
+            .unwrap_or_else(|| crate::catalog::resolve(provider, source_id, descriptor));
+        if fallback_template.is_some() {
+            entry["id"] = model.into();
+            entry["name"] = model.into();
+        }
+        let api = entry["api"].as_str().unwrap_or("openai-completions");
+        let stored = &auth[provider];
+        let key = extensions.api_key(provider);
+        let (key_spec, key_source) = if api == "pi-virtual" {
+            (String::new(), KeySource::Literal)
+        } else {
+            key_spec(provider, key, descriptor, stored)?
+        };
+        let key_source = if key.is_none()
+            && provider == "kimi-coding"
+            && stored["type"] == "oauth"
+            && !extensions.has_extension_oauth(provider)
+        {
+            KeySource::BearerHeader
+        } else {
+            key_source
+        };
+        let vertex_credentials =
+            if api == "google-vertex" && key_spec.is_empty() && stored["type"] != "oauth" {
+                crate::vertex_auth::Credentials::discover(&stored["env"])
+            } else {
+                None
+            };
+        let scripted = registrations[provider]["streamSimple"] == true
+            && registrations[provider]["api"] == api;
+        let url = if api == "pi-virtual" {
+            String::new()
+        } else if scripted {
+            entry["baseUrl"]
+                .as_str()
+                .ok_or("Provider baseUrl is required")?
+                .to_owned()
+        } else if api == "bedrock-converse-stream" {
+            crate::bedrock::auth::endpoint(entry["baseUrl"].as_str(), model, &stored["env"])?
+        } else if api == "openai-codex-responses" {
+            crate::codex_responses::endpoint(entry["baseUrl"].as_str())
+        } else if api == "azure-openai-responses" {
+            entry["baseUrl"].as_str().unwrap_or_default().to_owned()
+        } else if api == "google-vertex" {
+            crate::google::vertex_endpoint(
+                entry["baseUrl"].as_str(),
+                model,
+                vertex_credentials.as_ref(),
+            )?
+        } else {
+            let endpoint = match api {
+                "openai-responses" => "/responses".to_owned(),
+                "pi-messages" => "/messages".to_owned(),
+                "openrouter-images" if catalog_entry.is_some() => "/chat/completions".to_owned(),
+                "llama-cpp-classify" if catalog_entry.is_some() => String::new(),
+                "typesafe-system-one" if catalog_entry.is_some() => "/systemone".to_owned(),
+                "cloudflare-workers-ai-system-one" if catalog_entry.is_some() => "/run".to_owned(),
+                "mistral-conversations" => "/v1/chat/completions".to_owned(),
+                "openai-completions" => "/chat/completions".to_owned(),
+                "anthropic-messages" => "/v1/messages".to_owned(),
+                "google-generative-ai" => crate::google::endpoint(model),
+                _ => return Err(format!("Unsupported provider API {api}").into()),
+            };
+            let base = entry["baseUrl"]
+                .as_str()
+                .ok_or("Provider baseUrl is required")?;
+            if !base.starts_with("https://") && !base.starts_with("http://") {
+                return Err("Expected an HTTP(S) provider URL".into());
+            }
+            format!("{}{endpoint}", base.trim_end_matches('/'))
+        };
+        let url = if api != "pi-virtual"
+            && let Some(route) = crate::cloudflare::Route::load(provider, &stored["env"])?
+        {
+            route.endpoint(&url)
+        } else {
+            url
+        };
+        let definition = descriptor["models"].members().find(|m| m["id"] == model);
+        let mut headers = BTreeMap::new();
+        for src in [
+            &entry["headers"],
+            &descriptor["headers"],
+            &descriptor["modelOverrides"][model]["headers"],
+            definition.map_or(&Value::Null, |m| &m["headers"]),
+        ] {
+            for (name, value) in src.entries() {
+                headers.insert(
+                    name.to_ascii_lowercase(),
+                    (
+                        name.to_owned(),
+                        value.as_str().ok_or("Expected string header")?.to_owned(),
+                    ),
+                );
+            }
+        }
+        let model_default_thinking = settings["modelThinkingLevels"]
+            [format!("{provider}/{model}").as_str()]
+        .as_str()
+        .map(str::to_owned);
+        let global_thinking = settings["defaultThinkingLevel"].as_str().map(str::to_owned);
+        let thinking = crate::thinking::clamp(
+            &entry,
+            model_default_thinking
+                .as_deref()
+                .or(global_thinking.as_deref())
+                .unwrap_or("medium"),
+        );
+        Ok(Self {
+            codex_socket: Default::default(),
+            http_timeouts: crate::provider::http_idle::Timeouts::load(&settings)?,
+            provider_retries: crate::provider::RetrySettings::load(&settings),
+            transport: settings["transport"].as_str().unwrap_or("auto").into(),
+            thinking_budgets: settings["thinkingBudgets"].clone(),
+            model_default_thinking,
+            global_thinking,
+            thinking,
+            stream_host: scripted.then(|| extensions.host.clone()),
+            registration: registrations[provider].clone(),
+            supplied_key: key.is_some(),
+            fallback_template: fallback_template.map(str::to_owned),
+            copilot_oauth: provider == "github-copilot"
+                && key.is_none()
+                && stored["type"] == "oauth"
+                && !extensions.has_extension_oauth(provider),
+            copilot_enterprise: stored["enterpriseUrl"].as_str().map(str::to_owned),
+            oauth: (key.is_none()
+                && stored["type"] == "oauth"
+                && crate::extensions::oauth::supported(provider, descriptor))
+            .then(|| extensions.clone()),
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            url,
+            descriptor: entry.clone(),
+            vertex_credentials,
+            key: key_spec,
+            key_source,
+            auth_header: descriptor["authHeader"].as_bool().unwrap_or(false),
+            credential_env: stored["env"].clone(),
+            operation_tool_choice: None,
+            operation_service_tier: None,
+            headers: headers.into_values().collect(),
+            operation_headers: Value::Null,
+        })
+    }
+    pub fn refresh_registration(
+        &mut self,
+        extensions: &crate::catalog::ProviderRegistrations,
+    ) -> Result<(), Error> {
+        if !extensions.matches(&self.provider, &self.registration)
+            || self
+                .oauth
+                .as_ref()
+                .is_some_and(|old| !old.host.ptr_eq(&extensions.host))
+            || self
+                .stream_host
+                .as_ref()
+                .is_some_and(|host| !host.ptr_eq(&extensions.host))
+        {
+            let mut next = Self::load(
+                &self.provider,
+                &self.model,
+                self.fallback_template.as_deref(),
+                extensions,
+            )?;
+            next.thinking = crate::thinking::clamp(&next.descriptor, self.thinking);
+            *self = next;
+        }
+        Ok(())
+    }
+    pub(crate) fn configured_header_names(&self) -> Vec<&str> {
+        let mut names: Vec<_> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort();
+        names
+    }
+    pub(crate) fn runtime_key_supplied(&self) -> bool {
+        self.supplied_key
+    }
+    pub(crate) fn native_or_extension_oauth_active(&self) -> bool {
+        self.oauth.is_some()
+    }
+
+    pub fn description(&self) -> Value {
+        let mut d = if self.descriptor.is_object() {
+            self.descriptor.clone()
+        } else {
+            Value::new_object()
+        };
+        d["id"] = self.model.clone().into();
+        d["provider"] = self.provider.clone().into();
+        if !d.has_key("name") {
+            d["name"] = self.model.clone().into()
+        }
+        d.remove("headers");
+        d.remove("apiKey");
+        d
+    }
+    pub fn preflight(&self) -> Result<(), Error> {
+        if self.key.is_empty()
+            && self.descriptor["api"] != "pi-virtual"
+            && self.descriptor["api"] != "llama-cpp-classify"
+            && self.oauth.is_none()
+            && self.vertex_credentials.is_none()
+            && !(self.descriptor["api"] == "bedrock-converse-stream"
+                && crate::bedrock::auth::configured(&self.credential_env))
+        {
+            return Err(crate::catalog::missing_api_key(&self.provider).into());
+        }
+        Ok(())
+    }
+    pub fn inference_url(&self, key: &str) -> Result<String, Error> {
+        if self.descriptor["api"] == "azure-openai-responses" {
+            return crate::azure::endpoint(
+                self.descriptor["baseUrl"].as_str(),
+                &self.credential_env,
+            );
+        }
+        if let Some(authenticated_base) = self.authenticated_base_url(key)
+            && let Some(base) = self.descriptor["baseUrl"].as_str()
+            && let Some(endpoint) = self.url.strip_prefix(base.trim_end_matches('/'))
+        {
+            return Ok(format!("{authenticated_base}{endpoint}"));
+        }
+        Ok(self.url.clone())
+    }
+
+    fn authenticated_base_url(&self, key: &str) -> Option<String> {
+        self.copilot_oauth
+            .then(|| crate::copilot_oauth::base_url(key, self.copilot_enterprise.as_deref()))
+    }
+    pub fn request_headers(
+        &self,
+        request: &Value,
+        session: Option<&str>,
+    ) -> Result<Vec<String>, Error> {
+        let (key, options) = self.prepare_headers(session, &Default::default())?;
+        self.finish_headers(request, session, &key, &options)
+    }
+
+    pub fn prepare_headers(
+        &self,
+        session: Option<&str>,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<(String, Value), Error> {
+        self.preflight()?;
+        self.resolve_request_auth(session, cancel)
+    }
+
+    pub(crate) fn operation_auth(
+        &self,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<Value, Error> {
+        let (key, headers) = self.resolve_request_auth(None, cancel)?;
+        if key.is_empty() && self.auth_header {
+            return Err(format!("No API key found for \"{}\"", self.provider).into());
+        }
+        let mut result = object! {ok:true,headers:headers};
+        if let Some(base_url) = self.authenticated_base_url(&key) {
+            result["baseUrl"] = base_url.into();
+        }
+        if !key.is_empty() {
+            result["apiKey"] = key.into();
+        }
+        if self.credential_env.is_object() {
+            result["env"] = self.credential_env.clone();
+        }
+        Ok(result)
+    }
+
+    fn resolve_request_auth(
+        &self,
+        session: Option<&str>,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<(String, Value), Error> {
+        let mut options = Value::new_object();
+        let key = match &self.vertex_credentials {
+            Some(credentials) => {
+                let token = credentials.token()?;
+                if let Some(project) = token.quota_project {
+                    options["x-goog-user-project"] = project.into();
+                }
+                token.value
+            }
+            None if self.oauth.is_some() => crate::extensions::oauth::token(
+                &self.provider,
+                self.oauth.as_ref().unwrap(),
+                &crate::resources::agent_dir()?,
+                cancel,
+            )?,
+            None => self.key_source.resolve(&self.key, &self.credential_env)?,
+        };
+        if matches!(self.provider.as_str(), "opencode" | "opencode-go")
+            && let Some(id) = session.filter(|s| !s.is_empty())
+        {
+            options["x-opencode-session"] = id.into();
+        }
+        for (name, spec) in &self.headers {
+            options[name.as_str()] = resolve_value(spec, &self.credential_env, false)?.into();
+        }
+        if matches!(self.key_source, KeySource::BearerHeader)
+            && !options
+                .entries()
+                .any(|(name, _)| name.eq_ignore_ascii_case("Authorization"))
+        {
+            options["Authorization"] = format!("Bearer {key}").into();
+        }
+        if self.auth_header {
+            if self.provider == "cloudflare-ai-gateway" {
+                return Err("authHeader requires a resolved API key".into());
+            }
+            options["Authorization"] = format!("Bearer {key}").into();
+        }
+        for (name, value) in self.operation_headers.entries() {
+            let existing = options
+                .entries()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(key, _)| key.to_owned());
+            if let Some(existing) = existing {
+                options.remove(&existing);
+            }
+            options[name] = value.clone();
+        }
+        Ok((key, options))
+    }
+
+    pub(crate) fn apply_operation_options(&mut self, options: &Value) -> Result<(), Error> {
+        let allows_header_removal =
+            self.descriptor["api"] == "mistral-conversations" && self.stream_host.is_none();
+        for (_, value) in options["headers"].entries() {
+            if !(value.is_string() || (allows_header_removal && value.is_null())) {
+                return Err("Expected string header".into());
+            }
+        }
+        self.operation_headers = options["headers"].clone();
+        self.operation_tool_choice = options
+            .has_key("toolChoice")
+            .then(|| options["toolChoice"].clone());
+        self.operation_service_tier = options
+            .has_key("serviceTier")
+            .then(|| options["serviceTier"].clone());
+        self.provider_retries.apply(options);
+        for (key, value) in options["env"].entries() {
+            self.credential_env[key] = value.clone();
+        }
+        Ok(())
+    }
+
+    pub fn finish_headers(
+        &self,
+        request: &Value,
+        session: Option<&str>,
+        key: &str,
+        options: &Value,
+    ) -> Result<Vec<String>, Error> {
+        let bedrock = self.descriptor["api"] == "bedrock-converse-stream";
+        let subscription = self.descriptor["api"] == "anthropic-messages"
+            && crate::anthropic::subscription::active(&self.provider, key);
+        let mut headers = if bedrock {
+            let mut h = vec!["Accept: application/vnd.amazon.eventstream".into()];
+            if !key.is_empty()
+                && crate::bedrock::env_value(&self.credential_env, "AWS_BEDROCK_SKIP_AUTH")
+                    .as_deref()
+                    != Some("1")
+            {
+                h.push(format!("Authorization: Bearer {key}"));
+            }
+            h
+        } else if matches!(self.key_source, KeySource::BearerHeader)
+            || self.descriptor["api"] == "llama-cpp-classify" && key.is_empty()
+        {
+            Vec::new()
+        } else if self.provider == "cloudflare-ai-gateway" {
+            vec![format!("cf-aig-authorization: Bearer {key}")]
+        } else if self.descriptor["api"] == "azure-openai-responses" {
+            vec![format!("api-key: {key}")]
+        } else if self.vertex_credentials.is_some()
+            || self.provider == "github-copilot"
+            || subscription
+        {
+            vec![format!("Authorization: Bearer {key}")]
+        } else if crate::google::uses_api(&self.descriptor) {
+            vec![format!("x-goog-api-key: {key}")]
+        } else if self.descriptor["api"] == "anthropic-messages" {
+            vec![format!("x-api-key: {key}")]
+        } else {
+            vec![format!("Authorization: Bearer {key}")]
+        };
+        if self.descriptor["api"] == "pi-messages" {
+            headers.push("Accept: text/event-stream".into());
+        }
+        if self.descriptor["api"] == "mistral-conversations" {
+            headers.push("Accept: text/event-stream".into());
+            headers.push(concat!("User-Agent: pi-port/", env!("CARGO_PKG_VERSION")).into());
+            if let Some(id) = session.filter(|s| !s.is_empty()) {
+                headers.push(format!("x-affinity: {id}"));
+            }
+        }
+        if self.descriptor["api"] == "anthropic-messages" {
+            if subscription {
+                headers.push("User-Agent: claude-cli/2.1.280".into());
+                headers.push("x-app: cli".into());
+            }
+            headers.push("anthropic-version: 2023-06-01".into());
+            headers.push("accept: application/json".into());
+            headers.push("anthropic-dangerous-direct-browser-access: true".into());
+            if request["betas"].is_array() && !request["betas"].is_empty() {
+                let values: Vec<_> = request["betas"]
+                    .members()
+                    .filter_map(Value::as_str)
+                    .collect();
+                headers.push(format!("anthropic-beta: {}", values.join(",")));
+            }
+        }
+        let compat = &self.descriptor["compat"];
+        let openrouter = self.provider == "openrouter" || self.url.contains("openrouter.ai");
+        if let Some(id) = session.filter(|id| !id.is_empty())
+            && !subscription
+            && compat["sendSessionAffinityHeaders"]
+                .as_bool()
+                .unwrap_or(openrouter || self.descriptor["api"] == "openai-responses")
+        {
+            let anthropic = self.descriptor["api"] == "anthropic-messages";
+            let format = compat["sessionAffinityFormat"]
+                .as_str()
+                .unwrap_or(if openrouter {
+                    "openrouter"
+                } else if anthropic {
+                    ""
+                } else {
+                    "openai"
+                });
+            if format == "openrouter" {
+                headers.push(format!("x-session-id: {id}"));
+            } else {
+                if !anthropic {
+                    if format == "openai" {
+                        headers.push(format!("session_id: {id}"));
+                    }
+                    headers.push(format!("x-client-request-id: {id}"));
+                }
+                if self.descriptor["api"] != "openai-responses" {
+                    headers.push(format!("x-session-affinity: {id}"));
+                }
+            }
+        }
+        headers.push("Content-Type: application/json".into());
+        for (name, value) in options.entries() {
+            if bedrock
+                && (matches!(name.to_ascii_lowercase().as_str(), "host" | "authorization")
+                    || name.to_ascii_lowercase().starts_with("x-amz-"))
+            {
+                continue;
+            }
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            {
+                return Err("Invalid provider header name".into());
+            }
+            headers.retain(|header| {
+                !header
+                    .split_once([':', ';'])
+                    .is_some_and(|(k, _)| k.eq_ignore_ascii_case(name))
+            });
+            if value.is_null() {
+                headers.push(format!("{name}:"));
+            } else {
+                let value = value.as_str().ok_or("Invalid provider header value")?;
+                if value.is_empty() {
+                    headers.push(format!("{name};"));
+                } else {
+                    headers.push(format!("{name}: {value}"));
+                }
+            }
+        }
+        if self.descriptor["api"] == "openai-codex-responses" {
+            crate::codex_responses::apply_headers(&mut headers, key, session)?;
+        }
+        if headers.iter().any(|v| v.chars().any(char::is_control)) {
+            return Err("Invalid provider header value".into());
+        }
+        Ok(headers)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_commands_require_nonempty_successful_output_before_deadline() {
+        let timeout = Duration::from_secs(2);
+        assert_eq!(
+            command_value("printf ' value '; echo noise >&2", timeout).unwrap(),
+            "value"
+        );
+        for command in ["printf '  '", "printf invalid; exit 2"] {
+            assert!(command_value(command, timeout).is_err());
+        }
+        assert_eq!(
+            command_value("sleep 2", Duration::from_millis(25))
+                .unwrap_err()
+                .to_string(),
+            "Provider credential command timed out"
+        );
+    }
+}

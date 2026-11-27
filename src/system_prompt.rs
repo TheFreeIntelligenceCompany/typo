@@ -1,0 +1,234 @@
+use crate::resources::{Resources, read_text};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn context_path(dir: &Path) -> Option<PathBuf> {
+    [
+        "AGENTS.override.md",
+        "AGENTS.md",
+        "AGENTS.MD",
+        "CLAUDE.md",
+        "CLAUDE.MD",
+    ]
+    .into_iter()
+    .map(|f| dir.join(f))
+    .find(|p| p.is_file())
+}
+
+/// In a nested linked worktree, the checked-out instruction file shadows its main-tree copy.
+fn shadowed(cwd: &Path) -> Option<PathBuf> {
+    let root = cwd.ancestors().find(|a| a.join(".git").exists())?;
+    let gitfile = fs::read_to_string(root.join(".git")).ok()?;
+    let gitdir = root.join(gitfile.trim().strip_prefix("gitdir: ")?);
+    let common = fs::read_to_string(gitdir.join("commondir")).ok()?;
+    let common = gitdir.join(common.trim()).canonicalize().ok()?;
+    let main = common.parent()?;
+    if !root.starts_with(main) || root == main || main.join(".git").canonicalize().ok()? != common {
+        return None;
+    }
+    Some(main.join(context_path(root)?.file_name()?))
+}
+fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> String {
+    let skip = shadowed(&r.cwd);
+    let mut paths = HashSet::new();
+    let mut files = Vec::new();
+    let dirs: Vec<_> = r.cwd.ancestors().collect();
+    for dir in std::iter::once(r.agent.as_path()).chain(dirs.into_iter().rev()) {
+        if let Some(path) = context_path(dir)
+            && skip.as_ref() != Some(&path)
+            && paths.insert(path.clone())
+            && let Some(content) = read_text(&path)
+        {
+            loaded.push(path.clone());
+            files.push(format!(
+                "<project_instructions path=\"{}\">\n{content}\n</project_instructions>",
+                path.display()
+            ))
+        }
+    }
+    if files.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Project-specific instructions and guidelines:\n\n{}",
+            files.join("\n\n")
+        )
+    }
+}
+
+fn resolve(input: &str, cwd: &Path, loaded: &mut Vec<PathBuf>) -> String {
+    let path = cwd.join(input);
+    if path.is_file()
+        && let Some(content) = read_text(&path)
+    {
+        loaded.push(path);
+        return content;
+    }
+    input.to_owned()
+}
+fn section(sections: &mut json::JsonValue, name: &str, body: &str) {
+    if !body.is_empty() {
+        sections[name] = format!("<{name}>\n{body}\n</{name}>").into()
+    }
+}
+
+pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match tool {
+        "read" => (
+            "Read file contents",
+            &["Use read to examine files instead of cat or sed."],
+        ),
+        "codemode" => (
+            "Run JavaScript that calls other tools",
+            &[
+                "Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.",
+            ],
+        ),
+        "tool_search" => (
+            "Search for tools that are not loaded yet and load the matches",
+            &[],
+        ),
+        "ls" => ("List directory contents", &[]),
+        "find" => ("Find files by glob pattern (respects .gitignore)", &[]),
+        "grep" => (
+            "Search file contents for patterns (respects .gitignore)",
+            &[],
+        ),
+        "powershell" => (
+            "Execute PowerShell commands",
+            &["You can inspect PI_* environment variables for current model and session details."],
+        ),
+        "bash" => ("Execute bash commands (ls, grep, find, etc.)", &[]),
+        "edit" => (
+            "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
+            &[
+                "Use edit for precise changes (edits[].oldText must match exactly)",
+                "When changing multiple separate locations in one file, use one edit call with multiple entries in edits[] instead of multiple edit calls",
+                "Each edits[].oldText is matched against the original file, not after earlier edits are applied. Do not emit overlapping or nested edits. Merge nearby changes into one edit.",
+                "Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
+            ],
+        ),
+        "write" => (
+            "Create or overwrite files",
+            &["Use write only for new files or complete rewrites."],
+        ),
+        _ => return None,
+    })
+}
+
+pub(crate) fn tool_sections(
+    sections: &mut json::JsonValue,
+    tools: &[&str],
+    extension_prompts: &std::collections::HashMap<String, json::JsonValue>,
+) {
+    let mut visible = Vec::new();
+    let mut rules = Vec::new();
+    if tools.contains(&"bash") && !tools.iter().any(|n| matches!(*n, "grep" | "find" | "ls")) {
+        rules.push("Use bash for file operations like ls, rg, find")
+    }
+    for &tool in tools {
+        if let Some(custom) = extension_prompts.get(tool) {
+            if let Some(snippet) = custom["snippet"].as_str() {
+                let line = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !line.is_empty() {
+                    visible.push(format!("- {tool}: {line}"));
+                }
+            }
+            for guideline in custom["guidelines"]
+                .members()
+                .filter_map(json::JsonValue::as_str)
+                .map(str::trim)
+            {
+                if !guideline.is_empty() && !rules.contains(&guideline) {
+                    rules.push(guideline);
+                }
+            }
+            continue;
+        }
+        let Some((description, guidelines)) = builtin_prompt(tool) else {
+            continue;
+        };
+        visible.push(format!("- {tool}: {description}"));
+        rules.extend_from_slice(guidelines);
+    }
+    if visible.is_empty() {
+        visible.push("(none)".into())
+    }
+    section(
+        sections,
+        "tools",
+        &format!(
+            "{}\n\nIn addition to the tools above, you may have access to other custom tools depending on the project.",
+            visible.join("\n")
+        ),
+    );
+    rules.extend([
+        "Be concise in your responses",
+        "Show file paths clearly when working with files",
+    ]);
+    section(
+        sections,
+        "rules",
+        &rules
+            .iter()
+            .map(|s| format!("- {s}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+}
+
+pub fn build(
+    r: &Resources,
+    tools: &[&str],
+    extension_prompts: &std::collections::HashMap<String, json::JsonValue>,
+    base: Option<&str>,
+    append: &[String],
+    no_context: bool,
+    skills: &str,
+) -> (json::JsonValue, Vec<PathBuf>) {
+    let mut loaded = Vec::new();
+    let custom = match base {
+        Some(s) => Some(resolve(s, &r.cwd, &mut loaded)),
+        None => r
+            .discover("SYSTEM.md")
+            .and_then(|p| read_text(&p).inspect(|_| loaded.push(p))),
+    };
+    let mut sections = json::JsonValue::new_object();
+    if let Some(custom) = custom.filter(|s| !s.is_empty()) {
+        sections["preamble"] = custom.into()
+    } else {
+        sections["preamble"]="You are an expert coding assistant operating inside pi-port, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.".into();
+        tool_sections(&mut sections, tools, extension_prompts);
+        section(
+            &mut sections,
+            "docs",
+            "Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):\nhttps://github.com/earendil-works/pi/tree/v1.0.0/packages/coding-agent/docs",
+        );
+    }
+    let addendum = if append.is_empty() {
+        r.discover("APPEND_SYSTEM.md")
+            .and_then(|p| read_text(&p).inspect(|_| loaded.push(p)))
+            .unwrap_or_default()
+    } else {
+        append
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| resolve(s, &r.cwd, &mut loaded))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    section(&mut sections, "addendum", &addendum);
+    if !no_context {
+        section(&mut sections, "project_context", &context(r, &mut loaded))
+    }
+    section(&mut sections, "skills", skills);
+    section(
+        &mut sections,
+        "cwd",
+        &r.cwd.to_string_lossy().replace('\\', "/"),
+    );
+    (sections, loaded)
+}

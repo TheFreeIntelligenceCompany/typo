@@ -35,3 +35,18 @@ The two successful assignments were reviewed and cherry-picked onto `main`: TUI 
 - All ten simulated provider protocols matched for streaming, tool use and resume in the host comparison after the Pi Messages cancellation fix. The nine SSE protocols also matched on the five RPC retry/error/cancellation cases. Direct live vendor endpoints still need verification. The later Anthropic and Gemini changes have focused Rust tests and need the combined loopback rerun.
 - The package fixture now checks an actual persisted custom message after RPC input closes. Both executables passed. The RPC protocol driver also passed against both executables, including a queued follow-up inside the same agent run, cancellation acknowledgment, and EOF while streaming.
 - The editor width difference at 80 columns is still open. The macOS terminal flags and queued-input restoration checks passed after replacing the flushing restore.
+
+
+## Verification at `2f360a4`
+
+The macOS arm64 Cargo suite passed 806 tests. Both ignored tests passed in a separate live OpenRouter run. OpenAI, Anthropic and Gemini direct credentials were absent from the coordinator environment. The combined loopback provider comparison passed on all ten protocols, including the focused Anthropic and Gemini changes. Retry and cancellation were compared on all nine SSE protocols.
+
+Official Pi 1.0.0 and the Rust build matched on 75 filesystem scenarios, 26 configuration precedence assertions, session storage and migration fixtures, and the CLI argument comparison. Five terminal scenarios matched on macOS, including signal shutdown, child reaping and terminal restoration. The debug clean-install check found the same documentation paths after normalization and the same 656-token prompt estimate. The local package writer's two reproducibility tests passed.
+
+All seven MCP lifecycle scenarios and five HTTP session-recovery scenarios matched in a completed host run. Rust now checks for an exited stdio peer before dispatching a new batch. Under load the upstream reference occasionally started its first prompt before an HTTP peer finished discovery. C4 covers the timing boundary explicitly.
+
+The agent-loop comparison still found differences in nine of thirteen scenarios at this revision. These include two compaction follow-ups competing with the original prompt, JSON input transformation, and hook errors. Inspect the recorded request, event and hook sequences before counting a difference as a product defect. The single-follow-up driver also rejected an ordering emitted by the official executable in one delayed JSON case. C3 owns deterministic comparisons and implementation fixes.
+
+The [native matrix at b44b522](https://github.com/dennisonbertram/pi-port/actions/runs/46050822119) passed on all four native platforms and the Windows GNU compile check. The [release matrix at 2f360a4](https://github.com/dennisonbertram/pi-port/actions/runs/46052788927) builds native artifacts, runs the full suite and verifies clean installation. Check the run for each platform's final result.
+
+Worker assignments C1–C4 and their acceptance criteria are in the [work queue](muse-work-queue.md). Muse remains active for B11. Fallback workers run official Pi in individual tmux sessions against Morph DeepSeek V4.1 Flash. The local dispatcher and per-assignment branches are under `/Users/dennison/develop/pi-morph-queue-AUo9Ig`. C1 and C2 were started directly and C3 and C4 are queued. Worker success requires exit status, a committed patch and coordinator verification. The upstream index has 5,044 extracted cases and four assertion-level mappings in the first reviewed table.

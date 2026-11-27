@@ -43,3 +43,12 @@ Every assignment starts from the integrated main revision named in its batch man
 | B20 | Full upstream test reconciliation | Walk all 520 indexed files and every test case. Link each case to a Rust assertion, official executable differential, or justified TS-only reason. Produce an auditable list of unverified cases. |
 
 Workers should coordinate by reading this queue and the current handoff before editing. The coordinator launches independent batches in separate tmux sessions/worktrees, checks that each run is live, then reconciles and runs the integrated gates. Do not start another batch when it would duplicate an active assignment.
+
+## Follow-up assignments from host verification
+
+| ID | Complete assignment | Acceptance evidence |
+|---|---|---|
+| C1 | RPC and session case reconciliation | Read pinned assertions for branching, malformed session history and RPC input queues. Link each verified case to specific Rust assertions, run them and regenerate the reviewed index. |
+| C2 | Native Windows interactive console | Exercise both CLIs on a Windows x64 pseudoconsole. Capture typing, Ctrl+C, paste, resize, exit and mode restoration. Provide a runnable native workflow and identify which observations require a physical console. |
+| C3 | Concurrent compaction follow-up ordering | At 2f360a4 the host comparison observed the second extension follow-up winning in Rust where Pi ran the first. Reproduce all 13 scenarios in tests/reference/agent-loop-followups.py and delayed single follow-ups in tests/reference/preprompt-compaction-followup.py. Distinguish upstream scheduling variability from real differences using hooks and explicit barriers. Fix RPC and JSON preflight so all hooks, acknowledgments, settlements and transcript requests follow the observed ordering. Run both drivers and the regression suite. Host traces are in /tmp/pi-compaction-lane-reconciliation.log. |
+| C4 | First prompt during slow MCP discovery | Delay MCP initialization beyond Pi's ten-second default startup wait. Observe the first provider catalog, prompt completion, later tool availability and recovery without replaying mutating calls. Implement and compare the bounded startup wait in Rust if it diverges. Preserve the seven established MCP lifecycle and five HTTP session-recovery comparisons. Coordinate with B9 and B10 before merging. |

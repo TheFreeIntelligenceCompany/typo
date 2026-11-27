@@ -106,6 +106,7 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
             ],
         ),
         ("toolValidation", &["vendor/typebox/validation.mjs"]),
+        ("agentCore", &["src/extensions/agent-core.mjs"]),
         (
             "modelStream",
             &[
@@ -127,7 +128,11 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
     }
     let mut source =
         fs::read_to_string(builtin_catalog_data).expect("read generated builtin catalog");
-    for file in ["vendor/pi-ai/models.mjs", "src/extensions/builtin-catalog.mjs"] {
+    for file in [
+        "vendor/pi-ai/models.mjs",
+        "src/extensions/builtin-oauth.mjs",
+        "src/extensions/builtin-catalog.mjs",
+    ] {
         println!("cargo:rerun-if-changed={file}");
         source.push_str(&fs::read_to_string(file).expect("read builtin catalog module"));
         source.push('\n');

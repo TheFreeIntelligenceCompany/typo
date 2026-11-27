@@ -1,0 +1,49 @@
+{
+  "suite": "packages/tui/test/regression-regional-indicator-width.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-node-suite.mjs",
+    "{suite}",
+    "../src/utils.ts",
+    "visibleWidth,wrapTextWithAnsi",
+    "--",
+    "{rust_tests}",
+    "width::tests::upstream_suite_adapter",
+    "--ignored",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "line": 6,
+      "title": "treats partial flag grapheme as full-width to avoid streaming render drift",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 18,
+      "title": "wraps intermediate partial-flag list line before overflow",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 28,
+      "title": "treats all regional-indicator singleton graphemes as width 2",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 39,
+      "title": "keeps full flag pairs at width 2",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    },
+    {
+      "line": 46,
+      "title": "keeps common streaming emoji intermediates at stable width",
+      "status": "verified",
+      "evidence": "src/width.rs::upstream_suite_adapter"
+    }
+  ],
+  "generated_cases": []
+}

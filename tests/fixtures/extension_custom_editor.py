@@ -1,4 +1,6 @@
 """Replace and restore the focused extension editor in both terminal modes."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -90,6 +92,6 @@ for mode in ["regular","fullscreen"]:
             os.write(master,b"\x1b")
             wait(lambda:(root/"plain-closed").exists())
             os.write(master,b"/quit\r")
-            assert proc.wait(timeout=30)==0
+            assert drain_wait(proc, 30, master) == 0
         finally:
             proc.kill();proc.wait();os.close(master)

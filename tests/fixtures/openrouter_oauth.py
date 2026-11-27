@@ -1,4 +1,6 @@
 """Loopback and pasted-code login on TCP-capable hosts, plus permanent-key CLI resolution."""
+from pty_helpers import drain_wait
+
 import base64
 import hashlib
 import json
@@ -50,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
             idx=buf.index(marker)+len(marker);out=bytes(buf[:idx]);del buf[:idx];return out
         def send(s):os.write(master,s.encode()+b"\r")
         try:
-            expect("> ")
+            expect("\x1b[7m \x1b[0m")
             for mode in ("callback","manual"):
                 send("/login openrouter\t");expect("Sign in with an account");send("")
                 screen=expect("paste the authorization code")
@@ -66,9 +68,9 @@ with tempfile.TemporaryDirectory() as tmp:
                             time.sleep(0.08)
                         conn.request("GET",path);res=conn.getresponse();assert res.status==status;res.read();conn.close()
                 else:send(params["callback_url"][0]+"?code=grant-fixture")
-                expect("Logged in to OpenRouter");expect("> ")
+                expect("Logged in to OpenRouter");expect("\x1b[7m \x1b[0m")
                 assert json.loads(auth.read_text())["openrouter"]==record
-            send("/quit");assert proc.wait(timeout=10)==0
+            send("/quit");assert drain_wait(proc, 10, master) == 0
         finally:
             proc.kill();proc.wait();os.close(master)
     else:

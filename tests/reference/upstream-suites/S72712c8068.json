@@ -1,0 +1,19 @@
+{
+  "suite": "packages/coding-agent/test/session-manager/save-entry.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{rust_tests}",
+    "session::discovery_tests::custom_entry_between_messages_retains_identity_and_stays_out_of_model_context",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "line": 5,
+      "title": "saves custom entries and includes them in tree traversal",
+      "status": "verified",
+      "evidence": "src/session.rs::custom_entry_between_messages_retains_identity_and_stays_out_of_model_context"
+    }
+  ],
+  "generated_cases": [],
+  "rust_test_count": 1
+}

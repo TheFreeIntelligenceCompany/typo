@@ -330,8 +330,8 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `ansi-utils.test.ts` | 5 | UNRESOLVED | — |
 | `args.test.ts` | 80 | RUST | All 80 literal cases map to [Rust argument tests](../tests/arguments.rs). The [parser verification](args-remaining-case-mapping.md) also covers parameterized mode values. |
 | `assistant-message.test.ts` | 12 | UNRESOLVED | [tests/terminal.rs::saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities](../tests/terminal.rs) |
-| `auth-check.test.ts` | 10 | PARTIAL | [tests/rpc.rs::extension_context_reads_the_current_typed_model_catalog_and_auth_status](../tests/rpc.rs) |
-| `auth-storage.test.ts` | 24 | RUST | [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) |
+| `auth-check.test.ts` | 10 | DIFF | [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py) |
+| `auth-storage.test.ts` | 24 | DIFF | [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py) |
 | `bash-close-hang-windows.test.ts` | 2 | PARTIAL | [tests/rpc.rs::rpc_user_bash_hooks_select_local_results_or_custom_operations](../tests/rpc.rs) |
 | `bash-execution-width.test.ts` | 2 | PARTIAL | [tests/rpc.rs::rpc_user_bash_hooks_select_local_results_or_custom_operations](../tests/rpc.rs) |
 | `block-images.test.ts` | 9 | PARTIAL | [tests/rpc.rs::thinking_notification_from_prompt_hook_does_not_block_the_request](../tests/rpc.rs) |
@@ -361,7 +361,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `config-value-migration.test.ts` | 2 | PARTIAL | [tests/package_config.rs::config_help_and_errors_follow_the_subcommand_parser](../tests/package_config.rs) |
 | `config.test.ts` | 16 | PARTIAL | [tests/package_config.rs::config_help_and_errors_follow_the_subcommand_parser](../tests/package_config.rs) |
 | `crash-log.test.ts` | 5 | UNRESOLVED | — |
-| `credential-print.test.ts` | 5 | RUST | [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) |
+| `credential-print.test.ts` | 5 | DIFF | [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py) |
 | `custom-editor-history-keybindings.test.ts` | 1 | RUST | [tests/terminal.rs::extension_custom_editor_factory_preserves_draft_and_native_keybindings](../tests/terminal.rs) |
 | `custom-message.test.ts` | 1 | RUST | [tests/rpc.rs::extension_custom_message_during_preflight_is_visible_and_sent](../tests/rpc.rs) |
 | `default-tools-setting.test.ts` | 8 | PARTIAL | [tests/terminal.rs::transport_setting_reaches_next_and_restarted_provider_requests](../tests/terminal.rs) |
@@ -673,7 +673,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 
 | Upstream file | Cases | Status | Rust / differential evidence |
 | --- | ---: | --- | --- |
-| `agent-loop.test.ts` | 33 | DIFF | DIFF: HANDOFF: 37 upstream agent-loop tests passed; Rust agent loop in [events.rs](../tests/events.rs); barrier-driven event and transcript ordering in [tool-scheduler-stress.py](../tests/reference/tool-scheduler-stress.py) |
+| `agent-loop.test.ts` | 33 | DIFF | [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior. |
 | `agent.test.ts` | 30 | PARTIAL | [tests/sessions.rs::startup_moves_legacy_agent_root_sessions_into_their_project](../tests/sessions.rs) + Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
 | `e2e.test.ts` | 10 | PARTIAL | Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
 | `proxy.test.ts` | 3 | PARTIAL | [tests/events.rs::global_proxy_fills_unset_environment_and_preserves_process_overrides](../tests/events.rs) + Agent loop exercised via [tests/events.rs](../tests/events.rs) and [tests/agent.rs](../tests/agent.rs); upstream agent-loop run as oracle |
@@ -826,7 +826,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `provider-retry.test.ts` | 5 | RUST | [tests/events.rs::chat_completions_direct_provider_retries_follow_retry_headers_and_cap](../tests/events.rs) |
 | `providers.test.ts` | 30 | PARTIAL | [tests/sessions.rs::configured_chat_providers_receive_compatible_roles_and_routing](../tests/sessions.rs) |
 | `qwen-token-plan-models.test.ts` | 2 | PARTIAL | [tests/terminal.rs::startup_lists_the_loaded_resources_and_scoped_models](../tests/terminal.rs) |
-| `radius-oauth.test.ts` | 4 | RUST | [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) |
+| `radius-oauth.test.ts` | 4 | RUST | [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py) |
 | `radius-provider.test.ts` | 4 | PARTIAL | [tests/terminal.rs::transport_setting_reaches_next_and_restarted_provider_requests](../tests/terminal.rs) |
 | `reasoning-options.test.ts` | 3 | PARTIAL | [tests/sessions.rs::structured_reasoning_survives_resume_and_is_removed_from_cross_model_requests](../tests/sessions.rs) + Provider behavior exercised via Rust loopback integration: [tests/events.rs](../tests/events.rs), [src/responses.rs](../src/responses.rs), [src/anthropic.rs](../src/anthropic.rs); no 1:1 case mapping asserted |
 | `responseid.test.ts` | 6 | PARTIAL | Provider behavior exercised via Rust loopback integration: [tests/events.rs](../tests/events.rs), [src/responses.rs](../src/responses.rs), [src/anthropic.rs](../src/anthropic.rs); no 1:1 case mapping asserted |

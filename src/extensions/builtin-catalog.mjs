@@ -458,10 +458,15 @@ function oauthAuth(meta) {
         name: meta.name,
         isSubscription: meta.isSubscription,
         loginLabel: meta.loginLabel,
-        login: async () => {
-            // Pi's interactive OAuth flows own a terminal/callback server and are
-            // not part of the pinned package SDK surface here; the CLI performs them.
-            throw new Error(`${meta.name} OAuth login is only available through the pi login flow`);
+        login: async (interaction, options) => {
+            const flow = PI_BUILTIN_OAUTH_FLOWS.create(kind, {
+                name: meta.name,
+                gateway: meta.gateway,
+                knownModelIds: kind === "github-copilot"
+                    ? () => modelsOf("chat", "github-copilot").map(model => model.id)
+                    : undefined,
+            });
+            return flow.login(interaction, options);
         },
         refresh: kind === "openrouter" ? async credential => credential :
             async (credential, signal) => nativeOperation("models.refreshOAuth", kind, credential, { gateway: meta.gateway, signal }),

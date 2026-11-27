@@ -5959,6 +5959,224 @@ export default pi => pi.registerCommand("inspect", {handler:(args,{sessionManage
 }
 
 #[test]
+fn extension_label_and_custom_entries_update_live_projection_and_persist() {
+    let f = Fixture::new("command-labels", "#!/bin/sh\nexit 1\n");
+    f.enable_node();
+    fs::write(
+        f.0.join("saved.jsonl"),
+        r#"{"type":"session","version":3,"id":"labels"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[],"model":"fixture","provider":"local"}}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("labels.ts"),
+        r#"
+import {writeFileSync} from "node:fs";
+export default pi=>{
+    const find=(nodes,id)=>{
+        for(const node of nodes){
+            if(node.entry.id===id)return node;
+            const found=find(node.children,id);
+            if(found)return found;
+        }
+    };
+    pi.registerCommand("probe",{handler:async(_,{sessionManager:s})=>{
+        const out={};
+        const root=()=>find(s.getTree(),"u1");
+        out.initial=s.getLabel("u1")===undefined;
+        pi.setLabel("u1","checkpoint");
+        const set=s.getEntries().at(-1);
+        out.set={label:s.getLabel("u1"),type:set.type,own:Object.hasOwn(set,"label"),
+            entryLabel:set.label,tree:root().label,timestamp:root().labelTimestamp===set.timestamp};
+        pi.setLabel("u1",undefined);
+        const clear=s.getEntries().at(-1);
+        out.clear={label:s.getLabel("u1")===undefined,own:Object.hasOwn(clear,"label"),entryLabel:clear.label,
+            tree:root().label===undefined};
+        for(const label of ["first","second","third"])pi.setLabel("u1",label);
+        const last=s.getEntries().at(-1);
+        out.last={label:s.getLabel("u1"),tree:root().label,
+            timestamp:root().labelTimestamp===last.timestamp,
+            labels:s.getEntries().filter(e=>e.type==="label"&&e.targetId==="u1").map(e=>e.label??null)};
+        pi.setLabel("a1","response");
+        out.tree={root:root().label,response:find(s.getTree(),"a1").label};
+        pi.appendEntry("my_data",{foo:"bar"});
+        const custom=s.getEntries().at(-1);
+        const customLeaf=s.getLeafId();
+        pi.setLabel(custom.id,"saved");
+        const projection=s.buildSessionProjection();
+        const context=s.buildSessionContext();
+        out.custom={type:custom.type,customType:custom.customType,data:custom.data,
+            parentId:custom.parentId,parentType:s.getEntry(custom.parentId).type,leaf:customLeaf,branch:s.getBranch().map(e=>e.type==="message"?e.id:e.type),
+            tree:!!find(s.getTree(),custom.id),entry:s.getEntry(custom.id).id};
+        out.context={keys:Object.keys(context).sort(),messages:context.messages.map(m=>m.role),
+            projectionMessages:projection.messages.map(m=>m.role),
+            contextTypes:s.buildContextEntries().map(e=>e.type),
+            projectionIds:projection.entries.map(e=>e.sourceEntry.id),
+            customMessages:projection.entries.find(e=>e.sourceEntry.id===custom.id).messages.length,
+            label:s.getLabel(custom.id)};
+        try{pi.setLabel("non-existent","x");out.missing="no error";}catch(error){out.missing=error.message;}
+        await new Promise(resolve=>setTimeout(resolve,100));
+        writeFileSync("inspection",JSON.stringify(out));
+    }});
+    const treeLabels=nodes=>nodes.flatMap(node=>[
+        ...(node.label?[[node.entry.id,node.label]]:[]),...treeLabels(node.children)]);
+    pi.registerCommand("reopen",{handler:(_,{sessionManager:s})=>{
+        const custom=s.getEntries().find(e=>e.type==="custom");
+        writeFileSync("reopened",JSON.stringify({
+            labels:[s.getLabel("u1"),s.getLabel("a1"),s.getLabel(custom.id)],
+            custom,
+            tree:treeLabels(s.getTree()),
+            context:s.buildSessionContext().messages.map(m=>m.role)
+        }));
+    }});
+};
+"#,
+    )
+    .unwrap();
+    let run = |command: &str, output: &str| {
+        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .env_clear()
+            .env("HOME", &f.0)
+            .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+            .current_dir(&f.0)
+            .args([
+                "-p",
+                "-e",
+                "labels.ts",
+                "--session",
+                "saved.jsonl",
+                command,
+            ])
+            .output()
+            .unwrap_or_else(|error| panic!("{output}: {error}"))
+    };
+    let first = run("/probe", "inspection");
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let result = json::parse(&fs::read_to_string(f.0.join("inspection")).unwrap()).unwrap();
+    assert_eq!(result["initial"], true);
+    assert_eq!(
+        result["set"],
+        json::parse(r#"{"label":"checkpoint","type":"label","own":true,"entryLabel":"checkpoint","tree":"checkpoint","timestamp":true}"#).unwrap()
+    );
+    assert_eq!(
+        result["clear"],
+        json::parse(r#"{"label":true,"own":true,"tree":true}"#).unwrap()
+    );
+    assert_eq!(
+        result["last"],
+        json::parse(r#"{"label":"third","tree":"third","timestamp":true,"labels":["checkpoint",null,"first","second","third"]}"#).unwrap()
+    );
+    assert_eq!(
+        result["tree"],
+        json::parse(r#"{"root":"third","response":"response"}"#).unwrap()
+    );
+    assert_eq!(result["custom"]["type"], "custom");
+    assert_eq!(result["custom"]["customType"], "my_data");
+    assert_eq!(result["custom"]["data"], json::parse(r#"{"foo":"bar"}"#).unwrap());
+    assert_eq!(result["custom"]["parentType"], "label");
+    assert_eq!(result["custom"]["leaf"], result["custom"]["entry"]);
+    assert_eq!(result["custom"]["tree"], true);
+    assert_eq!(
+        result["custom"]["branch"]
+            .members()
+            .map(|entry| entry.as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "u1", "a1", "thinking_level_change", "label", "label", "label",
+            "label", "label", "label", "custom", "label",
+        ]
+    );
+    assert_eq!(
+        result["context"]["keys"],
+        json::parse(r#"["messages","model","thinkingLevel"]"#).unwrap()
+    );
+    assert_eq!(
+        result["context"]["messages"],
+        json::parse(r#"["user","assistant"]"#).unwrap()
+    );
+    assert_eq!(result["context"]["messages"], result["context"]["projectionMessages"]);
+    let context_types: Vec<_> = result["context"]["contextTypes"]
+        .members()
+        .map(|entry| entry.as_str().unwrap())
+        .collect();
+    assert_eq!(context_types.iter().filter(|kind| **kind == "label").count(), 7);
+    assert_eq!(context_types.iter().filter(|kind| **kind == "custom").count(), 1);
+    assert_eq!(result["context"]["projectionIds"].len(), context_types.len());
+    assert_eq!(result["context"]["customMessages"], 0);
+    assert_eq!(result["context"]["label"], "saved");
+    assert_eq!(result["missing"], "Entry non-existent not found");
+
+    let saved: Vec<_> = fs::read_to_string(f.0.join("saved.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let labels: Vec<_> = saved
+        .iter()
+        .filter(|entry| entry["type"] == "label" && entry["targetId"] == "u1")
+        .map(|entry| entry["label"].clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            json::JsonValue::String("checkpoint".into()),
+            json::JsonValue::Null,
+            json::JsonValue::String("first".into()),
+            json::JsonValue::String("second".into()),
+            json::JsonValue::String("third".into()),
+        ]
+    );
+    let custom = saved
+        .iter()
+        .find(|entry| entry["type"] == "custom")
+        .unwrap();
+    assert_eq!(custom["customType"], "my_data");
+    assert_eq!(custom["data"], json::parse(r#"{"foo":"bar"}"#).unwrap());
+    assert!(saved.iter().any(|entry| {
+        entry["type"] == "label"
+            && entry["targetId"] == custom["id"]
+            && entry["label"] == "saved"
+    }));
+
+    let second = run("/reopen", "reopened");
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let reopened = json::parse(&fs::read_to_string(f.0.join("reopened")).unwrap()).unwrap();
+    assert_eq!(
+        reopened["labels"],
+        json::parse(r#"["third","response","saved"]"#).unwrap()
+    );
+    assert_eq!(reopened["custom"]["customType"], "my_data");
+    assert_eq!(
+        reopened["custom"]["data"],
+        json::parse(r#"{"foo":"bar"}"#).unwrap()
+    );
+    assert_eq!(
+        reopened["tree"][0],
+        json::parse(r#"["u1","third"]"#).unwrap()
+    );
+    assert_eq!(
+        reopened["tree"][1],
+        json::parse(r#"["a1","response"]"#).unwrap()
+    );
+    assert_eq!(reopened["tree"][2][0], reopened["custom"]["id"]);
+    assert_eq!(reopened["tree"][2][1], "saved");
+    assert_eq!(
+        reopened["context"],
+        json::parse(r#"["user","assistant"]"#).unwrap()
+    );
+}
+
+#[test]
 fn input_hook_transforms_before_template_expansion_and_preserves_extension_images() {
     let f = Fixture::new(
         "input-transform",

@@ -1091,6 +1091,11 @@ pub fn run(
     } else {
         crate::terminal::Mode::InlineEditor
     })?;
+    let theme_markdown = markdown::Markdown::for_agent(&agent);
+    editor.set_scrollbar(
+        agent.settings.fullscreen_scrollbar,
+        theme_markdown.scrollbar_styles(),
+    );
     if !migrated_credentials.is_empty() {
         println!(
             "Migrated credentials to auth.json: {}",
@@ -1193,11 +1198,16 @@ pub fn run(
                     }
                     draft
                 };
-                print!("> ");
                 io::stdout().flush()?;
                 #[cfg(any(unix, windows))]
                 {
-                    editor.markdown = Some(markdown::Markdown::for_agent(&agent));
+                    let markdown = markdown::Markdown::for_agent(&agent);
+                    editor.set_scrollbar(
+                        agent.settings.fullscreen_scrollbar,
+                        markdown.scrollbar_styles(),
+                    );
+                    editor.set_padding_x(agent.settings.editor_padding_x);
+                    editor.markdown = Some(markdown);
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());

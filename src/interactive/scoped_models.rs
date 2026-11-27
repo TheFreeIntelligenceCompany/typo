@@ -91,14 +91,11 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         let mut ordered = enabled.clone().unwrap_or_default();
         ordered.extend((0..available).filter(|i| !set.contains(i)));
         let lower = query.to_lowercase();
-        let words: Vec<_> = lower.split_whitespace().collect();
+        let words = crate::fuzzy::tokens(&lower);
         let mut rows: Vec<_> = ordered
             .into_iter()
             .filter_map(|i| {
-                let mut score = 0i64;
-                for word in &words {
-                    score += crate::fuzzy::score_word(&search[i], word)?;
-                }
+                let score = crate::fuzzy::score_tokens(&search[i], &words)?;
                 Some((score, i))
             })
             .collect();

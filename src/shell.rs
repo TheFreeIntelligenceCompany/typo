@@ -1182,15 +1182,12 @@ mod tests {
     fn powershell_discovery_uses_windows_lookup_order() {
         const CHECK: &str = "PI_TEST_POWERSHELL_DISCOVERY_CHILD";
         if let Some(dir) = std::env::var_os(CHECK) {
-            let original = std::env::current_dir().unwrap();
-            std::env::set_current_dir(&dir).unwrap();
-            let executable = find_powershell();
-            std::env::set_current_dir(original).unwrap();
-            let expected = PathBuf::from(dir).join("pwsh.exe");
-            assert_eq!(
-                executable.unwrap().canonicalize().unwrap(),
-                expected.canonicalize().unwrap()
-            );
+            let dir = PathBuf::from(dir);
+            let preferred = dir.join("pwsh.exe");
+            let fallback = dir.join("bin").join("pwsh.exe");
+            assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), preferred.canonicalize().unwrap());
+            std::fs::remove_file(preferred).unwrap();
+            assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), fallback.canonicalize().unwrap());
             return;
         }
 
@@ -1200,12 +1197,19 @@ mod tests {
             crate::session::millis()
         ));
         std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("pwsh.exe"), []).unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        for path in [dir.join("pwsh.exe"), bin.join("pwsh.exe"), bin.join("powershell.exe")] {
+            std::fs::write(path, []).unwrap();
+        }
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         let output = crate::process_env::command(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "shell::tests::powershell_discovery_uses_windows_lookup_order",
             ])
+            .current_dir(&dir)
+            .env("PATH", std::env::join_paths([bin, system]).unwrap())
             .env(CHECK, &dir)
             .output()
             .unwrap();

@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 
+from pty_helpers import drain_wait
+
 with tempfile.TemporaryDirectory() as temp:
     root = pathlib.Path(temp)
     (root / "settings.json").write_text(json.dumps({"terminal":{"showTerminalProgress":True}}))
@@ -76,9 +78,11 @@ module.exports = pi => {
                             cwd=temp, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
 
-    # Submission ends the editor line. The prompt after a command may follow a
-    # terminal title or progress update. An in-place editor redraw emits ESC[J> .
-    command_prompt = re.compile(rb"(?:\n|\r\x1b\[K)(?:\x1b\][^\x07]*\x07)*> \Z")
+    # The editor ends with its bottom border and a cursor-up escape. A command
+    # may be followed by a terminal title or progress update before that redraw.
+    def prompt_ready(data):
+        at = data.rfind(b"\x1b[7m")
+        return at >= 0 and re.search(rb"\x1b\[\d+A\r(?:\x1b\[\d+C)?\Z", data[at:]) is not None
 
     def check_clipboard(data):
         if b"Clipboard unavailable" in data:
@@ -87,15 +91,16 @@ module.exports = pi => {
             raise AssertionError(("Clipboard unavailable", helper.read_text() if helper.exists() else "helper never started",
                                   captured.read_bytes() if captured.exists() else "no clipboard output"))
 
-    def read_prompt(required=b"", submitted=False, timeout=30):
+    def read_prompt(required=b"", timeout=30):
         data = bytearray()
         deadline = time.monotonic() + timeout
-        while (required not in data or not data.endswith(b"> ")
-               or (submitted and not command_prompt.search(data))):
+        while required not in data or not prompt_ready(data):
             assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
             data.extend(os.read(master, 8192))
             if required == b"Copied last agent message to clipboard":
                 check_clipboard(data)
+        while select.select([master], [], [], 0.5)[0]:
+            data.extend(os.read(master, 8192))
         return bytes(data)
 
     def copy_shortcut(keys):
@@ -112,7 +117,7 @@ module.exports = pi => {
 
     def send(text, required=b""):
         os.write(master, text.encode() + b"\r")
-        return read_prompt(required, submitted=True)
+        return read_prompt(required)
 
     try:
         trust_screen = bytearray()
@@ -123,7 +128,7 @@ module.exports = pi => {
         assert b"Trust project folder?" in trust_screen and b"Trust (this session only)" in trust_screen
         assert not (root / "trusted-loaded").exists()
         os.write(master, b"jj\r")
-        opening = read_prompt(b"terminal answer", submitted=True, timeout=30)
+        opening = read_prompt(b"terminal answer", timeout=30)
         assert (root / "trusted-loaded").read_text() == "yes"
         assert not (root / "trust.json").exists()
         directory = os.fsencode(root.name)
@@ -139,7 +144,7 @@ module.exports = pi => {
         notes = send("/changelog", b"What's New")
         assert b"0.1.0 (in development)" in notes and b"owned by dennisonbertram" in notes
         assert b"compatibility target is Pi 1.0.0" in notes and (root / "requests").read_bytes() == before_copy
-        hotkeys = send("/hotkeys")
+        hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
         assert all(label in hotkeys for label in (b"Keyboard Shortcuts", b"Navigation", b"Editing", b"Ctrl+X"))
         copy_shortcut(b"\x18")
         assert (root / "requests").read_bytes() == before_copy
@@ -167,15 +172,15 @@ module.exports = pi => {
         assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == prompts
         (root / "capture-command-input").unlink()
         assert b"Name: morning" in send("/session")
-        assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01")
+        assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01", b"Model: openai/gpt-4o-mini")
         selected = [json.loads(line) for line in (root / "selection").read_text().splitlines()]
         assert selected[0]["type"] == "session_info_changed" and selected[0]["selected"] == "morning"
         assert selected[1] == dict(type="model_select",selected="openai/gpt-4o-mini",
                                    active="openai/gpt-4o-mini",source="set")
         (root / "cancel-clone").touch()
-        assert b"Clone cancelled" in send("/clone")
+        assert b"Clone cancelled" in send("/clone", b"Clone cancelled")
         (root / "cancel-clone").unlink()
-        assert b"Cloned to new session" in send("/clone")
+        assert b"Cloned to new session" in send("/clone", b"Cloned to new session")
         cloned = send("/session")
         def session_id(report):
             return next(line for line in report.splitlines() if line.startswith(b"ID: "))
@@ -200,9 +205,9 @@ module.exports = pi => {
         assert exported[-1]['message']['responseId'] == 'chat-id'
         assert b"Cannot export in-memory session to HTML" in send("/export ephemeral.html")
         (root / "cancel-switch").touch()
-        assert b"New session cancelled" in send("/new")
+        assert b"New session cancelled" in send("/new", b"New session cancelled")
         (root / "cancel-switch").unlink()
-        assert b"New session" in send("/new")
+        assert b"New session" in send("/new", b"New session")
         assert b"Usage: /name <name>" in send("/name")
         assert b"No agent messages to copy yet." in send("/copy")
         send("third question")
@@ -218,9 +223,9 @@ module.exports = pi => {
         (root / "remove-f3").touch()
         (root / "keybindings.json").write_text(json.dumps({"app.message.copy": "f2", "tui.editor.jumpBackward": []}))
         before = (root / "requests").read_bytes()
-        assert b"Reloaded" in send("/reload")
+        assert b"Reloaded" in send("/reload", b"Reloaded")
         assert (root / "requests").read_bytes() == before
-        hotkeys = send("/hotkeys")
+        hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
         send("/catalog")
         catalog = json.loads((root / "catalog-result").read_text())
         assert any(c["source"] == "prompt" and c["name"] == "review" for c in catalog)
@@ -244,7 +249,7 @@ module.exports = pi => {
         assert any(m["content"] == [{"type": "text", "text": "third question"}] for m in body["messages"])
         assert {t["function"]["name"] for t in body["tools"]} == {"read","edit","write","bash","grep","codemode"}
         (root / "settings.json").write_text(json.dumps({"defaultTools": ["read", "+tool_search"]}))
-        assert b"Reloaded" in send("/reload")
+        assert b"Reloaded" in send("/reload", b"Reloaded")
         send("check tools after second reload")
         assert {t["function"]["name"] for t in last_request()["tools"]} == {"read","edit","write","bash","grep","codemode","tool_search"}
         def import_session(path, keys, expected, missing_cwd_keys=None):
@@ -264,7 +269,7 @@ module.exports = pi => {
                     data.extend(os.read(master, 8192))
                 assert b"Session cwd not found" in data and "→ Yes".encode() in data and b"No" in data, data
                 os.write(master, missing_cwd_keys)
-            return read_prompt(expected, submitted=True)
+            return read_prompt(expected)
 
         assert b"Usage: /import" in send("/import")
         original = root / "snapshots/full conversation.jsonl"
@@ -298,7 +303,7 @@ module.exports = pi => {
         assert pathlib.Path((root / "imported-cwd").read_text().strip()).resolve() == root.resolve()
         (root / "settings.json").write_text("{")
         (prompts / "review.md").unlink()
-        assert b"settings.json" in send("/reload")
+        assert b"settings.json" in send("/reload", b"settings.json")
         send("/catalog")
         assert json.loads((root / "settings-view").read_text())["defaultTools"] == ["read", "+tool_search"]
         assert not any(cmd["name"] == "review" for cmd in json.loads((root / "catalog-result").read_text()))
@@ -308,7 +313,7 @@ module.exports = pi => {
         assert "tool_search" in {t["function"]["name"] for t in body["tools"]}
         assert (root / "settings.json").read_text() == "{"
         (root / "settings.json").write_text("{}")
-        assert b"New session" in send("/new")
+        assert b"New session" in send("/new", b"New session")
         report = send("/session")
         assert str(stored.parent).encode() in report and b"File: In-memory" not in report
         def trust(keys):
@@ -339,11 +344,11 @@ module.exports = pi => {
         project_config = root / ".pi"
         project_config.mkdir(exist_ok=True)
         (project_config / "SYSTEM.md").write_text("trust-reload-marker")
-        assert b"Reloaded" in send("/reload")
+        assert b"Reloaded" in send("/reload", b"Reloaded")
         send("test current project decision")
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
         os.write(master, b"\x1bOS/finish\r")
-        assert proc.wait(timeout=5) == 0
+        assert drain_wait(proc, 5, master) == 0
         assert json.loads((root / "shortcut-model").read_text()) == [True,"openai/gpt-4o-mini"]
         records = [json.loads(line) for line in (root / "session-events").read_text().splitlines()]
         assert all(r["idle"] for r in records)

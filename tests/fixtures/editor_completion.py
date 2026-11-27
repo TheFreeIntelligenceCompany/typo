@@ -1,4 +1,6 @@
 """Verify slash-menu editing and command discovery in both prompt renderers."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -79,7 +81,7 @@ export default pi => {
         def send(keys):
             os.write(master, keys)
         try:
-            expect("> ",timeout=90)
+            expect("\x1b[7m \x1b[0m",timeout=90)
             send(b"/")
             expect("→ settings")
             send(b"greet")
@@ -92,54 +94,55 @@ export default pi => {
             send(b"/grlo")
             if mode == "fullscreen":
                 send(b"\x1b[18~")
-                expect("> /greet-local ")
+                expect("/greet-local ")
             send(b"\r")
             expect("GREETED []")
             send(b"/anl")
             expect("→ skill:analyze")
             send(complete)
-            expect("> /skill:analyze ")
+            expect("/skill:analyze ")
             send(b"\x03suffix\x01/greet-l")
             expect("→ greet-local")
             send(b"\x1b")
-            expect("> /greet-lsuffix")
+            expect("/greet-l\x1b[7ms\x1b[0muffix")
             send(complete*2)
-            expect("> /greet-local suffix")
+            expect("/greet-local \x1b[7ms\x1b[0muffix")
             send(b"\r")
             expect("GREETED [suffix]")
             send(b"/branches abc")
             expect("→ Branch argument abc")
             send(complete)
-            expect("> /branches abc-resolved")
+            expect("/branches abc-resolved")
             send(b"\r")
             expect("BRANCH [abc-resolved]")
             send(b"/complete-fixture ")
             send(b"\r")
             expect("Wrappers ready")
-            expect("> ")
+            expect("\x1b[7m \x1b[0m")
             send("#wait".encode())
             end=time.monotonic()+10
             while not (root/"waiting").exists():
                 assert time.monotonic()<end
-                time.sleep(.02)
+                if select.select([master],[],[],0.02)[0]:
+                    buf.extend(os.read(master,32768))
             send(b"x")
             expect("→ Alpha")
             assert (root/"aborted").exists()
             send(choose_next)
             expect("→ Beta")
             send(b"\r" if mode=="regular" else b"\x1b[18~")
-            expect("> β!")
+            expect("β\x1b[7m!\x1b[0m")
             send(b"x")
-            expect("> βx!")
+            expect("βx\x1b[7m!\x1b[0m")
             send(b"\x01\x0bplain")
             send(complete)
-            expect("> forced")
+            expect("forced")
             send(b"\x01\x0b#delegate")
             expect("→ greet-local")
             send(b"\x01\x0b/greet-l")
             expect("→ greet-local")
             send(complete)
-            expect("> /greet-local ")
+            expect("/greet-local ")
             send(b"delegated\r")
             expect("GREETED [delegated]")
             send(b"/qt")
@@ -147,7 +150,7 @@ export default pi => {
             if mode == "fullscreen":
                 send(complete)
             send(b"\r")
-            assert child.wait(timeout=10) == 0
+            assert drain_wait(child, 10, master) == 0
         finally:
             child.kill()
             child.wait()

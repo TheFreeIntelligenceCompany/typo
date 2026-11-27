@@ -1,3 +1,5 @@
+from pty_helpers import drain_wait
+
 import os
 import pathlib
 import pty
@@ -45,11 +47,11 @@ with tempfile.TemporaryDirectory() as temporary:
 
             os.write(master, b"x")
             output.clear()
-            while b"> " not in output and b"0.0%/0 (auto)" not in output:
+            while b"\x1b[7m \x1b[0m" not in output and b"0.0%/0 (auto)" not in output:
                 assert select.select([master], [], [], 10)[0], bytes(output)
                 output.extend(os.read(master, 4096))
             os.write(master, b"/quit\r")
-            assert child.wait(timeout=10) == 0
+            assert drain_wait(child, 10, master) == 0
             input_flags = termios.ICANON | termios.ECHO | termios.ISIG
             assert termios.tcgetattr(slave)[3] & input_flags == original[3] & input_flags
         finally:

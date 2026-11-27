@@ -227,6 +227,25 @@ printf '%s\n200' '{{"access_token":"{token}","refresh_token":"updated-refresh","
     let records = json::parse(&fs::read_to_string(p.0.join("agent/auth.json")).unwrap()).unwrap();
     assert_eq!(records["openai-codex"]["refresh"], "updated-refresh");
     assert_eq!(records["openai-codex"]["access"], token.as_str());
+
+    // JavaScript saturates this duration to Infinity, which requests a refresh
+    // even for a far-future token rather than rejecting the argument.
+    assert_eq!(
+        p.run(
+            &[
+                "print-bearer-token",
+                "--provider",
+                "openai-codex",
+                "--min-expiry",
+                "999999999999999999999h"
+            ],
+            1
+        ),
+        (
+            String::new(),
+            "Error: Failed to resolve credential\n".into()
+        )
+    );
 }
 
 #[test]

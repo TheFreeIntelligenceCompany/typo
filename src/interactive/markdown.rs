@@ -71,23 +71,23 @@ impl Markdown {
     fn palette(css: &str) -> Self {
         let mut colors = HashMap::new();
         for line in css.lines() {
-            let Some((key, hex)) = line.strip_prefix("--md").and_then(|l| l.split_once(": #"))
-            else {
+            let Some((key, hex)) = line.strip_prefix("--").and_then(|l| l.split_once(": #")) else {
                 continue;
             };
             let hex = hex.trim_end_matches(';');
             if hex.len() == 6
                 && let Ok(rgb) = u32::from_str_radix(hex, 16)
             {
-                colors.insert(
-                    key.to_owned(),
-                    format!(
-                        "\x1b[38;2;{};{};{}m",
-                        rgb >> 16,
-                        (rgb >> 8) & 255,
-                        rgb & 255
-                    ),
+                let sequence = format!(
+                    "\x1b[38;2;{};{};{}m",
+                    rgb >> 16,
+                    (rgb >> 8) & 255,
+                    rgb & 255
                 );
+                if let Some(key) = key.strip_prefix("md") {
+                    colors.insert(key.to_owned(), sequence.clone());
+                }
+                colors.insert(key.to_owned(), sequence);
             }
         }
         Self {
@@ -114,6 +114,23 @@ impl Markdown {
         theme.output_pad = agent.settings.output_pad;
         theme.transformer = agent.extension_commands().markdown_transformer();
         theme
+    }
+    pub(crate) fn scrollbar_styles(&self) -> crate::editor_viewport::ScrollbarStyles {
+        if !self.styled {
+            return crate::editor_viewport::ScrollbarStyles::default();
+        }
+        let foreground = |key: &str| self.colors.get(key).cloned().unwrap_or_default();
+        let background = |key: &str| {
+            self.colors
+                .get(key)
+                .map(|style| style.replacen("38;2;", "48;2;", 1))
+                .unwrap_or_default()
+        };
+        crate::editor_viewport::ScrollbarStyles {
+            track: foreground("scrollbarTrack"),
+            thumb: foreground("scrollbarThumb"),
+            indicator: format!("{}{}", foreground("text"), background("selectedBg")),
+        }
     }
     fn style(&self, color: &str, attribute: &str) -> String {
         if !self.styled {
@@ -1109,7 +1126,10 @@ mod tests {
         assert!(table.lines().all(|line| line.width() == 18), "{table}");
         let narrow = markdown.render_untransformed(source, 7);
         assert!(!narrow.contains('┌'));
-        assert_eq!(narrow.replace('\n', ""), source.replace('\n', ""));
+        assert_eq!(
+            narrow.lines().collect::<Vec<_>>(),
+            ["| Word", "| N |", "| --- |", "--- |", "| a", "long", "row |", "界 |"]
+        );
     }
 }
 

@@ -1,0 +1,321 @@
+{
+  "suite": "packages/ai/test/openai-completions-tool-choice.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "cases": [
+    {
+      "line": 112,
+      "title": "forwards toolChoice from simple options to payload",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::forwards_tool_choice_from_simple_options_to_payload"
+    },
+    {
+      "line": 153,
+      "title": "includes toolChoice when no tools are provided",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::includes_tool_choice_when_no_tools_are_provided"
+    },
+    {
+      "line": 177,
+      "title": "omits strict when compat disables strict mode",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::omits_strict_when_compat_disables_strict_mode"
+    },
+    {
+      "line": 222,
+      "title": "defaults unknown OpenAI-compatible endpoints to non-strict tools",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::defaults_unknown_openai_compatible_endpoints_to_non_strict_tools"
+    },
+    {
+      "line": 262,
+      "title": "preserves strict tools for capable built-in Chat Completions models",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::preserves_strict_tools_for_capable_builtin_chat_completions_models"
+    },
+    {
+      "line": 298,
+      "title": "maps Groq Qwen reasoning levels to default reasoning_effort",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::maps_groq_qwen_reasoning_levels_to_default_reasoning_effort"
+    },
+    {
+      "line": 326,
+      "title": "keeps normal reasoning_effort for groq models without compat mapping",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::keeps_normal_reasoning_effort_for_groq_models_without_compat_mapping"
+    },
+    {
+      "line": 354,
+      "title": "enables tool_stream for supported z.ai models with tools",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::enables_tool_stream_for_supported_zai_models_with_tools"
+    },
+    {
+      "line": 391,
+      "title": "stores z.ai tool_stream support in model compat metadata",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::stores_zai_tool_stream_support_in_model_compat_metadata"
+    },
+    {
+      "line": 398,
+      "title": "stores z.ai effort metadata",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::stores_zai_effort_metadata"
+    },
+    {
+      "line": 428,
+      "title": "maps z.ai GLM-5.2 thinking levels to reasoning_effort",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::maps_zai_glm_5_2_thinking_levels_to_reasoning_effort"
+    },
+    {
+      "line": 466,
+      "title": "preserves z.ai thinking when replaying reasoning_content",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::preserves_zai_thinking_when_replaying_reasoning_content"
+    },
+    {
+      "line": 526,
+      "title": "omits z.ai GLM-5.2 reasoning_effort when thinking is off",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::omits_zai_glm_5_2_reasoning_effort_when_thinking_is_off"
+    },
+    {
+      "line": 554,
+      "title": "respects explicit z.ai tool_stream compat override",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::respects_explicit_zai_tool_stream_compat_override"
+    },
+    {
+      "line": 598,
+      "title": "omits tool_stream when no tools are provided",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::omits_tool_stream_when_no_tools_are_provided"
+    },
+    {
+      "line": 625,
+      "title": "maps non-standard provider finish_reason values to stopReason error",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::maps_non_standard_provider_finish_reason_values_to_stopreason_error"
+    },
+    {
+      "line": 660,
+      "title": "ignores null stream chunks from openai-compatible providers",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::ignores_null_stream_chunks_from_openai_compatible_providers"
+    },
+    {
+      "line": 702,
+      "title": "errors when a stream ends after only null finish_reason chunks",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::errors_when_a_stream_ends_after_only_null_finish_reason_chunks"
+    },
+    {
+      "line": 734,
+      "title": "accepts streams without finish_reason when compat disables it",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::accepts_streams_without_finish_reason_when_compat_disables_it"
+    },
+    {
+      "line": 761,
+      "title": "ignores empty custom objects on function tool call deltas",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::ignores_empty_custom_objects_on_function_tool_call_deltas"
+    },
+    {
+      "line": 810,
+      "title": "coalesces tool call deltas by stable index when provider mutates ids mid-stream",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::coalesces_tool_call_deltas_by_stable_index_when_provider_mutates_ids_mid_stream"
+    },
+    {
+      "line": 921,
+      "title": "accumulates mixed content, reasoning, and parallel tool call deltas independently",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::accumulates_mixed_content_reasoning_and_parallel_tool_call_deltas_independently"
+    },
+    {
+      "line": 1153,
+      "title": "uses system messages for non-OpenAI/Anthropic OpenRouter reasoning model instructions",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::uses_system_messages_for_non_openai_anthropic_openrouter_reasoning_model_instructions"
+    },
+    {
+      "line": 1175,
+      "title": "keeps developer messages for OpenAI and Anthropic OpenRouter batch instructions",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::keeps_developer_messages_for_openai_and_anthropic_openrouter_batch_instructions"
+    },
+    {
+      "line": 1202,
+      "title": "keeps developer messages for OpenAI reasoning model instructions",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::keeps_developer_messages_for_openai_reasoning_model_instructions"
+    },
+    {
+      "line": 1225,
+      "title": "stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::stores_openrouter_kimi_k2_6_reasoning_replay_compat_in_builtin_metadata"
+    },
+    {
+      "line": 1233,
+      "title": "stores Xiaomi MiMo reasoning replay compat in built-in metadata",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::stores_xiaomi_mimo_reasoning_replay_compat_in_builtin_metadata",
+      "oracleStatus": "failed",
+      "note": "Pinned TypeScript catalog has no xiaomi/mimo-v2.5-pro; getModel returns undefined before its metadata assertions. The Rust test applies the same literal assertions to the bundled Rust catalog entry."
+    },
+    {
+      "line": 1245,
+      "title": "stores Qwen Token Plan reasoning replay compat in built-in metadata",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::stores_qwen_token_plan_reasoning_replay_compat_in_builtin_metadata"
+    },
+    {
+      "line": 1257,
+      "title": "replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::replays_xiaomi_mimo_assistant_tool_calls_with_empty_reasoning_content_when_thinking_is_missing",
+      "oracleStatus": "failed",
+      "note": "Pinned TypeScript catalog has no xiaomi/mimo-v2.5-pro; streamSimple receives undefined before its payload assertions. The Rust test applies the same literal assertions to the bundled Rust catalog entry."
+    },
+    {
+      "line": 1315,
+      "title": "normalizes OpenCode Go reasoning deltas to reasoning_content for replay",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::normalizes_opencode_go_reasoning_deltas_to_reasoning_content_for_replay"
+    },
+    {
+      "line": 1342,
+      "title": "keeps non-OpenCode Go reasoning deltas on the original reasoning field",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::keeps_non_opencode_go_reasoning_deltas_on_the_original_reasoning_field"
+    },
+    {
+      "line": 1369,
+      "title": "replays OpenCode Go reasoning thinking blocks as reasoning_content",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::replays_opencode_go_reasoning_thinking_blocks_as_reasoning_content"
+    },
+    {
+      "line": 1428,
+      "title": "sends thinking disabled for OpenCode Kimi K2.6 when thinking is off",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::sends_thinking_disabled_for_opencode_kimi_k2_6_when_thinking_is_off",
+      "oracleStatus": "failed",
+      "note": "Pinned TypeScript catalog has no opencode/kimi-k2.6; streamSimple receives undefined before its payload assertions. The Rust test applies the same literal assertions to the bundled Rust catalog entry."
+    },
+    {
+      "line": 1450,
+      "title": "sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::sends_thinking_enabled_for_opencode_kimi_k2_6_when_thinking_is_enabled",
+      "oracleStatus": "failed",
+      "note": "Pinned TypeScript catalog has no opencode/kimi-k2.6; streamSimple receives undefined before its payload assertions. The Rust test applies the same literal assertions to the bundled Rust catalog entry."
+    },
+    {
+      "line": 1473,
+      "title": "omits disabled thinking for Moonshot Kimi K2.7 Code models",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::omits_disabled_thinking_for_moonshot_kimi_k2_7_code_models"
+    },
+    {
+      "line": 1499,
+      "title": "keeps disabled thinking for Moonshot Kimi K2.6 when thinking is off",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::keeps_disabled_thinking_for_moonshot_kimi_k2_6_when_thinking_is_off"
+    },
+    {
+      "line": 1521,
+      "title": "sends max_tokens for OpenCode completions models",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_opencode_completions_models",
+      "oracleStatus": "failed",
+      "note": "Pinned TypeScript catalog has no opencode/kimi-k2.6; the case array contains undefined and fails before its max_tokens assertions. The Rust test applies the same literal assertions to the bundled Rust catalog entry."
+    },
+    {
+      "line": 1548,
+      "title": "sends max_tokens for built-in and custom DeepSeek API models",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_builtin_and_custom_deepseek_api_models"
+    },
+    {
+      "line": 1592,
+      "title": "sends max_tokens for Z.AI completions models",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_zai_completions_models"
+    },
+    {
+      "line": 1619,
+      "title": "omits reasoning effort for OpenCode Grok Build",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::omits_reasoning_effort_for_opencode_grok_build"
+    },
+    {
+      "line": 1641,
+      "title": "does not double-count reasoning tokens in completion usage",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::does_not_double_count_reasoning_tokens_in_completion_usage"
+    },
+    {
+      "line": 1676,
+      "title": "preserves prompt_tokens_details cache read/write fields from chunk usage",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::preserves_prompt_tokens_details_cache_read_write_fields_from_chunk_usage"
+    },
+    {
+      "line": 1717,
+      "title": "preserves prompt_tokens_details cache read/write fields from choice usage fallback",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::preserves_prompt_tokens_details_cache_read_write_fields_from_choice_usage_fallback"
+    },
+    {
+      "line": 1763,
+      "title": "uses OpenRouter reasoning object instead of reasoning_effort",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::uses_openrouter_reasoning_object_instead_of_reasoning_effort",
+      "oracleStatus": "failed",
+      "note": "Pinned TypeScript catalog has no openrouter/deepseek/deepseek-r1 (data has deepseek-r1-0528); streamSimple receives undefined before its payload assertions. The Rust test applies the same literal assertions to the bundled Rust catalog entry."
+    },
+    {
+      "line": 1795,
+      "title": "uses configurable chat template boolean thinking kwargs",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::uses_configurable_chat_template_boolean_thinking_kwargs"
+    },
+    {
+      "line": 1819,
+      "title": "uses qwen chat template thinking kwargs",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::uses_qwen_chat_template_thinking_kwargs"
+    },
+    {
+      "line": 1844,
+      "title": "uses configurable chat template effort kwargs with static kwargs",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::uses_configurable_chat_template_effort_kwargs_with_static_kwargs"
+    },
+    {
+      "line": 1866,
+      "title": "uses Ant Ling compatibility metadata",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::uses_ant_ling_compatibility_metadata"
+    },
+    {
+      "line": 1919,
+      "title": "omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models",
+      "status": "verified",
+      "evidence": "src/provider/upstream_tool_choice_tests.rs::omits_ant_ling_reasoning_for_unmapped_direct_reasoning_efforts_and_non_reasoning_models"
+    }
+  ],
+  "generated_cases": [],
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S5ad2b84d26.json",
+    "{rust_tests}",
+    "provider::upstream_tool_choice_tests"
+  ]
+}

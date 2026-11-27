@@ -507,13 +507,6 @@ packages/coding-agent/test/extensions-runner.test.ts:1381 :: isolates a throwing
 packages/coding-agent/test/external-editor.test.ts:36 :: edits a prompt inside a private temporary directory
 packages/coding-agent/test/external-editor.test.ts:52 :: keeps the original content when the editor exits unsuccessfully
 packages/coding-agent/test/external-editor.test.ts:58 :: returns empty content when the editor clears the prompt
-packages/coding-agent/test/file-mutation-queue.test.ts:38 :: serializes operations for the same file
-packages/coding-agent/test/file-mutation-queue.test.ts:56 :: allows different files to proceed in parallel
-packages/coding-agent/test/file-mutation-queue.test.ts:77 :: uses the same queue for symlink aliases
-packages/coding-agent/test/file-mutation-queue.test.ts:102 :: preserves both parallel edits on the same file
-packages/coding-agent/test/file-mutation-queue.test.ts:131 :: shares the queue between edit and write
-packages/coding-agent/test/file-mutation-queue.test.ts:176 :: keeps write queue locked while an aborted write is still in flight
-packages/coding-agent/test/file-mutation-queue.test.ts:221 :: keeps edit queue locked while an aborted edit write is still in flight
 packages/coding-agent/test/first-time-setup-fork.test.ts:36 :: returns false for a forked package
 packages/coding-agent/test/first-time-setup.test.ts:36 :: returns true when experimental, default agent dir, and no settings.json
 packages/coding-agent/test/first-time-setup.test.ts:40 :: returns false when experimental features are disabled
@@ -851,54 +844,7 @@ packages/coding-agent/test/model-registry.test.ts:2052 :: getApiKeyAndHeaders re
 packages/coding-agent/test/model-registry.test.ts:2076 :: stored credentials bypass lower-priority configured auth commands
 packages/coding-agent/test/model-registry.test.ts:2092 :: getApiKeyAndHeaders preserves the legacy missing-key authHeader error
 packages/coding-agent/test/model-registry.test.ts:2108 :: getApiKeyAndHeaders returns an error for failed authHeader resolution
-packages/coding-agent/test/model-resolver.test.ts:84 :: exact match returns model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:91 :: partial match returns best model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:98 :: no match returns undefined model and thinking level
-packages/coding-agent/test/model-resolver.test.ts:107 :: sonnet:high returns sonnet with high thinking level
-packages/coding-agent/test/model-resolver.test.ts:114 :: gpt-4o:medium returns gpt-4o with medium thinking level
-packages/coding-agent/test/model-resolver.test.ts:121 :: all valid thinking levels work
-packages/coding-agent/test/model-resolver.test.ts:132 :: sonnet:random returns sonnet with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:140 :: gpt-4o:invalid returns gpt-4o with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:149 :: qwen3-coder:exacto matches the model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:156 :: openrouter/qwen/qwen3-coder:exacto matches with provider prefix
-packages/coding-agent/test/model-resolver.test.ts:164 :: qwen3-coder:exacto:high matches model with high thinking level
-packages/coding-agent/test/model-resolver.test.ts:171 :: openrouter/qwen/qwen3-coder:exacto:high matches with provider and thinking level
-packages/coding-agent/test/model-resolver.test.ts:179 :: gpt-4o:extended matches the extended model with undefined thinking level
-packages/coding-agent/test/model-resolver.test.ts:188 :: qwen3-coder:exacto:random returns model with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:196 :: qwen3-coder:exacto:high:random returns model with undefined thinking level and warning
-packages/coding-agent/test/model-resolver.test.ts:206 :: empty pattern matches via partial matching
-packages/coding-agent/test/model-resolver.test.ts:213 :: pattern ending with colon treats empty suffix as invalid
 packages/coding-agent/test/model-resolver.test.ts:224 :: returns scoped models and structured diagnostics without writing console warnings
-packages/coding-agent/test/model-resolver.test.ts:256 :: resolveModelScope preserves CLI warning output
-packages/coding-agent/test/model-resolver.test.ts:273 :: resolves bracketed model ids as exact references before glob matching
-packages/coding-agent/test/model-resolver.test.ts:296 :: resolves bracketed model ids with thinking levels as exact references before glob matching
-packages/coding-agent/test/model-resolver.test.ts:322 :: resolves --model provider/id without --provider
-packages/coding-agent/test/model-resolver.test.ts:337 :: resolves fuzzy patterns within an explicit provider
-packages/coding-agent/test/model-resolver.test.ts:353 :: supports --model <pattern>:<thinking> (without explicit --thinking)
-packages/coding-agent/test/model-resolver.test.ts:368 :: prefers exact model id match over provider inference (OpenRouter-style ids)
-packages/coding-agent/test/model-resolver.test.ts:383 :: does not strip invalid :suffix as thinking level in --model (treat as raw id)
-packages/coding-agent/test/model-resolver.test.ts:399 :: allows custom model ids for explicit providers without double prefixing
-packages/coding-agent/test/model-resolver.test.ts:415 :: returns a clear error when there are no models
-packages/coding-agent/test/model-resolver.test.ts:430 :: prefers the sole authenticated provider for an ambiguous bare exact model id
-packages/coding-agent/test/model-resolver.test.ts:458 :: requires an explicit provider for an ambiguous bare exact model id without a unique authenticated provider
-packages/coding-agent/test/model-resolver.test.ts:488 :: prefers provider/model split over gateway model with matching id
-packages/coding-agent/test/model-resolver.test.ts:530 :: prefers an authenticated exact raw model id over an unauthenticated inferred provider
-packages/coding-agent/test/model-resolver.test.ts:570 :: resolves provider-prefixed fuzzy patterns (openrouter/qwen -> openrouter model)
-packages/coding-agent/test/model-resolver.test.ts:603 :: strips :thinking suffix from custom model id in fallback path
-packages/coding-agent/test/model-resolver.test.ts:621 :: custom model without thinking suffix works normally in fallback path
-packages/coding-agent/test/model-resolver.test.ts:637 :: all valid thinking levels work in fallback path
-packages/coding-agent/test/model-resolver.test.ts:654 :: invalid thinking suffix on custom model is treated as part of model id
-packages/coding-agent/test/model-resolver.test.ts:671 :: explicit --provider with custom model:thinking strips suffix correctly
-packages/coding-agent/test/model-resolver.test.ts:688 :: with explicit --thinking, :suffix is kept as part of model id
-packages/coding-agent/test/model-resolver.test.ts:709 :: openai defaults track current models
-packages/coding-agent/test/model-resolver.test.ts:714 :: zai, minimax, cerebras, and ant-ling defaults track current models
-packages/coding-agent/test/model-resolver.test.ts:723 :: built-in chat providers have defaults in their generated catalogs
-packages/coding-agent/test/model-resolver.test.ts:738 :: ai-gateway default tracks current model
-packages/coding-agent/test/model-resolver.test.ts:742 :: xai default tracks current model
-packages/coding-agent/test/model-resolver.test.ts:746 :: qwen token plan individual default tracks current model
-packages/coding-agent/test/model-resolver.test.ts:750 :: findInitialModel accepts explicit provider custom model ids
-packages/coding-agent/test/model-resolver.test.ts:767 :: findInitialModel selects ai-gateway default when available
-packages/coding-agent/test/model-resolver.test.ts:795 :: findInitialModel ignores an unauthenticated saved default
 packages/coding-agent/test/model-resolver.test.ts:878 :: adds a persisted default to an existing scoped model list
 packages/coding-agent/test/model-resolver.test.ts:898 :: does not create a scoped model list when all models are available
 packages/coding-agent/test/model-resolver.test.ts:907 :: keeps session-only model changes out of scope
@@ -1366,7 +1312,6 @@ packages/coding-agent/test/session-context-edit.test.ts:348 :: prepares compacti
 packages/coding-agent/test/session-cwd.test.ts:37 :: detects missing session cwd from persisted sessions
 packages/coding-agent/test/session-cwd.test.ts:54 :: supports overriding the effective cwd when opening a session
 packages/coding-agent/test/session-cwd.test.ts:67 :: throws a controlled error before runtime creation when the stored cwd is missing
-packages/coding-agent/test/session-file-invalid.test.ts:49 :: prints a friendly error and preserves non-session file content
 packages/coding-agent/test/session-id-readonly.test.ts:117 :: does not persist a custom ID for metadata commands
 packages/coding-agent/test/session-id-readonly.test.ts:124 :: creates missing IDs and reopens existing IDs in process
 packages/coding-agent/test/session-id-readonly.test.ts:162 :: looks up exact IDs without building full session listings
@@ -1421,15 +1366,6 @@ packages/coding-agent/test/session-manager/file-operations.test.ts:413 :: preser
 packages/coding-agent/test/session-manager/file-operations.test.ts:423 :: subsequent loads of initialized empty file work correctly
 packages/coding-agent/test/session-manager/file-operations.test.ts:456 :: creates the file when the first user message is appended
 packages/coding-agent/test/session-manager/file-operations.test.ts:466 :: appends later entries to the file without rewriting earlier ones
-packages/coding-agent/test/session-manager/labels.test.ts:5 :: sets and gets labels
-packages/coding-agent/test/session-manager/labels.test.ts:26 :: clears labels with undefined
-packages/coding-agent/test/session-manager/labels.test.ts:39 :: last label wins
-packages/coding-agent/test/session-manager/labels.test.ts:57 :: labels are included in tree nodes
-packages/coding-agent/test/session-manager/labels.test.ts:98 :: labels are preserved in createBranchedSession
-packages/coding-agent/test/session-manager/labels.test.ts:145 :: rewires children of removed labels when forking
-packages/coding-agent/test/session-manager/labels.test.ts:158 :: labels not on path are not preserved in createBranchedSession
-packages/coding-agent/test/session-manager/labels.test.ts:195 :: labels are not included in buildSessionContext
-packages/coding-agent/test/session-manager/labels.test.ts:206 :: throws when labeling non-existent entry
 packages/coding-agent/test/session-manager/load-entries.test.ts:18 :: adopts entries verbatim
 packages/coding-agent/test/session-manager/load-entries.test.ts:30 :: keeps the loaded leaf so appends continue the conversation
 packages/coding-agent/test/session-manager/load-entries.test.ts:44 :: never mints an id that collides with a loaded entry
@@ -1443,7 +1379,6 @@ packages/coding-agent/test/session-manager/load-entries.test.ts:125 :: starts an
 packages/coding-agent/test/session-manager/load-entries.test.ts:133 :: takes the session identity from a header among the entries
 packages/coding-agent/test/session-manager/load-entries.test.ts:146 :: migrates entries restored with an older header
 packages/coding-agent/test/session-manager/load-entries.test.ts:166 :: adopts headerless entries as current-version without migrating them
-packages/coding-agent/test/session-manager/save-entry.test.ts:5 :: saves custom entries and includes them in tree traversal
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:10 :: appendMessage creates entry with correct parentId chain
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:31 :: appendThinkingLevelChange integrates into tree
 packages/coding-agent/test/session-manager/tree-traversal.test.ts:49 :: appendModelChange integrates into tree
@@ -1579,7 +1514,6 @@ packages/coding-agent/test/skills.test.ts:352 :: should load from explicit skill
 packages/coding-agent/test/skills.test.ts:364 :: should warn when skill path does not exist
 packages/coding-agent/test/skills.test.ts:375 :: should expand ~ in skillPaths
 packages/coding-agent/test/skills.test.ts:394 :: should detect name collisions and keep first skill
-packages/coding-agent/test/startup-session-name.test.ts:113 :: sets --name on the selected session before runtime model validation
 packages/coding-agent/test/status-indicator.test.ts:20 :: keeps idle status at the same height as standalone status indicators
 packages/coding-agent/test/status-indicator.test.ts:28 :: keeps the top border unchanged unless the editor opts in
 packages/coding-agent/test/status-indicator.test.ts:45 :: embeds the working indicator when the editor opts in
@@ -2275,8 +2209,6 @@ packages/agent/test/agent-loop.test.ts:1923 :: should allow afterToolCall to mar
 packages/agent/test/agent-loop.test.ts:1972 :: should throw when context has no messages
 packages/agent/test/agent-loop.test.ts:1990 :: should continue from existing context without emitting user message events
 packages/agent/test/agent-loop.test.ts:2031 :: should allow custom message types as last message (caller responsibility)
-packages/agent/test/agent-loop.test.ts:2126 :: validates, runs the hooks, and reports failures as error outcomes
-packages/agent/test/agent-loop.test.ts:2173 :: lets afterToolCall replace structured content and drops it when only content is replaced
 packages/agent/test/agent.test.ts:107 :: uses the configured default when a legacy caller omits streamFn
 packages/agent/test/agent.test.ts:128 :: should create an agent instance with default state
 packages/agent/test/agent.test.ts:142 :: should create an agent instance with custom initial state
@@ -3158,55 +3090,6 @@ packages/ai/test/openai-completions-thinking-token-budget.test.ts:137 :: uses th
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:158 :: lets thinkingTokenBudgetField win over the boolean alias
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:171 :: puts the clamped budget in chat_template_kwargs when $var is thinking.budget
 packages/ai/test/openai-completions-thinking-token-budget.test.ts:189 :: omits thinking.budget from chat_template_kwargs when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:112 :: forwards toolChoice from simple options to payload
-packages/ai/test/openai-completions-tool-choice.test.ts:153 :: includes toolChoice when no tools are provided
-packages/ai/test/openai-completions-tool-choice.test.ts:177 :: omits strict when compat disables strict mode
-packages/ai/test/openai-completions-tool-choice.test.ts:222 :: defaults unknown OpenAI-compatible endpoints to non-strict tools
-packages/ai/test/openai-completions-tool-choice.test.ts:262 :: preserves strict tools for capable built-in Chat Completions models
-packages/ai/test/openai-completions-tool-choice.test.ts:298 :: maps Groq Qwen reasoning levels to default reasoning_effort
-packages/ai/test/openai-completions-tool-choice.test.ts:326 :: keeps normal reasoning_effort for groq models without compat mapping
-packages/ai/test/openai-completions-tool-choice.test.ts:354 :: enables tool_stream for supported z.ai models with tools
-packages/ai/test/openai-completions-tool-choice.test.ts:391 :: stores z.ai tool_stream support in model compat metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:398 :: stores z.ai effort metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:428 :: maps z.ai GLM-5.2 thinking levels to reasoning_effort
-packages/ai/test/openai-completions-tool-choice.test.ts:466 :: preserves z.ai thinking when replaying reasoning_content
-packages/ai/test/openai-completions-tool-choice.test.ts:526 :: omits z.ai GLM-5.2 reasoning_effort when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:554 :: respects explicit z.ai tool_stream compat override
-packages/ai/test/openai-completions-tool-choice.test.ts:598 :: omits tool_stream when no tools are provided
-packages/ai/test/openai-completions-tool-choice.test.ts:625 :: maps non-standard provider finish_reason values to stopReason error
-packages/ai/test/openai-completions-tool-choice.test.ts:660 :: ignores null stream chunks from openai-compatible providers
-packages/ai/test/openai-completions-tool-choice.test.ts:702 :: errors when a stream ends after only null finish_reason chunks
-packages/ai/test/openai-completions-tool-choice.test.ts:734 :: accepts streams without finish_reason when compat disables it
-packages/ai/test/openai-completions-tool-choice.test.ts:761 :: ignores empty custom objects on function tool call deltas
-packages/ai/test/openai-completions-tool-choice.test.ts:810 :: coalesces tool call deltas by stable index when provider mutates ids mid-stream
-packages/ai/test/openai-completions-tool-choice.test.ts:921 :: accumulates mixed content, reasoning, and parallel tool call deltas independently
-packages/ai/test/openai-completions-tool-choice.test.ts:1153 :: uses system messages for non-OpenAI/Anthropic OpenRouter reasoning model instructions
-packages/ai/test/openai-completions-tool-choice.test.ts:1175 :: keeps developer messages for OpenAI and Anthropic OpenRouter batch instructions
-packages/ai/test/openai-completions-tool-choice.test.ts:1202 :: keeps developer messages for OpenAI reasoning model instructions
-packages/ai/test/openai-completions-tool-choice.test.ts:1225 :: stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1233 :: stores Xiaomi MiMo reasoning replay compat in built-in metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1245 :: stores Qwen Token Plan reasoning replay compat in built-in metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1257 :: replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing
-packages/ai/test/openai-completions-tool-choice.test.ts:1315 :: normalizes OpenCode Go reasoning deltas to reasoning_content for replay
-packages/ai/test/openai-completions-tool-choice.test.ts:1342 :: keeps non-OpenCode Go reasoning deltas on the original reasoning field
-packages/ai/test/openai-completions-tool-choice.test.ts:1369 :: replays OpenCode Go reasoning thinking blocks as reasoning_content
-packages/ai/test/openai-completions-tool-choice.test.ts:1428 :: sends thinking disabled for OpenCode Kimi K2.6 when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:1450 :: sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled
-packages/ai/test/openai-completions-tool-choice.test.ts:1473 :: omits disabled thinking for Moonshot Kimi K2.7 Code models
-packages/ai/test/openai-completions-tool-choice.test.ts:1499 :: keeps disabled thinking for Moonshot Kimi K2.6 when thinking is off
-packages/ai/test/openai-completions-tool-choice.test.ts:1521 :: sends max_tokens for OpenCode completions models
-packages/ai/test/openai-completions-tool-choice.test.ts:1548 :: sends max_tokens for built-in and custom DeepSeek API models
-packages/ai/test/openai-completions-tool-choice.test.ts:1592 :: sends max_tokens for Z.AI completions models
-packages/ai/test/openai-completions-tool-choice.test.ts:1619 :: omits reasoning effort for OpenCode Grok Build
-packages/ai/test/openai-completions-tool-choice.test.ts:1641 :: does not double-count reasoning tokens in completion usage
-packages/ai/test/openai-completions-tool-choice.test.ts:1676 :: preserves prompt_tokens_details cache read/write fields from chunk usage
-packages/ai/test/openai-completions-tool-choice.test.ts:1717 :: preserves prompt_tokens_details cache read/write fields from choice usage fallback
-packages/ai/test/openai-completions-tool-choice.test.ts:1763 :: uses OpenRouter reasoning object instead of reasoning_effort
-packages/ai/test/openai-completions-tool-choice.test.ts:1795 :: uses configurable chat template boolean thinking kwargs
-packages/ai/test/openai-completions-tool-choice.test.ts:1819 :: uses qwen chat template thinking kwargs
-packages/ai/test/openai-completions-tool-choice.test.ts:1844 :: uses configurable chat template effort kwargs with static kwargs
-packages/ai/test/openai-completions-tool-choice.test.ts:1866 :: uses Ant Ling compatibility metadata
-packages/ai/test/openai-completions-tool-choice.test.ts:1919 :: omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models
 packages/ai/test/openai-completions-tool-result-images.test.ts:73 :: omits empty text parts from user messages with images
 packages/ai/test/openai-completions-tool-result-images.test.ts:101 :: batches tool-result images after consecutive tool results
 packages/ai/test/openai-completions-tool-result-images.test.ts:147 :: uses '(no tool output)' placeholder for empty tool results without images
@@ -4108,20 +3991,6 @@ packages/tui/test/editor.test.ts:4210 :: preserves sticky column when navigating
 packages/tui/test/editor.test.ts:4252 :: does not get stuck moving down from a multi-visual-line paste marker
 packages/tui/test/editor.test.ts:4313 :: skips marker continuation VLs when preferred col falls in marker tail
 packages/tui/test/editor.test.ts:4354 :: submits large pasted content literally
-packages/tui/test/fuzzy.test.ts:6 :: empty query matches everything with score 0
-packages/tui/test/fuzzy.test.ts:12 :: query longer than text does not match
-packages/tui/test/fuzzy.test.ts:17 :: exact match has good score
-packages/tui/test/fuzzy.test.ts:23 :: characters must appear in order
-packages/tui/test/fuzzy.test.ts:31 :: case insensitive matching
-packages/tui/test/fuzzy.test.ts:39 :: consecutive matches score better than scattered matches
-packages/tui/test/fuzzy.test.ts:48 :: word boundary matches score better
-packages/tui/test/fuzzy.test.ts:57 :: matches swapped alpha numeric tokens
-packages/tui/test/fuzzy.test.ts:64 :: empty query returns all items unchanged
-packages/tui/test/fuzzy.test.ts:70 :: filters out non-matching items
-packages/tui/test/fuzzy.test.ts:78 :: sorts results by match quality
-packages/tui/test/fuzzy.test.ts:86 :: prioritizes exact matches over longer prefix matches
-packages/tui/test/fuzzy.test.ts:93 :: works with custom getText function
-packages/tui/test/fuzzy.test.ts:106 :: matches slash-separated provider/model queries against reordered text
 packages/tui/test/input.test.ts:7 :: submits value including backslash on Enter
 packages/tui/test/input.test.ts:28 :: inserts backslash as regular character
 packages/tui/test/input.test.ts:38 :: supports a custom prompt and styled placeholder
@@ -4441,7 +4310,6 @@ packages/tui/test/regression-overlay-cjk-boundary.test.ts:7 :: excludes a wide g
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:17 :: keeps ASCII before-segment behavior at the same boundary
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:25 :: composites an overlay at the requested column when it starts inside a wide grapheme
 packages/tui/test/regression-overlay-cjk-boundary.test.ts:37 :: composites an overlay when it starts at a wide grapheme boundary
-packages/tui/test/regression-regional-indicator-width.test.ts:18 :: wraps intermediate partial-flag list line before overflow
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:9 :: does not throw when kill(2) returns EACCES for self-signal
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:27 :: does not call kill on win32
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:42 :: preserves other error codes
@@ -4738,10 +4606,6 @@ packages/tui/test/tui-render.test.ts:845 :: full re-renders when deleted lines m
 packages/tui/test/tui-render.test.ts:867 :: appends after a shrink without another full redraw once the viewport is reset
 packages/tui/test/tui-render.test.ts:896 :: clears stale content when maxLinesRendered was inflated by a transient component
 packages/tui/test/tui-shrink.test.ts:22 :: clears all rendered lines when content shrinks to zero
-packages/tui/test/visible-width.test.ts:6 :: measures styled ASCII without counting escape sequences
-packages/tui/test/visible-width.test.ts:13 :: counts tabs as three columns in styled text
-packages/tui/test/visible-width.test.ts:17 :: measures styled non-ASCII text
-packages/tui/test/visible-width.test.ts:22 :: treats unterminated escape sequences as zero-width control characters
 packages/tui/test/wheel-scroll.test.ts:11 :: uses fixed line counts regardless of timing
 packages/tui/test/wheel-scroll.test.ts:18 :: keeps one line per event in auto mode when the terminal already accelerates
 packages/tui/test/wheel-scroll.test.ts:23 :: scales auto mode with wheel velocity

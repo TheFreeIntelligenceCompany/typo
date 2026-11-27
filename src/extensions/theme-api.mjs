@@ -827,6 +827,7 @@ function sourcePath(name,entry) {
     return file;
 }
 let catalog = {};
+const registered = new Map();
 let current;
 let mode;
 let onChange;
@@ -842,8 +843,8 @@ export const theme = new Proxy({}, {
 
 function loadNamed(name) {
     if (loaded.has(name)) return loaded.get(name);
-    if (!Object.hasOwn(catalog,name)) throw Error("Theme not found: "+name);
-    const entry=catalog[name];
+    const entry=name !== "system" && registered.has(name) ? registered.get(name) : catalog[name];
+    if (!entry) throw Error("Theme not found: "+name);
     if (entry.error) throw Error(entry.error);
     const doc=entry.document;
     const fg={}, bg={};
@@ -873,9 +874,21 @@ function supportsTrueColor(env) {
         ["KITTY_WINDOW_ID","GHOSTTY_RESOURCES_DIR","WEZTERM_PANE","WARP_SESSION_ID","WARP_TERMINAL_SESSION_UUID","ITERM_SESSION_ID","WT_SESSION"].some(key=>env[key]);
 }
 
+export function addThemes(entries) {
+    for (const [name,entry] of Object.entries(entries ?? {})) {
+        if (name === "system") continue;
+        // Pi registers discovered themes separately: the registered copy wins
+        // when a theme is loaded, while the built-in catalog still supplies
+        // the path shown by getAllThemes for a colliding name.
+        registered.set(name,entry);
+    }
+    loaded.clear();
+}
+
 export function configureThemes(entries,setting,dir,onSet) {
     builtinsDir=dir;
     catalog=entries;
+    registered.clear();
     loaded.clear();
     onChange=onSet;
     mode=supportsTrueColor(process.env) ? "truecolor" : "256color";
@@ -889,8 +902,10 @@ export function getTheme(name) {
 }
 
 export function getAllThemes() {
-    return Object.keys(catalog).filter(name=>!catalog[name].error && !name.includes("/")).sort((a,b)=>a==="system" ? -1 : b==="system" ? 1 : a.localeCompare(b))
-        .map(name=>({name,path:sourcePath(name,catalog[name])}));
+    const entries=new Map(Object.entries(catalog));
+    for (const [name,entry] of registered) if (!entries.has(name)) entries.set(name,entry);
+    return [...entries].filter(([name,entry])=>!entry.error && !name.includes("/")).sort((a,b)=>a[0]==="system" ? -1 : b[0]==="system" ? 1 : a[0].localeCompare(b[0]))
+        .map(([name,entry])=>({name,path:sourcePath(name,entry)}));
 }
 
 export function setTheme(value) {

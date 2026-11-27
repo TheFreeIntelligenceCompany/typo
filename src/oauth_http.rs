@@ -1,6 +1,7 @@
 //! OAuth form transport keeps credentials in curl's stdin.
 use crate::{Error, provider::config_value};
 use json::JsonValue as Value;
+use std::io::{BufRead, BufReader, Read};
 
 pub(crate) fn request(
     url: &url::Url,
@@ -59,5 +60,21 @@ pub(crate) fn device_timeout(slowed: bool) -> Error {
         "Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again.".into()
     } else {
         "Device flow timed out".into()
+    }
+}
+
+pub(crate) fn callback_request(stream: impl Read) -> Option<String> {
+    let mut request = BufReader::new(stream.take(8192));
+    let mut line = String::new();
+    request.read_line(&mut line).ok()?;
+    let mut header = Vec::new();
+    loop {
+        header.clear();
+        if request.read_until(b'\n', &mut header).ok()? == 0 {
+            return None;
+        }
+        if header == b"\r\n" || header == b"\n" {
+            return Some(line);
+        }
     }
 }

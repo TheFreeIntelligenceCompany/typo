@@ -11,7 +11,7 @@ settlement. Barriers are files released on observable process state
 (first ``agent_settled`` or an ack), never sleeps, and delayed-hook cases
 cover both possible winners (original-first and follow-up-first).
 """
-import http.server, json, os, queue, subprocess, sys, tempfile, threading
+import argparse, http.server, json, os, queue, subprocess, tempfile, threading
 from pathlib import Path
 
 SEED, ORIGINAL = "seed fixture history", "original RPC prompt"
@@ -21,7 +21,6 @@ BOUND = {"agent_start", "agent_end", "agent_settled", "compaction_start", "compa
 
 EXT = r'''
 import { appendFileSync, existsSync } from "node:fs";
-const hold = p => { while (!existsSync("release-" + p)) { /* spin via await below */ } };
 export default function(pi) {
     pi.on("session_compact", () => {
         pi.sendUserMessage("followup one", { deliverAs: "followUp" });
@@ -33,11 +32,12 @@ export default function(pi) {
         appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
         if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         if (event.prompt === DELAYED) while (!existsSync("release-hook")) await new Promise(r => setTimeout(r, 10));
+        appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
     });
 }
 '''
 
-def serve(requests, hold_turn):
+def serve(requests, turn_received, release_turn, hold_for_abort):
     class P(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -48,16 +48,21 @@ def serve(requests, hold_turn):
             elif prompts or "[input]" in m:
                 requests.append(("turn", prompts, "[input]" in m))
                 tok, ans = 20, "turn answer"
-                if hold_turn:  # cancellation-during-inference barrier
-                    import time
-                    while not Path("release-turn").exists(): time.sleep(0.01)
+                turn_received.set()
+                if not release_turn.wait(30):
+                    raise TimeoutError("Test did not release the provider request")
             else:
                 requests.append(("seed", ())); tok, ans = 19995, "seed answer"
             chunk = {"id": "f", "choices": [{"index": 0, "delta": {"content": ans}, "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": tok - 1, "completion_tokens": 1, "total_tokens": tok}}
             body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
             self.send_response(200); self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            self.send_header("Content-Length", str(len(body)))
+            try:
+                self.end_headers(); self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                if not turn_received.is_set() or not hold_for_abort:
+                    raise
         def log_message(self, *_a): pass
     return P
 
@@ -85,7 +90,12 @@ def run(binary, scenario, mode="rpc"):
     requests = []
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, scenario == "abort-inference")) as server:
+        turn_received, release_turn = threading.Event(), threading.Event()
+        hold_for_abort = scenario == "abort-inference"
+        hold_for_multi = scenario == "multi-held-delay-followup" and mode == "rpc"
+        if not (hold_for_abort or hold_for_multi):
+            release_turn.set()
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort)) as server:
             t = threading.Thread(target=server.serve_forever); t.start()
             try:
                 env, st, sp = setup(root, server, multi, delayed, input_mode, throw_for)
@@ -131,35 +141,81 @@ def run(binary, scenario, mode="rpc"):
                         send("set_auto_compaction", "enable", enabled=True); until(lambda f: f.get("id") == "enable" and f["success"])
                         send("prompt", "original", message=ORIGINAL)
                         events, acked = [], False
+                        abort_sent = abort_ack = ended = settled_after_end = False
                         for _ in range(60):
-                            f = recv(); k = f["type"]
+                            try:
+                                f = recv()
+                            except queue.Empty:
+                                raise AssertionError(f"{binary}: timed out during {scenario}, events={events}, requests={requests}, hooks={hooks(root)}") from None
+                            k = f["type"]
                             if k == "response" and f.get("id") == "original":
                                 events.append(("ack", f["success"], f.get("data", {}).get("disposition"))); acked = True
                                 if scenario == "abort-hook": send("abort", "ab1")
                             elif k in BOUND: events.append(k)
-                            if scenario == "abort-inference" and k == "agent_start": send("abort", "ab1")
+                            if hold_for_multi:
+                                if k == "agent_settled" and delayed != "none":
+                                    (root / "release-hook").touch()
+                                if acked and events.count("agent_settled") >= 2 and not release_turn.is_set():
+                                    assert turn_received.wait(15), (scenario, requests, events)
+                                    completed = [json.loads(line) for line in (root / "hook-completions.jsonl").read_text().splitlines()]
+                                    assert set(completed) == {SEED, ORIGINAL, F1, F2}, (scenario, completed)
+                                    release_turn.set()
+                                if release_turn.is_set() and k == "agent_end":
+                                    ended = True
+                                if ended and k == "agent_settled":
+                                    settled_after_end = True
+                                    break
+                                continue
+                            if hold_for_abort:
+                                if k == "agent_start" and not abort_sent:
+                                    assert turn_received.wait(15), "No provider turn to cancel"
+                                    send("abort", "ab1")
+                                    abort_sent = True
+                                if k == "response" and f.get("id") == "ab1":
+                                    assert f["success"], f
+                                    abort_ack = True
+                                if abort_sent and k == "agent_end":
+                                    ended = True
+                                if ended and k == "agent_settled":
+                                    settled_after_end = True
+                                if acked and abort_ack and settled_after_end:
+                                    break
+                                continue
                             if k == "agent_settled" and delayed != "none" and not (root / "release-hook").exists():
                                 (root / "release-hook").touch()
                             if scenario.startswith("abort") and k == "agent_settled": break
                             if acked and events.count("agent_settled") >= (2 if delayed != "none" or multi else 1) and scenario not in ("abort-hook",): break
+                        if hold_for_abort:
+                            assert acked and abort_sent and abort_ack and settled_after_end, events
+                        if hold_for_multi:
+                            assert acked and ended and settled_after_end, events
                         rpc.stdin.close(); rc = rpc.wait(timeout=10); err = rpc.stderr.read()
                         return requests, events, hooks(root), rc, err
                     finally:
-                        (root / "release-hook").touch(); (root / "release-turn").touch()
+                        (root / "release-hook").touch(); release_turn.set()
                         if rpc.poll() is None: rpc.kill()
                         th.join(timeout=5)
             finally:
-                (root / "release-turn").touch() if root.exists() else None
+                release_turn.set()
                 server.shutdown(); t.join()
 
 SCENARIOS = [("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
-             ("multi-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
+             ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
              ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3: sys.exit(__doc__)
-    for scenario, mode in SCENARIOS:
-        results = [run(b, scenario, mode) for b in sys.argv[1:]]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pi")
+    parser.add_argument("rust")
+    parser.add_argument("--scenario", choices=sorted({s for s, _ in SCENARIOS}))
+    parser.add_argument("--mode", choices=("rpc", "json"))
+    args = parser.parse_args()
+    selected = [(s, m) for s, m in SCENARIOS
+                if args.scenario in (None, s) and args.mode in (None, m)]
+    if not selected:
+        parser.error("The selected scenario does not exercise this mode")
+    for scenario, mode in selected:
+        results = [run(b, scenario, mode) for b in (args.pi, args.rust)]
         assert results[0] == results[1], (scenario, mode, results)
         print(f"passed {scenario} ({mode}): {results[0]}", flush=True)

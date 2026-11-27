@@ -49,7 +49,7 @@ COMMAND_CTX_ONLY = [
     "fork", "getSystemPromptOptions", "navigateTree", "newSession", "reload", "switchSession",
 ]
 SM_METHODS = [
-    "buildContextEntries", "buildSessionProjection", "getBranch", "getCwd", "getEntries", "getEntry",
+    "buildContextEntries", "buildSessionContext", "buildSessionProjection", "getBranch", "getCwd", "getEntries", "getEntry",
     "getHeader", "getLabel", "getLeafEntry", "getLeafId", "getSessionDir", "getSessionFile",
     "getSessionId", "getSessionName", "getTree",
 ]
@@ -62,8 +62,6 @@ MR_METHODS = [
     "registerVirtualModel", "stream", "streamSimple", "unregisterProvider", "unregisterVirtualModel",
 ]
 MR_GAPS = set()
-BASE_CTX_GAPS = {"compact"}
-COMMAND_CTX_GAPS = set(COMMAND_CTX_ONLY) | BASE_CTX_GAPS
 
 SURFACE_EXT = r'''
 import * as fs from "node:fs";
@@ -210,6 +208,7 @@ export default function (pi) {
 
 TURN_EXT = r'''
 import * as fs from "node:fs";
+import * as path from "node:path";
 export default function (pi) {
   const log = process.env.PI_FIXTURE_LOG;
   const rec = (o) => { if (log) fs.appendFileSync(log, JSON.stringify(o) + "\n"); };
@@ -218,7 +217,8 @@ export default function (pi) {
   pi.on("input", async (e) => {
     rec({hook: "input", keys: Object.keys(e).sort(), text: e.text, source: e.source,
          streamingType: typeof e.streamingBehavior});
-    return {action: "transform", text: e.text + " [input]"};
+    return {action: "transform", text: e.text === "hello"
+      ? "/discovered-prompt hello [input]" : e.text + " [input]"};
   });
   pi.on("before_agent_start", async (e) => {
     rec({hook: "before_agent_start", keys: Object.keys(e).sort(), prompt: e.prompt,
@@ -226,7 +226,11 @@ export default function (pi) {
          systemPromptLen: typeof e.systemPrompt === "string" ? e.systemPrompt.length : "none",
          optionsKeys: Object.keys(e.systemPromptOptions || {}).sort(),
          optionTypes: Object.fromEntries(Object.entries(e.systemPromptOptions || {})
-           .map(([k, v]) => [k, Array.isArray(v) ? "array" : typeof v]).sort())});
+           .map(([k, v]) => [k, Array.isArray(v) ? "array" : typeof v]).sort()),
+         discoveredCommands: pi.getCommands().map((c) => c.name)
+           .filter((name) => name === "discovered-prompt" || name === "skill:discovered-skill").sort(),
+         discoveredSkill: typeof e.systemPrompt === "string"
+           && e.systemPrompt.includes("<name>discovered-skill</name>")});
     return {systemPrompt: "PROBE SYSTEM PROMPT", message: {customType: "probe", content: "pre-start", display: true}};
   });
   pi.on("context", async (e) => {
@@ -315,8 +319,23 @@ export default function (pi) {
   let unsubscribeInput;
   pi.on("session_start", () => unsubscribeInput());
   unsubscribeInput = pi.on("input", () => rec({hook: "unsubscribed_input"}));
-  pi.on("resources_discover", (e) => rec({hook: "resources_discover", keys: Object.keys(e).sort(),
-    reason: e.reason}));
+  pi.on("resources_discover", (e) => {
+    const base = path.join(process.cwd(), "discovered");
+    fs.mkdirSync(path.join(base, "skills", "sample"), {recursive: true});
+    fs.mkdirSync(path.join(base, "prompts"), {recursive: true});
+    fs.mkdirSync(path.join(base, "themes"), {recursive: true});
+    fs.writeFileSync(path.join(base, "skills", "sample", "SKILL.md"),
+      "---\nname: discovered-skill\ndescription: Discovered skill\n---\n# Discovered\n");
+    fs.writeFileSync(path.join(base, "prompts", "discovered-prompt.md"),
+      "---\ndescription: Discovered prompt\n---\nDISCOVERED:$ARGUMENTS\n");
+    fs.writeFileSync(path.join(base, "themes", "discovered-theme.json"),
+      JSON.stringify({name: "discovered-theme", colors: {}}));
+    const result = {skillPaths: [path.join(base, "skills")],
+      promptPaths: [path.join(base, "prompts")], themePaths: [path.join(base, "themes")]};
+    rec({hook: "resources_discover", keys: Object.keys(e).sort(), reason: e.reason,
+         paths: result});
+    return result;
+  });
   pi.registerTool({name: "probe_tool", label: "Probe", description: "Probe tool",
     parameters: {type: "object", properties: {text: {type: "string"}}, required: ["text"]},
     execute: async (id, params) => {
@@ -334,6 +353,32 @@ export default function (pi) {
     pi.setLabel(ctx.sessionManager.getLeafId(), "leaf-label");
     rec({hook: "label", value: ctx.sessionManager.getLabel(ctx.sessionManager.getLeafId()) ?? "none"});
     pi.sendMessage({customType: "probe-msg", content: "from-command", display: true});
+  }});
+}
+'''
+
+UI_EXT = r'''
+import * as fs from "node:fs";
+export default function (pi) {
+  const log = process.env.PI_FIXTURE_LOG;
+  const rec = (o) => { if (log) fs.appendFileSync(log, JSON.stringify(o) + "\n"); };
+  const uiEvent = (e) => rec({hook: e.type, keys: Object.keys(e).sort(),
+    reason: e.reason, kind: e.kind, title: e.title});
+  pi.on("ui_prompt_start", uiEvent);
+  pi.on("ui_prompt_end", uiEvent);
+  pi.registerCommand("ui-flow", {description: "UI lifecycle probe", handler: async (_args, ctx) => {
+    rec({op: "flow", phase: "start"});
+    const selected = await ctx.ui.select("Pick one", ["one", "two"]);
+    rec({op: "flow", phase: "select", value: selected === undefined ? "undefined" : selected});
+    const confirmed = await ctx.ui.confirm("Proceed?", "Continue with the probe?");
+    rec({op: "flow", phase: "confirm", value: confirmed});
+    const input = await ctx.ui.input("Name", "type here");
+    rec({op: "flow", phase: "input", value: input === undefined ? "undefined" : input});
+    const edited = await ctx.ui.editor("Edit", "prefill");
+    rec({op: "flow", phase: "editor", value: edited === undefined ? "undefined" : edited});
+    const custom = await ctx.ui.custom(() => null);
+    rec({op: "flow", phase: "custom", value: custom === undefined ? "undefined" : custom});
+    rec({op: "flow", phase: "end"});
   }});
 }
 '''
@@ -1061,6 +1106,38 @@ def auth_scenario(binary, root):
     return {"exit": code, "stderr": norm(err, root), "log": norm(read_log(root), root)}
 
 
+def ui_scenario(binary, root):
+    stage(root, UI_EXT)
+    rpc = Rpc([binary, "--mode", "rpc", "--offline", "--no-session", "-e", "./ext.ts"],
+              root / "work", base_env(root))
+    rpc.send({"type": "prompt", "id": "u1", "message": "/ui-flow"})
+    replies = {
+        "select": {"value": "two"},
+        "confirm": {"cancelled": True},
+        "input": {"value": "typed"},
+        "editor": {"value": "edited"},
+    }
+    for method, reply in replies.items():
+        request = rpc.wait_type("extension_ui_request")
+        if request.get("method") != method:
+            raise AssertionError(f"expected UI method {method}, got {request}")
+        rpc.send({"type": "extension_ui_response", "id": request["id"], **reply})
+    response = rpc.wait_id("u1")
+    # The two lifecycle events are emitted from microtasks after the dialog
+    # settles; wait for the handler's final marker before closing.
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        entries = read_log(root)
+        if any(x.get("op") == "flow" and x.get("phase") == "end" for x in entries) \
+                and len([x for x in entries if x.get("hook") == "ui_prompt_end"]) >= 5:
+            break
+        time.sleep(0.01)
+    code, err = rpc.close()
+    log = [x for x in norm(read_log(root), root)
+           if str(x.get("hook", "")).startswith("ui_prompt_") or x.get("op") == "flow"]
+    return {"response": response, "exit": code, "stderr": norm(err, root), "log": log}
+
+
 def diag_scenario(binary, root):
     stage(root, DIAG_EXT)
     rpc = Rpc([binary, "--mode", "rpc", "--offline", "--no-session", "-e", "./ext.ts"],
@@ -1106,6 +1183,7 @@ def main():
                     "auth": auth_scenario(binary, root / "auth"),
                     "turn": turn_scenario(binary, root / "turn", loopback),
                     "diag": diag_scenario(binary, root / "diag"),
+                    "ui": ui_scenario(binary, root / "ui"),
                 }
                 print(json.dumps(results[label], indent=1)[:5000])
             finally:
@@ -1121,35 +1199,6 @@ def main():
     compare("surface.log.length", len(pi_log), len(rust_log))
     for index, (pi_item, rust_item) in enumerate(zip(pi_log, rust_log)):
         op = pi_item.get("op", f"#{index}")
-        if op in {"ctx_keys", "ctx_methods"}:
-            pi_item = {**pi_item,
-                       **({"keys": [k for k in pi_item["keys"] if k not in BASE_CTX_GAPS]}
-                          if "keys" in pi_item else {}),
-                       **({"missingMethods": [m for m in pi_item["missingMethods"]
-                                              if m not in BASE_CTX_GAPS]}
-                          if "missingMethods" in pi_item else {}),
-                       **({"types": {k: v for k, v in pi_item["types"].items()
-                                     if k not in BASE_CTX_GAPS}}
-                          if "types" in pi_item else {})}
-            rust_item = {**rust_item,
-                         **({"keys": [k for k in rust_item["keys"] if k not in BASE_CTX_GAPS]}
-                            if "keys" in rust_item else {}),
-                         **({"missingMethods": [m for m in rust_item["missingMethods"]
-                                                if m not in BASE_CTX_GAPS]}
-                            if "missingMethods" in rust_item else {}),
-                         **({"types": {k: v for k, v in rust_item["types"].items()
-                                       if k not in BASE_CTX_GAPS}}
-                            if "types" in rust_item else {})}
-        if op == "command_ctx_keys":
-            pi_item, rust_item = dict(pi_item), dict(rust_item)
-            for item in (pi_item, rust_item):
-                item["missing"] = [m for m in item["missing"] if m not in COMMAND_CTX_GAPS]
-                item["types"] = {k: v for k, v in item["types"].items()
-                                 if k not in COMMAND_CTX_GAPS}
-                item["keys"] = [k for k in item["keys"] if k not in COMMAND_CTX_GAPS]
-        if op == "api_results":
-            pi_item = {k: v for k, v in pi_item.items() if k != "allOrder"}
-            rust_item = {k: v for k, v in rust_item.items() if k != "allOrder"}
         if op == "model_registry":
             pi_item = {k: v for k, v in pi_item.items() if k != "missing"}
             rust_item = {k: v for k, v in rust_item.items() if k != "missing"}
@@ -1157,22 +1206,6 @@ def main():
             rust_builtin = rust_item.get("values", {}).pop("builtin", [])
         compare(f"surface.{op}", pi_item, rust_item)
 
-    pi_api = next((x for x in pi_log if x.get("op") == "api_results"), {})
-    rust_api = next((x for x in rust_log if x.get("op") == "api_results"), {})
-    pi_order = pi_api.get("allOrder", [])
-    rust_order = rust_api.get("allOrder", [])
-    known_gap("tool_order.surface_index", pi_order.index("surface_tool"),
-              rust_order.index("surface_tool"), 10)
-    if pi_order != rust_order and pi_order.index("surface_tool") == rust_order.index("surface_tool"):
-        compare("tool_order", pi_order, rust_order)
-
-    # Known command-context gaps are asserted explicitly.
-    pi_command = next((x for x in pi_log if x.get("op") == "command_ctx_keys"), {})
-    rust_command = next((x for x in rust_log if x.get("op") == "command_ctx_keys"), {})
-    known_gap("command_ctx", pi_command.get("missing"), rust_command.get("missing"), sorted(COMMAND_CTX_GAPS))
-    pi_base = next((x.get("missingMethods", []) for x in pi_log if x.get("op") == "ctx_keys"), [])
-    rust_base = next((x.get("missingMethods", []) for x in rust_log if x.get("op") == "ctx_keys"), [])
-    known_gap("base_ctx.compact", "compact" in pi_base, "compact" in rust_base, True)
     pi_mr = next((x for x in pi_log if x.get("op") == "model_registry"), {})
     rust_mr = next((x for x in rust_log if x.get("op") == "model_registry"), {})
     compare("model_registry.missing", pi_mr.get("missing"), rust_mr.get("missing"))
@@ -1203,9 +1236,9 @@ def main():
     rust_turn = results["rust"]["turn"]["log"]
     pi_resources = [x for x in pi_turn if x.get("hook") == "resources_discover"]
     rust_resources = [x for x in rust_turn if x.get("hook") == "resources_discover"]
-    known_gap("resources_discover", len(pi_resources), len(rust_resources), 0)
-    pi_turn = [x for x in pi_turn if x.get("hook") != "resources_discover"]
-    rust_turn = [x for x in rust_turn if x.get("hook") != "resources_discover"]
+    compare("turn.resources_discover.count", len(pi_resources), len(rust_resources))
+    for index, (pi_item, rust_item) in enumerate(zip(pi_resources, rust_resources)):
+        compare(f"turn.resources_discover.{index}", pi_item, rust_item)
     compare("turn.log.length", len(pi_turn), len(rust_turn))
     # `provider_stream_event` and `message_start` are adjacent but their order
     # differs. Group by hook so payload parity is still checked event by event.
@@ -1240,6 +1273,11 @@ def main():
                 pi_item = {k: v for k, v in pi_item.items() if k != "systemPromptLen"}
                 rust_item = {k: v for k, v in rust_item.items() if k != "systemPromptLen"}
             compare(f"turn.{hook}.{index}", pi_item, rust_item)
+
+    # --- UI prompt lifecycle ---
+    for key in ["response", "exit", "stderr"]:
+        compare(f"ui.{key}", results["pi"]["ui"][key], results["rust"]["ui"][key])
+    compare("ui.log", results["pi"]["ui"]["log"], results["rust"]["ui"]["log"])
 
     # --- diagnostics ---
     compare("diag.exit", results["pi"]["diag"]["exit"], results["rust"]["diag"]["exit"])

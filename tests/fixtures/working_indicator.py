@@ -1,4 +1,6 @@
 """Drive working animation, provider-stream ownership of stdout, and modal suppression."""
+from pty_helpers import drain_wait
+
 import fcntl
 import os
 from pathlib import Path
@@ -103,7 +105,7 @@ for mode in ["regular", "fullscreen"]:
                 buf.extend(os.read(m,32768))
             assert forbidden not in buf,(mode,forbidden,buf)
         try:
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             os.write(m,b"run\r")
             expect(b"[A] Contacting fixture")
             expect(b"[B] Contacting fixture")
@@ -126,10 +128,10 @@ for mode in ["regular", "fullscreen"]:
             quiet(b"Working")
             (root/"finish").touch()
             assert expect(b"DeltaTwo")==b"DeltaTwo"
-            expect(b"> ")
+            expect(b"\x1b[7m \x1b[0m")
             quiet(b"Working")
             os.write(m,b"/quit\r")
-            assert proc.wait(timeout=20)==0
+            assert drain_wait(proc, 20, m) == 0
         finally:
             if proc.poll() is None:proc.kill()
             os.close(m);os.close(s)

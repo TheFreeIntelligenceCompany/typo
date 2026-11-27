@@ -90,7 +90,7 @@ pub(crate) fn provider_auth_result(
         return Ok((!registry.virtuals.read().unwrap()[id].is_empty())
             .then(|| object! {auth:object!{},source:"virtual"}));
     }
-    let credentials = resources::config(&dir, "auth.json")?;
+    let credentials = resources::auth_config(&dir)?;
     let runtime = registry.api_key(id);
     let record = if runtime.is_some() {
         &Value::Null
@@ -98,7 +98,8 @@ pub(crate) fn provider_auth_result(
         &credentials[id]
     };
     let vars = &record["env"];
-    let mut result = if record["type"] == "oauth" {
+    let kind = crate::connection::stored_kind(record);
+    let mut result = if kind == crate::connection::StoredKind::OAuth {
         if !crate::extensions::oauth::supported(id, &cfg) {
             return Ok(None);
         }
@@ -114,20 +115,32 @@ pub(crate) fn provider_auth_result(
         };
         object! {auth:auth,source:"OAuth"}
     } else {
+        if kind == crate::connection::StoredKind::Unusable {
+            return Ok(None);
+        }
         if !cfg["apiKey"].is_string()
             && (id == "openai-codex" || (!builtin && cfg["oauth"].is_object()))
         {
             return Ok(None);
         }
-        let stored_key = record["key"]
-            .as_str()
-            .filter(|_| record["type"] == "api_key");
+        if kind == crate::connection::StoredKind::ApiKey
+            && record.has_key("key")
+            && !record["key"].is_string()
+        {
+            return Err("Invalid stored API key".into());
+        }
+        let stored_key = record["key"].as_str().filter(|key| {
+            !key.is_empty() && kind == crate::connection::StoredKind::ApiKey
+        });
         let configured = cfg["apiKey"]
             .as_str()
-            .filter(|_| !record.is_object() && runtime.is_none());
-        let key = match (runtime, stored_key, configured) {
+            .filter(|_| kind == crate::connection::StoredKind::Absent && runtime.is_none());
+        let stored = stored_key
+            .and_then(|spec| resolve_value(spec, vars, true).ok())
+            .filter(|key| !key.is_empty());
+        let key = match (runtime, stored, configured) {
             (Some(key), _, _) => Some(key.to_owned()),
-            (_, Some(spec), _) => Some(resolve_value(spec, vars, true)?),
+            (_, Some(key), _) => Some(key),
             (_, _, Some(spec)) => Some(if registered {
                 crate::connection::resolve_described(
                     spec,

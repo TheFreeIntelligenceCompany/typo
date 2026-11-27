@@ -15,7 +15,7 @@ Comparison was made against the official macOS arm64 binary
 | Package | Public exports | Extension host? |
 | --- | --- | --- |
 | `@earendil-works/pi-coding-agent` | `.`, `./rpc-entry`, `./client`, `./experimental/plugin` | Only `.` is a virtual module; the other subpaths are not supplied to extensions |
-| `@earendil-works/pi-agent-core` | `.`, `./package.json` | `.` resolves to an empty module (types only at runtime) |
+| `@earendil-works/pi-agent-core` | `.`, `./package.json` | `.` exports the extension tool-call helper |
 | `@earendil-works/pi-ai` | `.`, `./models`, `./compat`, `./providers/*`, `./api/*`, `./utils/*`, `./oauth`, `./bedrock-provider`, `./bun-oauth` | Root is the compat module; `./compat`, `./oauth`, and `./providers/all` are virtual; other subpaths are unavailable |
 | `@earendil-works/pi-tui` | `main`/`types` only (no `exports` map) | Root only |
 | `@earendil-works/chord`, `pi-client`, `pi-codemode`, `pi-durable`, `pi-evals`, `pi-mcp`, `pi-protocol`, `pi-server`, `pi-telemetry` | Internal workspace packages | Not extension virtual modules |
@@ -98,7 +98,7 @@ not a stable upstream-compatible Rust SDK and do not model Pi's
 | `typebox`, `@sinclair/typebox` | Vendored TypeBox root (`Type`, schemas, etc.) |
 | `typebox/compile`, `@sinclair/typebox/compile` | `Compile`, `Validator`, `Code`, default export |
 | `typebox/value`, `@sinclair/typebox/value` | `Value` namespace, named value helpers, default export |
-| `@earendil-works/pi-agent-core`, `@mariozechner/pi-agent-core` | Empty runtime module; imports resolve, runtime classes remain TS-only |
+| `@earendil-works/pi-agent-core`, `@mariozechner/pi-agent-core` | runToolCall executes extension tools with argument validation, before/after hooks and updates |
 | `@earendil-works/pi-tui`, `@mariozechner/pi-tui` | Rust-backed render-component module (`Text`, `Container`, `Box`, `Spacer`, `SelectList`, `Editor`, `visibleWidth`, `truncateToWidth`, `CURSOR_MARKER`, …) |
 | `@earendil-works/pi-coding-agent` | `Theme`, `theme`, `CustomEditor`, `CONFIG_DIR_NAME`, `getAgentDir`, `DynamicBorder`, key-hint helpers, tool-definition/event helpers |
 | `@mariozechner/pi-coding-agent` | Re-exports the `@earendil-works` module |
@@ -187,8 +187,27 @@ Built-in providers implement the same observable callbacks as Pi 1.0.0:
 - Radius persisted-catalog restore, legacy `gatewayConfig` import, network
   refresh at a custom gateway, abort handling, and config error messages.
 - The image and classifier comparison checks successful calls through the SDK's resolved models, explicit API keys, model headers, per-call overrides and removed headers. Both binaries post to a loopback OpenRouter image endpoint, a TypeSafe classifier endpoint, and a Cloudflare Workers AI endpoint with an account placeholder. Their request contents, authentication, answers, image blocks, and usage agree. The fixture also covers unconfigured, unsupported and cancelled operations.
+- SDK media transport hooks execute JavaScript `fetch`, `onPayload`, and
+  `onResponse` callbacks in the extension host while Rust keeps the request,
+  retry, timeout, and cancellation loop. A parallel three-provider loopback
+  comparison verifies the callback order, custom authorization replacement,
+  payload rewrites, option-header deletion, response status and headers, and
+  one-time payload/response hooks. Retry comparisons cover an image and
+  System One retry after a `retry-after-ms` response, Cloudflare
+  `x-should-retry: false`, a System One maximum-delay rejection, and
+  timeout-once/timeout-final classifier attempts. The same fixture checks
+  abort before dispatch (no callbacks), abort while a custom fetch is waiting
+  (`Request aborted`), and exact callback exception messages with no retry.
+  Image fetch rejections are normalized to the OpenAI client's
+  `Connection error.` just like Pi.
+- `llama.cpp` classifier hooks use the same Rust path, but there is no
+  identical package-SDK entry point on both binaries: the pinned catalog has
+  no llama provider, and the port's virtual `pi-ai` root does not expose
+  `createModels` or `createProvider`. The native llama transport and Code Mode
+  catalog isolation remain covered by the Rust event tests rather than this
+  package differential.
 
-Catalog OAuth login remains a parity gap. Pi exposes interactive OAuth login through each provider object. The Rust CLI has login flows, but its package SDK still returns an error from this callback. The SDK comparison exercises API-key login, stored OAuth resolution and the refresh flows listed above.
+Catalog OAuth login is implemented for the nine bundled OAuth providers (Anthropic, GitHub Copilot, Kimi Code, Meta, OpenAI, OpenAI Codex, OpenRouter, Radius and xAI). The package SDK now runs Pi's provider interaction contracts itself: login-method selects, text and manual-code prompts, authorisation URLs and browser pages, device-code notifications and polling, dynamic-client and device-id checks, callback state validation, credential persistence and cancellation. The native Rust CLI login flows are unchanged, so interactive terminal login still uses the existing transports. The dedicated SDK fixture compares the login surface on both executables; stored resolution and refresh remain covered by the provider-callback fixture.
 
 To reproduce [the SDK bundle](../vendor/pi-ai/models.mjs), run esbuild from
 the pinned upstream checkout's `packages/ai` directory using its installed dependencies.
@@ -215,6 +234,27 @@ between the two runtimes, so both sides normalize it to one canonical message.
 
 ```sh
 python3 tests/reference/package-sdk-provider-callbacks.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+# RESULT: PASS
+```
+
+Interactive OAuth login has its own executable differential at
+[tests/reference/package-sdk-oauth-login.py](../tests/reference/package-sdk-oauth-login.py).
+It replaces the extension's global `fetch` and timer functions with synthetic
+responses and scaled delays, drives both browser callbacks and manual code
+entry, and uses loopback listener checks for the fixed callback ports. It
+compares Anthropic browser/copy-code flows, state mismatch, token errors,
+callback errors and cancellation; OpenRouter permanent-key exchange and token
+errors; Kimi, Meta and xAI device authorization; Kimi and Codex pending,
+`slow_down` and denial poll results; ChatGPT dynamic-client callback, manual
+paste, missing-scope and missing-device-id errors; GitHub Copilot device flow,
+denial and model-policy fallback; and Radius discovery, browser, device and
+discovery-error paths. Exact wall-clock expiry values are not compared; the
+fixture records whether `expires` is present and a rounded lifetime bucket
+instead.
+
+```sh
+python3 tests/reference/package-sdk-oauth-login.py \
   /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
 # RESULT: PASS
 ```
@@ -266,6 +306,7 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
 | `cargo check --locked --offline` | ok |
 | `python3 tests/reference/package-sdk-surface.py <official-pi> target/debug/pi-port` | **PASS** |
 | `python3 tests/reference/package-sdk-provider-callbacks.py <official-pi> target/debug/pi-port` | **PASS** |
+| `python3 tests/reference/package-sdk-oauth-login.py <official-pi> target/debug/pi-port` | **PASS** |
 | `cargo test --locked --offline --test resources` | 67 passed |
 | `cargo test --locked --offline --test packages` | 9 passed |
 
@@ -274,22 +315,33 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
 - **`createAgentSession` / `AgentSession` / managers/runtime classes**: no Rust
   or JavaScript object graph. Use CLI or RPC; the TS class identity,
   constructor options, and in-process callback subscriptions remain TS-only.
-- **`@earendil-works/pi-agent-core` runtime**: imports resolve, but `Agent`,
-  agent-loop classes, and their event types are not implemented at runtime.
-  Only type-only imports erase safely.
+- Official Pi exposes `Agent`, `agentLoop`, `agentLoopContinue`, `runAgentLoop` and
+  `runToolCall` as functions from extensions. The Rust host implements `runToolCall`.
+  The pinned agent-loop suite exercises 37 cases inside the official extension
+  host, including four generated cases. Two exercise the tool-call helper. The
+  remaining cases track the missing agent-loop API. The native CLI's tool
+  scheduling, hook and transcript probes run separately in
+  [agent-loop-suite.py](../tests/reference/agent-loop-suite.py).
 - **Broader `pi-ai` runtime**: root/`compat` provide the registry, core
   transcript/validation helpers, built-in stream factories, and catalog
   getters. Pi's auth, image, faux, environment, and model-runtime registries
   are not complete. `pi-ai/models`, `./api/*`, `./utils/*`,
   `./bedrock-provider`, and `./bun-oauth` are not extension virtual modules
   in Pi either, so extensions cannot rely on them here.
-- **OAuth `login` on catalog providers**: API-key login, stored OAuth
-  resolution, and OAuth refresh work, but `auth.oauth.login` throws
-  `"<provider> OAuth login is only available through the pi login flow"`.
-  Interactive browser/device flows stay in the CLI. `logout` is provided by
-  the bundled collection. The C8 lane still owns the separate
+- **OAuth `login` on catalog providers**: API-key login, interactive
+  browser/device OAuth login, stored OAuth resolution, and OAuth refresh work.
+  `auth.oauth.login` accepts Pi's interaction callbacks and returns the same
+  prompts, notifications, callback outcomes, credentials and errors as Pi. The
+  CLI keeps its native terminal login flows. `logout` is provided by the
+  bundled collection. The C8 lane still owns the separate
   `ctx.modelRegistry` provider-authentication facade.
-- Successful SDK media calls have loopback coverage for three APIs. JavaScript fetch overrides, payload and response hooks, retry timing, and in-flight cancellation still need direct comparisons.
+- SDK media transport hooks are loopback-compared for OpenRouter images,
+  TypeSafe System One, and Cloudflare Workers AI, including retries,
+  timeouts, cancellation, parallel calls, and callback exceptions. A direct
+  `llama.cpp` package-hook comparison remains unavailable because the port's
+  virtual package surface has no mutable Models/provider constructor and the
+  built-in catalog has no llama provider; its native classifier path is still
+  exercised by Rust event tests.
 - Native OAuth refresh for Anthropic, Copilot, OpenAI, Codex, xAI and Meta still needs package-SDK verification.
 - **TUI rendering**: module and argument behavior are present, but exact cell
   painting is outside this assignment. Known differences remain in

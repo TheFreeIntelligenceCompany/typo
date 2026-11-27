@@ -1,4 +1,6 @@
 """Exercise the native completion provider without an extension host."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -43,30 +45,30 @@ for mode in ("regular","fullscreen"):
             os.write(master,keys)
         clear=b"\x01\x0b"
         try:
-            expect("> ",90)
+            expect("\x1b[7m \x1b[0m",90)
             send(b"notes\t")
-            expect('> "notes and drafts/"')
+            expect('"notes and drafts/\x1b[7m"')
             send(b"wo\t")
-            expect('> "notes and drafts/world.md"')
+            expect('"notes and drafts/world.md')
             send(clear+b"see @report")
             expect("→ visible-report.md")
             expect("deep/visible-report.md")
             send(b"\t")
-            expect("> see @deep/visible-report.md ")
+            expect("see @deep/visible-report.md ")
             send(clear+b"/model al")
             expect("→ alpha")
             send(b"\t")
-            expect("> /model fixture/alpha")
+            expect("/model fixture/alpha")
             send(clear+b"/thinking hi")
             expect("→ high")
             send(b"\r")
-            expect("> /thinking high")
+            expect("/thinking high")
             send(clear+b"/login openro")
             expect("→ openrouter")
             expect("OpenRouter")
             send(b"\t")
-            expect("> /login openrouter")
+            expect("/login openrouter")
             send(clear+b"/quit \r")
-            assert child.wait(timeout=10)==0
+            assert drain_wait(child, 10, master) == 0
         finally:
             child.kill();child.wait();os.close(master)

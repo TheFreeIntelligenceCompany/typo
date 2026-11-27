@@ -94,6 +94,7 @@ fn failed_tool(message: impl ToString) -> Value {
     object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
 }
 pub struct Agent {
+    pub(crate) args: Args,
     rpc_selection: Option<std::sync::Arc<std::sync::Mutex<selection::PendingSelection>>>,
     pub(crate) cache_warmer: std::sync::Arc<crate::cache_warmer::CacheWarmer>,
     pub session: Option<session::Session>,
@@ -121,6 +122,7 @@ pub struct AgentSettings {
     #[cfg(any(unix, windows))]
     pub external_editor: String,
     pub fullscreen: bool,
+    pub fullscreen_scrollbar: crate::editor_viewport::Scrollbar,
     pub show_startup_header: bool,
     pub show_startup_details: bool,
     pub verbose: bool,
@@ -128,6 +130,8 @@ pub struct AgentSettings {
     pub skill_commands: bool,
     #[cfg(any(unix, windows))]
     pub autocomplete_max_visible: usize,
+    #[cfg(any(unix, windows))]
+    pub editor_padding_x: usize,
     pub hide_thinking: bool,
     pub output_pad: usize,
     pub show_images: bool,
@@ -197,7 +201,20 @@ impl AgentSettings {
                 .as_usize()
                 .unwrap_or(5)
                 .clamp(3, 20),
+            #[cfg(any(unix, windows))]
+            editor_padding_x: resources
+                .setting("editorPaddingX")
+                .as_u64()
+                .unwrap_or(0)
+                .try_into()
+                .unwrap_or(usize::MAX),
             fullscreen: *resources.setting("tuiMode") != "regular",
+            fullscreen_scrollbar: crate::editor_viewport::Scrollbar::from_setting(
+                resources
+                    .setting("fullscreenScrollbar")
+                    .as_str()
+                    .unwrap_or("auto"),
+            ),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
@@ -240,6 +257,7 @@ impl AgentSettings {
     }
 }
 
+#[derive(Clone)]
 pub struct PromptResources {
     pub providers: crate::catalog::ProviderRegistrations,
     pub resolved_project_trust: bool,
@@ -259,6 +277,41 @@ pub struct PromptResources {
     pub(crate) skills: skills::Skills,
 }
 impl PromptResources {
+    /// Recompute the skills section after `resources_discover` adds skills.
+    pub(crate) fn refresh_skills(&mut self, declared: &[&str]) {
+        let section = self.skills.section(declared);
+        let existing = self.system_message["sections"]
+            .entries()
+            .map(|(name, value)| (name.to_owned(), value.clone()))
+            .collect::<Vec<_>>();
+        // Rebuild the section object so a newly added skills section lands
+        // before cwd, matching system_prompt::build's order. Updating an
+        // existing key in place would otherwise leave a first-time section
+        // after cwd.
+        let mut sections = json::JsonValue::new_object();
+        for (name, value) in existing {
+            if name == "cwd" && !section.is_empty() && !sections.has_key("skills") {
+                sections["skills"] = section.clone().into();
+            }
+            if name == "skills" {
+                if !section.is_empty() {
+                    sections["skills"] = section.clone().into();
+                }
+            } else {
+                sections[name.as_str()] = value;
+            }
+        }
+        if !section.is_empty() && !sections.has_key("skills") {
+            sections["skills"] = section.into();
+        }
+        self.system = sections
+            .entries()
+            .filter_map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.system_message["sections"] = sections;
+    }
+
     pub fn expand(
         &self,
         text: String,
@@ -684,6 +737,7 @@ impl Agent {
             }
         }
         Ok(Self {
+            args: args.clone(),
             session,
             connection,
             scope,
@@ -768,7 +822,7 @@ impl Agent {
         let clear_widgets = sink.mode() == "tui" && event["type"] == "session_shutdown";
         let result = if self.listens(event["type"].as_str().unwrap_or("")) {
             let context = self.extension_context(sink)?;
-            self.lifecycle_with_session_actions(event, context, sink)
+            self.lifecycle_with_session_actions(event.clone(), context, sink)
                 .map(|_| ())
         } else {
             Ok(())
@@ -776,7 +830,141 @@ impl Agent {
         if clear_widgets {
             self.extension_commands().clear_widgets()?;
         }
-        result
+        result?;
+        if event["type"] == "session_start" {
+            let reason = if event["reason"] == "reload" {
+                "reload"
+            } else {
+                "startup"
+            };
+            self.discover_resources(reason, sink)?;
+        }
+        Ok(())
+    }
+
+    /// Ask extensions for temporary resource paths and apply them to the live
+    /// prompt resources. Pi emits this once after every session start.
+    pub(crate) fn discover_resources(&mut self, reason: &str, sink: &Events) -> Result<(), Error> {
+        if !self.listens("resources_discover") {
+            return Ok(());
+        }
+        let result = self.session_event_result(self.discovery_event(reason), sink)?;
+        self.apply_discovered_resources(&result)
+    }
+
+    pub(crate) fn discovery_event(&self, reason: &str) -> Value {
+        object! {type:"resources_discover", cwd:self.settings.shell.cwd.to_string_lossy().as_ref(), reason:reason}
+    }
+
+    pub(crate) fn apply_discovered_resources(&mut self, result: &Value) -> Result<(), Error> {
+        let cwd = self.settings.shell.cwd.clone();
+        let resolve = |raw: &str| -> Option<std::path::PathBuf> {
+            let normalized = crate::path_input::normalize(raw.trim()).ok()?;
+            crate::path_input::resolve(&cwd, &normalized).ok()
+        };
+        let source = |item: &Value| -> (String, Option<std::path::PathBuf>) {
+            let extension_path = item["extensionPath"].as_str().unwrap_or_default();
+            let synthetic =
+                extension_path.starts_with("builtin:") || extension_path.starts_with('<');
+            let label = if synthetic {
+                extension_path.replace(['<', '>'], "")
+            } else {
+                std::path::Path::new(extension_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(|name| {
+                        name.strip_suffix(".ts")
+                            .or_else(|| name.strip_suffix(".js"))
+                            .unwrap_or(name)
+                    })
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(extension_path)
+                    .to_owned()
+            };
+            let base = (!synthetic)
+                .then(|| resolve(extension_path))
+                .flatten()
+                .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+            (format!("extension:{label}"), base)
+        };
+
+        let mut templates_changed = false;
+        for item in result["skillPaths"].members() {
+            let Some(path) = item["path"].as_str().and_then(resolve) else {
+                continue;
+            };
+            let (label, base) = source(item);
+            std::sync::Arc::make_mut(&mut self.prompt_resources)
+                .skills
+                .add_discovered(&path, &label, base.as_deref());
+        }
+        for item in result["promptPaths"].members() {
+            let Some(path) = item["path"].as_str().and_then(resolve) else {
+                continue;
+            };
+            let (label, base) = source(item);
+            std::sync::Arc::make_mut(&mut self.prompt_resources)
+                .templates
+                .add_discovered(&path, &label, base.as_deref());
+            templates_changed = true;
+        }
+
+        let declared: Vec<_> = self
+            .definitions
+            .members()
+            .filter_map(|definition| definition["function"]["name"].as_str())
+            .collect();
+        let skills_changed = result["skillPaths"].members().next().is_some();
+        if skills_changed {
+            let previous = self.prompt_resources.system.clone();
+            std::sync::Arc::make_mut(&mut self.prompt_resources).refresh_skills(&declared);
+            let system = self.prompt_resources.system.clone();
+            let sections = self.prompt_resources.system_message["sections"].clone();
+            if !self.messages.is_empty() && self.messages[0]["role"] == "system" {
+                self.messages[0]["content"] = system.as_str().into();
+                self.messages[0]["sections"] = sections;
+            }
+            self.estimate
+                .replace_system(&previous, &self.definitions, &system, &self.definitions);
+        }
+        if skills_changed || templates_changed {
+            let llama = self
+                .prompt_resources
+                .providers
+                .llama
+                .then(crate::llama::command);
+            let mcp = self.mcp_status().map(|_| crate::mcp::command_metadata());
+            let commands = llama
+                .into_iter()
+                .chain(mcp)
+                .chain(self.prompt_resources.templates.commands.iter().cloned())
+                .chain(self.prompt_resources.skills.commands.iter().cloned())
+                .collect::<Vec<_>>();
+            self.extensions.update_resource_commands(&commands)?;
+        }
+
+        let mut themes = object! {};
+        for item in result["themePaths"].members() {
+            let Some(path) = item["path"].as_str().and_then(resolve) else {
+                continue;
+            };
+            for (name, file, document) in crate::export::discovered_themes(&path) {
+                // Both the pre-existing theme registry and earlier discovery
+                // paths win collisions, matching Pi's first-loaded theme rule.
+                if themes.has_key(&name) || self.settings.theme_files.contains_key(&name) {
+                    continue;
+                }
+                self.settings.theme_files.insert(name.clone(), file.clone());
+                themes[name] = object! {
+                    path: file.to_string_lossy().as_ref(),
+                    document: document
+                };
+            }
+        }
+        if !themes.is_empty() {
+            self.extensions.add_themes(&themes)?;
+        }
+        Ok(())
     }
 
     pub fn before_fork(entry_id: &str, clone: bool) -> Value {
@@ -892,6 +1080,232 @@ impl Agent {
         self.set_tools_expanded(tools_expanded)?;
         self.session_event(object! {"type":"session_start",reason:"reload"}, sink)
     }
+    fn extension_replacement_result(&self, options: &Value, sink: &Events) -> Result<Value, Error> {
+        let mut result = object! {"cancelled":false,"__piStale":true};
+        if options["withSession"] == true {
+            result["__piSessionContext"] = self.extension_context(sink)?;
+            result["__piWithSession"] = true.into();
+        }
+        Ok(result)
+    }
+    fn extension_new_session(&mut self, options: &Value, sink: &Events) -> Result<Value, Error> {
+        if self.session_event_result(Self::before_switch(None), sink)?["cancel"] == true {
+            return Ok(object! {"cancelled":true});
+        }
+        let parent = options["parentSession"].as_str().filter(|s| !s.is_empty());
+        let cwd = self.settings.shell.cwd.clone();
+        let persisted = self
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.path.as_os_str().is_empty());
+        let directory = self
+            .session
+            .as_ref()
+            .and_then(|s| s.path.parent())
+            .map(std::path::Path::to_path_buf)
+            .filter(|_| persisted);
+        let session = if persisted {
+            session::Session::successor(&cwd, directory.as_deref(), parent)?
+        } else {
+            session::Session::memory(None)?
+        };
+        let mut args = self.args.clone();
+        args.session = None;
+        args.session_id = None;
+        args.fork = None;
+        args.resume = false;
+        args.continue_session = false;
+        args.name = None;
+        args.no_session = !persisted;
+        args.provider = self.connection.as_ref().map(|c| c.provider.clone());
+        args.model = self.connection.as_ref().map(|c| c.model.clone());
+        let next = Self::load(&args, Some(session))?;
+        self.replace_session(next, "new", sink)?;
+        self.extension_replacement_result(options, sink)
+    }
+    fn extension_fork(
+        &mut self,
+        entry_id: &str,
+        options: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let position = options["position"].as_str().unwrap_or("before");
+        if !matches!(position, "before" | "at") {
+            return Err("fork position must be \"before\" or \"at\"".into());
+        }
+        let clone = position == "at";
+        let mut event = Self::before_fork(entry_id, clone);
+        event["entryId"] = entry_id.into();
+        if self.session_event_result(event, sink)?["cancel"] == true {
+            return Ok(object! {"cancelled":true});
+        }
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let entry = session
+            .transcript
+            .iter()
+            .rfind(|entry| entry.has_key("id") && entry["id"] == entry_id)
+            .ok_or("Invalid entry ID for forking")?;
+        let (target, selected_text) = if clone {
+            (Some(entry_id), None)
+        } else {
+            if entry["type"] != "message" || entry["message"]["role"] != "user" {
+                return Err("Invalid entry ID for forking".into());
+            }
+            (
+                entry["parentId"].as_str().filter(|id| !id.is_empty()),
+                Some(crate::session_message::user_text(&entry["message"])),
+            )
+        };
+        let branch = session.branch(target, &self.settings.shell.cwd)?;
+        let mut args = self.args.clone();
+        args.provider = None;
+        args.model = None;
+        args.thinking = None;
+        let next = Self::load(&args, Some(branch))?;
+        self.replace_session(next, "fork", sink)?;
+        let mut result = self.extension_replacement_result(options, sink)?;
+        if let Some(text) = selected_text {
+            result["selectedText"] = text.into();
+        }
+        Ok(result)
+    }
+    fn extension_switch_session(
+        &mut self,
+        path: &str,
+        options: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let path = std::path::absolute(crate::path_input::normalize(path)?)?;
+        if self.session_event_result(Self::before_switch(Some(&path)), sink)?["cancel"] == true {
+            return Ok(object! {"cancelled":true});
+        }
+        let path = path.to_str().ok_or("Invalid session path")?;
+        let session = session::Session::open_or_create_at(path)?;
+        session.workspace()?;
+        let mut args = self.args.clone();
+        args.provider = None;
+        args.model = None;
+        args.thinking = None;
+        let next = Self::load(&args, Some(session))?;
+        self.replace_session(next, "resume", sink)?;
+        self.extension_replacement_result(options, sink)
+    }
+    pub(crate) fn extension_navigate_tree(
+        &mut self,
+        target_id: &str,
+        options: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let old_leaf = session.leaf_id().clone();
+        if target_id == old_leaf {
+            return Ok(object! {"cancelled":false});
+        }
+        let target = session
+            .transcript
+            .iter()
+            .rfind(|entry| entry.has_key("id") && entry["id"] == target_id)
+            .cloned()
+            .ok_or_else(|| format!("Entry {target_id} not found"))?;
+        let mut preparation = object! {
+            targetId:target_id,oldLeafId:old_leaf.clone(),userWantsSummary:options["summarize"] == true
+        };
+        let ancestors: std::collections::HashSet<_> =
+            session::branch_entries(&session.transcript, Some(target_id))
+                .filter_map(|entry| entry["id"].as_str())
+                .collect();
+        let mut abandoned = Vec::new();
+        let mut common = Value::Null;
+        for entry in session.branch_entries() {
+            if entry["id"]
+                .as_str()
+                .is_some_and(|id| ancestors.contains(id))
+            {
+                common = entry["id"].clone();
+                break;
+            }
+            abandoned.push(entry);
+        }
+        abandoned.reverse();
+        preparation["commonAncestorId"] = common;
+        preparation["entriesToSummarize"] = abandoned
+            .iter()
+            .map(|entry| (*entry).clone())
+            .collect::<Vec<_>>()
+            .into();
+        if let Some(instructions) = options["customInstructions"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            preparation["customInstructions"] = instructions.into();
+        }
+        if let Some(replace) = options["replaceInstructions"].as_bool() {
+            preparation["replaceInstructions"] = replace.into();
+        }
+        if let Some(label) = options["label"].as_str().filter(|s| !s.is_empty()) {
+            preparation["label"] = label.into();
+        }
+        if self.listens("session_before_tree") {
+            let result = self.session_event_result(
+                object! {"type":"session_before_tree",preparation:preparation.clone()},
+                sink,
+            )?;
+            if result["cancel"] == true {
+                return Ok(object! {"cancelled":true});
+            }
+            if result["summary"].is_object() {
+                preparation["summary"] = result["summary"].clone();
+            }
+            if result.has_key("label") {
+                preparation["label"] = result["label"].clone();
+            }
+        }
+        let (leaf, draft) = if target["type"] == "custom_message" {
+            (
+                target["parentId"].as_str().filter(|id| !id.is_empty()),
+                crate::session_message::user_text(&target),
+            )
+        } else if target["message"]["role"] == "user" {
+            (
+                target["parentId"].as_str().filter(|id| !id.is_empty()),
+                crate::session_message::user_text(&target["message"]),
+            )
+        } else {
+            (target["id"].as_str(), String::new())
+        };
+        let summary = preparation["summary"]
+            .is_object()
+            .then(|| preparation["summary"].clone());
+        if options["summarize"] == true && summary.is_none() {
+            return Err("Branch summarization is unavailable for this extension navigation".into());
+        }
+        let session = self.session.as_mut().ok_or("Missing session")?;
+        let summarized = summary.is_some();
+        session.navigate(leaf, summary)?;
+        let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
+        if summarized {
+            event["summaryEntry"] = session.transcript.last().unwrap().clone();
+            event["fromExtension"] = true.into();
+        }
+        let label = preparation["label"].as_str().filter(|s| !s.is_empty());
+        if let Some(label) = label {
+            let label_target = if summarized {
+                session.leaf_id().clone()
+            } else {
+                target_id.into()
+            };
+            session.append_entry(object! {"type":"label",targetId:label_target,label:label})?;
+        }
+        event["newLeafId"] = session.leaf_id().clone();
+        self.restore_tree_loadout()?;
+        self.rebuild_session_history()?;
+        self.session_event(event, sink)?;
+        let mut result = object! {"cancelled":false};
+        if !draft.trim().is_empty() {
+            result["editorText"] = draft.into();
+        }
+        Ok(result)
+    }
     pub(crate) fn set_tools_expanded(&self, expanded: bool) -> Result<(), Error> {
         self.settings.transcript_display.lock().unwrap().expanded = expanded;
         self.extension_commands().set_tools_expanded(expanded)
@@ -971,6 +1385,29 @@ impl Agent {
             crate::extensions::SessionAction::PreflightTurn(input) => {
                 self.run_preflight_turn(input, sink)?;
                 return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::Compact { options, .. } => {
+                let instructions = options["customInstructions"].as_str();
+                self.compact(instructions, sink)
+                    .map_err(|error| Error::from(error.to_string()))?;
+                return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::NewSession { options } => {
+                return self.extension_new_session(&options, sink);
+            }
+            crate::extensions::SessionAction::Fork { entry_id, options } => {
+                return self.extension_fork(&entry_id, &options, sink);
+            }
+            crate::extensions::SessionAction::NavigateTree { target_id, options } => {
+                return self.extension_navigate_tree(&target_id, &options, sink);
+            }
+            crate::extensions::SessionAction::SwitchSession { path, options } => {
+                return self.extension_switch_session(&path, &options, sink);
+            }
+            crate::extensions::SessionAction::Reload => {
+                let args = self.args.clone();
+                self.reload(&args, sink)?;
+                return Ok(object! {"__piStale":true});
             }
             crate::extensions::SessionAction::Thinking(level) => {
                 self.sync_rpc_selection();
@@ -1815,16 +2252,32 @@ impl Agent {
             None
         };
         let resize = self.settings.resize_images;
-        let mut mutation_queues = std::collections::HashMap::new();
-        let mut mutation_waits = Vec::with_capacity(jobs.len());
-        for (index, (_, name, _, kind)) in jobs.iter().enumerate() {
-            let wait = prepared[index]
-                .as_ref()
-                .filter(|_| *kind == ParallelToolKind::Builtin)
-                .and_then(|args| {
-                    Self::parallel_mutation_wait(&mut mutation_queues, &shell.cwd, name, args)
-                });
-            mutation_waits.push(wait);
+        // Reserve file mutation queues for the whole batch, in call order, so
+        // mutations of one file still settle in the requested order even though
+        // their workers start in parallel.
+        let mut reservations = Vec::with_capacity(jobs.len());
+        for (index, (call, name, _, kind)) in jobs.iter().enumerate() {
+            let reservation = match (prepared[index].as_ref(), *kind) {
+                (Some(args), ParallelToolKind::Builtin) => {
+                    Self::parallel_mutation_reservation(&shell.cwd, name, args)
+                }
+                _ => Ok(None),
+            };
+            match reservation {
+                Ok(reservation) => reservations.push(reservation),
+                Err(error) => {
+                    let message = error.to_string();
+                    let payload =
+                        object! {content:[{"type":"text","text":message.as_str()}],details:{}};
+                    if !already_started {
+                        self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true}, sink)?;
+                    }
+                    ordered[index] = Some((payload, true));
+                    prepared[index] = None;
+                    result_events[index] = None;
+                    reservations.push(None);
+                }
+            }
         }
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -1835,8 +2288,8 @@ impl Agent {
             let mut deferred_sequential = std::collections::VecDeque::<NestedToolRequest>::new();
             let mut deferred_done =
                 std::collections::HashMap::<usize, (Result<Value, String>, bool)>::new();
-            for (index, ((call, name, original_args, kind), wait)) in
-                jobs.iter().zip(mutation_waits.into_iter()).enumerate()
+            for (index, ((call, name, original_args, kind), reservation)) in
+                jobs.iter().zip(reservations.into_iter()).enumerate()
             {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
@@ -1946,8 +2399,9 @@ impl Agent {
                     model.clone()
                 };
                 scope.spawn(move || {
-                    if let Some((Some(previous), _)) = &wait {
-                        let _ = previous.recv();
+                    let mut reservation = reservation;
+                    if let Some(reservation) = &reservation {
+                        reservation.wait();
                     }
                     let ran = !cancel.aborted();
                     let result = if !ran {
@@ -1965,12 +2419,19 @@ impl Agent {
                         )
                     } else {
                         Self::run_parallel_builtin(
-                            name, args, &cancel, &model, resize, &shell, index, &sender, false,
+                            name,
+                            args,
+                            &cancel,
+                            &model,
+                            resize,
+                            &shell,
+                            index,
+                            &sender,
+                            false,
+                            reservation.take(),
                         )
                     };
-                    if let Some((_, release)) = wait {
-                        let _ = release.send(());
-                    }
+                    drop(reservation);
                     let _ = sender.send(ParallelExtensionMessage::Done(
                         index,
                         result.map_err(|e| e.to_string()),
@@ -2109,6 +2570,31 @@ impl Agent {
                         };
                         let cancel = request.cancel.clone();
                         let id = request.id.clone();
+                        let nested_shell = self.contextual_shell(self.selected()?);
+                        let reservation = if is_builtin {
+                            match Self::parallel_mutation_reservation(
+                                &nested_shell.cwd,
+                                &name,
+                                &input,
+                            ) {
+                                Ok(reservation) => reservation,
+                                Err(error) => {
+                                    let result = self.emit_nested_end(
+                                        &parent["id"],
+                                        &name,
+                                        &request.id,
+                                        Err(error),
+                                        sink,
+                                    );
+                                    request
+                                        .reply
+                                        .finish(result.map_err(|error| error.to_string()));
+                                    continue;
+                                }
+                            }
+                        } else {
+                            None
+                        };
                         nested.insert(
                             index,
                             ParallelNestedTool {
@@ -2146,17 +2632,7 @@ impl Agent {
                             Value::Null
                         };
                         let extensions = self.extensions.clone();
-                        let shell = self.contextual_shell(self.selected()?);
-                        let wait = if is_builtin {
-                            Self::parallel_mutation_wait(
-                                &mut mutation_queues,
-                                &shell.cwd,
-                                &name,
-                                &input,
-                            )
-                        } else {
-                            None
-                        };
+                        let shell = nested_shell;
                         let model = if name == "read" {
                             let connection = self.selected()?;
                             crate::context::routed_model(
@@ -2173,8 +2649,9 @@ impl Agent {
                         let sender = sender.clone();
                         let resize = self.settings.resize_images;
                         scope.spawn(move || {
-                            if let Some((Some(previous), _)) = &wait {
-                                let _ = previous.recv();
+                            let mut reservation = reservation;
+                            if let Some(reservation) = &reservation {
+                                reservation.wait();
                             }
                             let ran = !cancel.aborted();
                             let result = if !ran {
@@ -2192,13 +2669,19 @@ impl Agent {
                                 )
                             } else {
                                 Self::run_parallel_builtin(
-                                    &name, &input, &cancel, &model, resize, &shell, index, &sender,
+                                    &name,
+                                    &input,
+                                    &cancel,
+                                    &model,
+                                    resize,
+                                    &shell,
+                                    index,
+                                    &sender,
                                     true,
+                                    reservation.take(),
                                 )
                             };
-                            if let Some((_, release)) = wait {
-                                let _ = release.send(());
-                            }
+                            drop(reservation);
                             let _ = sender.send(ParallelExtensionMessage::Done(
                                 index,
                                 result.map_err(|e| e.to_string()),
@@ -2351,22 +2834,22 @@ impl Agent {
                 .collect(),
         ))
     }
-    fn parallel_mutation_wait(
-        queues: &mut std::collections::HashMap<std::path::PathBuf, std::sync::mpsc::Receiver<()>>,
+    fn parallel_mutation_reservation(
         cwd: &std::path::Path,
         name: &str,
         args: &Value,
-    ) -> Option<(
-        Option<std::sync::mpsc::Receiver<()>>,
-        std::sync::mpsc::Sender<()>,
-    )> {
+    ) -> Result<Option<crate::file_mutation::Reservation>, Error> {
         if !matches!(name, "write" | "edit") {
-            return None;
+            return Ok(None);
         }
-        let path = tools::resolve_path(cwd, args["path"].as_str()?).ok()?;
-        let key = std::fs::canonicalize(&path).unwrap_or(path);
-        let (release, next) = std::sync::mpsc::channel();
-        Some((queues.insert(key, next), release))
+        let Some(path) = args["path"].as_str() else {
+            return Ok(None);
+        };
+        // A path that cannot be resolved is reported by the tool itself.
+        let Ok(path) = tools::resolve_path(cwd, path) else {
+            return Ok(None);
+        };
+        crate::file_mutation::reserve(&path).map(Some)
     }
 
     fn run_parallel_extension(
@@ -2409,9 +2892,10 @@ impl Agent {
         index: usize,
         sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
         report_shell_start: bool,
+        reservation: Option<crate::file_mutation::Reservation>,
     ) -> Result<Value, Error> {
         if !matches!(name, "bash" | "powershell") {
-            return tools::execute_prepared(name, args, cancel, model, resize, shell);
+            return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);
         }
         let command = args["command"]
             .as_str()
@@ -3384,13 +3868,57 @@ impl Agent {
         Ok(())
     }
 
+    pub(crate) fn system_prompt_options_public(&self) -> Value {
+        self.system_prompt_options()
+    }
+    fn system_prompt_options(&self) -> Value {
+        let mut available: Vec<_> = self
+            .definitions
+            .members()
+            .filter_map(|tool| tool["function"]["name"].as_str())
+            .collect();
+        let selected = available.clone();
+        available.extend(self.prompt_resources.available_builtins.iter().copied());
+        available.extend(self.extensions.direct_names());
+        let mcp_active = self.mcp.active_names();
+        available.extend(mcp_active.iter().map(String::as_str));
+        let mut snippets = Value::new_object();
+        let mut guidelines = Value::new_object();
+        if !self.args.no_builtin_tools && !self.args.no_tools {
+            for name in ["codemode", "tool_search"] {
+                if !available.contains(&name) && !self.extensions.registered.contains(name) {
+                    available.push(name);
+                }
+            }
+        }
+        for name in &available {
+            if let Some(prompt) = self.extensions.prompt.get(*name) {
+                snippets[*name] = prompt["snippet"].clone();
+                if let Value::Array(rules) = &prompt["guidelines"]
+                    && !rules.is_empty()
+                {
+                    guidelines[*name] = prompt["guidelines"].clone();
+                }
+            } else if let Some((snippet, rules)) = system_prompt::builtin_prompt(name) {
+                snippets[*name] = snippet.into();
+                if !rules.is_empty() {
+                    guidelines[*name] = rules.to_vec().into();
+                }
+            }
+        }
+        object! {
+            cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
+            selectedTools:selected,toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array()
+        }
+    }
     pub(crate) fn extension_context(&self, sink: &Events) -> Result<Value, Error> {
         let session = self.session.as_ref().ok_or("Missing session")?;
         let context = object! {
             mode:sink.mode(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:session_message::extension_projection(&session.transcript,session.leaf_id().as_str(),self.context_window()),labels:session::resolved_labels(&session.transcript),
             file:session.path.to_str().filter(|p|!p.is_empty()),sessionName:session.name(),thinkingLevel:self.thinking(),
-            model:self.model_description(),systemPrompt:self.messages[0]["content"].clone(),busy:false,pending:false,trusted:self.prompt_resources.trusted
+            model:self.model_description(),systemPrompt:self.messages[0]["content"].clone(),busy:false,pending:false,trusted:self.prompt_resources.trusted,
+            systemPromptOptions:self.system_prompt_options()
         };
         let mut context = context;
         if sink.mode() == "tui" {

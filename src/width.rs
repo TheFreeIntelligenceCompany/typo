@@ -46,7 +46,7 @@ pub(crate) fn grapheme_width(segment: &str) -> usize {
     if segment == "\t" {
         return 3;
     }
-    if segment.is_empty() {
+    if segment.chars().all(char::is_control) {
         return 0;
     }
     // A cluster made only of spacing marks: Pi counts its code points.
@@ -69,14 +69,58 @@ pub(crate) fn grapheme_width(segment: &str) -> usize {
     width
 }
 
-/// Visible width of plain text (no escape sequences), as Pi measures it.
+/// Pi ignores complete CSI styling/cursor sequences and OSC/APC controls when measuring a line.
 pub(crate) fn visible_width(text: &str) -> usize {
+    if text.bytes().all(|byte| matches!(byte, 0x20..=0x7e)) {
+        return text.len();
+    }
+    if text.as_bytes().contains(&0x1b) {
+        static CONTROLS: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(r"(?s:\x1b\[[^mGKHJ]*[mGKHJ]|\x1b[\]_].*?(?:\x07|\x1b\\))")
+                .unwrap()
+        });
+        return CONTROLS
+            .replace_all(text, "")
+            .graphemes(true)
+            .map(grapheme_width)
+            .sum();
+    }
     text.graphemes(true).map(grapheme_width).sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "driven by tests/reference/run-node-suite.mjs on the pinned Pi checkout"]
+    fn upstream_suite_adapter() {
+        let inputs =
+            std::fs::read_to_string(std::env::var_os("PI_UPSTREAM_INPUTS").unwrap()).unwrap();
+        let inputs = json::parse(&inputs).unwrap();
+        let mut results = json::JsonValue::new_array();
+        for call in inputs.members() {
+            let text = call["args"][0].as_str().unwrap();
+            let value = match call["op"].as_str().unwrap() {
+                "visibleWidth" => visible_width(text).into(),
+                "wrapTextWithAnsi" => {
+                    let width = call["args"][1].as_usize().unwrap();
+                    let mut lines = json::JsonValue::new_array();
+                    for row in crate::display_rows::display_rows(text, width) {
+                        lines.push(row.text(text)).unwrap();
+                    }
+                    lines
+                }
+                op => panic!("unsupported upstream operation {op}"),
+            };
+            results.push(value).unwrap();
+        }
+        std::fs::write(
+            std::env::var_os("PI_UPSTREAM_OUTPUTS").unwrap(),
+            results.dump(),
+        )
+        .unwrap();
+    }
 
     #[test]
     fn regional_indicators_and_streaming_emoji_match_pi() {

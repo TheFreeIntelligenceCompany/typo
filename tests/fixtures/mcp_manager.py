@@ -1,4 +1,6 @@
 """Exercise live MCP settings and verify their persistence through the terminal."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -34,7 +36,7 @@ with tempfile.TemporaryDirectory() as directory:
         def send(text):
             os.write(master, text.encode())
         try:
-            expect("> ")
+            expect("\x1b[7m \x1b[0m")
             send("/mcp \r")
             expect("MCP servers")
             expect("docs")
@@ -42,7 +44,7 @@ with tempfile.TemporaryDirectory() as directory:
             expect("MCP server docs")
             expect("Enable")
             send("\r")
-            expect("> ")
+            expect("\x1b[7m \x1b[0m")
             assert json.loads(config.read_text())["mcpServers"]["docs"]["enabled"] is True
             send("/mcp \r")
             expect("MCP servers")
@@ -52,7 +54,7 @@ with tempfile.TemporaryDirectory() as directory:
             send("Exposure\r")
             expect("Exposure of docs")
             send("hidden\r")
-            expect("> ")
+            expect("\x1b[7m \x1b[0m")
             deadline = time.monotonic() + 6
             while json.loads(config.read_text())["mcpServers"]["docs"]["exposure"] != "hidden":
                 assert time.monotonic() < deadline, (config.read_text(), bytes(output[-1800:]))
@@ -68,7 +70,7 @@ with tempfile.TemporaryDirectory() as directory:
             expect("echo")
             send("\r")
             send("/quit\r")
-            assert child.wait(timeout=8) == 0
+            assert drain_wait(child, 8, master) == 0
         finally:
             if child.poll() is None:
                 child.kill()

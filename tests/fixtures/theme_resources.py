@@ -1,4 +1,5 @@
 """Check theme discovery: shallow CLI/auto roots, recursive configured roots, names."""
+import errno
 import json
 import os
 import pty
@@ -21,9 +22,14 @@ with tempfile.TemporaryDirectory() as temp:
     extension = root / "themes.mjs"
     extension.write_text(
         'import {writeFileSync} from "node:fs";\n'
-        'export default pi=>{pi.on("session_start",(_event,ctx)=>{'
+        'export default pi=>{const capture=ctx=>{'
         'writeFileSync(process.env.THEME_OUT,JSON.stringify(ctx.ui.getAllThemes()));'
-        'ctx.shutdown();});};\n'
+        'ctx.shutdown();};'
+        'if(process.env.DISCOVERY_PATH){'
+        'pi.on("resources_discover",e=>{writeFileSync(process.env.THEME_OUT+".ready",e.reason);'
+        'return {themePaths:[process.env.DISCOVERY_PATH+"/"+e.reason]};});'
+        'pi.registerCommand("capture-themes",{handler:(_args,ctx)=>capture(ctx)});'
+        '}else pi.on("session_start",(_event,ctx)=>capture(ctx));};\n'
     )
 
     def write_theme(path, name=None, accent="#123456"):
@@ -36,7 +42,7 @@ with tempfile.TemporaryDirectory() as temp:
             document["name"] = name
         path.write_text(json.dumps(document))
 
-    def run(label, args, settings=None, preserve_agent=False):
+    def run(label, args, settings=None, preserve_agent=False, discovery_path=None):
         if not preserve_agent:
             shutil.rmtree(agent)
         agent.mkdir(exist_ok=True)
@@ -53,6 +59,8 @@ with tempfile.TemporaryDirectory() as temp:
             COLORTERM="truecolor",
             THEME_OUT=str(out),
         )
+        if discovery_path:
+            env["DISCOVERY_PATH"] = str(discovery_path)
         child = subprocess.Popen(
             [sys.argv[1], "--offline", "--no-session", "--tui-mode", "regular",
              "-e", str(extension), *args],
@@ -64,12 +72,27 @@ with tempfile.TemporaryDirectory() as temp:
         )
         os.close(s)
         end = time.monotonic() + 30
+        command_phase = "startup"
         try:
             while time.monotonic() < end and child.poll() is None:
-                select.select([m], [], [], 0.2)
-            if child.poll() is None:
-                child.terminate()
-            child.wait(5)
+                if discovery_path:
+                    marker = Path(str(out) + ".ready")
+                    reason = marker.read_text() if marker.exists() else ""
+                    if reason == "startup" and command_phase == "startup":
+                        os.write(m, b"/reload\r")
+                        command_phase = "reload"
+                    elif reason == "reload" and command_phase == "reload":
+                        os.write(m, b"/capture-themes\r")
+                        command_phase = "captured"
+                if select.select([m], [], [], 0.1)[0]:
+                    try:
+                        if not os.read(m, 32768):
+                            break
+                    except OSError as error:
+                        if error.errno != errno.EIO:
+                            raise
+                        break
+            child.wait(timeout=max(0.1, end - time.monotonic()))
         finally:
             if child.poll() is None:
                 child.kill()
@@ -103,3 +126,12 @@ with tempfile.TemporaryDirectory() as temp:
         "configured", [], {"themes": [str(configured)]}
     )]
     assert names == ["system", "configured-deep", "configured-top", "dark", "light"], names
+
+
+    discovered = work / "discovered-themes"
+    write_theme(discovered / "startup" / "sample.json", "startup-theme")
+    write_theme(discovered / "reload" / "sample.json", "hook-theme")
+    found = run("discovered", [], discovery_path=discovered)
+    matches = [theme for theme in found if theme["name"] == "hook-theme"]
+    assert len(matches) == 1 and Path(matches[0]["path"]).samefile(discovered / "reload" / "sample.json"), found
+    assert "startup-theme" not in {theme["name"] for theme in found}, found

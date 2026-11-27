@@ -1,4 +1,6 @@
 """Test MCP sign-in, logout, and cancellation against a local OAuth server."""
+from pty_helpers import drain_wait
+
 import http.server
 import json
 import os
@@ -82,7 +84,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
         out, buffer = (buffer[:index], buffer[index:])
         return out
     try:
-        expect(b'> ')
+        expect(b'\x1b[7m \x1b[0m')
         for mode in ['callback', 'paste']:
             os.write(master, b'/mcp login docs\r')
             shown = expect(b'press Escape to cancel.')
@@ -93,21 +95,22 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
                 with urllib.request.urlopen(redirect, timeout=5) as callback:
                     assert callback.status == 200
             else:
-                os.write(master, redirect.encode() + b'\r')
+                # Identity providers can include lengthy state or auxiliary fields.
+                os.write(master, redirect.encode() + b'&scope=' + b'x' * 640 + b'\r')
             expect(b'Signed in to MCP server "docs" (1 tools).')
             assert 'fixture-token' in (root / 'mcp-auth.json').read_text()
-            expect(b'> ')
+            expect(b'\x1b[7m \x1b[0m')
             os.write(master, b'/mcp logout docs\r')
             expect(b'Signed out')
-            expect(b'> ')
+            expect(b'\x1b[7m \x1b[0m')
         os.write(master, b'/mcp login docs\r')
         expect(b'press Escape to cancel.')
         os.write(master, b'\x1b')
         expect(b'Sign-in cancelled')
-        expect(b'> ')
+        expect(b'\x1b[7m \x1b[0m')
         assert 'fixture-token' not in (root / 'mcp-auth.json').read_text()
         os.write(master, b'/quit\r')
-        assert proc.wait(timeout=8) == 0
+        assert drain_wait(proc, 8, master) == 0
     finally:
         if proc.poll() is None:
             proc.kill()

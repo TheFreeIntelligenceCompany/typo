@@ -74,6 +74,30 @@ impl Query {
         }
         Self::Words(words)
     }
+    /// Parse a preference-picker query with Pi's fuzzyFilter token rules:
+    /// whitespace and `/` separate tokens, and every token must match.
+    fn parse_filter(query: &str) -> Self {
+        let query = query.trim();
+        if let Some(pattern) = query.strip_prefix("re:") {
+            let pattern = pattern.trim();
+            return Self::Regex(
+                (!pattern.is_empty())
+                    .then(|| {
+                        regex_lite::RegexBuilder::new(pattern)
+                            .case_insensitive(true)
+                            .build()
+                            .ok()
+                    })
+                    .flatten(),
+            );
+        }
+        Self::Words(
+            crate::fuzzy::tokens(query)
+                .into_iter()
+                .map(|word| (false, word))
+                .collect(),
+        )
+    }
     fn score(&self, text: &str) -> Option<i64> {
         match self {
             Self::Regex(re) => re.as_ref()?.find(text).map(|m| m.start() as i64),
@@ -565,7 +589,7 @@ fn select_preference(
     let mut cursor = 0;
     let mut retain_selection = None;
     loop {
-        let filter = Query::parse(&query);
+        let filter = Query::parse_filter(&query);
         let mut rows: Vec<_> = search
             .iter()
             .enumerate()
@@ -979,6 +1003,24 @@ mod tests {
         assert!(
             crate::fuzzy::score_word("issue", "issue")
                 < crate::fuzzy::score_word("open issues", "issue")
+        );
+    }
+
+    #[test]
+    fn preference_filter_splits_provider_model_queries_on_slashes() {
+        let label = "openai-codex/gpt-5.5  gpt-5.5";
+        for query in ["openai-codex/gpt-5.5", "gpt-5.5/openai-codex"] {
+            assert!(Query::parse_filter(query).score(label).is_some(), "{query}");
+        }
+        assert!(
+            Query::parse_filter("gpt-5.5/openai-codex")
+                .score("openai-codex/gpt-5.5")
+                .is_some()
+        );
+        assert!(
+            Query::parse_filter("gpt-5.5/anthropic")
+                .score(label)
+                .is_none()
         );
     }
 

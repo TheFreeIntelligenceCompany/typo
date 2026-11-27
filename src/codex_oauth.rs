@@ -64,10 +64,6 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
     )
 }
 
-pub(crate) fn api_key(stored: &Value) -> Result<String, Error> {
-    Ok(required(stored, "access")?.to_owned())
-}
-
 #[cfg(any(unix, windows))]
 mod interactive {
     use super::*;

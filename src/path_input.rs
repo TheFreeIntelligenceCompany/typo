@@ -2,6 +2,19 @@
 use crate::Error;
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(any(windows, test))]
+pub(crate) fn canonical_windows_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(network) = path.strip_prefix(r"\\?\UNC\") {
+        std::borrow::Cow::Owned(format!(r"\\{network}"))
+    } else {
+        std::borrow::Cow::Borrowed(
+            path.strip_prefix(r"\\?\")
+                .filter(|path| path.as_bytes().get(1) == Some(&b':'))
+                .unwrap_or(path),
+        )
+    }
+}
+
 fn resolve_home(
     explicit: Option<std::ffi::OsString>,
     fallback: Option<PathBuf>,

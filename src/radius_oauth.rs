@@ -27,11 +27,7 @@ fn request(
         url::Url::parse(&format!("https://{gateway}"))?
     };
     let endpoint = gateway_url.join(&format!("/v1/oauth{path}"))?;
-    let mut form = fields.to_vec();
-    if !fields.is_empty() {
-        form.push(("client_id", CLIENT));
-    }
-    crate::oauth_http::request(&endpoint, &form, cancel, 15)
+    crate::oauth_http::request(&endpoint, fields, cancel, 15)
 }
 
 fn checked(response: (u16, Value)) -> Result<Value, Error> {
@@ -49,15 +45,32 @@ fn checked(response: (u16, Value)) -> Result<Value, Error> {
 
 fn credential(response: (u16, Value)) -> Result<Value, Error> {
     let body = checked(response)?;
-    let lifetime = body["expires_in"]
-        .as_u64()
-        .ok_or("Missing expires_in in Radius OAuth response")?;
-    let expires = crate::session::millis()
-        .saturating_add(lifetime.saturating_mul(1000))
-        .saturating_sub(60_000);
-    let mut record = object! { "type":"oauth",access:required(&body,"access_token")?,refresh:required(&body,"refresh_token")?,expires:expires };
-    if let Some(scope) = body["scope"].as_str() {
-        record["scope"] = scope.into();
+    // `response.json()` rejects malformed and literal-null bodies before the
+    // fields are read; objects (including `{}`) are accepted as-is.
+    if body.is_null() {
+        return Err("Invalid Radius OAuth response".into());
+    }
+    // `requestOAuthToken` copies the response fields as-is and computes
+    // `Date.now() + Number(expires_in) * 1000 - 60_000`; a missing field is
+    // `undefined` (omitted from the stored JSON) and a missing or non-numeric
+    // `expires_in` becomes NaN (serialized as null). No field is required.
+    let lifetime = if body.has_key("expires_in") {
+        crate::extensions::oauth::js_number(&body["expires_in"])
+    } else {
+        f64::NAN
+    };
+    let expires = crate::session::millis() as f64 + lifetime * 1000.0 - 60_000.0;
+    let mut record = object! { "type":"oauth", expires: expires };
+    for field in ["access_token", "refresh_token", "scope"] {
+        if body.has_key(field) {
+            record[if field == "access_token" {
+                "access"
+            } else if field == "refresh_token" {
+                "refresh"
+            } else {
+                "scope"
+            }] = body[field].clone();
+        }
     }
     Ok(record)
 }
@@ -67,19 +80,21 @@ pub(crate) fn refresh(
     stored: &Value,
     cancel: &Cancellation,
 ) -> Result<Value, Error> {
+    let refresh = if stored.has_key("refresh") {
+        crate::extensions::oauth::js_string(&stored["refresh"])
+    } else {
+        "undefined".to_owned()
+    };
     credential(request(
         gateway,
         "/token",
         &[
             ("grant_type", "refresh_token"),
-            ("refresh_token", required(stored, "refresh")?),
+            ("client_id", CLIENT),
+            ("refresh_token", &refresh),
         ],
         || cancel.aborted(),
     )?)
-}
-
-pub(crate) fn api_key(stored: &Value) -> Result<String, Error> {
-    Ok(required(stored, "access")?.to_owned())
 }
 
 #[cfg(any(unix, windows))]
@@ -89,7 +104,7 @@ mod interactive {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
     use std::{
-        io::{BufRead, BufReader, Read, Write},
+        io::Write,
         net::TcpListener,
         thread,
         time::{Duration, Instant},
@@ -194,23 +209,21 @@ mod interactive {
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false)?;
                     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-                    let mut line = String::new();
-                    if BufReader::new((&mut stream).take(8192))
-                        .read_line(&mut line)
-                        .is_err()
-                    {
+                    let Some(line) = crate::oauth_http::callback_request(&stream) else {
                         continue;
-                    }
+                    };
                     let (status, result) = callback(&line, &state, |code| {
                         credential(request(
                             gateway,
                             "/token",
                             &[
                                 ("grant_type", "authorization_code"),
+                                ("client_id", CLIENT),
+                                ("redirect_uri", REDIRECT),
                                 ("code", code),
                                 ("code_verifier", &verifier),
-                                ("redirect_uri", REDIRECT),
                             ],
                             || cancelled(term),
                         )?)
@@ -301,9 +314,12 @@ mod interactive {
     }
 
     fn device(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
-        let device = checked(request(gateway, "/device", &[("scope", SCOPE)], || {
-            cancelled(term)
-        })?)?;
+        let device = checked(request(
+            gateway,
+            "/device",
+            &[("client_id", CLIENT), ("scope", SCOPE)],
+            || cancelled(term),
+        )?)?;
         let id = required(&device, "device_code")?;
         let code = required(&device, "user_code")?
             .chars()
@@ -329,6 +345,7 @@ mod interactive {
                 "/token",
                 &[
                     ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                    ("client_id", CLIENT),
                     ("device_code", id),
                 ],
                 || cancelled(term),

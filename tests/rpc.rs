@@ -6875,7 +6875,7 @@ fn skill_read_failures_report_the_path_and_preserve_direct_and_queued_input() {
         }
         fs::write(
             dir.join("skills/alpha/SKILL.md"),
-            "---\ndescription: Demo\n---\nLoaded",
+            "---\nname: reread\ndescription: Demo\n---\nLoaded",
         )
         .unwrap();
         std::os::unix::fs::symlink("../alpha/SKILL.md", dir.join("skills/beta/SKILL.md")).unwrap();
@@ -6886,20 +6886,22 @@ fn skill_read_failures_report_the_path_and_preserve_direct_and_queued_input() {
         .filter(|c| c["sourceInfo"]["source"] != "builtin")
         .collect();
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0]["name"], "skill:alpha");
+    assert_eq!(commands[0]["name"], "skill:reread");
+    let path = commands[0]["sourceInfo"]["path"].as_str().unwrap().to_owned();
     let skill = c.dir.join("skills/alpha/SKILL.md");
+    assert_eq!(std::path::Path::new(&path).canonicalize().unwrap(), skill.canonicalize().unwrap());
     fs::write(&skill, "---\ndescription: [broken\n---\nInvalid").unwrap();
-    c.send(object! {"type":"steer",id:"queue",message:"/skill:alpha queued"});
+    c.send(object! {"type":"steer",id:"queue",message:"/skill:reread queued"});
     let failure = c.until("type", "extension_error");
     assert_eq!(failure["event"], "skill_expansion");
-    assert_eq!(failure["extensionPath"], skill.to_str().unwrap());
+    assert_eq!(failure["extensionPath"], path.as_str());
     assert_eq!(
         c.until("type", "queue_update")["steering"][0],
-        "/skill:alpha queued"
+        "/skill:reread queued"
     );
     assert_eq!(c.until("id", "queue")["success"], true);
     fs::remove_file(&skill).unwrap();
-    c.send(object! {"type":"prompt",message:"/skill:alpha direct"});
+    c.send(object! {"type":"prompt",message:"/skill:reread direct"});
     c.until("type", "extension_error");
     c.until("type", "agent_start");
     c.until("type", "agent_settled");
@@ -6911,7 +6913,7 @@ fn skill_read_failures_report_the_path_and_preserve_direct_and_queued_input() {
         .collect();
     assert_eq!(
         users,
-        [Some("/skill:alpha direct"), Some("/skill:alpha queued")]
+        [Some("/skill:reread direct"), Some("/skill:reread queued")]
     );
 }
 

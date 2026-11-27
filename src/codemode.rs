@@ -536,7 +536,7 @@ pub fn execute(
                                     update(&calls)?;
                                     let complete = events.clone();
                                     scope.spawn(move || {
-                                        let result = request.execute(nested);
+                                        let result = request.execute(nested, None);
                                         let _ = complete.send(WorkerEvent::Model { reply, result });
                                     });
                                 }

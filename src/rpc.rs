@@ -53,7 +53,12 @@ pub enum Input {
     Settling,
     LaunchAfterSettled(PreflightInput),
     Finished(Box<Agent>, Option<String>),
-    Compacted(Box<Agent>, Value, Result<Value, crate::compaction::Failure>),
+    Compacted(
+        Box<Agent>,
+        Value,
+        Result<Value, crate::compaction::Failure>,
+        Option<Value>,
+    ),
     BashUpdate(u64, Value),
     BashDone(u64, Value, Result<Value, String>),
     WaitForIdle(u64, Value),
@@ -332,7 +337,14 @@ impl Server {
         self.messages = crate::session_message::project(branch)?;
         Ok(())
     }
-    fn bind(&mut self, mut agent: Box<Agent>) -> Result<(), Error> {
+    fn bind(&mut self, agent: Box<Agent>) -> Result<(), Error> {
+        self.bind_preserving(agent, None)
+    }
+    fn bind_preserving(
+        &mut self,
+        mut agent: Box<Agent>,
+        preserve: Option<u64>,
+    ) -> Result<(), Error> {
         if agent.session.is_none() {
             agent.session = Some(Session::memory(self.args.session_id.as_deref())?)
         }
@@ -358,8 +370,10 @@ impl Server {
             .clone()
             .or_else(|| agent.settings.theme.clone());
         self.tools = tools.clone();
-        for cancel in self.active_commands.values() {
-            cancel.abort();
+        for (seq, cancel) in &self.active_commands {
+            if preserve != Some(*seq) {
+                cancel.abort();
+            }
         }
         self.extension_commands = agent.extension_commands().clone();
         self.commands = agent.commands();
@@ -395,7 +409,37 @@ impl Server {
         self.agent = Some(agent);
         Ok(())
     }
-    fn replace(&mut self, mut session: Session, reason: &str) -> Result<(), Error> {
+    fn discover_resources(&mut self, reason: &str) -> Result<(), Error> {
+        if !self.listens("resources_discover") {
+            return Ok(());
+        }
+        let event = self.idle()?.discovery_event(reason);
+        let resources = self.session_hook(event)?;
+        let agent = self.agent.as_mut().ok_or("Agent is busy")?;
+        agent.apply_discovered_resources(&resources)?;
+        self.prompt_resources = agent.prompt_resources.clone();
+        self.system_prompt = agent.export_context().0.clone();
+        self.commands = agent.commands();
+        if let Some(alias) = &self.extension_commands.llama_command
+            && let Some(command) = self
+                .commands
+                .iter_mut()
+                .find(|command| command["sourceInfo"]["path"] == "builtin:llama.cpp")
+        {
+            command["name"] = alias.as_str().into();
+        }
+        self.theme_files = agent.settings.theme_files.clone();
+        Ok(())
+    }
+    fn replace(&mut self, session: Session, reason: &str) -> Result<(), Error> {
+        self.replace_preserving(session, reason, None)
+    }
+    fn replace_preserving(
+        &mut self,
+        mut session: Session,
+        reason: &str,
+        preserve: Option<u64>,
+    ) -> Result<(), Error> {
         let (shutdown, start) = self.idle()?.replacement_events(Some(&session), reason);
         self.session_hook(shutdown)?;
         self.finish_outgoing_bash()?;
@@ -403,12 +447,13 @@ impl Server {
             session.accept_reopen_appends(self.idle()?.session.as_ref().unwrap());
         }
         let next = Agent::load(&self.args, Some(session))?;
-        self.bind(Box::new(next))?;
+        self.bind_preserving(Box::new(next), preserve)?;
         if reason == "resume" {
             self.args.relative_session_dir = None;
         }
         self.relative_session_file = self.args.relative_session_dir.is_some();
-        self.session_hook(start).map(|_| ())
+        self.session_hook(start)?;
+        self.discover_resources("startup")
     }
 
     fn notify_session(&mut self, event: Value) -> Result<(), Error> {
@@ -499,10 +544,22 @@ impl Server {
                     self.session_hook_results.insert(id, result);
                 }
                 Input::SessionHookAction(request, reply) => {
-                    let result = self
-                        .apply_extension_action(request)
-                        .map_err(|error| error.to_string());
-                    let _ = reply.send(result);
+                    if let crate::extensions::SessionAction::Compact {
+                        options,
+                        operation_id,
+                    } = request
+                    {
+                        let result = self
+                            .start_extension_compaction(options, operation_id)
+                            .map(|()| object! {"__piPending":true})
+                            .map_err(|error| error.to_string());
+                        let _ = reply.send(result);
+                    } else {
+                        let result = self
+                            .apply_extension_action(request)
+                            .map_err(|error| error.to_string());
+                        let _ = reply.send(result);
+                    }
                 }
                 Input::SessionUpdate(update) => {
                     if update["type"] == "extension_shutdown" {
@@ -650,23 +707,33 @@ impl Server {
         Ok(())
     }
 
-    fn handle_extension_action(
+    fn apply_extension_replacement(
         &mut self,
-        seq: u64,
-        request: crate::extensions::SessionAction,
+        seq: Option<u64>,
+        target: Replacement,
+        options: &Value,
     ) -> Result<Value, Error> {
-        if self
-            .active_commands
-            .get(&seq)
-            .is_none_or(|cancel| cancel.aborted())
-        {
-            return Err("Extension command cancelled".into());
+        let selected_text = target.selected_text.clone();
+        self.replace_preserving(target.session, target.reason, seq)?;
+        let mut result = object! {"cancelled":false,"__piStale":true};
+        if let Some(text) = selected_text {
+            result["selectedText"] = text.into();
         }
-        self.apply_extension_action(request)
+        if options["withSession"] == true {
+            result["__piSessionContext"] = self.command_context();
+            result["__piWithSession"] = true.into();
+        }
+        Ok(result)
     }
-
     fn apply_extension_action(
         &mut self,
+        request: crate::extensions::SessionAction,
+    ) -> Result<Value, Error> {
+        self.apply_extension_action_on(None, request)
+    }
+    fn apply_extension_action_on(
+        &mut self,
+        seq: Option<u64>,
         request: crate::extensions::SessionAction,
     ) -> Result<Value, Error> {
         let model = match request {
@@ -787,6 +854,66 @@ impl Server {
                     self.start_extension_input(StartedInput::ExtensionUser(prompt, expand))?;
                 }
                 return Ok(Value::Null);
+            }
+            crate::extensions::SessionAction::Compact { .. } => {
+                return Err("Compaction is unavailable from this session hook".into());
+            }
+            crate::extensions::SessionAction::NewSession { options } => {
+                let cmd =
+                    object! {"type":"new_session",parentSession:options["parentSession"].clone()};
+                let Some(target) = self.prepare_switch(&cmd)? else {
+                    return Ok(object! {"cancelled":true});
+                };
+                return self.apply_extension_replacement(seq, target, &options);
+            }
+            crate::extensions::SessionAction::Fork { entry_id, options } => {
+                let cmd =
+                    object! {"type":"fork",entryId:entry_id,position:options["position"].clone()};
+                let Some(target) = self.prepare_fork(&cmd)? else {
+                    return Ok(object! {"cancelled":true});
+                };
+                return self.apply_extension_replacement(seq, target, &options);
+            }
+            crate::extensions::SessionAction::SwitchSession { path, options } => {
+                let cmd = object! {"type":"switch_session",sessionPath:path};
+                let Some(target) = self.prepare_switch(&cmd)? else {
+                    return Ok(object! {"cancelled":true});
+                };
+                return self.apply_extension_replacement(seq, target, &options);
+            }
+            crate::extensions::SessionAction::Reload => {
+                let Some(mut agent) = self.agent.take() else {
+                    return Err("Wait for the current response to finish before reloading.".into());
+                };
+                let args = self.args.clone();
+                let mut sink = Events::new(true);
+                sink.channel = Some(self.sender.clone());
+                sink.cancel = self.cancel.clone();
+                sink.queue = Some(self.queue.clone());
+                agent.reload(&args, &sink)?;
+                self.bind_preserving(agent, seq)?;
+                return Ok(object! {"__piStale":true});
+            }
+            crate::extensions::SessionAction::NavigateTree { target_id, options } => {
+                if self.state["isStreaming"] == true {
+                    return Err("Wait for the current response to finish before navigating the session tree.".into());
+                }
+                if self.state["isCompacting"] == true {
+                    return Err("Wait for the current compaction or tree navigation to finish before navigating the session tree.".into());
+                }
+                let mut sink = Events::new(true);
+                sink.channel = Some(self.sender.clone());
+                sink.cancel = self.cancel.clone();
+                sink.queue = Some(self.queue.clone());
+                let mut result = self
+                    .idle()?
+                    .extension_navigate_tree(&target_id, &options, &sink)?;
+                let agent = self.agent.as_ref().ok_or("Missing agent")?;
+                let session = agent.session.as_ref().ok_or("Missing session")?;
+                self.entries = session.transcript.clone();
+                self.messages = session.projected_messages()?;
+                result["__piSessionContext"] = self.command_context();
+                return Ok(result);
             }
             crate::extensions::SessionAction::PreflightTurn(_) => unreachable!(),
         };
@@ -1228,7 +1355,32 @@ impl Server {
         Ok(())
     }
     fn start_compaction(&mut self, cmd: Value) -> Result<(), Error> {
+        let instructions = cmd["customInstructions"].as_str().map(str::to_owned);
+        self.start_compaction_inner(cmd, instructions, None)
+    }
+    fn start_extension_compaction(
+        &mut self,
+        options: Value,
+        operation_id: Value,
+    ) -> Result<(), Error> {
+        let instructions = options["customInstructions"].as_str().map(str::to_owned);
+        self.start_compaction_inner(Value::Null, instructions, Some(operation_id))
+    }
+    fn start_compaction_inner(
+        &mut self,
+        cmd: Value,
+        instructions: Option<String>,
+        operation_id: Option<Value>,
+    ) -> Result<(), Error> {
         let Some(mut agent) = self.agent.take() else {
+            if operation_id.is_some() {
+                let message = if self.pending_compact.is_some() {
+                    "Compaction in progress"
+                } else {
+                    "Wait for the current response to finish before compacting."
+                };
+                return Err(message.into());
+            }
             if self.pending_compact.is_some() {
                 return write(response(&cmd, Err("Compaction in progress".into())));
             }
@@ -1247,8 +1399,8 @@ impl Server {
         sink.cancel = cancel;
         sink.queue = Some(self.queue.clone());
         thread::spawn(move || {
-            let result = agent.compact(cmd["customInstructions"].as_str(), &sink);
-            let _ = tx.send(Input::Compacted(agent, cmd, result));
+            let result = agent.compact(instructions.as_deref(), &sink);
+            let _ = tx.send(Input::Compacted(agent, cmd, result, operation_id));
         });
         Ok(())
     }
@@ -1293,12 +1445,18 @@ impl Server {
         } else {
             cmd["entryId"].clone()
         };
-        let mut event = Agent::before_fork(entry_id.as_str().unwrap_or(""), clone);
+        let position = cmd["position"]
+            .as_str()
+            .unwrap_or(if clone { "at" } else { "before" });
+        if !matches!(position, "before" | "at") {
+            return Err("fork position must be \"before\" or \"at\"".into());
+        }
+        let mut event = Agent::before_fork(entry_id.as_str().unwrap_or(""), position == "at");
         event["entryId"] = entry_id.clone();
         if self.before_fork_hook && self.dispatch_session_hook(event)?["cancel"] == true {
             return Ok(None);
         }
-        let (target, selected_text) = if clone {
+        let (target, selected_text) = if position == "at" {
             (Some(entry_id), None)
         } else {
             let entry = self
@@ -1382,7 +1540,8 @@ impl Server {
         object! {mode:"rpc",header:self.header.clone(),entries:self.entries.clone(),leafId:leaf.cloned(),
         projection:crate::session_message::extension_projection(&self.entries,leaf.and_then(Value::as_str),self.context_window()),labels:crate::session::resolved_labels(&self.entries),
         file:self.state["sessionFile"].clone(),sessionName:self.state["sessionName"].clone(),
-        model:self.state["model"].clone(),thinkingLevel:self.state["thinkingLevel"].clone(),systemPrompt:self.system_prompt.clone(),busy:self.state["isStreaming"] == true || self.state["isCompacting"] == true,pending:self.state()["pendingMessageCount"].as_usize().unwrap_or(0)>0,trusted:self.prompt_resources.trusted}
+        model:self.state["model"].clone(),thinkingLevel:self.state["thinkingLevel"].clone(),systemPrompt:self.system_prompt.clone(),busy:self.state["isStreaming"] == true || self.state["isCompacting"] == true,pending:self.state()["pendingMessageCount"].as_usize().unwrap_or(0)>0,trusted:self.prompt_resources.trusted,
+        systemPromptOptions:self.agent.as_ref().map(|agent| agent.system_prompt_options_public()).unwrap_or_else(|| object!{cwd:self.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),selectedTools:Value::new_array(),toolSnippets:Value::new_object(),toolGuidelines:Value::new_object(),promptGuidelines:Value::new_array()})}
     }
     fn extension_command(&mut self, cmd: &Value) -> Result<bool, Error> {
         if !matches!(cmd["type"].as_str(), Some("prompt" | "steer" | "follow_up")) {
@@ -1892,6 +2051,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         let _ = tx.send(Input::Eof);
     });
     s.session_hook(object! {"type":"session_start",reason:"startup"})?;
+    s.discover_resources("startup")?;
     s.startup_active = false;
     #[cfg(unix)]
     let signals = {
@@ -2023,10 +2183,28 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 }
             }
             Input::ExtensionSelection(seq, request, reply) => {
-                let result = s
-                    .handle_extension_action(seq, request)
-                    .map_err(|error| error.to_string());
-                let _ = reply.send(result);
+                let active = s
+                    .active_commands
+                    .get(&seq)
+                    .is_some_and(|cancel| !cancel.aborted());
+                if !active {
+                    let _ = reply.send(Err("Extension command cancelled".into()));
+                } else if let crate::extensions::SessionAction::Compact {
+                    options,
+                    operation_id,
+                } = request
+                {
+                    let result = s
+                        .start_extension_compaction(options, operation_id)
+                        .map(|()| object! {"__piPending":true})
+                        .map_err(|error| error.to_string());
+                    let _ = reply.send(result);
+                } else {
+                    let result = s
+                        .apply_extension_action_on(Some(seq), request)
+                        .map_err(|error| error.to_string());
+                    let _ = reply.send(result);
+                }
             }
             Input::BashUpdate(seq, event) => {
                 if s.bash.contains_key(&seq) {
@@ -2036,7 +2214,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             Input::BashDone(seq, cmd, result) => {
                 s.finish_bash(seq, cmd, result)?;
             }
-            Input::Compacted(mut agent, cmd, result) => {
+            Input::Compacted(mut agent, cmd, result, operation_id) => {
                 s.sync_entries();
                 agent.finish_rpc_run();
                 s.active = None;
@@ -2074,7 +2252,14 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 {
                     s.start_compaction(pending)?;
                 }
-                write(response(&cmd, result.map(Some).map_err(Into::into)))?;
+                let answer = result.as_ref().map(Clone::clone).map_err(|e| e.to_string());
+                if !cmd.is_null() {
+                    write(response(&cmd, result.map(Some).map_err(Into::into)))?;
+                }
+                if let Some(operation_id) = operation_id {
+                    s.extension_commands
+                        .respond_to_session_action_message(operation_id, answer)?;
+                }
             }
             Input::PromptStarted(ready, preflight_turn, cmd) => {
                 s.state["isStreaming"] = true.into();
@@ -2176,6 +2361,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     Some(PreflightFailure::Prompt(cmd, error)) => {
                         write(response(&cmd, Err(error.into())))?
                     }
+                    Some(PreflightFailure::Extension(_, error))
+                        if started && s.cancel.aborted() && error == "Request aborted" => {}
                     Some(PreflightFailure::Extension(event, error)) => write(
                         object! {"type":"extension_error",extensionPath:"<runtime>",event:event,error:error},
                     )?,

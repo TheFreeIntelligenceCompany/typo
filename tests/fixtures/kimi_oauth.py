@@ -1,4 +1,6 @@
 """Exercise Kimi subscription consent, retries, and authenticated model traffic."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -106,27 +108,27 @@ with tempfile.TemporaryDirectory() as directory:
         send("")
 
     try:
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (root/"bad-uri").touch()
         login()
         expect(b"Invalid Kimi Code verification URL")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         (root/"bad-uri").unlink()
         login()
         expect(b"example.invalid/device?code=KIMI-123")
         os.write(master,b"\x1b")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert not (root/"poll-count").exists()
         (root/"denied").touch()
         login()
         expect(b"Kimi Code login was denied.")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
         (root/"denied").unlink()
         (root/"poll-count").unlink()
         login()
         expect(b"Logged in to")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         auth = root/"auth.json"
         doc = json.loads(auth.read_text())
         assert doc["kimi-coding"]["refresh"] == "fixture-refresh-device" and (root/"poll-count").read_text() == "3"
@@ -136,9 +138,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert json.loads(auth.read_text())["kimi-coding"]["refresh"] == "fixture-refresh-rotated"
         send("exercise model authorization")
         expect(b"Kimi fixture completed")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/quit")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc, 10, master) == 0
     finally:
         proc.kill()
         proc.wait()

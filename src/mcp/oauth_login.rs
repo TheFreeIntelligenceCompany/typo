@@ -171,9 +171,11 @@ fn wait(
     let start = Instant::now();
     while start.elapsed() < timeout && !cancel.is_some_and(crate::provider::Cancellation::aborted) {
         #[cfg(any(unix, windows))]
-        if let Some(term) = &mut terminal {
+        let received_key = if let Some(term) = &mut terminal {
             use crate::terminal::Key;
-            match term.poll_key()? {
+            let key = term.poll_key()?;
+            let received = key.is_some();
+            match key {
                 Some(Key::Cancel | Key::Interrupt | Key::Eof) => break,
                 Some(Key::Enter) if !input.trim().is_empty() => {
                     let url = Url::parse(input.trim()).map_err(
@@ -189,7 +191,12 @@ fn wait(
                 Some(Key::Paste) => input.push_str(term.paste()?.trim()),
                 _ => {}
             }
-        }
+            received
+        } else {
+            false
+        };
+        #[cfg(not(any(unix, windows)))]
+        let received_key = false;
         if let Ok(line) = rx.try_recv() {
             if line.trim().is_empty() {
                 break;
@@ -208,7 +215,9 @@ fn wait(
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(25))
+                if !received_key {
+                    thread::sleep(Duration::from_millis(25));
+                }
             }
             Err(e) => return Err(e.into()),
         }

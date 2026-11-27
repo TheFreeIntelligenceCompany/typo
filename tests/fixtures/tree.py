@@ -1,4 +1,6 @@
 """Navigate between sibling branches without forking a new session file."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -66,13 +68,16 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
                OPENROUTER_API_KEY="fixture")
     proc = subprocess.Popen([sys.argv[1], "--session", str(path), "-e", str(ext)], env=env,
                             cwd=root, stdin=slave, stdout=slave, stderr=slave)
+    buf = bytearray()
     def wait(marker, timeout=12):
-        buf = bytearray()
         end = time.monotonic()+timeout
         while marker not in buf:
             assert select.select([master], [], [], max(0,end-time.monotonic()))[0], (marker, buf)
             buf.extend(os.read(master, 32768))
-        return bytes(buf)
+        end = buf.index(marker) + len(marker)
+        matched = bytes(buf[:end])
+        del buf[:end]
+        return matched
     def send(data):
         os.write(master,data)
     try:
@@ -143,11 +148,11 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         send(b"\r")
         wait(b"Enter select   Esc cancel")
         send(b"\r")
-        wait(b"> old sibling\r")
+        wait(b"old sibling\x1b[7m \x1b[0m")
         send(b" revised\r")
         response = wait(b"tree response", timeout=30)
-        if b"> " not in response.split(b"tree response",1)[1]:
-            wait(b"> ")
+        if b"\x1b[7m \x1b[0m" not in response.split(b"tree response",1)[1]:
+            wait(b"\x1b[7m \x1b[0m")
         wire=json.loads(json.loads((root/"request").read_text().splitlines()[-1].removeprefix("data-binary = ")))
         assert [m["content"] for m in wire["messages"] if m["role"]!="system"]==[
             [{"type":"text","text":"shared setup"}], "shared answer",
@@ -172,8 +177,8 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         assert "current result" not in prompt and "shared setup" not in prompt
         send(b" continued\r")
         response = wait(b"tree response", timeout=30)
-        if b"> " not in response.split(b"tree response",1)[1]:
-            wait(b"> ")
+        if b"\x1b[7m \x1b[0m" not in response.split(b"tree response",1)[1]:
+            wait(b"\x1b[7m \x1b[0m")
         wire=json.loads(json.loads((root/"request").read_text().splitlines()[-1].removeprefix("data-binary = ")))
         assert wire["messages"][-1]["content"][0]["text"]=="unsent continued"
         persisted=[json.loads(row) for row in path.read_text().splitlines()]
@@ -198,9 +203,10 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         send(b"\x1b")
         wait(b"Search: \r")
         send(b"\x1b")
-        wait(b"\x1b[?2004h> ")
+        wait(b"\x1b[?2004h")
+        wait(b"\x1b[7m \x1b[0m")
         send(b"/quit\r")
-        assert proc.wait(timeout=5)==0
+        assert drain_wait(proc, 5, master) == 0
     finally:
         proc.kill()
         proc.wait()

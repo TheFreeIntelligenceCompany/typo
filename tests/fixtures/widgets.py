@@ -1,4 +1,6 @@
 """Drive extension widgets, asynchronous updates, resize and disposal in both terminal modes."""
+from pty_helpers import drain_wait
+
 import fcntl
 import json
 import os
@@ -72,20 +74,20 @@ export default pi=>{
             out=bytes(pending[:cut]);del pending[:cut];return out
         try:
             opening=until(b"Below width 68 phase A")
-            assert opening.rindex(b"Static above widget")<opening.rindex(b"> "),opening
+            assert opening.rindex(b"Static above widget")<opening.rindex(b"\x1b[7m \x1b[0m"),opening
             until(b"First status Second status")
             os.write(master,b"draft\x02\x02")
-            until(b"\r\x1b[5C")
+            until(b"dra\x1b[7mf\x1b[0mt")
             (root/"advance").touch()
             update=until(b"Below width 68 phase B")
-            assert b"> draft" in update and b"Static above widget" in update,update
-            until(b"\r\x1b[5C")
+            assert b"dra\x1b[7mf\x1b[0mt" in update and b"Static above widget" in update,update
+            until(b"\r\x1b[3C")
             size(24,56)
             until(b"Below width 56 phase B")
             os.write(master,b"\x1b[17~")
             moved=until(b"Moved below widget")
             assert b"List row 9" in moved and b"List row 10" not in moved and b"... (widget truncated)" in moved
-            assert moved.index(b"List row 9")<moved.rindex(b"> draft") and (root/"disposed").read_text()=="progress\n"
+            assert moved.index(b"List row 9")<moved.rindex(b"dra\x1b[7mf\x1b[0mt") and (root/"disposed").read_text()=="progress\n"
             until(b"Updated status")
             os.write(master,b"\x1b[18~")
             until(b"Final below widget")
@@ -101,9 +103,9 @@ export default pi=>{
             until(b"\r\nUpdated status")
             assert (root/"footers").read_text()=="disposed\n"
             os.write(master,b"!")
-            until(b"> dra!ft")
+            until(b"dra!\x1b[7mf\x1b[0mt")
             os.write(master,b"\x03/quit\r")
-            assert proc.wait(timeout=10)==0
+            assert drain_wait(proc, 10, master) == 0
             assert (root/"disposed").read_text()=="progress\nfinal\n"
         finally:
             proc.kill();proc.wait();os.close(slave);os.close(master)

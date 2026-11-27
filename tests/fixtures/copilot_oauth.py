@@ -1,4 +1,6 @@
 """Device grant, model policy, and token refresh with synthetic GitHub endpoints."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -89,26 +91,29 @@ with tempfile.TemporaryDirectory() as directory:
         send("/login github-copilot\t");expect("Sign in with an account");send("")
         expect("Enterprise URL/domain");send("https://company.test/path")
     try:
-        expect("> ")
-        (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("> ")
+        expect("\x1b[7m \x1b[0m")
+        (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("\x1b[7m \x1b[0m")
         (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b")
-        expect("> ");assert (root/"auth.json").read_bytes() == b"{}"
-        login();expect("ABCD-EFGH");expect("Enabling models");expect("Logged in to GitHub Copilot");expect("> ")
+        expect("\x1b[7m \x1b[0m");assert (root/"auth.json").read_bytes() == b"{}"
+        login();expect("ABCD-EFGH");expect("Enabling models");expect("Logged in to GitHub Copilot");expect("\x1b[7m \x1b[0m")
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]
         assert stored["refresh"]=="github-secret" and stored["enterpriseUrl"]=="company.test"
         assert stored["availableModelIds"]==["gpt-4o","claude-fable-5"],stored
         assert abs(stored["expires"]/1000-time.time()-3300)<40
-        send("/quit");assert proc.wait(timeout=15)==0
+        send("/quit");assert drain_wait(proc, 15, master) == 0
         (root/"fresh").touch()
         (root/"reject-refresh").touch()
+        records=json.loads((root/"auth.json").read_text())
+        records["github-copilot"]["expires"]=0
+        (root/"auth.json").write_text(json.dumps(records))
         previous=(root/"auth.json").read_bytes()
         count=(root/"queries").read_text().splitlines().count("/models")
-        failed=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","70m"],cwd=root,env=env,capture_output=True,timeout=50)
+        failed=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","30m"],cwd=root,env=env,capture_output=True,timeout=50)
         assert failed.returncode!=0 and b"Failed to resolve credential" in failed.stderr,failed
         assert (root/"auth.json").read_bytes()==previous
         assert (root/"queries").read_text().splitlines().count("/models")==count+1
         (root/"reject-refresh").unlink()
-        result=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","70m"],cwd=root,env=env,capture_output=True,timeout=50)
+        result=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","github-copilot","--min-expiry","30m"],cwd=root,env=env,capture_output=True,timeout=50)
         assert result.returncode==0 and result.stdout.strip()==b"tid=id;proxy-ep=proxy.business.githubcopilot.com;u=abc",result.stderr
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]
         assert stored["availableModelIds"]==["gpt-4o"] and stored["enterpriseUrl"]=="company.test",stored

@@ -31,6 +31,9 @@ struct Options {
 fn duration(arg: Option<&String>) -> Option<u64> {
     let text = arg?.to_ascii_lowercase();
     let end = text.find(|c: char| !c.is_ascii_digit())?;
+    if end == 0 {
+        return None;
+    }
     let unit = match &text[end..] {
         "ms" => 1,
         "s" => 1000,
@@ -38,7 +41,13 @@ fn duration(arg: Option<&String>) -> Option<u64> {
         "h" => 3_600_000,
         _ => return None,
     };
-    text[..end].parse::<u64>().ok()?.checked_mul(unit)
+    // JavaScript's Number() saturates an overflowing duration to Infinity;
+    // u64::MAX behaves the same for expiry comparisons.
+    Some(
+        text[..end]
+            .parse::<u64>()
+            .map_or(u64::MAX, |amount| amount.checked_mul(unit).unwrap_or(u64::MAX)),
+    )
 }
 #[derive(Debug)]
 struct UsageError {
@@ -170,7 +179,13 @@ impl Options {
         if catalog::env_name(&provider).is_none() && !custom.is_object() {
             return Ok(state("provider_not_found"));
         }
-        let auth = crate::resources::config(&dir, "auth.json")?;
+        // `--no-refresh` mirrors the read-only store: it is strict about the
+        // file contents instead of treating an empty file as an empty store.
+        let auth = if self.refresh {
+            crate::resources::auth_config(&dir)?
+        } else {
+            crate::resources::config(&dir, "auth.json")?
+        };
         if !self.refresh && !valid_read_only_auth(&auth) {
             return Ok(
                 object! {status:"invalid",provider:provider.as_str(),reason:"invalid_state"},
@@ -186,33 +201,39 @@ impl Options {
                 object! {status:"invalid",provider:provider.as_str(),reason:"invalid_state"},
             );
         }
-        if !catalog::has_credentials(&provider, custom, record) {
+        let has = catalog::has_credentials(&provider, custom, record, self.refresh);
+        if !has {
             return Ok(state("credentials_not_configured"));
         }
         let mut output = object! {status:"ready",provider:provider.as_str(),authType:if record["type"]=="oauth" {"oauth"} else {"api_key"}};
         if self.credentials || self.refresh {
             // Pi's read-only credential store returns command references as written.
             let command = record["key"].as_str().filter(|key| key.starts_with('!'));
-            let value = if !self.refresh && record["type"] == "api_key" && command.is_some() {
-                command.map(str::to_owned)
+            let value: Option<Value> = if !self.refresh
+                && record["type"] == "api_key"
+                && command.is_some()
+            {
+                command.map(Value::from)
             } else if self.refresh
                 && record["type"] == "oauth"
-                && record["access"].is_string()
                 && !valid_read_only_oauth(record)
-                && oauth_expiry_is_not_due(record, self.validity)
+                && !crate::extensions::oauth::expires_soon(record, self.validity)
             {
-                record["access"].as_str().map(str::to_owned)
+                crate::extensions::oauth::js_truthy(&record["access"])
+                    .then(|| record["access"].clone())
             } else {
                 crate::connection::stored_token(
                     &provider,
                     registry,
-                    self.refresh.then_some(self.validity),
+                    self.refresh
+                        .then(|| crate::extensions::oauth::Validity::new(self.validity)),
                     &Default::default(),
                 )?
+                .map(Value::from)
             };
             if self.credentials {
                 if let Some(value) = value {
-                    output["credentials"] = value.into();
+                    output["credentials"] = value;
                 } else {
                     return Ok(state("credential_not_available"));
                 }
@@ -228,8 +249,13 @@ impl Options {
         let (config, _) = registry
             .config(&dir)
             .map_err(|_| "Failed to resolve credential")?;
-        let records = crate::resources::config(&dir, "auth.json")
+        let records = crate::resources::auth_config(&dir)
             .map_err(|_| "Failed to resolve credential")?;
+        // Listing credentials reads `.type` from every record; a `null` entry
+        // makes the JavaScript store throw before any credential is resolved.
+        if records.entries().any(|(_, record)| record.is_null()) {
+            return Err("Failed to resolve credential".into());
+        }
         let providers = if let Some(provider) = &self.provider {
             if catalog::env_name(provider).is_none()
                 && !config["providers"][provider.as_str()].is_object()
@@ -293,9 +319,13 @@ impl Options {
                 }
                 continue;
             }
-            if let Some(value) =
-                crate::connection::stored_token(&p, registry, Some(self.validity), &cancel)
-                    .map_err(|_| "Failed to resolve credential")?
+            if let Some(value) = crate::connection::stored_token(
+                &p,
+                registry,
+                Some(crate::extensions::oauth::Validity::require(self.validity)),
+                &cancel,
+            )
+            .map_err(|_| "Failed to resolve credential")?
             {
                 credentials.push((p, value));
             }
@@ -324,69 +354,45 @@ impl Options {
     }
 }
 
+/// Serialize auth output with JavaScript's number spelling. `json::dump`
+/// uses plain decimal notation for values such as 1e21 and 1e-7, which Pi
+/// writes as `1e+21` and `1e-7`.
+fn js_dump(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Boolean(value) => value.to_string(),
+        Value::Object(_) => format!(
+            "{{{}}}",
+            value
+                .entries()
+                .map(|(key, value)| format!("{}:{}", Value::from(key).dump(), js_dump(value)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Value::Array(_) => format!(
+            "[{}]",
+            value
+                .members()
+                .map(js_dump)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        _ => {
+            if let Some(text) = value.as_str() {
+                return Value::from(text).dump();
+            }
+            value
+                .as_f64()
+                .map(crate::extensions::oauth::js_json_number)
+                .unwrap_or_else(|| "null".to_owned())
+        }
+    }
+}
+
 fn valid_read_only_oauth(record: &Value) -> bool {
     record["access"].is_string()
         && record["refresh"].is_string()
         && record["expires"].as_f64().is_some_and(f64::is_finite)
-}
-
-// JavaScript's comparison converts malformed stored expiry values to numbers.
-// Non-numeric values become NaN, which does not trigger a refresh.
-fn js_array_element(value: &Value) -> String {
-    if value.is_null() {
-        String::new()
-    } else if value.is_array() {
-        value
-            .members()
-            .map(js_array_element)
-            .collect::<Vec<_>>()
-            .join(",")
-    } else if value.is_object() {
-        "[object Object]".to_owned()
-    } else if let Some(text) = value.as_str() {
-        text.to_owned()
-    } else {
-        value.to_string()
-    }
-}
-
-fn js_number_text(text: &str) -> f64 {
-    let text = text.trim_matches(pi_port::ecmascript_whitespace);
-    if text.is_empty() {
-        return 0.0;
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ] {
-        if let Some(digits) = text.strip_prefix(prefix) {
-            return u64::from_str_radix(digits, radix).map_or(f64::NAN, |value| value as f64);
-        }
-    }
-    text.parse().unwrap_or(f64::NAN)
-}
-
-fn oauth_expiry_is_not_due(record: &Value, minimum_validity: u64) -> bool {
-    let expiry = &record["expires"];
-    let number = if !record.has_key("expires") || expiry.is_object() {
-        f64::NAN
-    } else if expiry.is_array() {
-        js_number_text(&js_array_element(expiry))
-    } else if expiry.is_null() || expiry == false {
-        0.0
-    } else if expiry == true {
-        1.0
-    } else if let Some(text) = expiry.as_str() {
-        js_number_text(text)
-    } else {
-        expiry.as_f64().unwrap_or(f64::NAN)
-    };
-    number.is_nan()
-        || number > crate::session::millis().saturating_add(minimum_validity.max(300_000)) as f64
 }
 
 fn valid_read_only_auth(auth: &Value) -> bool {
@@ -459,7 +465,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         object! {status:"invalid", provider:requested, reason:"invalid_state"}
     });
     if options.json {
-        println!("{}", result.dump());
+        println!("{}", js_dump(&result));
     } else {
         println!(
             "{}",

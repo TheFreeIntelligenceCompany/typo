@@ -506,6 +506,8 @@ const controllers = new Map();
 const requestContexts = new Map();
 const commands = new Map();
 let sessionCommands;
+let sessionCommandList;
+let sessionLlamaCommand;
 let runtimeState;
 // Bedrock's SDK payload uses Uint8Array for blobs. The Rust transport carries them as base64.
 function convertBedrockBlobs(payload, convert) {
@@ -540,20 +542,31 @@ let scopedModels;
 const shortcuts = new Map();
 const flagValues = new Map();
 const dialogs = new Map();
+const STALE_CONTEXT_MESSAGE = "This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().";
+let staleMessage;
+
+function assertActive(requestId) {
+    const store = extensionContext.getStore();
+    if (staleMessage && !store?.allowStale) throw Error(staleMessage);
+    if (!controllers.has(requestId)) throw Error("Extension context is no longer active");
+}
+let uiPromptDepth = 0;
+let activeUIPrompt;
 
 function reportError(path,event,err,ctx,update) {
     rememberExtensionError(path,err);
     const error = err instanceof Error ? err.message : String(err);
-    if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error,stack:err?.stack});
+    if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error});
     else console.error("Extension error (" + path + "): " + error);
 }
 
 function appendExtensionEntry(path, fields) {
     requireRuntime();
     const context = extensionContext.getStore();
-    if (!context?.sessionActions || !controllers.has(context.requestId)) {
+    if (!context?.sessionActions) {
         throw Error("Session entries are unavailable in this extension callback");
     }
+    assertActive(context.requestId);
     const session = context.sessionData;
     let id;
     do { id = randomBytes(4).toString("hex"); }
@@ -562,22 +575,36 @@ function appendExtensionEntry(path, fields) {
     // The SDK returns synchronously. Rust serializes the durable update.
     session.entries.push(entry);
     session.leafId = id;
+    // Labels, session names and custom entries extend the leaf without adding messages.
+    const projectedIds = session.projection?.ids;
+    if (Array.isArray(projectedIds) && !projectedIds.includes(id)) projectedIds.push(id);
     void registryOperation("session.appendEntry", entry).then(saved => {
         Object.assign(entry, saved);
     }).catch(error => {
         if (!controllers.has(context.requestId)) return;
         session.entries = session.entries.filter(item => item.id !== id);
         if (session.leafId === id) session.leafId = entry.parentId;
+        if (Array.isArray(projectedIds)) {
+            const index = projectedIds.lastIndexOf(id);
+            if (index >= 0) projectedIds.splice(index, 1);
+        }
         reportError(path,"append_entry",error,context.ctx,context.update);
     });
     return entry;
 }
 
+function registeredToolMap(runtime) {
+    const registry = new Map(catalog.builtins.map(tool => [tool.name, tool]));
+    for (const [name, tool] of tools) registry.set(name, tool);
+    for (const tool of Object.values(runtime.mcpToolInfo ?? {})) {
+        if (!tools.has(tool.name)) registry.set(tool.name, tool);
+    }
+    return registry;
+}
+
 function prepareToolLoadout(declared, ctx, update) {
     const active = new Set(declared.map(tool => tool.name));
-    const registry = new Map(catalog.builtins.map(tool => [tool.name, tool]));
-    for (const tool of Object.values(requireRuntime().mcpToolInfo ?? {})) registry.set(tool.name, tool);
-    for (const [name, tool] of tools) registry.set(name, tool);
+    const registry = registeredToolMap(requireRuntime());
     for (const tool of declared) if (!registry.has(tool.name)) registry.set(tool.name, tool);
     for (const name of registry.keys()) {
         if (catalog.excluded.has(name) || (catalog.allowed && !catalog.allowed.has(name))) registry.delete(name);
@@ -889,6 +916,7 @@ export default exports_value;
         export const builtinModels = options => requireBuiltin().builtinModels(options);
         export const radiusProvider = options => requireBuiltin().radiusProvider(options);
     `;
+    const agentCore = `import {validateToolArguments} from ${JSON.stringify(validationUrl)};\n` + request.agentCore;
     const modules = new Map([
         ["typebox", request.typebox],
         ["typebox/compile", typeboxCompile],
@@ -898,8 +926,8 @@ export default exports_value;
         ["@sinclair/typebox/value", typeboxValue],
         ["@mariozechner/pi-tui", request.renderComponents],
         ["@earendil-works/pi-tui", request.renderComponents],
-        ["@earendil-works/pi-agent-core", "// In-process agent runtime is TypeScript-only; types erase at runtime."],
-        ["@mariozechner/pi-agent-core", "// In-process agent runtime is TypeScript-only; types erase at runtime."],
+        ["@earendil-works/pi-agent-core", agentCore],
+        ["@mariozechner/pi-agent-core", agentCore],
         ["@earendil-works/pi-coding-agent", `
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
@@ -1114,21 +1142,79 @@ function updateModelRegistry(snapshot) {
     baseRegistryTypes ??= copyRegistryTypes(registryTypes);
 }
 const modelOperations = new Map();
+const modelHookControllers = new Map();
 let nextModelOperation = 0;
 function registryOperation(name, model, context, options = {}, onEvent, sdkProvider = false) {
     const {requestId} = extensionContext.getStore() ?? {};
-    if (!controllers.has(requestId)) return Promise.reject(Error("Extension context is no longer active"));
+    try { assertActive(requestId); }
+    catch (error) { return Promise.reject(error); }
     const {signal,...settings} = options;
     if (signal?.aborted) return Promise.reject(Error("Request was aborted"));
+    const callbacks = sdkProvider ? {
+        fetch:typeof options.fetch === "function" ? options.fetch : undefined,
+        onPayload:typeof options.onPayload === "function" ? options.onPayload : undefined,
+        onResponse:typeof options.onResponse === "function" ? options.onResponse : undefined,
+    } : {};
+    const hooks = sdkProvider ? {
+        fetch:callbacks.fetch !== undefined,
+        onPayload:callbacks.onPayload !== undefined,
+        onResponse:callbacks.onResponse !== undefined,
+        signal:signal !== undefined,
+    } : undefined;
     const id = ++nextModelOperation;
     return new Promise((resolve, reject) => {
         const abort = () => write(JSON.stringify({requestId,cancelModelOperation:id})+"\n");
         const cleanup = () => signal?.removeEventListener("abort",abort);
-        const message = JSON.stringify({requestId,modelOperation:{id,name,sdkProvider,args:[model,context,settings]}});
-        modelOperations.set(id,{resolve,reject,cleanup,onEvent,requestId});
+        const operation = {id,name,sdkProvider,args:[model,context,settings]};
+        if (hooks) operation.hooks = hooks;
+        const message = JSON.stringify({requestId,modelOperation:operation});
+        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId,callbacks});
         signal?.addEventListener("abort",abort,{once:true});
         write(message+"\n");
     });
+}
+
+async function runModelHook(request) {
+    const operation = modelOperations.get(request.operationId);
+    const reply = {op:"model_operation_hook_result",hookId:request.hookId};
+    if (!operation) {
+        reply.error = {name:"Error",message:"Extension context is no longer active"};
+        write(JSON.stringify(reply)+"\n");
+        return;
+    }
+    const controller = new AbortController();
+    modelHookControllers.set(request.hookId,{controller,operationId:request.operationId});
+    let timeoutSignal;
+    try {
+        const result = await extensionContext.run({requestId:operation.requestId}, async () => {
+            if (request.hook === "fetch") {
+                const fetchImpl = operation.callbacks.fetch ?? globalThis.fetch;
+                timeoutSignal = request.timeoutMs === undefined ? undefined : AbortSignal.timeout(request.timeoutMs);
+                const signal = timeoutSignal ? AbortSignal.any([controller.signal, timeoutSignal])
+                    : request.signal === true ? controller.signal : undefined;
+                const response = await fetchImpl(request.url,{...request.init,signal});
+                const headers = {};
+                response.headers.forEach((value,name) => {headers[name] = value;});
+                return {status:response.status,statusText:response.statusText,headers,body:await response.text()};
+            }
+            if (request.hook === "onPayload") {
+                const value = await operation.callbacks.onPayload?.(request.payload,request.model);
+                return {defined:value !== undefined,value:value === undefined ? null : value};
+            }
+            if (request.hook === "onResponse") {
+                await operation.callbacks.onResponse?.({status:request.status,headers:request.headers},request.model);
+                return {defined:true,value:null};
+            }
+            throw Error(`Unknown model operation hook ${request.hook}`);
+        });
+        reply.result = result;
+    } catch (error) {
+        reply.timedOut = timeoutSignal?.aborted === true && !controller.signal.aborted;
+        reply.error = {name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code};
+    } finally {
+        modelHookControllers.delete(request.hookId);
+    }
+    write(JSON.stringify(reply)+"\n");
 }
 let modelStreamApi;
 function registryChat(name, model, context, options) {
@@ -2091,18 +2177,15 @@ async function initialize(request) {
                         (loadout ? loadout.has(name) : !catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name))));
                     if (!loadout) write(JSON.stringify({activeToolsSelection:state.activeTools}) + "\n");
                 }, getAllTools() {
-                    const runtime = requireRuntime();
-                    const registry = new Map();
-                    for (const entry of catalog.builtins) registry.set(entry.name, entry);
-                    for (const entry of Object.values(runtime.mcpToolInfo ?? {})) registry.set(entry.name,entry);
-                    for (const [name, tool] of tools) {
-                        const {description,parameters,promptGuidelines,exposure="direct",namespace,annotations} = tool;
-                        registry.set(name,{name,description,parameters,promptGuidelines,exposure,
-                            ...(namespace && {namespace}), ...(annotations && {annotations}),sourceInfo:toolSources.get(name)});
-                    }
-                    return [...registry.values()].filter(({name})=>!catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name)))
-                        .map(entry=>({...entry,promptGuidelines:entry.promptGuidelines,
-                            ...(entry.annotations && {annotations:{...entry.annotations}})}));
+                    const entries = [...registeredToolMap(requireRuntime()).values()];
+                    return entries.filter(({name}) => !catalog.excluded.has(name) && (!catalog.allowed || catalog.allowed.has(name)))
+                        .map(entry => {
+                            const {name, description, parameters, promptGuidelines, exposure = "direct", namespace, annotations} = entry;
+                            const info = tools.has(name)
+                                ? {name, description, parameters, exposure, ...(namespace && {namespace}), sourceInfo:toolSources.get(name)}
+                                : entry;
+                            return {...info, promptGuidelines, ...(annotations && {annotations:{...annotations}})};
+                        });
                 }, getSettings() {
                     return structuredClone(requireRuntime().settings);
                 }, async setModel(model) {
@@ -2125,9 +2208,7 @@ async function initialize(request) {
                     if (!session?.entries.some(entry => entry.id === targetId)) {
                         throw Error(`Entry ${targetId} not found`);
                     }
-                    const entry = appendExtensionEntry(path, {
-                        type:"label",targetId,...(label !== undefined && {label})
-                    });
+                    const entry = appendExtensionEntry(path, {type:"label",targetId,label});
                     if (label) Object.defineProperty(session.labels,targetId,{value:entry,writable:true,configurable:true,enumerable:true});
                     else delete session.labels[targetId];
                 }, appendEntry(customType, data) {
@@ -2276,6 +2357,8 @@ async function initialize(request) {
         let index = llamaCount + 1;
         do { llamaCommand = "llama:" + index++; } while (commands.has(llamaCommand));
     }
+    sessionCommandList = listed;
+    sessionLlamaCommand = llamaCommand;
     sessionCommands = [...listed, ...request.resourceCommands.map(command =>
         llamaCommand && command.sourceInfo?.path === "builtin:llama.cpp"
             ? {...command, name:llamaCommand}
@@ -2399,6 +2482,11 @@ function projectionEntries(data) {
         messages:Object.hasOwn(data.projection.messages,id) ? data.projection.messages[id] : []
     }));
 }
+function projectSession(data) {
+    const entries=structuredClone(projectionEntries(data));
+    return {entries,messages:entries.flatMap(entry=>entry.messages),
+        thinkingLevel:data.projection.thinkingLevel,model:structuredClone(data.projection.model)};
+}
 
 // Component factories and terminal input callbacks stay unevaluated outside the TUI.
 const noninteractiveControls = {
@@ -2419,6 +2507,32 @@ const noninteractiveControls = {
     setToolsExpanded(){}
 };
 
+function withUIPrompt(kind,title,run) {
+    const promptContext = extensionContext.getStore()?.ctx;
+    const outerPrompt = uiPromptDepth++ === 0;
+    if (outerPrompt) {
+        activeUIPrompt = {kind,title};
+        emitUIPromptEvent({type:"ui_prompt_start",reason:"ui_prompt",kind,...(title ? {title} : {})},promptContext);
+    }
+    const finish = () => {
+        if (--uiPromptDepth > 0) return;
+        uiPromptDepth = 0;
+        const prompt = activeUIPrompt ?? {kind,title};
+        activeUIPrompt = undefined;
+        emitUIPromptEvent({type:"ui_prompt_end",reason:"ui_prompt",kind:prompt.kind,...(prompt.title ? {title:prompt.title} : {})},promptContext);
+    };
+    try {
+        return run().finally(finish);
+    } catch (err) {
+        finish();
+        throw err;
+    }
+}
+function emitUIPromptEvent(event,ctx) {
+    queueMicrotask(() => {
+        if (ctx) void emit(event,ctx);
+    });
+}
 function commandContext(data,signal,update,terminalDialog) {
     const ctx = buildCommandContext(data,signal,update,terminalDialog);
     const active = extensionContext.getStore();
@@ -2428,6 +2542,10 @@ function commandContext(data,signal,update,terminalDialog) {
 function buildCommandContext(data, signal, update, terminalDialog) {
     if (data.mode==="tui") publishWorkingStyle(data.thinkingLevel ?? "off");
     const rpc = data.mode === "rpc";
+    // Pi wraps only the RPC and TUI UI contexts. Print and JSON sessions use a
+    // no-op UI context, so their dialogs do not emit ui_prompt_start/end.
+    const uiPrompt = (kind, title, run) =>
+        rpc || data.mode === "tui" ? withUIPrompt(kind, title, run) : run();
     const draft = data.editorDraft;
     const leafId = () => Object.hasOwn(data,"leafId") ? data.leafId : data.entries.at(-1)?.id ?? null;
     const updateDraft = (text, paste) => {
@@ -2489,6 +2607,8 @@ function buildCommandContext(data, signal, update, terminalDialog) {
         getSystemPrompt:()=>data.systemPrompt,
         getContextUsage:()=>structuredClone(data.projection.usage ?? undefined),
         waitForIdle:async()=>{
+            const {requestId} = extensionContext.getStore() ?? {};
+            if (requestId !== undefined) assertActive(requestId);
             if (!rpc || signal.aborted) return;
             const id=randomUUID();
             const snapshot=await new Promise(resolve=>{
@@ -2504,15 +2624,17 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             });
             if (snapshot) Object.assign(data,snapshot);
         },
+        compact:options=>extensionCompact(options,signal,update,terminalDialog),
         sessionManager:{
             getCwd:()=>process.cwd(),getSessionId:()=>data.header.id,getSessionFile:()=>data.file ? path.resolve(data.file) : undefined,
             getSessionDir:()=>data.file ? path.dirname(path.resolve(data.file)) : "",
             getTree:()=>sessionTree(data),
             getLabel:id=>Object.hasOwn(data.labels,id) ? data.labels[id].label : undefined,
             buildContextEntries:()=>structuredClone(projectionEntries(data).map(entry=>entry.sourceEntry)),
-            buildSessionProjection:()=>{
-                const entries=structuredClone(projectionEntries(data));
-                return {entries,messages:entries.flatMap(entry=>entry.messages),thinkingLevel:data.projection.thinkingLevel,model:structuredClone(data.projection.model)};
+            buildSessionProjection:()=>projectSession(data),
+            buildSessionContext:()=>{
+                const {messages,thinkingLevel,model}=projectSession(data);
+                return {messages,thinkingLevel,model};
             },
             getHeader:()=>structuredClone(data.header),getEntries:()=>structuredClone(data.entries),
             getLeafId:leafId,getLeafEntry:()=>structuredClone(data.entries.findLast(e=>e.id===leafId())),
@@ -2543,9 +2665,6 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 setWorkingMessage:message=>write(JSON.stringify({workingStatus:{message:message ?? null}})+"\n"),
                 setWorkingVisible:visible=>write(JSON.stringify({workingStatus:{visible}})+"\n"),
                 setWorkingIndicator:indicator=>write(JSON.stringify({workingStatus:{indicator:indicator ?? null}})+"\n"),
-                custom:(factory,options)=>customUi.show({id:randomUUID(),factory,options,theme:themeApi.theme,
-                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,safeLine:safeRendererLine,bindings:componentBindings,
-                    matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth}),
                 addAutocompleteProvider:registerCompletion,
                 setHeader:factory=>setTerminalHeader(factory,data),
                 setFooter:factory=>setTerminalFooter(factory,data),
@@ -2562,11 +2681,16 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 ...noninteractiveControls,
                 setTheme(){return {success:false,error:rpc ? "Theme switching not supported in RPC mode" : "UI not available"};}
             }),
+            custom:(factory,options)=>uiPrompt("custom",undefined,()=>data.mode==="tui"
+                ? customUi.show({id:randomUUID(),factory,options,theme:themeApi.theme,
+                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,safeLine:safeRendererLine,bindings:componentBindings,
+                    matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth})
+                : Promise.resolve()),
             notify:(message,notifyType)=>{if(rpc || data.mode==="tui") uiRequest("notify",{message,notifyType});},
-            select:(title,options,opts)=>dialog("select",{title,options},opts),
-            input:(title,placeholder,opts)=>dialog("input",{title,placeholder},opts),
-            confirm:(title,message,opts)=>dialog("confirm",{title,message},opts),
-            editor:(title,prefill)=>dialog("editor",{title,prefill}),
+            select:(title,options,opts)=>uiPrompt("select",title,()=>dialog("select",{title,options},opts)),
+            input:(title,placeholder,opts)=>uiPrompt("input",title,()=>dialog("input",{title,placeholder},opts)),
+            confirm:(title,message,opts)=>uiPrompt("confirm",title,()=>dialog("confirm",{title,message},opts)),
+            editor:(title,prefill)=>uiPrompt("editor",title,()=>dialog("editor",{title,prefill})),
             setStatus:(statusKey,statusText)=>{
                 if(rpc) uiRequest("setStatus",{statusKey,statusText});
                 if(data.mode==="tui") {
@@ -2585,6 +2709,128 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             setEditorText:text=>updateDraft(text,false),
             getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : draft ? draft.before+draft.after : ""
         }
+    };
+}
+
+function sessionOptionParts(options, allowSetup = true) {
+    const {setup,withSession,...wire}=options ?? {};
+    if (withSession !== undefined && typeof withSession !== "function") throw TypeError("withSession must be a function");
+    if (allowSetup && setup !== undefined && typeof setup !== "function") throw TypeError("setup must be a function");
+    if (withSession) wire.withSession = true;
+    return {wire,setup:allowSetup ? setup : undefined,withSession};
+}
+
+function addReplacedSessionMethods(ctx, data, signal, update, terminalDialog) {
+    ctx.sendMessage = async (message, options) => {
+        const {requestId} = extensionContext.getStore() ?? {};
+        assertActive(requestId);
+        await registryOperation("session.sendMessage",message,options,{busy:false});
+    };
+    ctx.sendUserMessage = async (content, options) => {
+        const {requestId} = extensionContext.getStore() ?? {};
+        assertActive(requestId);
+        await registryOperation("session.sendUserMessage",content,options,{busy:false});
+    };
+    addCommandContextMethods(ctx,data,signal,update,terminalDialog);
+}
+
+function applyReplacementResult(result, options, signal, update, terminalDialog) {
+    if (!result || result.__piStale !== true) return result;
+    const context = result.__piSessionContext;
+    staleMessage = STALE_CONTEXT_MESSAGE;
+    const clean = {...result};
+    delete clean.__piStale;
+    delete clean.__piSessionContext;
+    delete clean.__piWithSession;
+    return (async () => {
+        if (!context) return clean;
+        const active = extensionContext.getStore();
+        const previous = active && {ctx:active.ctx,update:active.update,sessionData:active.sessionData};
+        const ctx = buildCommandContext(context,signal,update,terminalDialog);
+        addReplacedSessionMethods(ctx,context,signal,update,terminalDialog);
+        if (active) Object.assign(active,{ctx,update,sessionData:context,allowStale:true});
+        try {
+            if (options?.setup) await options.setup(ctx.sessionManager);
+            if (options?.withSession) await options.withSession(ctx);
+        } finally {
+            if (active) {
+                Object.assign(active,previous);
+                active.allowStale = false;
+            }
+        }
+        return clean;
+    })();
+}
+
+function normalizeCompactionResult(result) {
+    if (!result || typeof result !== "object") return result;
+    if (!Object.hasOwn(result, "usage")) result.usage = undefined;
+    if (!Object.hasOwn(result, "details")) result.details = undefined;
+    return result;
+}
+
+function extensionCompact(options, signal, update, terminalDialog) {
+    const {requestId} = extensionContext.getStore() ?? {};
+    assertActive(requestId);
+    const {onComplete,onError,...wire}=options ?? {};
+    void registryOperation("session.compact",wire).then(
+        result => onComplete?.(normalizeCompactionResult(result)),
+        error => onError?.(error));
+}
+
+const systemPromptOptionsCache = new WeakMap();
+function normalizeSystemPromptOptions(options) {
+    options ??= {};
+    const defaults = {
+        selectedTools:["read","bash","edit","write"],toolSnippets:{},toolGuidelines:{},promptGuidelines:[],
+        appendSystemPrompt:"",sections:{},contextFiles:[],skills:[],
+    };
+    for (const [key,value] of Object.entries(defaults)) {
+        if (options[key] === undefined || options[key] === null) options[key] = structuredClone(value);
+    }
+    for (const key of ["customPrompt","forceSystemPrompt"]) {
+        if (!Object.hasOwn(options,key)) options[key] = undefined;
+    }
+    options.cwd ??= process.cwd();
+    return options;
+}
+
+function addCommandContextMethods(ctx, data, signal, update, terminalDialog) {
+    ctx.compact = options => extensionCompact(options,signal,update,terminalDialog);
+    ctx.getSystemPromptOptions = () => {
+        const {requestId} = extensionContext.getStore() ?? {};
+        assertActive(requestId);
+        let options = systemPromptOptionsCache.get(data);
+        if (!options) {
+            options = normalizeSystemPromptOptions(structuredClone(data.systemPromptOptions ?? {}));
+            systemPromptOptionsCache.set(data,options);
+        }
+        return options;
+    };
+    ctx.newSession = async (options = {}) => {
+        const {wire,setup,withSession} = sessionOptionParts(options);
+        const result = await registryOperation("session.newSession",wire);
+        return applyReplacementResult(result,{setup,withSession},signal,update,terminalDialog);
+    };
+    ctx.fork = async (entryId, options = {}) => {
+        const {wire,withSession} = sessionOptionParts(options,false);
+        const result = await registryOperation("session.fork",entryId,wire);
+        const replaced = await applyReplacementResult(result,{withSession},signal,update,terminalDialog);
+        return {cancelled:replaced.cancelled === true};
+    };
+    ctx.navigateTree = async (targetId, options = {}) => {
+        const result = await registryOperation("session.navigateTree",targetId,options);
+        if (result?.__piSessionContext) Object.assign(data,result.__piSessionContext);
+        return {cancelled:result?.cancelled === true};
+    };
+    ctx.switchSession = async (sessionPath, options = {}) => {
+        const {wire,withSession} = sessionOptionParts(options,false);
+        const result = await registryOperation("session.switchSession",sessionPath,wire);
+        return applyReplacementResult(result,{withSession},signal,update,terminalDialog);
+    };
+    ctx.reload = async () => {
+        const result = await registryOperation("session.reload");
+        await applyReplacementResult(result,{},signal,update,terminalDialog);
     };
 }
 
@@ -2782,10 +3028,16 @@ async function emitMessageUpdate(message, assistantMessageEvent, ctx, update) {
 
 async function handle(request) {
     const {requestId} = request;
+    if (request.op === "model_operation_hook") { await runModelHook(request); return; }
+    if (request.op === "model_operation_hook_cancel") {
+        modelHookControllers.get(request.hookId)?.controller.abort();
+        return;
+    }
     if (request.op === "model_registry") { updateModelRegistry(request.snapshot); return; }
     if (request.op === "model_operation_result") {
         const operation = modelOperations.get(request.operationId);
         if (operation) {
+            if (request.result?.__piPending === true) return;
             modelOperations.delete(request.operationId);
             operation.cleanup();
             if (request.error !== undefined) operation.reject(Error(request.error));
@@ -2844,6 +3096,15 @@ async function handle(request) {
     if (request.op === "abort") { controllers.get(requestId)?.abort(); return; }
     if (request.op === "provider_ready") { providerResumes.get(requestId)?.(request.pending); return; }
     if (request.op === "ui_response") { dialogs.get(request.reply.id)?.(request.reply); return; }
+    if (request.op === "resource_commands") {
+        sessionCommands = [...(sessionCommandList ?? []), ...request.commands.map(command =>
+            sessionLlamaCommand && command.sourceInfo?.path === "builtin:llama.cpp"
+                ? {...command, name:sessionLlamaCommand}
+                : command
+        )];
+        return;
+    }
+    if (request.op === "add_themes") { themeApi.addThemes(request.themes); return; }
     try {
         if(request.op==="editor_event"){
             send({result:editorEvent(request)});
@@ -3094,7 +3355,43 @@ async function handle(request) {
                 const ctx = commandContext(data,active.signal,update,terminalDialog);
                 delete ctx.waitForIdle;
                 const event = request.event;
+                if (event.type === "resources_discover") {
+                    const skillPaths = [], promptPaths = [], themePaths = [];
+                    for (const {path: extensionPath, handler} of hooks.get("resources_discover") ?? []) {
+                        try {
+                            const result = await handler(event, ctx);
+                            if (result?.skillPaths?.length)
+                                skillPaths.push(...result.skillPaths.map(path => ({path, extensionPath})));
+                            if (result?.promptPaths?.length)
+                                promptPaths.push(...result.promptPaths.map(path => ({path, extensionPath})));
+                            if (result?.themePaths?.length)
+                                themePaths.push(...result.themePaths.map(path => ({path, extensionPath})));
+                        } catch (err) {
+                            reportError(extensionPath, "resources_discover", err, ctx, update);
+                        }
+                    }
+                    send({result:{skillPaths,promptPaths,themePaths}});
+                    return;
+                }
                 if (event.type === "input" && !Object.hasOwn(event, "streamingBehavior")) event.streamingBehavior = undefined;
+                if (event.type === "session_tree") {
+                    if (!Object.hasOwn(event, "summaryEntry")) event.summaryEntry = undefined;
+                    if (!Object.hasOwn(event, "fromExtension")) event.fromExtension = undefined;
+                }
+                if (event.type === "session_before_tree") {
+                    for (const key of ["customInstructions", "replaceInstructions", "label"]) {
+                        if (!Object.hasOwn(event.preparation, key)) event.preparation[key] = undefined;
+                    }
+                }
+                if (event.type === "session_before_compact") {
+                    if (!Object.hasOwn(event, "customInstructions")) event.customInstructions = undefined;
+                    if (!Object.hasOwn(event.preparation, "previousSummary")) event.preparation.previousSummary = undefined;
+                }
+                if (event.type === "session_compact") {
+                    for (const key of ["usage", "details"]) {
+                        if (!Object.hasOwn(event.compactionEntry, key)) event.compactionEntry[key] = undefined;
+                    }
+                }
                 if (event.type === "message_update") {
                     const {live:partial, frames} = data.assistantPartial;
                     const {captureId} = event;
@@ -3284,6 +3581,7 @@ async function handle(request) {
             }
             if (request.op === "command") {
                 const ctx = commandContext(request.context, active.signal, update, terminalDialog);
+                addCommandContextMethods(ctx,request.context,active.signal,update,terminalDialog);
                 try {
                     const completion = commands.get(request.name).handler(request.args,ctx);
                     if (ctx.mode === "rpc") update({type:"rpc_command_dispatched"});
@@ -3337,6 +3635,9 @@ async function handle(request) {
         controllers.delete(requestId);
         for (const [id,operation] of modelOperations) {
             if (operation.requestId !== requestId) continue;
+            // Compaction is fire-and-forget: ctx.compact() returns before its
+            // callbacks run, so let it finish after the originating hook returns.
+            if (operation.name === "session.compact") continue;
             modelOperations.delete(id);
             operation.cleanup();
             operation.reject(Error("Extension context is no longer active"));

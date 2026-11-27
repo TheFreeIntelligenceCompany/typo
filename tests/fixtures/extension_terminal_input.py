@@ -1,4 +1,6 @@
 """Route extension terminal input through the inline and fullscreen editors."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -81,6 +83,6 @@ module.exports = pi => {
             entries=[json.loads(l) for l in (root/"inputs").read_text().splitlines()]
             assert [2,"\x1b]11;test\x07"] in entries
             assert [1,"\x1b[200~ΩPaste\x1b[201~"] in entries and [1,"\x1b[15~"] in entries
-            os.write(master,b"/quit\r");assert proc.wait(timeout=30)==0
+            os.write(master,b"/quit\r");assert drain_wait(proc, 30, master) == 0
         finally:
             proc.kill();proc.wait();os.close(master)

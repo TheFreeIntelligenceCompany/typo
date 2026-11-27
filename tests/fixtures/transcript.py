@@ -144,7 +144,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
             restored=until(b"Response was truncated before completion.")
             assert b"Operation aborted" in restored and b"Error: saved failure" in restored
             if not hide:
-                until(b"> ")
+                until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"exercise tool\r")
                 first=until(b"interim snapshot one")
                 assert b"working through the request" in first and (b"Plugin call call1" if custom else b"[progress_tool]") in first,first
@@ -165,14 +165,14 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     notices=until(b"renderer failed: entry issue")
                     assert b"Notice 1 false" in notices and b"Audit 2 false" in notices and b"secret hidden content" not in notices,notices
                     assert b"[fallback]" in notices and b"Fallback preview" in notices and b"message issue" not in notices,notices
-                until(b"> ")
+                until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"force error\r")
                 error=until(b"Error: live failure")
-                assert b"live failure" not in until(b"> ")
+                assert b"live failure" not in until(b"\x1b[7m \x1b[0m")
                 (root/"abort-next").touch()
                 os.write(master,b"abort this provider request\r")
                 until(b"Operation aborted")
-                assert b"Request aborted" not in until(b"> ")
+                assert b"Request aborted" not in until(b"\x1b[7m \x1b[0m")
                 (root/"abort-next").unlink()
             else:
                 rest=until(b"Error: live failure")
@@ -189,31 +189,31 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert any(c["messageType"] == "assistant" and not c["isStreaming"] for c in calls)
                 assert b"tool-line-11" not in rest
                 assert (b"Plugin complete new persisted tool output" if custom else b"more lines)") in rest
-                until(b"> ")
+                until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"draft\x0f")
                 expanded=until(b"Tool output: expanded").rsplit(b"\x1b[H\x1b[2J",1)[-1]
-                until(b"> draft\r\x1b[7C")
+                until(b"draft\x1b[7m \x1b[0m")
                 assert b"tool-line-11" in expanded and b"more lines)" not in expanded,expanded
                 if custom:
                     assert b"Notice 1 true" in expanded and b"Audit 2 true" in expanded,expanded
                     os.write(master,b"\x1b[17~")
                     until(b"\x1b[H\x1b[2J")
-                    compact=until(b"> draft\r\x1b[7C")
+                    compact=until(b"draft\x1b[7m \x1b[0m")
                     assert b"persisted tool output" in compact and b"tool-line-11" not in compact,compact
                     os.write(master,b"\x1b[17~")
                     until(b"\x1b[H\x1b[2J")
-                    assert b"tool-line-11" in until(b"> draft\r\x1b[7C")
+                    assert b"tool-line-11" in until(b"draft\x1b[7m \x1b[0m")
                     assert (root/"expansion").read_text().splitlines()==["true:false","false:true"]
                     os.write(master,b"\x1b[18~")
                     until(b"\x1b[H\x1b[2J")
-                    relabeled=until(b"> draft\r\x1b[7C")
+                    relabeled=until(b"draft\x1b[7m \x1b[0m")
                     assert b"Reasoning hidden by plugin" in relabeled and b"Thinking..." not in relabeled,relabeled
                     os.write(master,b"\x1b[18~")
                     until(b"\x1b[H\x1b[2J")
-                    assert b"Thinking..." in until(b"> draft\r\x1b[7C")
+                    assert b"Thinking..." in until(b"draft\x1b[7m \x1b[0m")
                     (root/"broken-renderer").touch()
                 os.write(master,b"\x14")
-                visible=until(b"> draft\r\x1b[7C")
+                visible=until(b"draft\x1b[7m \x1b[0m")
                 assert b"working through the request" in visible and b"Thinking..." not in visible
                 if custom:
                     assert b"Plugin call call1" in visible and b"Plugin complete" not in visible and b"persisted tool output" in visible
@@ -222,7 +222,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 if custom:
                     os.write(master,b"/reload\r")
                     until(b"Reloaded settings, tools, skills, prompts, and context files")
-                    until(b"> ")
+                    until(b"\x1b[7m \x1b[0m")
                     assert (root/"expanded-after-reload").read_text()=="true"
             os.write(master,b"/quit\r")
             # Fullscreen exit replays the transcript. Continue consuming terminal

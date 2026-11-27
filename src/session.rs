@@ -367,24 +367,11 @@ fn unique_entry_id(ids: &mut HashSet<String>) -> Result<String, Error> {
 pub fn memory_header(id: Option<&str>) -> Result<Value, Error> {
     header_for(id, &env::current_dir()?)
 }
-#[cfg(any(windows, test))]
-fn canonical_windows_cwd(cwd: &str) -> std::borrow::Cow<'_, str> {
-    if let Some(network) = cwd.strip_prefix(r"\\?\UNC\") {
-        std::borrow::Cow::Owned(format!(r"\\{network}"))
-    } else {
-        std::borrow::Cow::Borrowed(
-            cwd.strip_prefix(r"\\?\")
-                .filter(|path| path.as_bytes().get(1) == Some(&b':'))
-                .unwrap_or(cwd),
-        )
-    }
-}
-
 fn header_for(id: Option<&str>, cwd: &Path) -> Result<Value, Error> {
     let id = id.map(str::to_owned).map(Ok).unwrap_or_else(uuid)?;
     let cwd = cwd.to_string_lossy();
     #[cfg(windows)]
-    let cwd = canonical_windows_cwd(&cwd);
+    let cwd = crate::path_input::canonical_windows_path(&cwd);
     Ok(object! {"type":"session",version:3,id:id,timestamp:timestamp(millis()),cwd:cwd.as_ref()})
 }
 
@@ -1487,7 +1474,7 @@ mod discovery_tests {
             (r"\\server\share\work", r"\\server\share\work"),
             (r"\\?\Volume{abcd}\work", r"\\?\Volume{abcd}\work"),
         ] {
-            assert_eq!(canonical_windows_cwd(canonical).as_ref(), stored, "{canonical}");
+            assert_eq!(crate::path_input::canonical_windows_path(canonical).as_ref(), stored, "{canonical}");
             #[cfg(windows)]
             assert_eq!(
                 header_for(Some("path"), Path::new(canonical)).unwrap()["cwd"],
@@ -1583,6 +1570,52 @@ mod discovery_tests {
         assert_eq!(fork[3]["targetId"], "c");
         assert_eq!(fork[3]["parentId"], "c");
         assert_eq!(fork[3]["timestamp"], "t");
+    }
+
+    #[test]
+    fn custom_entry_between_messages_retains_identity_and_stays_out_of_model_context() {
+        use super::*;
+        let mut session = Session::memory(None).unwrap();
+        session
+            .append_entry(
+                object! { "type":"message", "message":{role:"user",content:"hello",timestamp:1} },
+            )
+            .unwrap();
+        let user = session.leaf_id().clone();
+        session
+            .append_extension_entry(object! {
+                "type":"custom", id:"aabbccdd", timestamp:"2026-01-01T00:00:00Z",
+                parentId:user.clone(), customType:"my_data", data:{foo:"bar"}
+            })
+            .unwrap();
+        let custom = session.leaf_id().clone();
+        session
+            .append_entry(object! { "type":"message", "message":{
+                role:"assistant", content:[{ "type":"text", text:"hi" }],
+                api:"anthropic-messages", provider:"anthropic", model:"test", timestamp:2
+            }})
+            .unwrap();
+        let mut path: Vec<_> = session.branch_entries().collect();
+        path.reverse();
+        assert_eq!(session.transcript.len(), 3);
+        assert_eq!(
+            path.iter().map(|e| &e["id"]).collect::<Vec<_>>(),
+            [&user, &custom, session.leaf_id()]
+        );
+        assert_eq!(custom, "aabbccdd");
+        assert_eq!(path[1]["type"], "custom");
+        assert_eq!(path[1]["customType"], "my_data");
+        assert_eq!(path[1]["data"], object! { foo:"bar" });
+        assert_eq!(path[1]["parentId"], user);
+        assert_eq!(path[2]["parentId"], custom);
+        let messages = crate::session_message::project(path).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m["role"].as_str())
+                .collect::<Vec<_>>(),
+            [Some("user"), Some("assistant")]
+        );
     }
 
     #[test]

@@ -1,0 +1,57 @@
+{
+  "suite": "packages/coding-agent/test/file-mutation-queue.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S2bed07ba60.json",
+    "{rust_tests}",
+    "file_mutation::tests"
+  ],
+  "cases": [
+    {
+      "line": 38,
+      "title": "serializes operations for the same file",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::reservations_run_in_registration_order"
+    },
+    {
+      "line": 56,
+      "title": "allows different files to proceed in parallel",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::different_files_do_not_wait"
+    },
+    {
+      "line": 77,
+      "title": "uses the same queue for symlink aliases",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::symlink_aliases_share_one_queue"
+    },
+    {
+      "line": 102,
+      "title": "preserves both parallel edits on the same file",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::parallel_edits_preserve_both_changes"
+    },
+    {
+      "line": 131,
+      "title": "shares the queue between edit and write",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::edit_and_write_share_the_queue"
+    },
+    {
+      "line": 176,
+      "title": "keeps write queue locked while an aborted write is still in flight",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::write_keeps_the_queue_until_an_aborted_write_settles"
+    },
+    {
+      "line": 221,
+      "title": "keeps edit queue locked while an aborted edit write is still in flight",
+      "status": "verified",
+      "evidence": "src/file_mutation.rs::edit_keeps_the_queue_until_an_aborted_write_settles"
+    }
+  ],
+  "generated_cases": []
+}

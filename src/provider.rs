@@ -1439,6 +1439,9 @@ fn post_with_headers<T>(
 }
 
 #[cfg(test)]
+mod upstream_tool_choice_tests;
+
+#[cfg(test)]
 mod transcript_tests {
     use super::*;
     use json::{JsonValue as Value, array};

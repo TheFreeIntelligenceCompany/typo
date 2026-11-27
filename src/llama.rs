@@ -237,7 +237,7 @@ impl Client {
     }
 }
 pub(crate) fn restore(dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
-    let record = resources::config(dir, "auth.json")?;
+    let record = resources::auth_config(dir)?;
     let client = Client::configured(&record[ID]).ok().flatten();
     let provider = &mut config["providers"][ID];
     let mut cached = store[ID]["models"]
@@ -289,7 +289,7 @@ pub(crate) fn refresh_scoped(
         return Ok(());
     }
     let dir = resources::agent_dir()?;
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     if let Some(mut client) = Client::configured(&auth[ID])? {
         client.cancel = Some(cancel.clone());
         let started = crate::session::millis();
@@ -305,7 +305,7 @@ pub(crate) fn refresh_stored(
         return Ok(());
     }
     let dir = resources::agent_dir()?;
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     let record = &auth[ID];
     if record["type"] != "api_key"
         || record["env"]["LLAMA_BASE_URL"]

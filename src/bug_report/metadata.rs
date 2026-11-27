@@ -207,7 +207,7 @@ pub(super) fn collect(
             .providers
             .describe_provider(&dir, &conn.provider)?;
         let cfg = &config;
-        let auth = resources::config(&dir, "auth.json")?;
+        let auth = resources::auth_config(&dir)?;
         let record = &auth[conn.provider.as_str()];
         let mut auth_types = Vec::new();
         if conn.provider != "openai-codex"
@@ -220,7 +220,7 @@ pub(super) fn collect(
         if crate::extensions::oauth::supported(&conn.provider, cfg) {
             auth_types.push("oauth");
         }
-        let configured = catalog::has_credentials(&conn.provider, cfg, record);
+        let configured = catalog::has_credentials(&conn.provider, cfg, record, true);
         let status = if conn.runtime_key_supplied() {
             object! {configured:true,source:"runtime"}
         } else if record.is_object() {

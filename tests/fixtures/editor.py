@@ -10,17 +10,25 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 
 ENTER = b"\x1b[?1049h"
 LEAVE = b"\x1b[?1049l"
+PROMPT = b"\x1b[7m \x1b[0m"
+incoming = bytearray()
+answer_count = 0
 
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     curl = root / "curl"
     curl.write_text("""#!/bin/sh
 cat > request
-printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"stop"}]}'
+count=0
+if test -f request-count; then read -r count < request-count; fi
+count=$((count + 1))
+echo "$count" > request-count
+printf 'data: {"choices":[{"delta":{"content":"fixture answer%03d"},"finish_reason":"stop"}]}\n\n' "$count"
 """)
     curl.chmod(0o700)
     env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp,
@@ -70,18 +78,41 @@ sys.exit(int(text == "retain"))
         original = termios.tcgetattr(slave)
         proc = subprocess.Popen([sys.argv[1], "--session-dir", str(root / "transcripts"), *flag], env=env, cwd=tmp,
                                 stdin=slave, stdout=slave, stderr=slave)
+        incoming.clear()
+        reading = [True]
+
+        def pump():
+            while reading[0]:
+                try:
+                    if select.select([master], [], [], 0.05)[0]:
+                        incoming.extend(os.read(master, 16384))
+                except OSError:
+                    return
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+
         def until(marker, timeout=None):
             if timeout is None:
                 timeout = 30 if marker == b"fixture answer" else 5
-            output = bytearray()
             deadline = time.monotonic() + timeout
-            while marker not in output:
-                assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], (marker, proc.poll(), output)
-                output.extend(os.read(master, 16384))
-            return bytes(output)
+            while True:
+                end = incoming.find(marker)
+                if end >= 0:
+                    end += len(marker)
+                    output = bytes(incoming[:end])
+                    incoming.clear()
+                    return output
+                assert time.monotonic() < deadline, (marker, proc.poll(), bytes(incoming))
+                time.sleep(0.005)
+
+        def next_answer(marker=b"fixture answer"):
+            global answer_count
+            answer_count += 1
+            return until(marker + f"{answer_count:03}".encode(), timeout=30)
 
         try:
-            assert (ENTER in until(b"> ", timeout=30)) == fullscreen
+            assert (ENTER in until(PROMPT, timeout=30)) == fullscreen
             if fullscreen:
                 follow_up = b"\x1b[57414;3u" if flag else b"\x1b[13;3u"
                 os.write(master, "abδ".encode() + b"\x1b[D\x1b[200~multi\nline\x1b[201~" + follow_up)
@@ -89,7 +120,7 @@ sys.exit(int(text == "retain"))
                 draft = b"regular prompt temporary\x1b[127;5u" if flag else b"regular prompt"
                 os.write(master, draft + b"\x1b\r")
             # The first provider turn launches the fixture transport subprocess.
-            until(b"fixture answer", timeout=30)
+            next_answer()
             config_line = (root / "request").read_text().splitlines()[-1]
             payload = json.loads(json.loads(config_line.removeprefix("data-binary = ")))
             expected = "abmulti\nlineδ" if fullscreen else "regular prompt"
@@ -109,7 +140,7 @@ sys.exit(int(text == "retain"))
                 os.write(master, b"\x1b[Z")
                 until(b"Thinking level: minimal")
                 os.write(master, b"!\r")
-                until(b"fixture answer")
+                next_answer()
                 line = (root / "request").read_text().splitlines()[-1]
                 body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                 assert body["model"] == "preview" and body["messages"][-1]["content"][0]["text"] == "upper\nlowe!r"
@@ -122,7 +153,7 @@ sys.exit(int(text == "retain"))
                 screen = until(b"set default")
                 assert "✓ low".encode() in screen and b"medium" in screen and b"default" in screen
                 os.write(master, b"\x1b")
-                until(b"> ")
+                until(PROMPT)
                 assert json.loads((root / "settings.json").read_text()) == config
                 picker_keys = json.loads(bindings.read_text())
                 picker_keys["app.thinking.save"] = "f8"
@@ -143,7 +174,7 @@ sys.exit(int(text == "retain"))
             if not fullscreen:
                 # Recall the previous prompt on the main screen, modify it, and submit.
                 os.write(master, b"\x1b[A\x01\x1b[200~first\n\x1b[201~\r")
-                shown = until(b"fixture answer")
+                shown = next_answer()
                 assert ENTER not in shown and LEAVE not in shown
                 line = (root / "request").read_text().splitlines()[-1]
                 body = json.loads(json.loads(line.removeprefix("data-binary = ")))
@@ -154,7 +185,7 @@ sys.exit(int(text == "retain"))
                 os.write(master, b"/model\r")
                 assert ENTER in until(b"alt+q cancel")
                 os.write(master, b"\x1bq")
-                returned = until(b"> ")
+                returned = until(PROMPT)
                 assert LEAVE in returned and b"fixture answer" not in returned
                 # Select and persist a model, preserving other settings and verifying a fresh process.
                 saved_key = b"\x13"
@@ -188,24 +219,26 @@ sys.exit(int(text == "retain"))
                              if json.loads(line).get("command") == "get_state")
                 assert (model["provider"], model["id"]) == ("fixture", "staging")
                 os.write(master, b"inline draft" + (b"\x1b[11~" if flag else b"\x07"))
-                edited = until(b"> edited prompt")
+                edited = until(b"edited prompt")
                 assert ENTER not in edited and LEAVE not in edited
                 assert (root / "editor-input").read_text() == "inline draft"
                 os.write(master, b"\x1bOM")
-                until(b"fixture answer")
+                next_answer()
             if fullscreen and not flag:
                 # Resize without any keypress. The caret was two positions left of
                 # the end and must stay there when the prompt wraps onto three rows.
                 os.write(master, b"1234567890ABCDEFGHIJklmno\x02\x02")
-                until(b"\r\x1b[25C")
+                until(b"\r\x1b[23C")
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 13, 0, 0))
-                resized = until(b"\r\x1b[5C")
-                assert b"  ABCDEFGHIJ" in resized and b"  klmno" in resized, resized
+                resized = until(b"\r\x1b[11C")
+                assert b"\r\n1234567890AB " in resized, resized
+                assert b"\r\nCDEFGHIJklm\x1b[7mn\x1b[0m " in resized, resized
+                assert b"\r\no " in resized, resized
                 os.write(master, b"\x1b[A!\r")
-                until(b"fixture \r\n answer", timeout=30)
+                next_answer(b"fixture\r\n answer")
                 line = (root / "request").read_text().splitlines()[-1]
                 messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
-                assert messages[-1]["content"][0]["text"] == "1234567890ABC!DEFGHIJklmno"
+                assert messages[-1]["content"][0]["text"] == "1234567890A!BCDEFGHIJklmno"
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
                 # Confirm the live editor abbreviates a large paste, then exercise cursor
                 # motion, removal, undo, and replay through the actual provider request.
@@ -214,7 +247,7 @@ sys.exit(int(text == "retain"))
                 shown = until(b"[paste #1 1320 chars]")
                 assert b"original" not in shown
                 os.write(master, b"\x7f\x1f\x02(\x06)\r")
-                until(b"fixture answer")
+                next_answer()
                 line = (root / "request").read_text().splitlines()[-1]
                 messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
                 assert messages[-1]["content"][0]["text"] == "prefix (" + pasted + ")"
@@ -225,27 +258,27 @@ sys.exit(int(text == "retain"))
                 # A vertical move can land inside a paste marker or a wide grapheme.
                 # Repeated arrows must retain the original column in both directions.
                 os.write(master, b"abcdef\n" + bracketed("x" * 1001) + b"\n123456\x01"
-                         + b"\x06" * 3 + b"\x1b[A\x1b[A!\r")
-                until(b"fixture answer")
+                               + b"\x06" * 3 + b"\x1b[A\x1b[A!\r")
+                next_answer()
                 line = (root / "request").read_text().splitlines()[-1]
                 messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
-                assert messages[-1]["content"][0]["text"] == "abc!def\n" + "x" * 1001 + "\n123456"
+                assert messages[-1]["content"][0]["text"] == "abc!def\n" + "x" * 1001 + "\n123456", repr(messages[-1]["content"][0]["text"])
 
                 first, second, third = ("a" * 1001, "b" * 1002, "c" * 1003)
                 for restore in [False, True]:
                     os.write(master, bracketed(first) + b"\x01" + bracketed(second)
-                             + b"\x01" + bracketed(third) + b"\x05\x7f")
-                    until(b"> [paste #2 1003 chars][paste #1 1002 chars]")
+                                   + b"\x01" + bracketed(third) + b"\x05\x7f")
+                    until(b"[paste #2 1003 chars][paste #1 1002 chars]")
                     if restore:
                         os.write(master, b"\x1f")
-                        until(b"> [paste #3 1003 chars][paste #2 1002 chars][paste #1 1001 chars]")
+                        until(b"[paste #3 1003 chars][paste #2 1002 chars][paste #1 1001 chars]")
                     os.write(master, b"\r")
-                    until(b"fixture answer")
+                    next_answer()
                     line = (root / "request").read_text().splitlines()[-1]
                     messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
                     assert messages[-1]["content"][0]["text"] == third + second + (first if restore else "")
                 for initial, marker, expected in [
-                    (b"\x1b[200~" + pasted.encode() + b"\x1b[201~", b"> edited prompt", "edited prompt!"),
+                    (b"\x1b[200~" + pasted.encode() + b"\x1b[201~", b"edited prompt", "edited prompt!"),
                     (b"retain\x02", b"External editor failed", "retai!n"),
                 ]:
                     os.write(master, initial + b"\x07")
@@ -253,15 +286,15 @@ sys.exit(int(text == "retain"))
                     assert (root / "editor-input").read_text() == (pasted if expected.startswith("edited") else "retain")
                     assert not pathlib.Path((root / "editor-path").read_text()).parent.exists()
                     os.write(master, b"!\r")
-                    until(b"fixture answer")
+                    next_answer()
                     line = (root / "request").read_text().splitlines()[-1]
                     body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                     assert body["messages"][-1]["content"][0]["text"] == expected
                 # Undo restores the abbreviated paste and the cursor that preceded it.
                 os.write(master, b"prefix" + b"\x1b[200~" + pasted.encode() + b"\x1b[201~\x02\x07")
-                until(b"> edited prompt\r\x1b[15C")
+                until(b"edited prompt")
                 os.write(master, b"\x1f!\r")
-                until(b"fixture answer")
+                next_answer()
                 line = (root / "request").read_text().splitlines()[-1]
                 body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                 assert body["messages"][-1]["content"][0]["text"] == "prefix!" + pasted, repr(body["messages"][-1]["content"][0]["text"][:80])
@@ -290,7 +323,7 @@ sys.exit(int(text == "retain"))
                     (b"one two\x1b[98;3:3ux\x1b[27;3;98~\x1b[100;3u?", "one ?"),
                     (b"a\x1b[57414;2ub", "a\nb"),
                     (b"abc\x1b[1092::97;5uX\x1b[1092::97u", "Xфabc"),
-                    (b"x" * 100 + b"\x1b[A!", "x" * 23 + "!" + "x" * 77),
+                    (b"x" * 100 + b"\x1b[A!", "x" * 21 + "!" + "x" * 79),
                     (b"abcdef\x0ax\x0a123456\x1b[A\x1b[A!","abcdef!\nx\n123456"),
                     (b"abc\x0adef\x02\x1b[AX\x1b[BY", "abXc\ndefY"),
                     (b"draft\x1b[A\x1b[A\x1b[B\x1b[B\x1b[B\x1b[B", "draft"),
@@ -320,7 +353,7 @@ sys.exit(int(text == "retain"))
                               long_text + "more!"))
                 for keys, prompt in cases:
                     os.write(master, keys + b"\r")
-                    until(b"fixture answer")
+                    next_answer()
                     line = (root / "request").read_text().splitlines()[-1]
                     body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                     assert body["messages"][-1]["content"][0]["text"] == prompt, (keys, body["messages"][-1])
@@ -332,24 +365,24 @@ sys.exit(int(text == "retain"))
             os.write(master, b"keep\x0adraft\x02\x0c")
             until(b"set default")
             os.write(master, b"\x1bq" if not fullscreen else b"\x1b")
-            until(b"  draft\r")
+            until(b"draf\x1b[7mt\x1b[0m")
             os.write(master, b"X\x1b[108;5u")
             until(b"set default")
             os.write(master, b"production\r")
             until(b"Model: production")
             os.write(master, b"Y\r")
-            until(b"fixture answer")
+            next_answer()
             line = (root / "request").read_text().splitlines()[-1]
             body = json.loads(json.loads(line.removeprefix("data-binary = ")))
             assert body["model"] == "production" and body["messages"][-1]["content"][0]["text"] == "keep\ndrafXYt"
             # Dedicated history actions bypass row navigation and preserve the draft caret.
             os.write(master, b"left\x0aright\x02\x1bp\x1bn!\r")
-            until(b"fixture answer")
+            next_answer()
             line = (root / "request").read_text().splitlines()[-1]
             body = json.loads(json.loads(line.removeprefix("data-binary = ")))
             assert body["messages"][-1]["content"][0]["text"] == "left\nrigh!t"
             os.write(master, b"unused\x1b[111;5uX\r")
-            until(b"fixture answer")
+            next_answer()
             line = (root / "request").read_text().splitlines()[-1]
             body = json.loads(json.loads(line.removeprefix("data-binary = ")))
             assert body["messages"][-1]["content"][0]["text"] == "Xleft\nrigh!t"
@@ -359,15 +392,15 @@ sys.exit(int(text == "retain"))
             os.write(master, b"remapdraft\x0c\x1b[12~")
             until(b"set default")
             os.write(master, b"\x03")
-            until(b"> remapdraft\r")
+            until(b"remapdraft")
             os.write(master, b"\x01!\x1b[113::122;3u\x1b[1103::122;67:3u.\x1b[1103::122;67:2uY\x1b[17~X\x1b[7^Z\x1f\r")
-            until(b"fixture answer")
+            next_answer()
             line = (root / "request").read_text().splitlines()[-1]
             body = json.loads(json.loads(line.removeprefix("data-binary = ")))
             assert body["messages"][-1]["content"][0]["text"] == "ZXYremapdraft!."
             # A history binding takes precedence over the default model-cycle binding.
             os.write(master, b"discard\x10H\x1b[18~")
-            until(b"fixture answer")
+            next_answer()
             line = (root / "request").read_text().splitlines()[-1]
             body = json.loads(json.loads(line.removeprefix("data-binary = ")))
             assert body["messages"][-1]["content"][0]["text"] == "HZXYremapdraft!."
@@ -390,7 +423,7 @@ sys.exit(int(text == "retain"))
                 os.write(master, b"/name\r")
                 until(b"Usage: /name <name>")
                 os.write(master, b"first prompt in the new session\r")
-                until(b"fixture answer")
+                next_answer()
                 line = (root / "request").read_text().splitlines()[-1]
                 messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
                 assert [m["content"][0]["text"] for m in messages if m["role"] == "user"] == ["first prompt in the new session"]
@@ -401,7 +434,7 @@ sys.exit(int(text == "retain"))
                 # A single interrupt at an empty prompt keeps it open. A pair within
                 # 500ms exits even when text is typed or submitted between presses.
                 os.write(master, b"\x03")
-                until(b"> \r")
+                until(PROMPT)
                 time.sleep(0.55)
                 # Use a read-only command so the two presses do not straddle
                 # a disk write. Paste the command as one editor action.
@@ -421,14 +454,17 @@ sys.exit(int(text == "retain"))
             restored[3] &= ~getattr(termios, "PENDIN", 0)
             original[3] &= ~getattr(termios, "PENDIN", 0)
             assert restored == original
-            while select.select([master], [], [], 0)[0]:
-                remaining.extend(os.read(master, 16384))
+            reading[0] = False
+            reader.join(timeout=1)
+            remaining.extend(incoming)
             assert (LEAVE in remaining) == fullscreen, remaining
             assert b"To resume this session:" in remaining, remaining
             if fullscreen:
                 after = remaining.split(LEAVE, 1)[1]
                 assert (b"fixture answer" in after) == (config.get("fullscreenExitOutput") != "resume-hint"), after
         finally:
+            reading[0] = False
+            reader.join(timeout=1)
             proc.kill()
             proc.wait()
             os.close(slave)
@@ -441,7 +477,10 @@ sys.exit(int(text == "retain"))
                             stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
     try:
-        until(b"> ")
+        output = bytearray()
+        while PROMPT not in output:
+            assert select.select([master], [], [], 5)[0]
+            output.extend(os.read(master, 16384))
         os.close(master)
         proc.wait(timeout=5)
     finally:

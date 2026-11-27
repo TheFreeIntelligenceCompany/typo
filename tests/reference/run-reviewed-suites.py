@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Rerun coordinator-reviewed Pi suites in parallel against one shared Rust build."""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def cargo_binary(command, repo=ROOT):
+    output = subprocess.check_output(
+        ["cargo", *command, "--locked", "--bin", "pi-port", "--message-format=json"],
+        cwd=repo, text=True,
+    )
+    for line in output.splitlines():
+        item = json.loads(line)
+        if (item["reason"] == "compiler-artifact" and item.get("executable")
+                and item["target"]["name"] == "pi-port" and item["target"]["kind"] == ["bin"]):
+            return item["executable"]
+    raise RuntimeError("Cargo did not emit the requested pi-port executable")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", required=True, type=Path, help="built pinned Pi checkout")
+    parser.add_argument("--repo", type=Path, default=ROOT, help="Rust checkout containing the reports")
+    parser.add_argument("--pi", required=True, type=Path, help="official Pi executable")
+    parser.add_argument("--output", required=True, type=Path, help="directory for logs and summary.json")
+    parser.add_argument("--candidate", action="store_true", help="test explicitly named reports in the worker checkout before coordinator review")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("suites", nargs="*", help="reviewed IDs (default: all)")
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    start = time.monotonic()
+    repo = args.repo.resolve(strict=True)
+    def rust_revision():
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+    initial_revision = rust_revision()
+    report_dir = repo / "tests/reference/upstream-suites"
+    approved = [] if args.candidate else (report_dir / "reviewed.txt").read_text().splitlines()
+    ids = args.suites or approved
+    if args.candidate and not args.suites:
+        parser.error("--candidate requires one or more explicit suite IDs")
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]+", label) for label in ids) or len(ids) != len(set(ids)):
+        parser.error("invalid or duplicate suite ID")
+    if not args.candidate and set(ids) - set(approved):
+        parser.error("unreviewed suite ID: use --candidate in the worker checkout")
+    count_key = "candidate_literals" if args.candidate else "verified_literals"
+    reports = {label: json.loads((report_dir / f"{label}.json").read_text()) for label in ids}
+    upstream = args.upstream.resolve(strict=True)
+    revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
+    if any(r["pin"] != revision for r in reports.values()):
+        parser.error("upstream revision differs from the reviewed pin")
+    suite_paths = sorted({report["suite"] for report in reports.values()})
+    subprocess.run(["git", "-C", upstream, "ls-files", "--error-unmatch", "--", *suite_paths],
+                   stdout=subprocess.DEVNULL, check=True)
+    if subprocess.run(["git", "-C", upstream, "diff", "--quiet", revision, "--", *suite_paths]).returncode:
+        parser.error("upstream suite files differ from their pinned sources")
+    args.output.mkdir(exist_ok=True, parents=True)
+    values = {"upstream": str(upstream), "pi": str(args.pi.resolve(strict=True)), "python": sys.executable}
+    commands = [arg for r in reports.values() for arg in r["argv"]]
+    for name, command in [("rust", ["build"]), ("rust_tests", ["test", "--no-run"])]:
+        if "{" + name + "}" in commands:
+            values[name] = cargo_binary(command, repo)
+    setup = time.monotonic() - start
+
+    def run(label):
+        report = reports[label]
+        command = [part.format(**values, suite=str(upstream / report["suite"])) for part in report["argv"]]
+        log = args.output / f"{label}.log"
+        began = time.monotonic()
+        with log.open("w") as output:
+            try:
+                result = subprocess.run(command, cwd=repo, stdout=output, stderr=subprocess.STDOUT)
+                code = result.returncode
+            except OSError as error:
+                print(error, file=output)
+                code = 1
+        if report["argv"][0] == "{rust_tests}" and code == 0:
+            passed = re.findall(r"^test result: ok\. (\d+) passed;", log.read_text(), flags=re.MULTILINE)
+            expected = report.get("rust_test_count")
+            if len(passed) != 1 or int(passed[0]) == 0 or (expected is not None and int(passed[0]) != expected):
+                with log.open("a") as output:
+                    print(f"Rust test filter yielded {passed} passing tests, expected {expected or 'at least one'}", file=output)
+                code = 1
+        count = sum(c["status"] == "verified" for c in report["cases"]) if code == 0 else 0
+        return {"id": label, "suite": report["suite"], "exit": code, count_key: count,
+                "seconds": round(time.monotonic() - began, 3), "log": log.name}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = list(pool.map(run, ids))
+    final_revision = rust_revision()
+    stable_revision = initial_revision == final_revision
+    summary = {"pi_revision": revision, "rust_revision": initial_revision, "setup_seconds": round(setup, 3),
+        "wall_seconds": round(time.monotonic() - start, 3), "suites": results,
+        "review_state": "candidate" if args.candidate else "reviewed",
+        count_key: sum(r[count_key] for r in results) if stable_revision else 0}
+    if not stable_revision:
+        summary["error"] = f"Rust checkout moved to {final_revision} during the run. Rerun on a stable revision."
+    body = json.dumps(summary, indent=2) + "\n"
+    report_path = args.output / "summary.json"
+    temporary = report_path.with_suffix(f".{os.getpid()}.tmp")
+    temporary.write_text(body)
+    temporary.replace(report_path)
+    print(body, end="")
+    return int(not stable_revision or any(r["exit"] for r in results))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

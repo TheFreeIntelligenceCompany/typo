@@ -1,0 +1,106 @@
+{
+  "suite": "packages/tui/test/fuzzy.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "python3 tests/reference/fuzzy-parity.py --pinned /tmp/pi-v100-tag-current --pi /tmp/pi-v100-darwin-reference/pi/pi --rust-binary target/debug/pi-port",
+  "seconds": 30.63,
+  "cases": [
+    {
+      "line": 6,
+      "title": "empty query matches everything with score 0",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_empty_query_matches_everything_with_score_0"
+    },
+    {
+      "line": 12,
+      "title": "query longer than text does not match",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_query_longer_than_text_does_not_match"
+    },
+    {
+      "line": 17,
+      "title": "exact match has good score",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_exact_match_has_good_score"
+    },
+    {
+      "line": 23,
+      "title": "characters must appear in order",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_characters_must_appear_in_order"
+    },
+    {
+      "line": 31,
+      "title": "case insensitive matching",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_case_insensitive_matching"
+    },
+    {
+      "line": 39,
+      "title": "consecutive matches score better than scattered matches",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_consecutive_matches_score_better_than_scattered_matches"
+    },
+    {
+      "line": 48,
+      "title": "word boundary matches score better",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_word_boundary_matches_score_better"
+    },
+    {
+      "line": 57,
+      "title": "matches swapped alpha numeric tokens",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_match_matches_swapped_alpha_numeric_tokens"
+    },
+    {
+      "line": 64,
+      "title": "empty query returns all items unchanged",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_filter_empty_query_returns_all_items_unchanged"
+    },
+    {
+      "line": 70,
+      "title": "filters out non-matching items",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_filter_filters_out_non_matching_items"
+    },
+    {
+      "line": 78,
+      "title": "sorts results by match quality",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_filter_sorts_results_by_match_quality"
+    },
+    {
+      "line": 86,
+      "title": "prioritizes exact matches over longer prefix matches",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_filter_prioritizes_exact_matches_over_longer_prefix_matches"
+    },
+    {
+      "line": 93,
+      "title": "works with custom getText function",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_filter_works_with_custom_get_text_function"
+    },
+    {
+      "line": 106,
+      "title": "matches slash-separated provider/model queries against reordered text",
+      "status": "verified",
+      "evidence": "src/fuzzy.rs::upstream_filter_matches_slash_separated_provider_model_queries_against_reordered_text"
+    }
+  ],
+  "generated_cases": [],
+  "cli_comparisons": 7,
+  "argv": [
+    "{python}",
+    "tests/reference/fuzzy-parity.py",
+    "--pinned",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust-binary",
+    "{rust}",
+    "--rust-test-binary",
+    "{rust_tests}"
+  ]
+}

@@ -129,7 +129,7 @@ impl ProviderRegistrations {
                 }
             }
             if extension["oauth"]["modifyModels"] == true {
-                let auth = resources::config(dir, "auth.json")?;
+                let auth = resources::auth_config(dir)?;
                 if auth[name]["type"] != "oauth" {
                     continue;
                 }
@@ -283,7 +283,7 @@ fn apply_model_override(model: &mut Value, config: &Value) {
 }
 
 // Priority order from Pi 1.0's defaultModelPerProvider.
-const DEFAULT_MODELS: &[(&str, &str)] = &[
+pub(crate) const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("amazon-bedrock", "us.anthropic.claude-opus-4-6-v1"),
     ("ant-ling", "Ring-2.6-1T"),
     ("anthropic", "claude-opus-4-8"),
@@ -438,7 +438,7 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
 pub fn available(extensions: &ProviderRegistrations) -> Result<Vec<Value>, Error> {
     Ok(enumerate(true, extensions)?.0)
 }
-pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value) -> bool {
+pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_commands: bool) -> bool {
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return crate::llama::Client::configured(auth)
             .ok()
@@ -451,21 +451,38 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value) -> bool {
         } else {
             env_name(p)
         })
-        .and_then(|name| env::var(name).ok())
-        .is_some_and(|s| !s.is_empty())
+        .and_then(|name| env::var(name).ok().filter(|value| !value.is_empty()))
+        .is_some()
     };
-    let has_key = if auth["type"] == "api_key" {
-        auth["key"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map_or_else(ambient, |s| crate::connection::configured(s, &auth["env"]))
+    let kind = crate::connection::stored_kind(auth);
+    if kind == crate::connection::StoredKind::Unusable {
+        return false;
+    }
+    let has_key = if kind == crate::connection::StoredKind::ApiKey {
+        if auth.has_key("key") && !auth["key"].is_string() {
+            false
+        } else {
+            auth["key"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .is_some_and(|s| {
+                    if execute_commands {
+                        crate::connection::resolve_value(s, &auth["env"], true)
+                            .is_ok_and(|value| !value.is_empty())
+                    } else {
+                        crate::connection::configured(s, &auth["env"])
+                    }
+                })
+                || ambient()
+        }
     } else if let Some(spec) = cfg["apiKey"].as_str() {
         crate::connection::configured(spec, &Value::Null)
     } else {
         ambient()
     };
     (has_key
-        || auth["type"] == "oauth" && crate::extensions::oauth::supported(p, cfg)
+        || kind == crate::connection::StoredKind::OAuth
+            && crate::extensions::oauth::supported(p, cfg)
         || ((p == "amazon-bedrock" || cfg["api"] == "bedrock-converse-stream")
             && crate::bedrock::auth::configured(&auth["env"]))
         || (p == "anthropic" && crate::connection::anthropic_bearer(auth).is_some())
@@ -547,7 +564,7 @@ fn script_catalog(
             .entries()
             .any(|(_, r)| r["oauth"]["modifyModels"] == true)
     {
-        resources::config(&dir, "auth.json")?
+        resources::auth_config(&dir)?
     } else {
         Value::Null
     };
@@ -770,7 +787,7 @@ pub(crate) fn extension_registry_snapshot(
 ) -> Result<Value, Error> {
     let dir = resources::agent_dir()?;
     let (configs, registrations) = registry.config(&dir)?;
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     let source = RegistryModels {
         configs: &configs,
         registrations: &registrations,
@@ -873,7 +890,7 @@ fn configured_provider(
         && !ADDITIONAL.iter().any(|group| group.provider == provider);
     virtual_only
         || registrations.api_key(provider).is_some()
-        || has_credentials(provider, config, auth)
+        || has_credentials(provider, config, auth, false)
 }
 
 pub(crate) fn physical_model_ids(registry: &ProviderRegistrations) -> Result<Value, Error> {
@@ -948,7 +965,10 @@ fn enumerate_models(
     let mut authenticated = HashSet::new();
     let dir = resources::agent_dir()?;
     let (config, registrations) = extensions.config(&dir)?;
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
+    if authenticated_only && auth.entries().any(|(_, record)| record.is_null()) {
+        return Err("Invalid auth.json credential: expected an object".into());
+    }
     let virtuals = extensions.virtuals.read().unwrap().clone();
     let mut seen_providers = HashSet::new();
     let providers = CHAT
@@ -1175,7 +1195,7 @@ pub(crate) fn extension_refresh_phase(
     let raw = if let Some(key) = registry.api_key(provider) {
         object! {type:"api_key",key:key}
     } else {
-        match resources::config(&dir, "auth.json") {
+        match resources::auth_config(&dir) {
             Ok(mut credentials) => credentials.remove(provider),
             Err(error) if !network => {
                 context["credentialError"] =
@@ -1210,7 +1230,11 @@ fn refresh_network_credential(
             return Ok(None);
         }
         return crate::extensions::oauth::credential_with_validity(
-            provider, registry, dir, cancel, 0,
+            provider,
+            registry,
+            dir,
+            cancel,
+            crate::extensions::oauth::Validity::new(0),
         )
         .map(Some);
     }
@@ -1275,7 +1299,7 @@ pub(crate) fn refresh_providers(
     for (id, registration) in registry.entries.read().unwrap().entries() {
         overlay(&mut cfg["providers"][id], registration);
     }
-    let auth = resources::config(&dir, "auth.json")?;
+    let auth = resources::auth_config(&dir)?;
     let selected = |id: &str| providers.is_none_or(|ids| ids.iter().any(|p| p == id));
     let cached = if force {
         Value::Null
@@ -1445,20 +1469,13 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         ]
         .map(str::to_owned),
     ];
-    let pattern = query.unwrap_or_default().to_lowercase();
-    let words: Vec<_> = pattern
-        .split(|c: char| c.is_whitespace() || c == '/')
-        .filter(|word| !word.is_empty())
-        .collect();
+    let words = crate::fuzzy::tokens(query.unwrap_or_default());
     for m in all {
         let p = m["provider"].to_string();
         let id = m["id"].to_string();
         if !words.is_empty() {
             let name = format!("{p} {id}").to_lowercase();
-            if !words
-                .iter()
-                .all(|word| crate::fuzzy::score_word(&name, word).is_some())
-            {
+            if crate::fuzzy::score_tokens(&name, &words).is_none() {
                 continue;
             }
         }

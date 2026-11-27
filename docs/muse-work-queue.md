@@ -14,7 +14,83 @@ The inventory contains 519 suites. Its stable assignment IDs survive a dispatche
 
 Each worker runs the upstream suite, then reuses the original assertions on the Rust implementation or replays their inputs and expected outputs in a batched test. Return the exact suite and revision, all literal and generated case identities and source locations, per-case verdict and evidence, commands and elapsed time. Distinguish verified behavior, divergence, TypeScript-only assertions, and blocked cases. Record skips and preserve failing comparisons. For the automatic queue, save the case report under `tests/reference/upstream-suites/<assignment-id>.json` on the worker branch. The coordinator reruns the comparison and merges the evidence before updating the reviewed count.
 
+For synchronous functions with JSON-safe inputs and outputs in `node:test` suites, reuse `tests/reference/run-node-suite.mjs`. It runs the original test file with Pi, submits all observed calls to a Rust adapter once, then runs the same original assertions with Pi's target module replaced entirely by the Rust results. The runner batches additional Rust calls if an intermediate value differs from Pi. A skipped test, unsupported operation, empty case, missing result, or failing assertion fails the run. For example, using the built pinned checkout:
+
+```sh
+node tests/reference/run-node-suite.mjs "$PI_UPSTREAM/packages/tui/test/visible-width.test.ts" \
+  ../src/utils.ts visibleWidth -- cargo test --locked --bin pi-port \
+  width::tests::upstream_suite_adapter -- --ignored --exact
+```
+
+For suites that use this adapter, generate the candidate report directly
+from the original test registrations. This command records the exact title
+and source line for each passing test. It lists generated registrations
+separately and leaves any unmatched literal pending.
+
+```sh
+python3 tests/reference/record-node-suite.py --upstream "$PI_UPSTREAM" \
+  --suite packages/tui/test/visible-width.test.ts --module ../src/utils.ts \
+  --exports visibleWidth --test width::tests::upstream_suite_adapter \
+  --evidence src/width.rs::upstream_suite_adapter \
+  --output tests/reference/upstream-suites/Sfc695046b8.json
+```
+
+For Vitest suites with mapped Rust regressions, use
+`tests/reference/compare-vitest-rust.py`. It runs the original suite once,
+runs the Rust test module once, and checks both results for every reviewed
+title. The OpenAI Chat Completions tool-choice report demonstrates the
+argument format. Where the suite contains duplicate titles, include the
+fully qualified Vitest name in the case record.
+
+A worker can run its own report before reconciliation by passing
+`--candidate ASSIGNMENT_ID` to the bulk runner in its worktree. Supply
+`argv` as an array of arguments. The runner substitutes `{upstream}`,
+`{suite}`, `{pi}`, `{rust}`, `{rust_tests}`, and `{python}` where needed.
+A candidate run records its case count separately from the reviewed ledger.
+
 Ten local worker slots are shared with the outstanding compatibility fixes. The dispatcher starts the next suite when a slot becomes available. Its workspace manifest and log are `upstream-suites.jsonl` and `whole-suite-dispatch.log` next to the worker worktrees.
+
+A second tmux session runs `scripts/verify-suite-queue.py --queue QUEUE_DIR
+--upstream BUILT_PI_CHECKOUT --pi PI_BINARY`. It watches completion markers,
+builds and tests each candidate in its own worktree with a dedicated shared
+Cargo target, and records results in `verification/ID/COMMIT/result.json`.
+The coordinator can review a passing candidate, a failed comparison, or an
+incomplete handoff from that directory. Only reviewed evidence enters the
+ledger.
+
+Each suite owns a JSON report under `tests/reference/upstream-suites/`. Use
+`D1.json` as the format example. Give each literal its pinned line, exact
+title, and verdict. Verified cases cite a repository path and optional
+`::symbol`. Divergent, blocked, and TS-only cases include a reason. Record
+generated cases separately from the literal inventory. After rerunning the
+checks and inspecting their assertions, the coordinator adds the report ID to
+`reviewed.txt` and regenerates the ledger. The generator rejects incomplete
+literal coverage, unknown lines and missing evidence paths.
+
+To rerun all approved suite reports, supply the built upstream checkout and
+the official Pi executable. The command builds each Rust binary once, runs
+suite commands concurrently, and writes a log per suite and a summary with
+setup time, wall time, and the number of verified literal cases. A failed
+suite exits nonzero and contributes zero to the rerun total.
+
+```sh
+python3 tests/reference/run-reviewed-suites.py --upstream "$PI_UPSTREAM" \
+  --pi "$PI_EXECUTABLE" --jobs 4 --output /tmp/pi-suite-results
+```
+
+The first four reports reran 70 reviewed literal cases in 20.8 seconds on
+a warm local build at Rust revision `a054b61`. That includes 14 fuzzy
+matching, four terminal-width, five flag-width, and 47 model-resolution
+cases. The resolver suite has four additional pending titles. This timing
+measures repeat comparisons. Time spent investigating failures, writing
+adapters, and reviewing evidence is measured separately from reruns.
+
+The file mutation comparison covers all seven upstream queue cases, including
+cancellation during an edit or write. The Rust fixture suspends the actual
+writer at the same point as the upstream asynchronous write fixture. The
+separate `tests/reference/mutation-queue-ordering.py` comparison exercises
+nine CLI scenarios, including aliases, nested calls, blocked hooks and
+cancellation during preparation and execution.
 
 ## Batch A — focused compatibility gaps
 

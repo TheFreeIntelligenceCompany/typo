@@ -1,0 +1,325 @@
+{
+  "suite": "packages/coding-agent/test/model-resolver.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/model-resolver-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--official",
+    "{pi}",
+    "--rust-binary",
+    "{rust}",
+    "--rust-test-binary",
+    "{rust_tests}"
+  ],
+  "cases": [
+    {
+      "line": 84,
+      "title": "exact match returns model with undefined thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 91,
+      "title": "partial match returns best model with undefined thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 98,
+      "title": "no match returns undefined model and thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 107,
+      "title": "sonnet:high returns sonnet with high thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 114,
+      "title": "gpt-4o:medium returns gpt-4o with medium thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 121,
+      "title": "all valid thinking levels work",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 132,
+      "title": "sonnet:random returns sonnet with undefined thinking level and warning",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 140,
+      "title": "gpt-4o:invalid returns gpt-4o with undefined thinking level and warning",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 149,
+      "title": "qwen3-coder:exacto matches the model with undefined thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 156,
+      "title": "openrouter/qwen/qwen3-coder:exacto matches with provider prefix",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 164,
+      "title": "qwen3-coder:exacto:high matches model with high thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 171,
+      "title": "openrouter/qwen/qwen3-coder:exacto:high matches with provider and thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 179,
+      "title": "gpt-4o:extended matches the extended model with undefined thinking level",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 188,
+      "title": "qwen3-coder:exacto:random returns model with undefined thinking level and warning",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 196,
+      "title": "qwen3-coder:exacto:high:random returns model with undefined thinking level and warning",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 206,
+      "title": "empty pattern matches via partial matching",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 213,
+      "title": "pattern ending with colon treats empty suffix as invalid",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 224,
+      "title": "returns scoped models and structured diagnostics without writing console warnings",
+      "status": "blocked",
+      "reason": "The adapter builds the structured diagnostic fields from Rust warning strings. The original assertion also observes the SDK diagnostic object and its console side effects."
+    },
+    {
+      "line": 256,
+      "title": "resolveModelScope preserves CLI warning output",
+      "status": "verified",
+      "evidence": "tests/reference/model-resolver-parity.py::compare_executables"
+    },
+    {
+      "line": 273,
+      "title": "resolves bracketed model ids as exact references before glob matching",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 296,
+      "title": "resolves bracketed model ids with thinking levels as exact references before glob matching",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 322,
+      "title": "resolves --model provider/id without --provider",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 337,
+      "title": "resolves fuzzy patterns within an explicit provider",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 353,
+      "title": "supports --model <pattern>:<thinking> (without explicit --thinking)",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 368,
+      "title": "prefers exact model id match over provider inference (OpenRouter-style ids)",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 383,
+      "title": "does not strip invalid :suffix as thinking level in --model (treat as raw id)",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 399,
+      "title": "allows custom model ids for explicit providers without double prefixing",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 415,
+      "title": "returns a clear error when there are no models",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 430,
+      "title": "prefers the sole authenticated provider for an ambiguous bare exact model id",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 458,
+      "title": "requires an explicit provider for an ambiguous bare exact model id without a unique authenticated provider",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 488,
+      "title": "prefers provider/model split over gateway model with matching id",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 530,
+      "title": "prefers an authenticated exact raw model id over an unauthenticated inferred provider",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 570,
+      "title": "resolves provider-prefixed fuzzy patterns (openrouter/qwen -> openrouter model)",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 603,
+      "title": "strips :thinking suffix from custom model id in fallback path",
+      "status": "verified",
+      "evidence": "tests/reference/model-resolver-parity.py::compare_executables"
+    },
+    {
+      "line": 621,
+      "title": "custom model without thinking suffix works normally in fallback path",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 637,
+      "title": "all valid thinking levels work in fallback path",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 654,
+      "title": "invalid thinking suffix on custom model is treated as part of model id",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 671,
+      "title": "explicit --provider with custom model:thinking strips suffix correctly",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 688,
+      "title": "with explicit --thinking, :suffix is kept as part of model id",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 709,
+      "title": "openai defaults track current models",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 714,
+      "title": "zai, minimax, cerebras, and ant-ling defaults track current models",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 723,
+      "title": "built-in chat providers have defaults in their generated catalogs",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 738,
+      "title": "ai-gateway default tracks current model",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 742,
+      "title": "xai default tracks current model",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 746,
+      "title": "qwen token plan individual default tracks current model",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 750,
+      "title": "findInitialModel accepts explicit provider custom model ids",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 767,
+      "title": "findInitialModel selects ai-gateway default when available",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 795,
+      "title": "findInitialModel ignores an unauthenticated saved default",
+      "status": "verified",
+      "evidence": "src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0"
+    },
+    {
+      "line": 878,
+      "title": "adds a persisted default to an existing scoped model list",
+      "status": "blocked",
+      "reason": "Session/SettingsManager behavior in AgentSession.setModel({persist:true}); no reusable resolver entry point. Related Rust coverage: tests/rpc.rs scoped_models_control_startup_and_cycle_without_hiding_the_rpc_catalog and tests/sessions.rs settings fixtures."
+    },
+    {
+      "line": 898,
+      "title": "does not create a scoped model list when all models are available",
+      "status": "blocked",
+      "reason": "Session/SettingsManager behavior in AgentSession.setModel({persist:true}); no reusable resolver entry point. No Rust test owns the exact no-scope creation rule; documented gap."
+    },
+    {
+      "line": 907,
+      "title": "keeps session-only model changes out of scope",
+      "status": "blocked",
+      "reason": "Session/SettingsManager behavior in AgentSession.setModel({persist:false}); no reusable resolver entry point. No Rust test owns the exact session-only rule; documented gap."
+    }
+  ],
+  "generated_cases": []
+}

@@ -1,4 +1,6 @@
 """Drive the extension OAuth flow through a terminal, then two independent CLI sessions."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -36,7 +38,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture reply"},"finish_
     def send(text):
         os.write(master,text.encode()+b"\r")
     try:
-        expect("> ")
+        expect("\x1b[7m \x1b[0m")
         for cancel in [True,False]:
             send("/login oauth-fixture\t")
             expect("Starting fixture sign-in")
@@ -49,16 +51,16 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture reply"},"finish_
             if cancel:
                 expect("Waiting for cancellation")
                 os.write(master,b"\x1b")
-                expect("> ")
+                expect("\x1b[7m \x1b[0m")
                 assert (agent/"auth.json").read_bytes() == b"{}"
                 assert (root/"cancelled").read_text()=="yes"
             else:
                 expect("Paste the authorization code")
                 send("manual-code")
                 expect("Logged in to Fixture Account")
-                expect("> ")
+                expect("\x1b[7m \x1b[0m")
         send("/quit")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc, 10, master) == 0
     finally:
         if proc.poll() is None: proc.kill(); proc.wait()
         os.close(master)

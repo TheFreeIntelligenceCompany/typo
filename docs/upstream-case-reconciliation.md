@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 915 normalized keys
+- Rust tests indexed: 1015 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -231,22 +231,22 @@ Cases in `packages/coding-agent/test/assistant-message.test.ts`:
 - L245 `transforms text and thinking Markdown without mutating the original message` → **UNVERIFIED** —
 - L266 `uses configured output padding for user messages` → **UNVERIFIED** —
 
-| `auth-check.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
+| `auth-check.test.ts` | 10 | DIFF | 0/0/10/0/0 |
 
 Cases in `packages/coding-agent/test/auth-check.test.ts`:
 
-- L34 `reports a configured provider as ready` → **UNVERIFIED** —
-- L44 `resolves the provider from --model` → **UNVERIFIED** —
-- L57 `reads credentials without refreshing OAuth when requested` → **UNVERIFIED** —
-- L79 `refreshes OAuth by default` → **UNVERIFIED** —
-- L102 `reports an unknown provider as not ready` → **UNVERIFIED** —
-- L112 `does not treat an unresolved stored environment reference as configured` → **UNVERIFIED** —
-- L124 `reports malformed auth state as invalid` → **UNVERIFIED** —
-- L136 `does not create an auth file or its parent directory` → **UNVERIFIED** —
-- L148 `accepts optional JSON output, credential output, and --no-refresh` → **UNVERIFIED** —
-- L167 `creates an auth-check runtime without catalog storage` → **UNVERIFIED** —
+- L34 `reports a configured provider as ready` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L44 `resolves the provider from --model` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L57 `reads credentials without refreshing OAuth when requested` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L79 `refreshes OAuth by default` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L102 `reports an unknown provider as not ready` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L112 `does not treat an unresolved stored environment reference as configured` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L124 `reports malformed auth state as invalid` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L136 `does not create an auth file or its parent directory` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L148 `accepts optional JSON output, credential output, and --no-refresh` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L167 `creates an auth-check runtime without catalog storage` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
-| `auth-storage.test.ts` | 24 | RUST | 0/0/0/0/24 |
+| `auth-storage.test.ts` | 24 | DIFF | 0/0/24/0/0 |
 | `bash-close-hang-windows.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/coding-agent/test/bash-close-hang-windows.test.ts`:
@@ -467,15 +467,15 @@ Cases in `packages/coding-agent/test/crash-log.test.ts`:
 - L65 `ignores extension paths in the error message` → **UNVERIFIED** —
 - L72 `decodes frame paths independently from malformed error text` → **UNVERIFIED** —
 
-| `credential-print.test.ts` | 5 | RUST | 0/0/0/0/5 |
+| `credential-print.test.ts` | 5 | DIFF | 0/0/5/0/0 |
 
 Cases in `packages/coding-agent/test/credential-print.test.ts`:
 
-- L20 `prints a resolved API key` → **UNVERIFIED** —
-- L27 `prints bearer tokens resolved from an Authorization header` → **UNVERIFIED** —
-- L43 `refreshes an expired OAuth token before printing it` → **UNVERIFIED** —
-- L69 `reports unknown auth options like package commands` → **UNVERIFIED** —
-- L87 `parses credential commands and rejects invalid arguments or credential types` → **UNVERIFIED** —
+- L20 `prints a resolved API key` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L27 `prints bearer tokens resolved from an Authorization header` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L43 `refreshes an expired OAuth token before printing it` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L69 `reports unknown auth options like package commands` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L87 `parses credential commands and rejects invalid arguments or credential types` → **DIFF** [tests/auth_command.rs::check_and_print_resolve_models_and_explicit_credential_types](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
 | `custom-editor-history-keybindings.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -745,17 +745,17 @@ Cases in `packages/coding-agent/test/external-editor.test.ts`:
 - L52 `keeps the original content when the editor exits unsuccessfully` → **UNVERIFIED** —
 - L58 `returns empty content when the editor clears the prompt` → **UNVERIFIED** —
 
-| `file-mutation-queue.test.ts` | 7 | UNRESOLVED | 0/0/0/0/7 |
+| `file-mutation-queue.test.ts` | 7 | UNRESOLVED | 7/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/file-mutation-queue.test.ts`:
 
-- L38 `serializes operations for the same file` → **UNVERIFIED** —
-- L56 `allows different files to proceed in parallel` → **UNVERIFIED** —
-- L77 `uses the same queue for symlink aliases` → **UNVERIFIED** —
-- L102 `preserves both parallel edits on the same file` → **UNVERIFIED** —
-- L131 `shares the queue between edit and write` → **UNVERIFIED** —
-- L176 `keeps write queue locked while an aborted write is still in flight` → **UNVERIFIED** —
-- L221 `keeps edit queue locked while an aborted edit write is still in flight` → **UNVERIFIED** —
+- L38 `serializes operations for the same file` → **REVIEWED** src/file_mutation.rs::reservations_run_in_registration_order
+- L56 `allows different files to proceed in parallel` → **REVIEWED** src/file_mutation.rs::different_files_do_not_wait
+- L77 `uses the same queue for symlink aliases` → **REVIEWED** src/file_mutation.rs::symlink_aliases_share_one_queue
+- L102 `preserves both parallel edits on the same file` → **REVIEWED** src/file_mutation.rs::parallel_edits_preserve_both_changes
+- L131 `shares the queue between edit and write` → **REVIEWED** src/file_mutation.rs::edit_and_write_share_the_queue
+- L176 `keeps write queue locked while an aborted write is still in flight` → **REVIEWED** src/file_mutation.rs::write_keeps_the_queue_until_an_aborted_write_settles
+- L221 `keeps edit queue locked while an aborted edit write is still in flight` → **REVIEWED** src/file_mutation.rs::edit_keeps_the_queue_until_an_aborted_write_settles
 
 | `first-time-setup-fork.test.ts` | 1 | UNRESOLVED | 0/0/0/0/1 |
 
@@ -1128,7 +1128,62 @@ Cases in `packages/coding-agent/test/model-catalog-refresh.test.ts`:
 - L60 `aborts an abandoned refresh and allows a later refresh to start` → **UNVERIFIED** —
 
 | `model-registry.test.ts` | 87 | RUST | 0/0/0/0/87 |
-| `model-resolver.test.ts` | 51 | PARTIAL | 0/0/0/0/51 |
+| `model-resolver.test.ts` | 51 | PARTIAL | 47/0/0/0/4 |
+
+Cases in `packages/coding-agent/test/model-resolver.test.ts`:
+
+- L84 `exact match returns model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L91 `partial match returns best model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L98 `no match returns undefined model and thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L107 `sonnet:high returns sonnet with high thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L114 `gpt-4o:medium returns gpt-4o with medium thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L121 `all valid thinking levels work` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L132 `sonnet:random returns sonnet with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L140 `gpt-4o:invalid returns gpt-4o with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L149 `qwen3-coder:exacto matches the model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L156 `openrouter/qwen/qwen3-coder:exacto matches with provider prefix` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L164 `qwen3-coder:exacto:high matches model with high thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L171 `openrouter/qwen/qwen3-coder:exacto:high matches with provider and thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L179 `gpt-4o:extended matches the extended model with undefined thinking level` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L188 `qwen3-coder:exacto:random returns model with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L196 `qwen3-coder:exacto:high:random returns model with undefined thinking level and warning` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L206 `empty pattern matches via partial matching` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L213 `pattern ending with colon treats empty suffix as invalid` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L224 `returns scoped models and structured diagnostics without writing console warnings` → **UNVERIFIED** —
+- L256 `resolveModelScope preserves CLI warning output` → **REVIEWED** tests/reference/model-resolver-parity.py::compare_executables
+- L273 `resolves bracketed model ids as exact references before glob matching` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L296 `resolves bracketed model ids with thinking levels as exact references before glob matching` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L322 `resolves --model provider/id without --provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L337 `resolves fuzzy patterns within an explicit provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L353 `supports --model <pattern>:<thinking> (without explicit --thinking)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L368 `prefers exact model id match over provider inference (OpenRouter-style ids)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L383 `does not strip invalid :suffix as thinking level in --model (treat as raw id)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L399 `allows custom model ids for explicit providers without double prefixing` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L415 `returns a clear error when there are no models` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L430 `prefers the sole authenticated provider for an ambiguous bare exact model id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L458 `requires an explicit provider for an ambiguous bare exact model id without a unique authenticated provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L488 `prefers provider/model split over gateway model with matching id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L530 `prefers an authenticated exact raw model id over an unauthenticated inferred provider` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L570 `resolves provider-prefixed fuzzy patterns (openrouter/qwen -> openrouter model)` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L603 `strips :thinking suffix from custom model id in fallback path` → **REVIEWED** tests/reference/model-resolver-parity.py::compare_executables
+- L621 `custom model without thinking suffix works normally in fallback path` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L637 `all valid thinking levels work in fallback path` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L654 `invalid thinking suffix on custom model is treated as part of model id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L671 `explicit --provider with custom model:thinking strips suffix correctly` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L688 `with explicit --thinking, :suffix is kept as part of model id` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L709 `openai defaults track current models` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L714 `zai, minimax, cerebras, and ant-ling defaults track current models` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L723 `built-in chat providers have defaults in their generated catalogs` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L738 `ai-gateway default tracks current model` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L742 `xai default tracks current model` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L746 `qwen token plan individual default tracks current model` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L750 `findInitialModel accepts explicit provider custom model ids` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L767 `findInitialModel selects ai-gateway default when available` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L795 `findInitialModel ignores an unauthenticated saved default` → **REVIEWED** src/model_resolver_cases.rs::model_resolver_cases_match_pi_1_0_0
+- L878 `adds a persisted default to an existing scoped model list` → **UNVERIFIED** —
+- L898 `does not create a scoped model list when all models are available` → **UNVERIFIED** —
+- L907 `keeps session-only model changes out of scope` → **UNVERIFIED** —
+
 | `model-runtime-auth-options.test.ts` | 11 | RUST | 0/0/0/0/11 |
 
 Cases in `packages/coding-agent/test/model-runtime-auth-options.test.ts`:
@@ -1545,11 +1600,11 @@ Cases in `packages/coding-agent/test/session-cwd.test.ts`:
 - L54 `supports overriding the effective cwd when opening a session` → **UNVERIFIED** —
 - L67 `throws a controlled error before runtime creation when the stored cwd is missing` → **UNVERIFIED** —
 
-| `session-file-invalid.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `session-file-invalid.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-file-invalid.test.ts`:
 
-- L49 `prints a friendly error and preserves non-session file content` → **UNVERIFIED** —
+- L49 `prints a friendly error and preserves non-session file content` → **REVIEWED** tests/reference/run-cli-vitest.py::replay
 
 | `session-id-readonly.test.ts` | 6 | RUST | 0/0/0/0/6 |
 
@@ -1621,19 +1676,19 @@ Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 - L456 `creates the file when the first user message is appended` → **UNVERIFIED** —
 - L466 `appends later entries to the file without rewriting earlier ones` → **UNVERIFIED** —
 
-| `session-manager/labels.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
+| `session-manager/labels.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-manager/labels.test.ts`:
 
-- L5 `sets and gets labels` → **UNVERIFIED** —
-- L26 `clears labels with undefined` → **UNVERIFIED** —
-- L39 `last label wins` → **UNVERIFIED** —
-- L57 `labels are included in tree nodes` → **UNVERIFIED** —
-- L98 `labels are preserved in createBranchedSession` → **UNVERIFIED** —
-- L145 `rewires children of removed labels when forking` → **UNVERIFIED** —
-- L158 `labels not on path are not preserved in createBranchedSession` → **UNVERIFIED** —
-- L195 `labels are not included in buildSessionContext` → **UNVERIFIED** —
-- L206 `throws when labeling non-existent entry` → **UNVERIFIED** —
+- L5 `sets and gets labels` → **REVIEWED** tests/reference/session-labels.py::main
+- L26 `clears labels with undefined` → **REVIEWED** tests/reference/session-labels.py::main
+- L39 `last label wins` → **REVIEWED** tests/reference/session-labels.py::main
+- L57 `labels are included in tree nodes` → **REVIEWED** tests/reference/session-labels.py::main
+- L98 `labels are preserved in createBranchedSession` → **REVIEWED** tests/reference/session-labels.py::main
+- L145 `rewires children of removed labels when forking` → **REVIEWED** tests/reference/session-labels.py::main
+- L158 `labels not on path are not preserved in createBranchedSession` → **REVIEWED** tests/reference/session-labels.py::main
+- L195 `labels are not included in buildSessionContext` → **REVIEWED** tests/reference/session-labels.py::main
+- L206 `throws when labeling non-existent entry` → **REVIEWED** tests/reference/session-labels.py::main
 
 | `session-manager/load-entries.test.ts` | 13 | RUST | 0/0/0/0/13 |
 | `session-manager/migration.test.ts` | 2 | PARTIAL | 2/0/0/0/0 |
@@ -1643,11 +1698,11 @@ Cases in `packages/coding-agent/test/session-manager/migration.test.ts`:
 - L5 `should add id/parentId to v1 entries` → **REVIEWED** tests/reference/session-storage.py (v1 and v2 session replay)
 - L43 `should be idempotent (skip already migrated)` → **REVIEWED** tests/reference/session-storage.py (v1 and v2 session replay)
 
-| `session-manager/save-entry.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `session-manager/save-entry.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-manager/save-entry.test.ts`:
 
-- L5 `saves custom entries and includes them in tree traversal` → **UNVERIFIED** —
+- L5 `saves custom entries and includes them in tree traversal` → **REVIEWED** src/session.rs::custom_entry_between_messages_retains_identity_and_stays_out_of_model_context
 
 | `session-manager/tree-traversal.test.ts` | 31 | RUST | 14/0/0/0/17 |
 
@@ -1766,11 +1821,11 @@ Cases in `packages/coding-agent/test/settings-selector.test.ts`:
 - L118 `keeps the configured per-model thinking level marked while browsing` → **UNVERIFIED** —
 
 | `skills.test.ts` | 28 | PARTIAL | 0/0/0/0/28 |
-| `startup-session-name.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `startup-session-name.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/startup-session-name.test.ts`:
 
-- L113 `sets --name on the selected session before runtime model validation` → **UNVERIFIED** —
+- L113 `sets --name on the selected session before runtime model validation` → **REVIEWED** tests/reference/run-cli-vitest.py::replay
 
 | `status-indicator.test.ts` | 5 | PARTIAL | 0/0/0/0/5 |
 
@@ -2695,7 +2750,44 @@ Cases in `packages/coding-agent/test/version-check.test.ts`:
 
 | Upstream file | Cases | File verdict | Reviewed / Rust name / differential lead / TS-only lead / no lead |
 | --- | ---: | --- | --- |
-| `agent-loop.test.ts` | 33 | DIFF | 0/0/33/0/0 |
+| `agent-loop.test.ts` | 33 | DIFF | 2/0/31/0/0 |
+
+Cases in `packages/agent/test/agent-loop.test.ts`:
+
+- L94 `uses the configured default when a legacy caller omits streamFn` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L128 `should emit events with AgentMessage types` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L174 `should build provider context exclusively from transcript messages` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L213 `should handle custom message types via convertToLlm` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L267 `should apply transformContext before convertToLlm` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L319 `should handle tool calls and results` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L415 `should not execute tool calls from a length-truncated assistant message` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L487 `should execute mutated beforeToolCall args without revalidation` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L548 `should prepare tool arguments for validation` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L627 `should emit tool_execution_end in completion order but persist tool results in source order` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L721 `should inject queued messages after all tool calls complete` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L826 `should force sequential execution when a tool has executionMode=sequential even with default parallel config` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L908 `should force sequential execution when one of multiple tools has executionMode=sequential` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L994 `should allow parallel execution when all tools have executionMode=parallel` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1067 `runs finishTurn after tool-result messages and before turn_end` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1176 `action:end skips queue polling and next-turn preparation` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1232 `makes exactly one context-only request when no natural request satisfies continuation` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1266 `lets a natural tool-result request satisfy continuation` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1363 `prepares the initial request after pending messages and can replace request state` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1417 `does not poll steering after prepareRequest` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1462 `should use prepareNextTurn snapshot before continuing` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1539 `picks up steering queued during prepareNextTurn before the next request` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1592 `action:end receives finalized turn context and stops before queue polling` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1691 `should stop after a tool batch when every tool result sets terminate=true` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1742 `should stop after a blocked tool call when beforeToolCall sets terminate=true` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1800 `should continue after a mixed batch with one terminating blocked call` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1858 `should continue after parallel tool calls when not all tool results terminate` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1923 `should allow afterToolCall to mark a tool batch as terminating` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1972 `should throw when context has no messages` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L1990 `should continue from existing context without emitting user message events` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L2031 `should allow custom message types as last message (caller responsibility)` → **DIFF** [Extension comparison](../tests/reference/agent-core-suite.py) runs the 33 literal and four generated assertions inside both executables. Official Pi passes all 37. Rust passes the two public `runToolCall` cases. The [receipt](../tests/reference/upstream-suites/Sfd0e125e70.json) records the remaining extension SDK failures. [Native CLI scenarios](../tests/reference/agent-loop-suite.py) cover tool scheduling, hooks and transcript behavior.
+- L2126 `validates, runs the hooks, and reports failures as error outcomes` → **REVIEWED** src/extensions/agent-core.mjs::runToolCall
+- L2173 `lets afterToolCall replace structured content and drops it when only content is replaced` → **REVIEWED** src/extensions/agent-core.mjs::runToolCall
+
 | `agent.test.ts` | 30 | PARTIAL | 0/0/0/0/30 |
 | `e2e.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
 
@@ -3665,7 +3757,60 @@ Cases in `packages/ai/test/openai-completions-thinking-token-budget.test.ts`:
 - L171 `puts the clamped budget in chat_template_kwargs when $var is thinking.budget` → **UNVERIFIED** —
 - L189 `omits thinking.budget from chat_template_kwargs when thinking is off` → **UNVERIFIED** —
 
-| `openai-completions-tool-choice.test.ts` | 49 | RUST | 0/0/49/0/0 |
+| `openai-completions-tool-choice.test.ts` | 49 | RUST | 49/0/0/0/0 |
+
+Cases in `packages/ai/test/openai-completions-tool-choice.test.ts`:
+
+- L112 `forwards toolChoice from simple options to payload` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::forwards_tool_choice_from_simple_options_to_payload
+- L153 `includes toolChoice when no tools are provided` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::includes_tool_choice_when_no_tools_are_provided
+- L177 `omits strict when compat disables strict mode` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_strict_when_compat_disables_strict_mode
+- L222 `defaults unknown OpenAI-compatible endpoints to non-strict tools` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::defaults_unknown_openai_compatible_endpoints_to_non_strict_tools
+- L262 `preserves strict tools for capable built-in Chat Completions models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_strict_tools_for_capable_builtin_chat_completions_models
+- L298 `maps Groq Qwen reasoning levels to default reasoning_effort` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::maps_groq_qwen_reasoning_levels_to_default_reasoning_effort
+- L326 `keeps normal reasoning_effort for groq models without compat mapping` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_normal_reasoning_effort_for_groq_models_without_compat_mapping
+- L354 `enables tool_stream for supported z.ai models with tools` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::enables_tool_stream_for_supported_zai_models_with_tools
+- L391 `stores z.ai tool_stream support in model compat metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_zai_tool_stream_support_in_model_compat_metadata
+- L398 `stores z.ai effort metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_zai_effort_metadata
+- L428 `maps z.ai GLM-5.2 thinking levels to reasoning_effort` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::maps_zai_glm_5_2_thinking_levels_to_reasoning_effort
+- L466 `preserves z.ai thinking when replaying reasoning_content` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_zai_thinking_when_replaying_reasoning_content
+- L526 `omits z.ai GLM-5.2 reasoning_effort when thinking is off` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_zai_glm_5_2_reasoning_effort_when_thinking_is_off
+- L554 `respects explicit z.ai tool_stream compat override` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::respects_explicit_zai_tool_stream_compat_override
+- L598 `omits tool_stream when no tools are provided` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_tool_stream_when_no_tools_are_provided
+- L625 `maps non-standard provider finish_reason values to stopReason error` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::maps_non_standard_provider_finish_reason_values_to_stopreason_error
+- L660 `ignores null stream chunks from openai-compatible providers` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::ignores_null_stream_chunks_from_openai_compatible_providers
+- L702 `errors when a stream ends after only null finish_reason chunks` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::errors_when_a_stream_ends_after_only_null_finish_reason_chunks
+- L734 `accepts streams without finish_reason when compat disables it` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::accepts_streams_without_finish_reason_when_compat_disables_it
+- L761 `ignores empty custom objects on function tool call deltas` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::ignores_empty_custom_objects_on_function_tool_call_deltas
+- L810 `coalesces tool call deltas by stable index when provider mutates ids mid-stream` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::coalesces_tool_call_deltas_by_stable_index_when_provider_mutates_ids_mid_stream
+- L921 `accumulates mixed content, reasoning, and parallel tool call deltas independently` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::accumulates_mixed_content_reasoning_and_parallel_tool_call_deltas_independently
+- L1153 `uses system messages for non-OpenAI/Anthropic OpenRouter reasoning model instructions` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_system_messages_for_non_openai_anthropic_openrouter_reasoning_model_instructions
+- L1175 `keeps developer messages for OpenAI and Anthropic OpenRouter batch instructions` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_developer_messages_for_openai_and_anthropic_openrouter_batch_instructions
+- L1202 `keeps developer messages for OpenAI reasoning model instructions` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_developer_messages_for_openai_reasoning_model_instructions
+- L1225 `stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_openrouter_kimi_k2_6_reasoning_replay_compat_in_builtin_metadata
+- L1233 `stores Xiaomi MiMo reasoning replay compat in built-in metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_xiaomi_mimo_reasoning_replay_compat_in_builtin_metadata
+- L1245 `stores Qwen Token Plan reasoning replay compat in built-in metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::stores_qwen_token_plan_reasoning_replay_compat_in_builtin_metadata
+- L1257 `replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::replays_xiaomi_mimo_assistant_tool_calls_with_empty_reasoning_content_when_thinking_is_missing
+- L1315 `normalizes OpenCode Go reasoning deltas to reasoning_content for replay` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::normalizes_opencode_go_reasoning_deltas_to_reasoning_content_for_replay
+- L1342 `keeps non-OpenCode Go reasoning deltas on the original reasoning field` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_non_opencode_go_reasoning_deltas_on_the_original_reasoning_field
+- L1369 `replays OpenCode Go reasoning thinking blocks as reasoning_content` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::replays_opencode_go_reasoning_thinking_blocks_as_reasoning_content
+- L1428 `sends thinking disabled for OpenCode Kimi K2.6 when thinking is off` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_thinking_disabled_for_opencode_kimi_k2_6_when_thinking_is_off
+- L1450 `sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_thinking_enabled_for_opencode_kimi_k2_6_when_thinking_is_enabled
+- L1473 `omits disabled thinking for Moonshot Kimi K2.7 Code models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_disabled_thinking_for_moonshot_kimi_k2_7_code_models
+- L1499 `keeps disabled thinking for Moonshot Kimi K2.6 when thinking is off` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::keeps_disabled_thinking_for_moonshot_kimi_k2_6_when_thinking_is_off
+- L1521 `sends max_tokens for OpenCode completions models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_opencode_completions_models
+- L1548 `sends max_tokens for built-in and custom DeepSeek API models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_builtin_and_custom_deepseek_api_models
+- L1592 `sends max_tokens for Z.AI completions models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::sends_max_tokens_for_zai_completions_models
+- L1619 `omits reasoning effort for OpenCode Grok Build` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_reasoning_effort_for_opencode_grok_build
+- L1641 `does not double-count reasoning tokens in completion usage` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::does_not_double_count_reasoning_tokens_in_completion_usage
+- L1676 `preserves prompt_tokens_details cache read/write fields from chunk usage` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_prompt_tokens_details_cache_read_write_fields_from_chunk_usage
+- L1717 `preserves prompt_tokens_details cache read/write fields from choice usage fallback` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::preserves_prompt_tokens_details_cache_read_write_fields_from_choice_usage_fallback
+- L1763 `uses OpenRouter reasoning object instead of reasoning_effort` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_openrouter_reasoning_object_instead_of_reasoning_effort
+- L1795 `uses configurable chat template boolean thinking kwargs` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_configurable_chat_template_boolean_thinking_kwargs
+- L1819 `uses qwen chat template thinking kwargs` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_qwen_chat_template_thinking_kwargs
+- L1844 `uses configurable chat template effort kwargs with static kwargs` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_configurable_chat_template_effort_kwargs_with_static_kwargs
+- L1866 `uses Ant Ling compatibility metadata` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::uses_ant_ling_compatibility_metadata
+- L1919 `omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models` → **REVIEWED** src/provider/upstream_tool_choice_tests.rs::omits_ant_ling_reasoning_for_unmapped_direct_reasoning_efforts_and_non_reasoning_models
+
 | `openai-completions-tool-result-images.test.ts` | 3 | RUST | 0/0/0/0/3 |
 
 Cases in `packages/ai/test/openai-completions-tool-result-images.test.ts`:
@@ -3860,14 +4005,14 @@ Cases in `packages/ai/test/qwen-token-plan-models.test.ts`:
 - L122 `exposes exactly the documented Individual text models` → **UNVERIFIED** —
 - L130 `reuses the international Token Plan environment variable` → **UNVERIFIED** —
 
-| `radius-oauth.test.ts` | 4 | RUST | 0/0/0/0/4 |
+| `radius-oauth.test.ts` | 4 | RUST | 0/0/4/0/0 |
 
 Cases in `packages/ai/test/radius-oauth.test.ts`:
 
-- L37 `uses gateway endpoints directly for device login` → **UNVERIFIED** —
-- L94 `refreshes directly through the gateway without discovery` → **UNVERIFIED** —
-- L119 `discovers only the interactive browser authorization endpoint` → **UNVERIFIED** —
-- L131 `exchanges the browser callback code before showing the sign-in page` → **UNVERIFIED** —
+- L37 `uses gateway endpoints directly for device login` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L94 `refreshes directly through the gateway without discovery` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L119 `discovers only the interactive browser authorization endpoint` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L131 `exchanges the browser callback code before showing the sign-in page` → **DIFF** [tests/terminal.rs::radius_oauth_account_login_and_refresh_on_a_pseudoterminal](../tests/terminal.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
 | `radius-provider.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
@@ -4131,7 +4276,25 @@ Cases in `packages/tui/test/editor-history-keybindings.test.ts`:
 - L14 `browses history directly without first moving the cursor` → **UNVERIFIED** —
 
 | `editor.test.ts` | 192 | PARTIAL | 0/0/0/0/192 |
-| `fuzzy.test.ts` | 14 | PARTIAL | 0/0/0/0/14 |
+| `fuzzy.test.ts` | 14 | PARTIAL | 14/0/0/0/0 |
+
+Cases in `packages/tui/test/fuzzy.test.ts`:
+
+- L6 `empty query matches everything with score 0` → **REVIEWED** src/fuzzy.rs::upstream_match_empty_query_matches_everything_with_score_0
+- L12 `query longer than text does not match` → **REVIEWED** src/fuzzy.rs::upstream_match_query_longer_than_text_does_not_match
+- L17 `exact match has good score` → **REVIEWED** src/fuzzy.rs::upstream_match_exact_match_has_good_score
+- L23 `characters must appear in order` → **REVIEWED** src/fuzzy.rs::upstream_match_characters_must_appear_in_order
+- L31 `case insensitive matching` → **REVIEWED** src/fuzzy.rs::upstream_match_case_insensitive_matching
+- L39 `consecutive matches score better than scattered matches` → **REVIEWED** src/fuzzy.rs::upstream_match_consecutive_matches_score_better_than_scattered_matches
+- L48 `word boundary matches score better` → **REVIEWED** src/fuzzy.rs::upstream_match_word_boundary_matches_score_better
+- L57 `matches swapped alpha numeric tokens` → **REVIEWED** src/fuzzy.rs::upstream_match_matches_swapped_alpha_numeric_tokens
+- L64 `empty query returns all items unchanged` → **REVIEWED** src/fuzzy.rs::upstream_filter_empty_query_returns_all_items_unchanged
+- L70 `filters out non-matching items` → **REVIEWED** src/fuzzy.rs::upstream_filter_filters_out_non_matching_items
+- L78 `sorts results by match quality` → **REVIEWED** src/fuzzy.rs::upstream_filter_sorts_results_by_match_quality
+- L86 `prioritizes exact matches over longer prefix matches` → **REVIEWED** src/fuzzy.rs::upstream_filter_prioritizes_exact_matches_over_longer_prefix_matches
+- L93 `works with custom getText function` → **REVIEWED** src/fuzzy.rs::upstream_filter_works_with_custom_get_text_function
+- L106 `matches slash-separated provider/model queries against reordered text` → **REVIEWED** src/fuzzy.rs::upstream_filter_matches_slash_separated_provider_model_queries_against_reordered_text
+
 | `input.test.ts` | 36 | PARTIAL | 0/0/0/0/36 |
 | `keybindings.test.ts` | 7 | PARTIAL | 0/0/0/0/7 |
 
@@ -4211,15 +4374,15 @@ Cases in `packages/tui/test/regression-overlay-cjk-boundary.test.ts`:
 - L25 `composites an overlay at the requested column when it starts inside a wide grapheme` → **UNVERIFIED** —
 - L37 `composites an overlay when it starts at a wide grapheme boundary` → **UNVERIFIED** —
 
-| `regression-regional-indicator-width.test.ts` | 5 | PARTIAL | 4/0/0/0/1 |
+| `regression-regional-indicator-width.test.ts` | 5 | PARTIAL | 5/0/0/0/0 |
 
 Cases in `packages/tui/test/regression-regional-indicator-width.test.ts`:
 
-- L6 `treats partial flag grapheme as full-width to avoid streaming render drift` → **REVIEWED** src/width.rs::pi_visible_width_cases
-- L18 `wraps intermediate partial-flag list line before overflow` → **UNVERIFIED** —
-- L28 `treats all regional-indicator singleton graphemes as width 2` → **REVIEWED** src/width.rs::regional_indicators_and_streaming_emoji_match_pi
-- L39 `keeps full flag pairs at width 2` → **REVIEWED** src/width.rs::regional_indicators_and_streaming_emoji_match_pi
-- L46 `keeps common streaming emoji intermediates at stable width` → **REVIEWED** src/width.rs::regional_indicators_and_streaming_emoji_match_pi
+- L6 `treats partial flag grapheme as full-width to avoid streaming render drift` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L18 `wraps intermediate partial-flag list line before overflow` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L28 `treats all regional-indicator singleton graphemes as width 2` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L39 `keeps full flag pairs at width 2` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L46 `keeps common streaming emoji intermediates at stable width` → **REVIEWED** src/width.rs::upstream_suite_adapter
 
 | `regression-sigwinch-kill-eacces.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
 
@@ -4312,14 +4475,14 @@ Cases in `packages/tui/test/tui-shrink.test.ts`:
 
 - L22 `clears all rendered lines when content shrinks to zero` → **UNVERIFIED** —
 
-| `visible-width.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `visible-width.test.ts` | 4 | PARTIAL | 4/0/0/0/0 |
 
 Cases in `packages/tui/test/visible-width.test.ts`:
 
-- L6 `measures styled ASCII without counting escape sequences` → **UNVERIFIED** —
-- L13 `counts tabs as three columns in styled text` → **UNVERIFIED** —
-- L17 `measures styled non-ASCII text` → **UNVERIFIED** —
-- L22 `treats unterminated escape sequences as zero-width control characters` → **UNVERIFIED** —
+- L6 `measures styled ASCII without counting escape sequences` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L13 `counts tabs as three columns in styled text` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L17 `measures styled non-ASCII text` → **REVIEWED** src/width.rs::upstream_suite_adapter
+- L22 `treats unterminated escape sequences as zero-width control characters` → **REVIEWED** src/width.rs::upstream_suite_adapter
 
 | `wheel-scroll.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
 
@@ -4366,10 +4529,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 275
+- REVIEWED: 411
 - RUST: 0
-- DIFF: 311
+- DIFF: 303
 - TS-ONLY: 37
-- UNVERIFIED: 4421
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4769 entries)
+- UNVERIFIED: 4293
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4633 entries)
 

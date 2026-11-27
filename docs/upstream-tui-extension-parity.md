@@ -25,7 +25,7 @@ independent Rust CLI owned by dennisonbertram (see [README.md](../README.md)).
 | Class | Meaning |
 | --- | --- |
 | `PTY` | True pseudoterminal run of a real executable (`tests/terminal.rs` fixtures, or a `tests/reference/` differential). Strongest TUI evidence. |
-| `PTY-NEW` | The editor differential in this lane ([tui-editor-parity.py](../tests/reference/tui-editor-parity.py)); written and syntax-checked in the first pass, **not yet executed** (see Mismatches). |
+| `PTY-NEW` | The differential in this lane ([tui-editor-parity.py](../tests/reference/tui-editor-parity.py)); executed on macOS for the C11 editor pass (editing batteries, history, terminal state, and cell-level render parity). |
 | `PTY-EXT` | The extension-rendering differential ([extension-render-parity.py](../tests/reference/extension-render-parity.py)); executed here against Pi 1.0.0 and the Rust binary in regular, fullscreen, replay, resize, truecolor, and indexed-color runs. |
 | `UNIT` | Rust unit test on the same pure logic (editor, layout, fuzzy, width). No terminal involved. |
 | `RPC/JSON` | Extension hook exercised over RPC/JSON events, no TUI rendering claimed. |
@@ -48,12 +48,13 @@ cold-build Rust). `PARTIAL` = topic-level evidence only, no 1:1 case map.
 | V4 | `python3 -m py_compile tests/reference/tui-editor-parity.py` + case-battery decode | Syntax OK; all 10 key batteries decode to the expected upstream texts |
 | V5 | `python3 -c "import pty; pty.openpty()"` in this sandbox | `OSError: out of pty devices` — no PTY run (Pi, Rust, or upstream virtual-terminal PTY) was executed in this pass |
 | V6 | Rust test-name audit (`grep` over `tests/terminal.rs`, `src/editor.rs`, `src/fuzzy.rs`, `src/editor_layout.rs`, `src/display_rows.rs`) | Every Rust test named below exists at the cited file; none was re-run (no cold build per lane instructions) |
+| V7 | C11 editor pass: `cargo test --locked --test terminal -- --test-threads=1`, `cargo test --locked --bin pi-port editor`, then the differential below | 46 terminal tests and 9 editor unit tests passed; the differential printed `ALL TUI EDITOR PARITY CASES MATCH` |
 
 ## Observed mismatches and limits
 
 | # | Observation | Class |
 | --- | --- | --- |
-| M1 | This sandbox denies PTY allocation and loopback binds, so `PTY` rows rest on the fixtures as committed plus HANDOFF's prior macOS passes. The reconciler must re-run them; do not read any row here as a fresh PTY pass. | Env |
+| M1 | The initial inventory sandbox denied PTY allocation and loopback binds. The C11 pass later ran the editor PTY suite and differential on macOS (V7); other `PTY` rows still rest on the committed fixtures plus HANDOFF's prior passes and need a reconciler re-run. | Env |
 | M2 | The pinned source tree alone cannot run most upstream TUI suites (missing `node_modules`, V3). Upstream oracle runs need the built test tree (`/tmp/pi-v100-upstream-tests.5aFxGZ`, per the inventory) — a prerequisite gap, not a Pi failure. | Env |
 | M3 | On macOS, the reconciler ran the new PTY differential against official Pi and the integrated executable. Both modes matched on all ten editing sequences, history recall, and Ctrl+D exit. Pressing Up recalled the last submission with the cursor at its start. | Verified |
 | M4 | Rust `--version` prints the crate version (`0.1.0` lineage), not `1.0.0` (already recorded in the inventory). Unchanged here; observable difference to keep visible. | Known diff |
@@ -173,17 +174,28 @@ comparison at all. The script:
   plus history-recall (Up at start) and history-Down (at end) cases, and
   compares the captured texts across binaries **and** against the expected
   texts taken from the pinned `editor.test.ts` cases named in the script;
-- compares rendered output (an isolated-flag prompt that only wraps when
-  the flag counts as 2 cells) and terminal state (termios flags restored,
+- compares rendered output cell-by-cell (an isolated-flag prompt that only
+  wraps when the flag counts as 2 cells) at widths 80, 40, and 13 with
+  `editorPaddingX` 0–3, plus terminal state (termios flags restored,
   alt-screen entered/left exactly in fullscreen mode);
 - requires a clean Ctrl+D exit (code 0) from both.
 
-Determinism: fixed terminal size, offline mode, handled input (no model
-nondeterminism), file-based capture (no screen-scraping except the initial
-`> ` prompt wait). First execution is the reconciler's job (M1/M3): likely
-friction points are history after handled input, paste expansion into
-`input` events, and Ctrl+D-at-empty-prompt semantics. Treat any failure as
-a parity finding to record here, not as a script defect to silence.
+C11 fixed the 80-column mismatch this differential originally exposed. The
+Rust editor had reserved three columns for a `"> "` prompt prefix that Pi
+1.0.0 does not draw. It now uses Pi's geometry
+(`contentWidth = max(1, width - paddingX*2)`,
+`layoutWidth = max(1, contentWidth - (paddingX == 0))`), draws top/bottom
+border rows and scroll indicators, pads content, and paints the fake cursor
+as a reverse-video cell. At 80 columns with padding 0, both executables now
+put 78 ASCII cells on the first content row and isolate the regional
+indicator on the next. Fullscreen mode also reserves the two border rows,
+so its transcript viewport is smaller than the pre-fix one-row editor.
+
+Determinism: fixed terminal sizes, offline mode, handled input (no model
+nondeterminism), and file-based capture. Readiness is detected from the
+editor's fake-cursor cell rather than the removed `"> "` prefix. Treat any
+failure as a parity finding to record here, not as a script defect to
+silence.
 
 Run it with:
 
@@ -276,12 +288,15 @@ not fail on their offsets:
    writes the transcript inline whenever it fits above `term.height - 1`;
    Pi's fullscreen viewport always reserves the editor/footer region. With a
    short transcript, Rust therefore looks like regular mode inside the
-   alternate screen.
-3. **Scroll chrome.** With an overflowing replay transcript, Pi allocates
-   rows 1–18 to the viewport and shows `↑23 ↓23` plus
-   `↓ Jump to latest message · End` indicators below it. Rust renders the
-   transcript through row 23 and the `>` prompt on row 24, without the
-   scroll indicators.
+   alternate screen. Once widgets are present, the persistent viewport keeps
+   its header and transcript above the widget/editor rows.
+3. **Viewport height and scroll chrome.** C14 now renders the right-edge
+   track/thumb and the `↓ Jump to latest message · End` indicator with Pi's
+   theme colors and one-second auto-hide/always/hidden policies. Pi still
+   allocates rows 1–18 to the viewport at 24 rows; Rust uses rows 1–23 because
+   its editor/footer box is not pinned yet (C11). The differing transcript
+   height also changes the proportional thumb height, even though both use the
+   same geometry formulas.
 4. **Core user-message styling.** Pi renders user messages with a dark
    cyan background (`rgb(33,59,73)`) and light text (`rgb(222,224,225)`);
    the Rust prompt/transcript path does not. Extension markers are unaffected,
@@ -301,6 +316,12 @@ not fail on their offsets:
   and points at `visibleWidth()`/`truncateToWidth()`. The Rust host tolerates
   and wraps such lines; the fixture uses width-safe strings so both binaries
   reach the comparison.
+- `tests/fixtures/viewport.py` now carries assistant usage/timestamps so Pi
+  can load the same session, and asserts the transient scrollbar before and
+  after its hide deadline. It remains a Rust PTY case: at 9 rows Pi reserves
+  rows 5–9 for its boxed editor/footer, so its four transcript rows cannot
+  satisfy the fixture's contiguous 8-row windows. That is the C11 layout gap,
+  not a scrollbar difference.
 - `tests/fixtures/widgets.py`, `viewport.py`, `extension_themes.py`, and
   `extension_custom_ui.py` reach their rendering/theme/input assertions but
   their `/quit` subprocess wait times out in this tmux/PTY environment.
@@ -333,10 +354,15 @@ not fail on their offsets:
    states, overlay focus, and style-leak regressions are unmapped.
 6. **Version string** (M4) remains an intentional-looking observable diff
    to resolve at packaging time, not in this lane.
-7. **Core fullscreen layout** is still not at parity: the boxed bottom
-   editor, reserved viewport rows, scroll indicators, and core user-message
-   background are named above. Extension-owned cells match despite those
-   offsets; closing them is a separate TUI-layout task.
+7. **Editor chrome styling and edge sizes.** The C11 differential compares
+   terminal cells, not ANSI style: Pi dims its border rows and themes the
+   fake cursor, while the Rust built-in editor emits undimmed borders and a
+   plain reverse-video cursor. Dialog and extension/custom-editor chrome are
+   outside C11 (B8). Render parity was checked at widths 80/40/13 and
+   padding 0–3; heights below four rows, requested padding that clamps on
+   very narrow terminals, and scroll-offset changes at those extremes are
+   not separately mapped.
+   Core user-message backgrounds and reserved footer rows also need comparison.
 
 ## Commands for the root agent / reconciler
 
@@ -366,8 +392,26 @@ python3 benchmarks/cli.py /tmp/pi-v100-darwin-reference/pi/pi target/release/pi-
 
 ### Native PTY observations on November 27
 
-In an 80-column PTY, official Pi lays out 79 editor cells. A row of 78 ASCII letters followed by an isolated regional indicator wraps with the indicator alone on the next row. The Rust editor reserves two additional cells for its prompt prefix and wraps after 77 letters. In regular and fullscreen mode the Rust continuation therefore contains the last letter and the indicator. The rendered-wrap comparison in `tests/reference/tui-editor-parity.py` tracks this open difference. The editor layout and the PTY fixtures that expect a literal prompt prefix need to be reconciled together. The multiline history sequence in that comparison yielded the same cursor placement on both executables.
+In an 80-column PTY, official Pi lays out 79 editor cells. A row of 78 ASCII letters followed by an isolated regional indicator wraps with the indicator alone on the next row. The earlier Rust editor reserved two additional cells for a prompt prefix and wrapped after 77 letters; C11 removed that prefix and reproduced Pi's bordered layout, so the rendered-wrap and cell comparison now match in regular and fullscreen mode. The multiline history sequence still yields the same cursor placement on both executables. The remaining known differences here are the styling/depth gaps listed under Remaining gaps, not editor geometry.
 
 ### Replay comparison during scrolling
 
-The coordinator reran this fixture after integration. Its earlier settle calls sampled the screen after Pi's transient scrollbar had disappeared. The updated comparison samples during scrolling, checks that every declared marker appears, includes the tab widget, and compares styles by terminal column so wide graphemes count correctly. All 25 chrome markers matched in each mode. During fullscreen replay Pi drew a scrollbar at the right edge of the rows containing all seven extension markers. Rust omitted it. The marker text and styles before the scrollbar padding matched in the observed rows. The combined replay check currently fails on this visible difference. Upstream's ScrollView defaults to a one-second hide delay. C14 owns the core viewport comparison and repair.
+C14 closed the scroll-chrome difference. The replay and chrome marker
+comparison now normalizes the right-edge scrollbar cell and skips a marker row
+that the jump indicator has overlaid, then compares the marker's own text and
+SGR runs. This keeps all 25 chrome markers and all seven replay markers
+asserted without treating Pi's transient bar as a separate marker variant.
+A dedicated `scrollbar_run` drives both executables and checks:
+
+- `auto`: no bar at follow-end; PageUp paints a contiguous track and thumb
+  with the track/thumb colors and the indicator; after 1.15 s the bar is gone
+  while the scrolled transcript and indicator remain; End restores follow-end
+  and clears the indicator.
+- `always`: the bar is present for both a 30-message transcript and a
+  5-message short transcript; PageUp moves the thumb toward the top; resize to
+  60x20 keeps the track confined above the prompt.
+- `hidden`: no track or thumb after PageUp, while the indicator still appears.
+
+Parsing transient output uses direct PTY writes plus short reads instead of
+`Pty.send()`, whose settle wait can outlive the one-second hide timer. The full
+`tests/reference/extension-render-parity.py` run passes after this change.

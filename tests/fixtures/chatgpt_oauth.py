@@ -1,4 +1,6 @@
 """Exercise ChatGPT public-client registration, PKCE, refresh, and the direct Responses request."""
+from pty_helpers import drain_wait
+
 import base64, hashlib, json, os, pty, re, select, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -53,7 +55,7 @@ with tempfile.TemporaryDirectory() as d:
     def send(line):
         os.write(master,line.encode()+b"\r")
     def login():
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         send("/login openai\t")
         expect(b"Select authentication method")
         send("")
@@ -71,17 +73,17 @@ with tempfile.TemporaryDirectory() as d:
         (root/"challenge").write_text(again["code_challenge"][0])
         send("http://127.0.0.1:1455/auth/callback?code=browser-grant&client_id=issued-test&state="+again["state"][0])
         expect(b"Logged in to OpenAI")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         auth=root/"auth.json"
         doc=json.loads(auth.read_text())
         assert doc["openai"]["clientId"]=="issued-test" and "id_token" not in doc["openai"]
         doc["openai"]["expires"]=0
         auth.write_text(json.dumps(doc))
         send("hello")
-        expect(b"> ")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root/"inferred").exists() and json.loads(auth.read_text())["openai"]["access"]=="second"
         send("/quit")
-        assert proc.wait(timeout=15)==0
+        assert drain_wait(proc, 15, master) == 0
         (root/"missing-scope").touch()
         before=auth.read_bytes()
         check=subprocess.run([sys.argv[1],"auth","print-bearer-token","--provider","openai","--min-expiry","3h"],cwd=d,env=env,capture_output=True,timeout=45)

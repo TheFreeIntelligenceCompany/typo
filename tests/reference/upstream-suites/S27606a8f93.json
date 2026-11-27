@@ -1,0 +1,21 @@
+{
+  "suite": "packages/coding-agent/test/session-file-invalid.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/run-cli-vitest.py",
+    "{upstream}",
+    "{suite}",
+    "{pi}",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "line": 49,
+      "title": "prints a friendly error and preserves non-session file content",
+      "status": "verified",
+      "evidence": "tests/reference/run-cli-vitest.py::replay"
+    }
+  ],
+  "generated_cases": []
+}

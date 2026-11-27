@@ -123,7 +123,7 @@ pub(super) fn run(agent: &Agent, theme: Option<&str>) -> Result<(), Error> {
     let message = if let Some(token) = crate::connection::stored_token(
         "radius",
         &agent.prompt_resources.providers,
-        Some(300_000),
+        Some(crate::extensions::oauth::Validity::require(300_000)),
         &Default::default(),
     )? {
         radius(&dir.0, &token)?

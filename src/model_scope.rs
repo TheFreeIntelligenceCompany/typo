@@ -82,7 +82,7 @@ fn partial<'a>(models: &'a [Value], pattern: &str) -> Option<&'a Value> {
         .max_by_key(|m| rank(m))
 }
 
-fn parse_pattern<'a>(
+pub(crate) fn parse_pattern<'a>(
     models: &'a [Value],
     pattern: &str,
     strict: bool,

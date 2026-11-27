@@ -16,8 +16,10 @@ import argparse
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
+PI_REVISION = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
 TREES = ["coding-agent/test", "agent/test", "ai/test", "tui/test"]
 PKG_OF = {
     "coding-agent/test": "packages/coding-agent/test",
@@ -27,15 +29,7 @@ PKG_OF = {
 }
 
 # Compare the assertions and inputs in the pinned test body before adding a mapping.
-WIDTH_FILE = "packages/tui/test/regression-regional-indicator-width.test.ts"
-REVIEWED = {
-    (WIDTH_FILE, "treats partial flag grapheme as full-width to avoid streaming render drift"):
-        "src/width.rs::pi_visible_width_cases",
-    **{(WIDTH_FILE, title): "src/width.rs::regional_indicators_and_streaming_emoji_match_pi"
-       for title in ("treats all regional-indicator singleton graphemes as width 2",
-                     "keeps full flag pairs at width 2",
-                     "keeps common streaming emoji intermediates at stable width")},
-}
+REVIEWED = {}
 
 # Pinned input vectors and field assertions verified against the Rust parser tests.
 ARGUMENT_CASES = {
@@ -294,6 +288,44 @@ def extract_cases(path: pathlib.Path):
     return cases
 
 
+def reviewed_suite_cases(repo: pathlib.Path, upstream: pathlib.Path):
+    reports = repo / "tests/reference/upstream-suites"
+    reviewed = {}
+    for label in (reports / "reviewed.txt").read_text().splitlines():
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
+            raise ValueError(f"invalid reviewed suite ID {label!r}")
+        report = json.loads((reports / f"{label}.json").read_text())
+        suite = report["suite"]
+        if (report["pin"] != PI_REVISION
+                or not suite.endswith(".test.ts") or ".." in pathlib.Path(suite).parts
+                or not any(suite.startswith(f"packages/{tree}/") for tree in TREES)):
+            raise ValueError(f"{label}: unexpected suite or upstream revision")
+        literals = set(extract_cases(upstream / suite))
+        seen = set()
+        for case in report["cases"]:
+            key = case["title"], case["line"]
+            if key not in literals or key in seen:
+                raise ValueError(f"{label}: unknown or duplicate literal {key}")
+            seen.add(key)
+            if case["status"] in {"divergent", "blocked", "ts-only"}:
+                if not case.get("reason"):
+                    raise ValueError(f"{label}: missing reason for {key}")
+                continue
+            if case["status"] != "verified":
+                raise ValueError(f"{label}: unknown status for {key}")
+            evidence = case["evidence"]
+            path = pathlib.Path(evidence.split("::")[0])
+            if path.is_absolute() or ".." in path.parts or not (repo / path).is_file():
+                raise ValueError(f"{label}: missing repository evidence for {key}")
+            full_key = suite, case["line"], case["title"]
+            if full_key in reviewed:
+                raise ValueError(f"{label}: repeated reviewed case {key}")
+            reviewed[full_key] = evidence
+        if literals != seen:
+            raise ValueError(f"{label}: missing dispositions for {len(literals - seen)} literal cases")
+    return reviewed
+
+
 def parse_inventory(path: pathlib.Path):
     rows = {}  # (pkg_dir, relpath) -> (cases_approx, status, evidence)
     cur = None
@@ -338,9 +370,13 @@ def main() -> int:
     args = ap.parse_args()
 
     upstream = pathlib.Path(args.upstream)
+    revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
+    if revision != PI_REVISION:
+        ap.error(f"expected upstream Pi at {PI_REVISION}, found {revision}")
     repo = pathlib.Path(args.repo)
     inv = parse_inventory(repo / args.inventory)
     rust = parse_rust_tests(repo)
+    suite_reviews = reviewed_suite_cases(repo, upstream)
 
     out_lines = []
     unverified = []
@@ -387,7 +423,9 @@ def main() -> int:
             case_lines = []
             for title, line in cases:
                 key = norm_title(title)
-                if (full, title) in REVIEWED:
+                if (full, line, title) in suite_reviews:
+                    verdict, ev = "REVIEWED", suite_reviews[full, line, title]
+                elif (full, title) in REVIEWED:
                     verdict, ev = "REVIEWED", REVIEWED[full, title]
                 elif file_verdict.startswith("TS-ONLY"):
                     verdict, ev = "TS-ONLY", evidence or "TypeScript internals; no CLI/RPC surface."

@@ -101,7 +101,9 @@ for mode in ("regular", "fullscreen"):
             submit("!printf %s \"$USER_BASH_PREFIX\"")
             expect(b"local-ok")
             expect(b"> ")
-            local_wait = "printf 'LOCAL-%s' waiting; sleep 30; touch leaked"
+            # Bash may print its own job-termination notice on stderr after
+            # the process group is signalled. Isolate the command's sentinel.
+            local_wait = "exec 2>/dev/null; printf 'LOCAL-%s' waiting; sleep 30; touch leaked"
             submit("!" + local_wait)
             expect(b"LOCAL-waiting")
             # Interrupt bytes inside a bracketed paste belong to the editor.

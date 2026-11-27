@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       reference_path:
-        description: Optional absolute path to an official Pi executable on the runner
+        description: Override the pinned Pi 1.0.0 executable with an existing runner path
         required: false
         default: ""
 
@@ -63,10 +63,19 @@ jobs:
             "--timeout", "45",
             "--require-windows"
           )
-          if ($env:REFERENCE_PATH) {
-            $arguments += @("--reference", $env:REFERENCE_PATH)
+          $reference = $env:REFERENCE_PATH
+          if (-not $reference) {
+            $archive = Join-Path $env:RUNNER_TEMP "pi-windows-x64.zip"
+            $folder = Join-Path $env:RUNNER_TEMP "pi-1.0.0-reference"
+            Invoke-WebRequest -Uri "https://github.com/earendil-works/pi/releases/download/v1.0.0/pi-windows-x64.zip" -OutFile $archive
+            $expected = "f7dbd39814bf6763f01e7f688ad089615de1d0eb55fc8915a49acdc2088f4404"
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "Pi reference checksum mismatch" }
+            Expand-Archive -Path $archive -DestinationPath $folder
+            $binaries = @(Get-ChildItem $folder -Recurse -File -Filter "pi.exe")
+            if ($binaries.Count -ne 1) { throw "Expected one Pi reference executable" }
+            $reference = $binaries[0].FullName
           }
-          python @arguments
+          python @arguments --reference $reference
 
       - name: Upload ConPTY report and raw logs
         if: always()

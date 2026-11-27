@@ -48,7 +48,9 @@ def run(binary, scenario):
             "mcp-http-resume-404-anonymous": 404, "mcp-http-resume-405": 405,
             "mcp-http-resume-501": 501, "mcp-http-resume-503": 503,
         }.get(scenario)
-        expect_recovery = scenario == "mcp-timeout" or http_timeout
+        trio = scenario.startswith("trio")
+        trio_script = scenario == "trio-script"
+        expect_recovery = scenario == "mcp-timeout" or http_timeout or scenario == "trio-deadline"
         fast_finished = threading.Event()
         cancellation_seen = threading.Event()
         slow_request_id = None
@@ -115,6 +117,47 @@ def run(binary, scenario):
                             {"index": 0, "id": "write-dir", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "folder", "content": "x"})}},
                             {"index": 1, "id": "edit-missing", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "missing.txt", "edits": [{"oldText": "first", "newText": "second"}]})}},
                             {"index": 2, "id": "shell", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
+                        ]
+                    if trio:
+                        wait = ("i=0; while [ \"$i\" -lt 40 ]; do "
+                                "if [ -f fast-called ]; then sleep 0.15; printf slow; exit; fi; "
+                                "sleep 0.05; i=$((i+1)); done; printf sibling-missing")
+                        if trio_script:
+                            source = f'text((await tools.bash({json.dumps({"command": wait})})).output);'
+                            calls = [
+                                {"index": 0, "id": "script", "type": "function", "function": {"name": "codemode", "arguments": json.dumps({"code": source})}},
+                                {"index": 1, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
+                                {"index": 2, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        elif scenario == "trio-sequential":
+                            calls = [
+                                {"index": 0, "id": "seq", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
+                                {"index": 1, "id": "shell", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "touch fast-called; printf fast"})}},
+                                {"index": 2, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        elif scenario == "trio-deadline":
+                            calls = [
+                                {"index": 0, "id": "slow", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "slow"})}},
+                                {"index": 1, "id": "shell", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
+                                {"index": 2, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
+                                {"index": 3, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        else:
+                            probe_id, probe_args = ("ext", {"delay": 0})
+                            if scenario == "trio-invalid":
+                                probe_id, probe_args = "invalid", {"delay": "bad"}
+                            elif scenario == "trio-failure":
+                                probe_id = "boom"
+                            calls = [
+                                {"index": 0, "id": "slow", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": wait})}},
+                                {"index": 1, "id": probe_id, "type": "function", "function": {"name": "probe", "arguments": json.dumps(probe_args)}},
+                                {"index": 2, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                    if scenario == "mutations-dotdot":
+                        calls = [
+                            {"index": 0, "id": "one", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "sub/../target.txt", "content": "first"})}},
+                            {"index": 1, "id": "two", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": "target.txt", "edits": [{"oldText": "first", "newText": "second"}]})}},
+                            {"index": 2, "id": "three", "type": "function", "function": {"name": "edit", "arguments": json.dumps({"path": str(root / "target.txt"), "edits": [{"oldText": "second", "newText": "third"}]})}},
                         ]
                     if scenario == "cross-unknown":
                         calls = [
@@ -384,7 +427,7 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
-            if scenario.startswith("mcp") or parallel_script_mcp or intrascript_mcp or resource_script:
+            if scenario.startswith("mcp") or parallel_script_mcp or intrascript_mcp or resource_script or trio:
                 peer = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_out_of_order.py"
                 servers = {"docs": {
                     "command": sys.executable, "args": [str(peer)], "exposure": "direct",
@@ -402,6 +445,11 @@ def run(binary, scenario):
                                       "env": {"MCP_BATCH_PEER": name}} for name in ("slow", "fast")}
                     if scenario == "mcp-peers-disconnect":
                         servers["fast"]["env"]["MCP_BATCH_PEER_DISCONNECT"] = "1"
+                elif trio and scenario == "trio-deadline":
+                    servers["docs"]["timeout"] = 0.5
+                    servers["docs"]["env"]["MCP_BATCH_TIMEOUT"] = "1"
+                elif trio:
+                    servers["docs"]["env"]["MCP_BATCH_PEER"] = "fast"
                 elif mixed_mcp:
                     servers["docs"]["env"]["MCP_BATCH_PEER"] = "fast"
                 elif http_mcp:
@@ -433,10 +481,12 @@ def run(binary, scenario):
                 (root / "linked").symlink_to("real", target_is_directory=True)
             if scenario == "mutations-errors":
                 (root / "folder").mkdir()
+            if scenario == "mutations-dotdot":
+                (root / "sub").mkdir()
             extension_args = []
             if scenario in ("mixed", "read", "mutations", "write-parallel"):
                 extension_args = ["--tools", {"mixed": "bash,ls", "read": "bash,read", "mutations": "write,edit", "write-parallel": "bash,write"}[scenario]]
-            elif scenario in ("mutations-symlink", "mutations-symlinked-dir"):
+            elif scenario in ("mutations-symlink", "mutations-symlinked-dir", "mutations-dotdot"):
                 extension_args = ["--tools", "write,edit"]
             elif scenario in ("mutations-nested", "mutations-cross"):
                 extension_args = ["--tools", "codemode,write,edit"]
@@ -522,6 +572,25 @@ export default pi => {
                     .replace("OVERLAP_HOOKS", str(scenario == "mcp-result-hooks-immediate").lower())
                     if scenario.startswith("mcp-result-hooks") else ""))
                 extension_args = ["--extension", str(extension)]
+            elif trio:
+                extension = root / "trio.mjs"
+                sequential = 'executionMode: "sequential",' if scenario == "trio-sequential" else ""
+                extension.write_text('''import {existsSync} from "node:fs";
+export default pi => pi.registerTool({
+  name: "probe", label: "Probe", description: "Trio fixture",
+  parameters: {type: "object", properties: {delay: {type: "number"}}, required: ["delay"]},
+  %s
+  async execute(id, args, signal, update) {
+    update({content: [{type: "text", text: id}]});
+    if (id === "seq") return {content: [{type: "text", text: existsSync("fast-called") ? "marker-leaked" : "seq-first"}], details: {}};
+    await new Promise(resolve => setTimeout(resolve, args.delay));
+    if (id === "boom") throw new Error("ext blew up");
+    return {content: [{type: "text", text: id}], details: {}};
+  }
+});''' % sequential)
+                extension_args = ["--extension", str(extension)]
+                if trio_script:
+                    extension_args += ["--tools", "codemode,bash,probe,mcp__docs__probe"]
             elif scenario != "builtin" and not scenario.startswith(("mcp", "bash-")):
                 extension = root / "probe.mjs"
                 mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
@@ -599,6 +668,18 @@ export default pi => { %s pi.registerTool({
                 transcript = [event["message"]["toolCallId"] for event in events
                               if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
                 return timeline, transcript
+            if trio_script:
+                execution = [(e["type"], e["toolCallId"]) for e in events
+                             if e["type"] in ("tool_execution_start", "tool_execution_end")
+                             and not e.get("parentToolCallId")]
+                results = [(m["toolCallId"], m["isError"],
+                            any("slow" in block.get("text", "") for block in m["content"]))
+                           for e in events if e["type"] == "message_end"
+                           and (m := e["message"]).get("role") == "toolResult"]
+                child_ends = [i for i, e in enumerate(events) if e["type"] == "tool_execution_end" and e.get("parentToolCallId") == "script"]
+                parent_ends = [i for i, e in enumerate(events) if e["type"] == "tool_execution_end" and e.get("toolCallId") == "script" and not e.get("parentToolCallId")]
+                nested_before_parent = bool(child_ends and parent_ends and max(child_ends) < min(parent_ends))
+                return execution, results, nested_before_parent
             if parallel_script:
                 execution = [(e["type"], e["toolCallId"]) for e in events
                              if e["type"] in ("tool_execution_start", "tool_execution_end")
@@ -642,7 +723,7 @@ export default pi => { %s pi.registerTool({
                 assert discovered == [False, True], tool_names
                 return execution, results, discovered
             updates = [(event["toolCallId"], (event.get("partialResult", {}).get("content") or [{}])[0].get("text"))
-                       for event in events if event["type"] == "tool_execution_update" and (not scenario.startswith("bash-") or event["toolCallId"] == "slow")] if scenario.startswith("mcp") or scenario in ("bash-updates", "bash-throttle") else []
+                       for event in events if event["type"] == "tool_execution_update" and (not scenario.startswith("bash-") or event["toolCallId"] == "slow")] if scenario.startswith("mcp") or trio or scenario in ("bash-updates", "bash-throttle") else []
             if scenario in ("bash-truncation", "bash-byte-truncation"):
                 updates = []
                 for event in events:
@@ -652,7 +733,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-", "mcp-http")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks", "cross-unknown", "model-only"):
+            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-", "mcp-http")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks", "cross-unknown", "model-only") or trio:
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
@@ -691,7 +772,7 @@ export default pi => { %s pi.registerTool({
                 return results
             log = root / "lifecycle"
             mutation_file = {"mutations-symlinked-dir": root / "real" / "target.txt"}.get(scenario, root / "target.txt")
-            return execution, results, updates, log.read_text().splitlines() if log.exists() else [], mutation_file.read_text() if scenario in ("mutations", "write-parallel", "mutations-symlink", "mutations-symlinked-dir") else None
+            return execution, results, updates, log.read_text().splitlines() if log.exists() else [], mutation_file.read_text() if scenario in ("mutations", "write-parallel", "mutations-symlink", "mutations-symlinked-dir", "mutations-dotdot") else None
         finally:
             server.shutdown()
             server.server_close()
@@ -705,7 +786,8 @@ if __name__ == "__main__":
     scenarios = sys.argv[3:] or (
         "builtin", "mixed", "read", "mutations", "write-parallel",
         "mutations-symlink", "mutations-symlinked-dir", "mutations-nested",
-        "mutations-cross", "mutations-errors", "extension",
+        "mutations-cross", "mutations-errors", "mutations-dotdot", "extension",
+        "trio", "trio-sequential", "trio-invalid", "trio-failure", "trio-deadline", "trio-script",
         "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle",
         "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks",
         "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers",

@@ -3439,6 +3439,59 @@ fi
 }
 
 #[test]
+fn parallel_file_mutations_serialize_dotdot_and_absolute_aliases() {
+    let f = Fixture::new(
+        "parallel-file-queue-dotdot",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+if [ -e sent ]; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    touch sent
+    cat calls
+fi
+"#,
+    );
+    fs::create_dir(f.0.join("sub")).unwrap();
+    fs::write(f.0.join("target"), "original").unwrap();
+    let absolute = f.0.join("target").display().to_string();
+    let calls = vec![
+        json::object! {id:"one",function:{name:"write",arguments:json::object!{path:"sub/../target",content:"first"}.dump()}},
+        json::object! {id:"two",function:{name:"edit",arguments:json::object!{path:"target",edits:[{oldText:"first",newText:"second"}]}.dump()}},
+        json::object! {id:"three",function:{name:"edit",arguments:json::object!{path:absolute.as_str(),edits:[{oldText:"second",newText:"third"}]}.dump()}},
+    ];
+    fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
+    let output = f
+        .command()
+        .args(["--tools", "write,edit"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read_to_string(f.0.join("target")).unwrap(), "third");
+    let events: Vec<_> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let results: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "message_end" && e["message"]["role"] == "toolResult")
+        .map(|e| {
+            (
+                e["message"]["toolCallId"].as_str().unwrap(),
+                e["message"]["isError"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(results, [("one", false), ("two", false), ("three", false)]);
+}
+
+#[test]
 fn parallel_extension_tools_deliver_updates_and_session_actions() {
     let f = Fixture::new(
         "parallel-extension",

@@ -297,7 +297,8 @@ pub fn fork_messages(entries: &[Value]) -> Vec<(&str, String)> {
 pub fn fork_point<'a>(entries: &'a [Value], id: &str) -> Result<(Option<&'a str>, String), Error> {
     let entry = entries
         .iter()
-        .find(|e| e["type"] == "message" && e["message"]["role"] == "user" && e["id"] == id)
+        .rfind(|e| e["id"] == id)
+        .filter(|e| e["type"] == "message" && e["message"]["role"] == "user")
         .ok_or("Invalid entry ID for forking")?;
     Ok((entry["parentId"].as_str(), user_text(&entry["message"])))
 }

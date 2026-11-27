@@ -863,6 +863,10 @@ fn rpc_loads_duplicate_session_entry_ids_using_the_last_record() {
         .filter(|entry| entry["id"] == "same")
         .count();
     assert_eq!(duplicates, 2);
+    c.send(object! {"type":"fork",entryId:"same",id:"fork"});
+    let fork = c.until("id", "fork");
+    assert_eq!(fork["success"], true);
+    assert_eq!(fork["data"]["text"], "second");
 }
 
 #[test]

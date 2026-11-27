@@ -3178,8 +3178,6 @@ packages/ai/test/models-runtime.test.ts:110 :: enumerates credential metadata wi
 packages/ai/test/models-runtime.test.ts:126 :: applies request-wide pricing tiers above the configured input threshold
 packages/ai/test/models-runtime.test.ts:162 :: registers, replaces, and deletes providers
 packages/ai/test/models-runtime.test.ts:180 :: lists and finds models per provider
-packages/ai/test/models-runtime.test.ts:201 :: keeps chat reads independent from the all-model catalog
-packages/ai/test/models-runtime.test.ts:215 :: swallows provider source failures for both all-provider and single-provider listing
 packages/ai/test/models-runtime.test.ts:233 :: refresh() updates every configured dynamic provider and reports failures
 packages/ai/test/models-runtime.test.ts:274 :: restricts refresh work to selected providers
 packages/ai/test/models-runtime.test.ts:294 :: restores cached models before waiting for network auth

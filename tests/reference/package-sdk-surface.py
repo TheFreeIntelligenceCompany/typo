@@ -24,6 +24,7 @@ EXAMPLE = Path(os.environ.get(
 
 EXT = r'''
 import * as fs from "node:fs";
+import {createHash} from "node:crypto";
 import { Type } from "typebox";
 import * as compile from "typebox/compile";
 import * as value from "typebox/value";
@@ -92,6 +93,16 @@ export default function (pi) {
     const collection2 = providersAll.builtinModels();
     const anthropic = builtin1.find(provider => provider.id === "anthropic");
     const radius = builtin1.find(provider => provider.id === "radius");
+    const digest = models => createHash("sha256").update(JSON.stringify(models, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+        : value)).digest("hex");
+    record("catalogDigests", Object.fromEntries(builtin1.map(({id}) => [id, {
+      chat: digest(providersAll.getBuiltinModels(id)),
+      image: digest(providersAll.getBuiltinImageModels(id)),
+      classifier: digest(providersAll.getBuiltinClassifierModels(id)),
+      collection: digest(collection1.getAllModels(id)),
+    }])));
     record("builtinCatalog", {
       providerIds: builtin1.map(provider => provider.id),
       providerNames: builtin1.map(provider => provider.name),
@@ -171,7 +182,15 @@ export default function (pi) {
       available: available.map(m => m.id),
       image: mutable.getModelOfType("image", "local", "picture") === image,
       auth: await mutable.checkAuth("local"),
+      brokenList: mutable.getModels("broken"),
     };
+    try { mutable.getProvider("broken").getModels(); }
+    catch (error) { view.brokenError = error.message; }
+    mutable.setProvider({...local, getAllModels() { throw Error("all models unavailable"); }});
+    view.independentReads = [
+      mutable.getModels("local").map(m => m.id), mutable.getModel("local", "legacy") === chat,
+      (await mutable.getAvailable("local")).map(m => m.id), mutable.getAllModels("local"),
+    ];
     mutable.setProvider({...local, getModels: () => []});
     view.replacement = mutable.getModels().length;
     mutable.deleteProvider("local");
@@ -336,6 +355,8 @@ def main():
             "providers": ["local", "broken"], "sameProvider": True,
             "chat": ["legacy"], "typedChat": True, "available": ["legacy", "picture"],
             "image": True, "auth": {"source": "synthetic", "type": "api_key"},
+            "brokenList": [], "brokenError": "catalog unavailable",
+            "independentReads": [["legacy"], True, ["legacy"], []],
             "replacement": 0, "deleted": True, "remaining": 0, "freshCatalog": True,
         }
         if results[label]["records"].get("mutableCatalog") != expected:

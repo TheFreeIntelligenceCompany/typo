@@ -3312,7 +3312,51 @@ Cases in `packages/ai/test/model-types.test.ts`:
 Cases in `packages/ai/test/models-entry.test.ts`:
 
 
-| `models-runtime.test.ts` | 40 | PARTIAL | 0/0/0/0/40 |
+| `models-runtime.test.ts` | 40 | PARTIAL | 2/0/0/0/38 |
+
+Cases in `packages/ai/test/models-runtime.test.ts`:
+
+- L110 `enumerates credential metadata without exposing secrets` → **UNVERIFIED** —
+- L126 `applies request-wide pricing tiers above the configured input threshold` → **UNVERIFIED** —
+- L162 `registers, replaces, and deletes providers` → **UNVERIFIED** —
+- L180 `lists and finds models per provider` → **UNVERIFIED** —
+- L201 `keeps chat reads independent from the all-model catalog` → **REVIEWED** tests/reference/package-sdk-surface.py (mutableCatalog)
+- L215 `swallows provider source failures for both all-provider and single-provider listing` → **REVIEWED** tests/reference/package-sdk-surface.py (mutableCatalog)
+- L233 `refresh() updates every configured dynamic provider and reports failures` → **UNVERIFIED** —
+- L274 `restricts refresh work to selected providers` → **UNVERIFIED** —
+- L294 `restores cached models before waiting for network auth` → **UNVERIFIED** —
+- L338 `lets providers choose persistent deletion and ephemeral publication atomically` → **UNVERIFIED** —
+- L379 `persists dynamic catalogs and restores them without network access` → **UNVERIFIED** —
+- L410 `passes effective API-key credentials and refresh options while skipping unconfigured providers` → **UNVERIFIED** —
+- L442 `refreshes expired OAuth before refreshing models` → **UNVERIFIED** —
+- L476 `always gives providers a concrete signal` → **UNVERIFIED** —
+- L494 `binds model-store waits to the provider refresh signal` → **UNVERIFIED** —
+- L529 `returns aborted state without reporting cancellation as a provider error` → **UNVERIFIED** —
+- L547 `stops waiting on abort when a provider ignores its signal` → **UNVERIFIED** —
+- L584 `rejects late publication from a superseded non-cooperative provider` → **UNVERIFIED** —
+- L631 `passes caller signals to provider auth callbacks` → **UNVERIFIED** —
+- L663 `stops waiting for non-cooperative auth callbacks` → **UNVERIFIED** —
+- L718 `cancels queued credential mutations without running them later` → **UNVERIFIED** —
+- L749 `passes cancellation to OAuth refresh and preserves the previous credential` → **UNVERIFIED** —
+- L791 `resolves auth: stored credential owns the provider, ambient only when nothing stored` → **UNVERIFIED** —
+- L820 `checks provider auth without refreshing OAuth and filters available models` → **UNVERIFIED** —
+- L854 `runs provider login and logout through the credential store` → **UNVERIFIED** —
+- L872 `a stored credential without a matching handler blocks ambient fallback` → **UNVERIFIED** —
+- L882 `refreshes expired oauth credentials and persists the rotated credential` → **UNVERIFIED** —
+- L901 `refreshes oauth credentials with less than five minutes remaining` → **UNVERIFIED** —
+- L921 `honors a caller's longer OAuth minimum validity` → **UNVERIFIED** —
+- L941 `rejects with code oauth when refresh fails, preserving the stored credential` → **UNVERIFIED** —
+- L957 `serializes concurrent OAuth refreshes through store.modify (no double refresh)` → **UNVERIFIED** —
+- L979 `valid oauth tokens resolve without touching modify` → **UNVERIFIED** —
+- L1004 `wraps credential store failures in ModelsError` → **UNVERIFIED** —
+- L1032 `keeps the underlying reason in wrapped oauth refresh errors` → **UNVERIFIED** —
+- L1054 `wraps api-key auth failures in ModelsError` → **UNVERIFIED** —
+- L1066 `uses explicit request api key and env during provider auth resolution` → **UNVERIFIED** —
+- L1090 `merges resolved auth into stream options; explicit options win per field` → **UNVERIFIED** —
+- L1122 `adds model headers only for model auth and transforms assembled headers once` → **UNVERIFIED** —
+- L1152 `produces an error stream for unknown providers instead of throwing` → **UNVERIFIED** —
+- L1159 `streams through the provider` → **UNVERIFIED** —
+
 | `node-http-proxy.test.ts` | 5 | RUST | 0/0/0/0/5 |
 
 Cases in `packages/ai/test/node-http-proxy.test.ts`:
@@ -4169,10 +4213,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 90
+- REVIEWED: 92
 - RUST: 55
 - DIFF: 404
 - TS-ONLY: 37
-- UNVERIFIED: 4458
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4954 entries)
+- UNVERIFIED: 4456
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4952 entries)
 

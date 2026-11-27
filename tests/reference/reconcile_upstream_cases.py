@@ -103,6 +103,9 @@ for title in ("backward skips word then stops before atomic marker",
     REVIEWED[WORD_FILE, title] = "src/editor.rs::word_navigation_treats_paste_markers_as_atomic_segments"
 
 TREE_FILE = "packages/coding-agent/test/session-manager/tree-traversal.test.ts"
+for title in ("keeps chat reads independent from the all-model catalog",
+              "swallows provider source failures for both all-provider and single-provider listing"):
+    REVIEWED["packages/ai/test/models-runtime.test.ts", title] = "tests/reference/package-sdk-surface.py (mutableCatalog)"
 FILE_OPS = "packages/coding-agent/test/session-manager/file-operations.test.ts"
 FRAMING = "packages/coding-agent/test/rpc-jsonl.test.ts"
 PROMPT_SEMANTICS = "packages/coding-agent/test/rpc-prompt-response-semantics.test.ts"

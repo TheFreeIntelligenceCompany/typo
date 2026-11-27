@@ -87,6 +87,17 @@ fn summarize(
     cancel: &provider::Cancellation,
     route: &impl Fn(&Connection, &Value) -> Result<Connection, Error>,
 ) -> Result<(String, Value), Error> {
+    summarize_labeled(connection, prompt, limit, cancel, route, "Summarization")
+}
+
+fn summarize_labeled(
+    connection: &Connection,
+    prompt: String,
+    limit: u64,
+    cancel: &provider::Cancellation,
+    route: &impl Fn(&Connection, &Value) -> Result<Connection, Error>,
+    label: &str,
+) -> Result<(String, Value), Error> {
     let messages = json::array![
         object! {role:"system",content:include_str!("../assets/compaction/system.txt").trim_end()},
         object! {role:"user",content:prompt.as_str()}
@@ -116,16 +127,16 @@ fn summarize(
         &mut events,
     )?;
     if reason == "length" {
-        return Err(
-            "Summarization failed: generation hit the token cap and the summary is incomplete"
-                .into(),
-        );
+        return Err(format!(
+            "{label} failed: generation hit the token cap and the summary is incomplete"
+        )
+        .into());
     }
     if !reply["tool_calls"].is_empty() {
-        return Err("Summarization attempted to call a tool".into());
+        return Err(format!("{label} attempted to call a tool").into());
     }
     if !matches!(reason.as_str(), "stop" | "end") {
-        return Err(format!("Summarization failed: {reason}").into());
+        return Err(format!("{label} failed: {reason}").into());
     }
     let text = reply["content"]
         .as_str()
@@ -279,7 +290,8 @@ pub fn branch_summary(
             prompt.push_str(&format!("\n\nAdditional focus: {instructions}"));
         }
     }
-    let (summary, usage) = summarize(connection, prompt, 4096, cancel, &route)?;
+    let (summary, usage) =
+        summarize_labeled(connection, prompt, 4096, cancel, &route, "Branch summarization")?;
     let mut summary = format!(
         "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n{summary}"
     );

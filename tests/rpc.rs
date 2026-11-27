@@ -1098,6 +1098,135 @@ fn rpc_clone_recovers_surviving_history_when_an_ancestor_is_missing() {
 }
 
 #[test]
+fn rpc_fork_past_compaction_boundary_label_keeps_first_kept_entry() {
+    // Port of upstream #8989: findCutPoint can move a compaction boundary back
+    // to a context-invisible label. Forking/cloning must rewrite the surviving
+    // compaction's firstKeptEntryId to the next retained entry, not leave it
+    // dangling at the removed label.
+    let mut c = Client::configured("fork-compaction-label", ANSWER, |dir| {
+        let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap(),"timestamp":"2026-01-01T00:00:00.000Z"};
+        let old = object! {"type":"message",id:"old",parentId:Value::Null,"timestamp":"2026-01-01T00:00:01.000Z",message:{role:"user",content:"old",timestamp:1}};
+        let label = object! {"type":"label",id:"lab",parentId:"old",targetId:"old",label:"checkpoint","timestamp":"2026-01-01T00:00:02.000Z"};
+        let kept = object! {"type":"message",id:"kept",parentId:"lab","timestamp":"2026-01-01T00:00:03.000Z",message:{role:"user",content:"kept",timestamp:3}};
+        let comp = object! {"type":"compaction",id:"comp",parentId:"kept",summary:"summary",firstKeptEntryId:"lab",tokensBefore:100,"timestamp":"2026-01-01T00:00:04.000Z"};
+        let after = object! {"type":"message",id:"after",parentId:"comp","timestamp":"2026-01-01T00:00:05.000Z",message:{role:"user",content:"after",timestamp:5}};
+        fs::write(
+            dir.join("fixture-sessions/source.jsonl"),
+            format!("{header}\n{old}\n{label}\n{kept}\n{comp}\n{after}\n"),
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"open"});
+    assert_eq!(c.until("id", "open")["success"], true);
+    // Original branch projects through the label boundary as recorded.
+    let before = c.cmd("get_messages")["data"]["messages"].clone();
+    assert_eq!(before[0]["role"], "compactionSummary");
+    assert_eq!(before[0]["summary"], "summary");
+    assert_eq!(before[1]["content"], "kept");
+    assert_eq!(before[2]["content"], "after");
+    let original_path = c.dir.join("fixture-sessions/source.jsonl");
+    let original_bytes = fs::read(&original_path).unwrap();
+
+    assert_eq!(c.cmd("clone")["data"], object! {cancelled:false});
+    // The original file and its branch are untouched by the clone.
+    assert_eq!(fs::read(&original_path).unwrap(), original_bytes);
+
+    let entries = c.cmd("get_entries")["data"]["entries"].clone();
+    let ids: Vec<_> = entries
+        .members()
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"old") && ids.contains(&"kept"));
+    assert!(ids.contains(&"comp") && ids.contains(&"after"));
+    assert!(!ids.contains(&"lab"), "boundary label entry must be dropped: {ids:?}");
+    let compaction = entries
+        .members()
+        .find(|e| e["type"] == "compaction")
+        .unwrap();
+    assert_eq!(compaction["firstKeptEntryId"], "kept");
+    // The checkpoint label is recreated against its surviving target.
+    assert!(entries.members().any(|e| e["type"] == "label"
+        && e["targetId"] == "old"
+        && e["label"] == "checkpoint"));
+    assert_eq!(c.cmd("get_messages")["data"]["messages"], before);
+
+    // Saved JSONL carries the rewritten boundary and the same entry IDs.
+    let forked = fs::read_dir(c.dir.join("fixture-sessions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p != &original_path)
+        .unwrap();
+    let saved: Vec<Value> = fs::read_to_string(&forked)
+        .unwrap()
+        .lines()
+        .map(|l| json::parse(l).unwrap())
+        .collect();
+    assert!(saved[0]["parentSession"]
+        .as_str()
+        .unwrap()
+        .ends_with("source.jsonl"));
+    let saved_comp = saved.iter().find(|e| e["type"] == "compaction").unwrap();
+    assert_eq!(saved_comp["firstKeptEntryId"], "kept");
+    assert_eq!(saved_comp["id"], "comp");
+
+    // Restored context reaches the next provider request.
+    c.send(object! {"type":"prompt",message:"next"});
+    c.until("type", "agent_settled");
+    let request = fs::read_to_string(c.dir.join("request")).unwrap();
+    let line = request
+        .lines()
+        .find_map(|l| l.strip_prefix("data-binary = "))
+        .unwrap();
+    let body = json::parse(json::parse(line).unwrap().as_str().unwrap()).unwrap();
+    let texts: Vec<String> = body["messages"]
+        .members()
+        .map(|m| {
+            m["content"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    m["content"]
+                        .members()
+                        .filter_map(|b| b["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t.contains("summary")), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "kept"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "after"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "next"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "old"), "{texts:?}");
+}
+
+#[test]
+fn rpc_get_entries_since_accepts_numeric_ids_and_reports_missing() {
+    let mut c = Client::configured("entries-since-numeric", ANSWER, |dir| {
+        let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};
+        let first = object! {"type":"message",id:42,parentId:Value::Null,message:{role:"user",content:"first"}};
+        let second = object! {"type":"message",id:"second",parentId:42,message:{role:"user",content:"second"}};
+        fs::write(
+            dir.join("fixture-sessions/source.jsonl"),
+            format!("{header}\n{first}\n{second}\n"),
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"open"});
+    assert_eq!(c.until("id", "open")["success"], true);
+    c.send(object! {"type":"get_entries",since:42,id:"since"});
+    let since = c.until("id", "since");
+    assert_eq!(since["success"], true);
+    assert_eq!(since["data"]["entries"].len(), 1);
+    assert_eq!(since["data"]["entries"][0]["id"], "second");
+    c.send(object! {"type":"get_entries",since:"missing-id",id:"missing"});
+    assert_eq!(
+        c.until("id", "missing")["error"],
+        "Entry not found: missing-id"
+    );
+}
+
+#[test]
 fn rpc_replays_and_clones_a_branch_with_out_of_order_records() {
     let mut c = Client::configured("clone-unordered", ANSWER, |dir| {
         let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};
@@ -2735,6 +2864,54 @@ fn rpc_bash_records_history_while_manual_compaction_waits() {
     c.until("type", "agent_settled");
     let request = fs::read_to_string(c.dir.join("request")).unwrap();
     assert!(request.contains("shell-output-during-compaction"));
+}
+
+#[test]
+fn rpc_tree_reads_do_not_move_the_leaf_while_manual_compaction_waits() {
+    // #9178 projection: while compaction is busy, tree reads must not change
+    // the active leaf, and cancelling the compaction leaves no checkpoint.
+    let mut c = Client::configured("tree-during-compaction", ANSWER, |dir| {
+        command_test_node(dir);
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"compaction":{"keepRecentTokens":1}}"#,
+        )
+        .unwrap();
+        let entries = [
+            object! {"type":"session",id:"fixture",version:3,cwd:dir.to_str().unwrap()},
+            object! {"type":"message",id:"old",parentId:Value::Null,message:{role:"user",content:"old question"}},
+            object! {"type":"message",id:"kept",parentId:"old",message:{role:"user",content:"keep this"}},
+        ];
+        let mut session = fs::File::create(dir.join("fixture-sessions/source.jsonl")).unwrap();
+        for entry in entries {
+            writeln!(session, "{}", entry.dump()).unwrap();
+        }
+        fs::write(
+            dir.join("extensions/compact.ts"),
+            r#"export default pi => pi.on("session_before_compact", async (_, ctx) => {
+ await ctx.ui.confirm("Pause", "Keep compaction running");
+ return {cancel: true};
+});"#,
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"switch_session",sessionPath:"fixture-sessions/source.jsonl",id:"switch"});
+    assert_eq!(c.until("id", "switch")["success"], true);
+    let leaf_before = c.cmd("get_entries")["data"]["leafId"].clone();
+    c.send(object! {"type":"compact",id:"compact"});
+    let dialog = c.until("method", "confirm");
+    assert_eq!(c.cmd("get_state")["data"]["isCompacting"], true);
+    let tree = c.cmd("get_tree");
+    assert_eq!(tree["success"], true);
+    assert!(tree["data"]["tree"].dump().contains("keep this"));
+    assert_eq!(c.cmd("get_entries")["data"]["leafId"], leaf_before);
+    c.send(object! {"type":"extension_ui_response",id:dialog["id"].clone(),confirmed:true});
+    assert_eq!(c.until("id", "compact")["error"], "Compaction cancelled");
+    assert_eq!(c.cmd("get_state")["data"]["isCompacting"], false);
+    assert_eq!(c.cmd("get_entries")["data"]["leafId"], leaf_before);
+    assert!(c.cmd("get_entries")["data"]["entries"]
+        .members()
+        .all(|e| e["type"] != "compaction"));
 }
 
 #[test]

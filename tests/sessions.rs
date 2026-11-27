@@ -194,6 +194,28 @@ fn continue_uses_directory_scope_and_keeps_the_launch_workspace() {
     assert_eq!(transcript(&shared.join("other.jsonl")).len(), 2);
 }
 
+#[test]
+fn continue_prefers_message_activity_over_file_mtime() {
+    // Upstream session-info-modified: SessionInfo.modified is the last
+    // user/assistant message timestamp, not the file mtime.
+    let p = Project::new("continue-activity");
+    let dir = p.0.join("sessions");
+    fs::create_dir(&dir).unwrap();
+    let write = |name: &str, id: &str, message_ts: u64, mtime: u64| {
+        let path = dir.join(name);
+        let header = json::object! {"type":"session",version:3,id:id,cwd:p.0.to_str().unwrap()};
+        let entry = json::object! {"type":"message",id:"u",parentId:JsonValue::Null,
+        message:{role:"user",content:id,timestamp:message_ts}};
+        fs::write(&path, format!("{header}\n{entry}\n")).unwrap();
+        set_modified(&path, mtime);
+    };
+    // Recent activity in an old file beats stale activity in a new file.
+    write("active.jsonl", "active", 100_000, 100);
+    write("stale.jsonl", "stale", 10, 90_000);
+    p.ok(&["--continue", "next"]);
+    assert_eq!(p.request()["messages"][1]["content"], "active");
+}
+
 fn set_modified(path: &Path, seconds: u64) {
     fs::File::options()
         .write(true)

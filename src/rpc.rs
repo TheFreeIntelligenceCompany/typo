@@ -1591,7 +1591,7 @@ impl Server {
             let Some(index) = self
                 .entries
                 .iter()
-                .position(|e| since.is_string() && e["id"] == *since)
+                .position(|e| e["id"] == *since)
             else {
                 return write(response(
                     cmd,

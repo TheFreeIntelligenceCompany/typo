@@ -49,12 +49,12 @@ def run(binary, root, models=MODELS, env_extra=None, require_system=True, work=N
     proc = subprocess.Popen([str(binary), "--provider", "local", "--model", "small",
         "--tools", "read,bash,edit,write", "--no-context-files",
         "--session", str(session), "--mode", "json", "hello"],
-        cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
     system, deadline = None, time.time() + 30
     while time.time() < deadline:
         if session.exists():
             try:
-                for line in session.read_text().splitlines():
+                for line in session.read_text(encoding="utf-8").splitlines():
                     m = (json.loads(line).get("message") or {})
                     if m.get("role") == "system": system = m; break
             except (OSError, json.JSONDecodeError): pass
@@ -139,7 +139,7 @@ def main():
         system, _ = run(binary, tmp / "run-installed")
         body = docs_body(system)
         check("bin/ layout discovers staged docs",
-              f"- Main documentation: {pkg}/README.md" in body, body.splitlines()[1] if len(body.splitlines()) > 1 else body)
+              f"- Main documentation: {pkg / 'README.md'}" in body, body.splitlines()[1] if len(body.splitlines()) > 1 else body)
         for line in body.splitlines():
             if line.startswith(("- Main documentation: ", "- Additional docs: ", "- Examples: ")):
                 p = line.split(": ", 1)[1].split(" (")[0]
@@ -148,7 +148,7 @@ def main():
         print(f"INFO  installed prompt tokens={raw} utf16={units}")
         _, out = run(binary, tmp / "run-login", models=KEYLESS, require_system=False)
         check("login help uses staged docs",
-              login_help(out) == [f"  {pkg}/docs/providers.md", f"  {pkg}/docs/models.md"],
+              login_help(out) == [f"  {pkg / 'docs' / name}" for name in ("providers.md", "models.md")],
               str(login_help(out)))
         if args.reference:
             # Same cwd for both binaries: the prompt embeds <cwd>, so a

@@ -3072,6 +3072,7 @@ export default pi => pi.registerTool({
         json::object! {id:"slow",function:{name:"probe",arguments:json::object!{delay:700}.dump()}},
         json::object! {id:"invalid",function:{name:"probe",arguments:json::object!{delay:"bad"}.dump()}},
         json::object! {id:"fast",function:{name:"probe",arguments:json::object!{delay:0}.dump()}},
+        json::object! {id:"shell",function:{name:"bash",arguments:json::object!{command:"sleep 1.4; printf shell"}.dump()}},
     ];
     fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
     let output = f.command().output().unwrap();
@@ -3090,7 +3091,7 @@ export default pi => pi.registerTool({
         .filter(|event| event["type"] == "tool_execution_end")
         .map(|event| event["toolCallId"].as_str().unwrap())
         .collect();
-    assert_eq!(ends, ["invalid", "fast", "slow"]);
+    assert_eq!(ends, ["invalid", "fast", "slow", "shell"]);
     let execution: Vec<_> = events
         .iter()
         .filter_map(|event| {
@@ -3113,8 +3114,10 @@ export default pi => pi.registerTool({
             ("tool_execution_start", "invalid"),
             ("tool_execution_end", "invalid"),
             ("tool_execution_start", "fast"),
+            ("tool_execution_start", "shell"),
             ("tool_execution_end", "fast"),
-            ("tool_execution_end", "slow")
+            ("tool_execution_end", "slow"),
+            ("tool_execution_end", "shell")
         ]
     );
     assert!(

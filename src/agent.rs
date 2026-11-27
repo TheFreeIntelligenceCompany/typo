@@ -1564,7 +1564,7 @@ impl Agent {
         ))
     }
 
-    fn parallel_extension_batch(
+    fn parallel_mixed_batch(
         &mut self,
         calls: &Value,
         stop: &str,
@@ -1589,9 +1589,11 @@ impl Agent {
             let Some(name) = call["function"]["name"].as_str() else {
                 return Ok(None);
             };
-            if !self.extensions.contains(name)
-                || self.extensions.model_only(name)
-                || self.extensions.requires_sequential_tool_execution(name)
+            let extension = self.extensions.contains(name) && !self.extensions.model_only(name);
+            let builtin = !self.extensions.registered.contains(name)
+                && matches!(name, "bash" | "powershell" | "ls" | "find" | "grep");
+            if (!extension && !builtin)
+                || (extension && self.extensions.requires_sequential_tool_execution(name))
                 || !self
                     .definitions
                     .members()
@@ -1601,18 +1603,21 @@ impl Agent {
             }
             let args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
                 .unwrap_or_else(|_| Value::new_object());
-            jobs.push((call.clone(), name.to_owned(), args));
+            jobs.push((call.clone(), name.to_owned(), args, extension));
         }
         self.sync_rpc_selection();
         self.refresh_mcp_tools(sink)?;
         let mut ordered = vec![None; jobs.len()];
         let mut prepared = Vec::with_capacity(jobs.len());
-        for (index, (call, name, args)) in jobs.iter().enumerate() {
+        for (index, (call, name, args, extension)) in jobs.iter().enumerate() {
             self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
-            match self
-                .extensions
-                .validate_tool(name, args.clone(), &sink.cancel)
-            {
+            let validation = if *extension {
+                self.extensions
+                    .validate_tool(name, args.clone(), &sink.cancel)
+            } else {
+                tools::validate(name, args.clone())
+            };
+            match validation {
                 Ok(args) => prepared.push(Some(args)),
                 Err(error) => {
                     let message = error.to_string();
@@ -1625,9 +1630,13 @@ impl Agent {
             }
         }
         let context = self.tool_context(sink)?;
+        let connection = self.selected()?;
+        let shell = self.contextual_shell(connection);
+        let model = connection.descriptor.clone();
+        let resize = self.settings.resize_images;
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
-            for (index, (call, name, _)) in jobs.iter().enumerate() {
+            for (index, (call, name, _, extension)) in jobs.iter().enumerate() {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
                 };
@@ -1637,32 +1646,39 @@ impl Agent {
                 let extensions = self.extensions.clone();
                 let context = context.clone();
                 let cancel = sink.cancel.clone();
+                let shell = shell.clone();
+                let model = model.clone();
                 scope.spawn(move || {
-                    let result = extensions
-                        .call_with_validation(
-                            name,
-                            &call["id"],
-                            args.clone(),
-                            context,
-                            &cancel,
-                            |event| {
-                                updates
-                                    .send(ParallelExtensionMessage::Update(index, event))
-                                    .map_err(|error| error.to_string().into())
-                            },
-                            &mut |action| {
-                                let (reply, response) = std::sync::mpsc::sync_channel(1);
-                                actions
-                                    .send(ParallelExtensionMessage::Action(action, reply))
-                                    .map_err(|error| error.to_string())?;
-                                response
-                                    .recv()
-                                    .map_err(|error| error.to_string())?
-                                    .map_err(Into::into)
-                            },
-                            true,
-                        )
-                        .map_err(|error| error.to_string());
+                    let result = if *extension {
+                        extensions
+                            .call_with_validation(
+                                name,
+                                &call["id"],
+                                args.clone(),
+                                context,
+                                &cancel,
+                                |event| {
+                                    updates
+                                        .send(ParallelExtensionMessage::Update(index, event))
+                                        .map_err(|error| error.to_string().into())
+                                },
+                                &mut |action| {
+                                    let (reply, response) = std::sync::mpsc::sync_channel(1);
+                                    actions
+                                        .send(ParallelExtensionMessage::Action(action, reply))
+                                        .map_err(|error| error.to_string())?;
+                                    response
+                                        .recv()
+                                        .map_err(|error| error.to_string())?
+                                        .map_err(Into::into)
+                                },
+                                true,
+                            )
+                            .map_err(|error| error.to_string())
+                    } else {
+                        tools::execute(name, args.clone(), &cancel, &model, resize, &shell)
+                            .map_err(|error| error.to_string())
+                    };
                     let _ = completion.send(ParallelExtensionMessage::Done(index, result));
                 });
             }
@@ -1679,7 +1695,7 @@ impl Agent {
                         let _ = reply.send(result);
                     }
                     ParallelExtensionMessage::Update(index, mut event) => {
-                        let (call, name, args) = &jobs[index];
+                        let (call, name, args, _) = &jobs[index];
                         if event.has_key("partialResult") {
                             event = object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name.as_str(),args:args.clone(),partialResult:event.remove("partialResult")};
                         }
@@ -1697,7 +1713,7 @@ impl Agent {
                             .as_ref()
                             .map_or(true, |value| value["isError"] == true);
                         let payload = result.unwrap_or_else(|error| object! {content:[{"type":"text",text:error.as_str()}],details:{}});
-                        let (call, name, _) = &jobs[index];
+                        let (call, name, _, _) = &jobs[index];
                         if let Err(error) = self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:is_error}, sink) { failure.get_or_insert_with(|| error.to_string()); }
                         ordered[index] = Some((payload, is_error));
                         completed += 1;
@@ -3836,7 +3852,7 @@ impl Agent {
             let mut terminate_batch = true;
             let parallel = match self.parallel_builtin_batch(&reply["tool_calls"], stop, sink)? {
                 Some(results) => Some(results),
-                None => self.parallel_extension_batch(&reply["tool_calls"], stop, sink)?,
+                None => self.parallel_mixed_batch(&reply["tool_calls"], stop, sink)?,
             };
             for (index, call) in reply["tool_calls"].members().enumerate() {
                 self.sync_rpc_selection();

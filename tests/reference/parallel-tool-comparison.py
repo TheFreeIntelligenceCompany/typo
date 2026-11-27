@@ -33,8 +33,8 @@ def run(binary, scenario):
                             "id": call_id,
                             "type": "function",
                             "function": {
-                                "name": ("ls" if scenario == "mixed" and index == 1 else "bash") if scenario in ("builtin", "mixed") else "probe",
-                                "arguments": json.dumps(({"path": "."} if scenario == "mixed" and index == 1 else {"command": command}) if scenario in ("builtin", "mixed") else {"delay": delay}),
+                                "name": ("ls" if scenario == "mixed" and index == 1 else "bash") if scenario in ("builtin", "mixed") else ("bash" if scenario.startswith("cross") and index == 0 else "probe"),
+                                "arguments": json.dumps(({"path": "."} if scenario == "mixed" and index == 1 else {"command": command}) if scenario in ("builtin", "mixed") or (scenario.startswith("cross") and index == 0) else {"delay": delay}),
                             },
                         }
                         for index, (call_id, command, delay) in enumerate(
@@ -69,7 +69,7 @@ def run(binary, scenario):
                 extension_args = ["--tools", "bash,ls"]
             elif scenario != "builtin":
                 extension = root / "probe.mjs"
-                mode = 'executionMode: "sequential",' if scenario == "sequential" else ""
+                mode = 'executionMode: "sequential",' if scenario in ("sequential", "cross-sequential") else ""
                 extension.write_text('''export default pi => pi.registerTool({
   name: "probe", label: "Probe", description: "Wait before returning",
   parameters: {type: "object", properties: {delay: {type: "number"}}, required: ["delay"]},
@@ -103,7 +103,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:])
     differences = []
-    for scenario in ("builtin", "mixed", "extension", "sequential"):
+    for scenario in ("builtin", "mixed", "extension", "sequential", "cross", "cross-sequential"):
         reference = run(reference_path, scenario)
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)

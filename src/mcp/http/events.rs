@@ -1,5 +1,8 @@
-use super::{Endpoint, HttpError, MAX_MESSAGE, Message, Response, Transfer, safe_value};
+use super::{
+    Endpoint, HttpError, MAX_MESSAGE, Message, Response, Transfer, read_messages, safe_value,
+};
 use crate::Error;
+use json::JsonValue as Value;
 use std::{
     io::{self, BufRead, BufReader},
     process::ChildStdout,
@@ -96,7 +99,10 @@ fn read_events(
             if message {
                 cursor.answered |= answered;
                 data.pop();
-                if send.send(Ok(std::mem::take(&mut data))).is_err() {
+                if send
+                    .send(Ok((Instant::now(), std::mem::take(&mut data))))
+                    .is_err()
+                {
                     return Ok(());
                 }
             }
@@ -146,17 +152,62 @@ pub(super) struct Listener {
     pub(super) events: Receiver<Message>,
     stop: Option<std::sync::mpsc::Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
+    join_on_drop: bool,
+}
+
+enum InitialResponse {
+    Stream(BufReader<ChildStdout>),
+    Post {
+        message: Value,
+        uses_auth_provider: bool,
+    },
 }
 
 impl Listener {
+    pub(super) fn post(
+        endpoint: Endpoint,
+        id: Option<u64>,
+        message: Value,
+        uses_auth_provider: bool,
+    ) -> Self {
+        Self::start_with(
+            endpoint,
+            id,
+            None,
+            Some(InitialResponse::Post {
+                message,
+                uses_auth_provider,
+            }),
+        )
+    }
+
+    pub(super) fn is_finished(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_none_or(thread::JoinHandle::is_finished)
+    }
+
     pub(super) fn start(
         endpoint: Endpoint,
         initial: Option<(u64, Transfer, BufReader<ChildStdout>)>,
     ) -> Self {
-        let (request_id, transfer, mut initial_body) = match initial {
-            Some((id, transfer, body)) => (Some(id), Some(transfer), Some(body)),
-            None => (None, None, None),
-        };
+        match initial {
+            Some((id, transfer, body)) => Self::start_with(
+                endpoint,
+                Some(id),
+                Some(transfer),
+                Some(InitialResponse::Stream(body)),
+            ),
+            None => Self::start_with(endpoint, None, None, None),
+        }
+    }
+
+    fn start_with(
+        endpoint: Endpoint,
+        request_id: Option<u64>,
+        transfer: Option<Transfer>,
+        mut initial: Option<InitialResponse>,
+    ) -> Self {
         let state = Arc::new(Mutex::new(ListenerState {
             closed: false,
             transfer,
@@ -164,6 +215,7 @@ impl Listener {
         let shared = Arc::clone(&state);
         let (send, events) = sync_channel(16);
         let (stop, stopped) = std::sync::mpsc::channel();
+        let join_on_drop = !matches!(initial, Some(InitialResponse::Post { .. }));
         let worker = thread::spawn(move || {
             let mut cursor = Cursor {
                 request_id,
@@ -172,28 +224,40 @@ impl Listener {
             let mut attempt = 0u32;
             loop {
                 let opened = Instant::now();
+                let opening_post = matches!(initial, Some(InitialResponse::Post { .. }));
                 let result = (|| -> Result<bool, Error> {
-                    if let Some(mut body) = initial_body.take() {
-                        read_events(&mut body, &send, &mut cursor)?;
-                        return Ok(true);
-                    }
-                    let (_, mut response) = endpoint.authorized(|token| {
-                        let body = {
-                            let mut state = shared.lock().unwrap();
-                            if state.closed {
-                                return Err(io::Error::new(
-                                    io::ErrorKind::Interrupted,
-                                    "MCP listener closed",
-                                )
-                                .into());
+                    match initial.take() {
+                        Some(InitialResponse::Stream(mut body)) => {
+                            read_events(&mut body, &send, &mut cursor)?;
+                            return Ok(true);
+                        }
+                        Some(InitialResponse::Post {
+                            message,
+                            uses_auth_provider,
+                        }) => {
+                            let mut response = open(
+                                &endpoint,
+                                &shared,
+                                "POST",
+                                Some(&message),
+                                None,
+                                request_id.is_some(),
+                            )?;
+                            endpoint.check_post(&mut response, uses_auth_provider)?;
+                            if request_id.is_none() {
+                                return Ok(false);
                             }
-                            let (transfer, body) =
-                                endpoint.start("GET", None, cursor.id.as_deref(), token)?;
-                            state.transfer = Some(transfer);
-                            body
-                        };
-                        Ok(((), Response::read(body)?))
-                    })?;
+                            if response.reply_content_type()? == "application/json" {
+                                read_messages(&mut response.body, &send)?;
+                                return Ok(false);
+                            }
+                            read_events(&mut response.body, &send, &mut cursor)?;
+                            return Ok(true);
+                        }
+                        None => {}
+                    }
+                    let mut response =
+                        open(&endpoint, &shared, "GET", None, cursor.id.as_deref(), false)?;
                     if response.status == 405 {
                         return Ok(false);
                     }
@@ -224,16 +288,18 @@ impl Listener {
                     Ok(false) => return,
                     Ok(true) => {}
                     Err(e)
-                        if e.downcast_ref::<HttpError>()
-                            .is_some_and(HttpError::transient)
-                            || e.downcast_ref::<io::Error>().is_some_and(|e| {
-                                matches!(
-                                    e.kind(),
-                                    io::ErrorKind::UnexpectedEof
-                                        | io::ErrorKind::ConnectionReset
-                                        | io::ErrorKind::Interrupted
-                                )
-                            }) => {}
+                        if (!opening_post || cursor.id.is_some())
+                            && (e
+                                .downcast_ref::<HttpError>()
+                                .is_some_and(HttpError::transient)
+                                || e.downcast_ref::<io::Error>().is_some_and(|e| {
+                                    matches!(
+                                        e.kind(),
+                                        io::ErrorKind::UnexpectedEof
+                                            | io::ErrorKind::ConnectionReset
+                                            | io::ErrorKind::Interrupted
+                                    )
+                                })) => {}
                     Err(e) => {
                         if request_id.is_some() {
                             let _ = send.send(Err(io::Error::other(e.to_string())));
@@ -268,8 +334,35 @@ impl Listener {
             events,
             stop: Some(stop),
             worker: Some(worker),
+            join_on_drop,
         }
     }
+}
+
+fn open(
+    endpoint: &Endpoint,
+    shared: &Mutex<ListenerState>,
+    method: &str,
+    message: Option<&Value>,
+    cursor: Option<&str>,
+    deadline_managed_by_client: bool,
+) -> Result<Response, Error> {
+    let (_, response) = endpoint.authorized(|token| {
+        let body = {
+            let mut state = shared.lock().unwrap();
+            if state.closed {
+                return Err(
+                    io::Error::new(io::ErrorKind::Interrupted, "MCP listener closed").into(),
+                );
+            }
+            let (transfer, body) =
+                endpoint.start(method, message, cursor, token, deadline_managed_by_client)?;
+            state.transfer = Some(transfer);
+            body
+        };
+        Ok(((), Response::read(body)?))
+    })?;
+    Ok(response)
 }
 
 impl Drop for Listener {
@@ -283,7 +376,11 @@ impl Drop for Listener {
         // Release a writer backpressured on a full event queue before joining it.
         let (_, closed) = sync_channel(0);
         drop(std::mem::replace(&mut self.events, closed));
-        if let Some(worker) = self.worker.take() {
+        // A new POST may still be resolving credentials. Closing the state
+        // prevents a later transfer without waiting for the token lookup.
+        if let Some(worker) = self.worker.take()
+            && self.join_on_drop
+        {
             let _ = worker.join();
         }
     }
@@ -304,11 +401,11 @@ mod tests {
             &mut cursor,
         )
         .unwrap();
-        assert_eq!(recv.try_recv().unwrap().unwrap(), "one");
+        assert_eq!(recv.try_recv().unwrap().unwrap().1, "one");
         assert!(recv.try_recv().is_err());
         assert_eq!(cursor.id.as_deref(), Some("first"));
         read_events(&mut &b"id:\rdata: two\r\r"[..], &send, &mut cursor).unwrap();
-        assert_eq!(recv.try_recv().unwrap().unwrap(), "two");
+        assert_eq!(recv.try_recv().unwrap().unwrap().1, "two");
         assert!(cursor.id.is_none());
     }
 
@@ -324,7 +421,7 @@ mod tests {
         assert_eq!(cursor.id.as_deref(), Some("cursor-1"));
         assert_eq!(cursor.retry, Some(Duration::from_millis(42)));
         assert!(cursor.answered);
-        let message = recv.try_recv().unwrap().unwrap();
+        let message = recv.try_recv().unwrap().unwrap().1;
         assert_eq!(json::parse(&message).unwrap()["id"], 9);
         assert!(recv.try_recv().is_err());
     }

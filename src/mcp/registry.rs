@@ -1408,7 +1408,7 @@ impl Registry {
                 && matches!(&tool.target, Target::Server { server, .. } if self
                     .connections
                     .iter()
-                    .any(|connection| &connection.server.name == server && connection.client.supports_batch()))
+                    .any(|connection| &connection.server.name == server))
         })
     }
 

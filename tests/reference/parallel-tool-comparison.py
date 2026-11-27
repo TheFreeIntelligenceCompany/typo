@@ -26,8 +26,12 @@ def run(binary, scenario):
         requests = []
         multi_peer = scenario.startswith("mcp-peers")
         mixed_mcp = scenario.startswith("mcp-cross-")
-        http_mcp = scenario == "mcp-http"
+        http_mcp = scenario.startswith("mcp-http")
+        http_timeout = scenario == "mcp-http-timeout"
+        expect_recovery = scenario == "mcp-timeout" or http_timeout
         fast_finished = threading.Event()
+        cancellation_seen = threading.Event()
+        slow_request_id = None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -93,7 +97,7 @@ def run(binary, scenario):
                             {"index": 1, "id": "fast", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
                         ]
                     chunk = {"choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]}
-                elif scenario == "mcp-timeout" and len(requests) == 2:
+                elif expect_recovery and len(requests) == 2:
                     call = {"index": 0, "id": "recovery", "type": "function", "function": {
                         "name": "mcp__docs__probe", "arguments": json.dumps({"label": "recovery"})}}
                     chunk = {"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
@@ -110,8 +114,13 @@ def run(binary, scenario):
                 self.send_error(405)
 
             def do_mcp(self, request):
+                nonlocal slow_request_id
                 method = request["method"]
                 if "id" not in request:
+                    if method == "notifications/cancelled" and request["params"] == {
+                        "requestId": slow_request_id, "reason": "Request timed out",
+                    }:
+                        cancellation_seen.set()
                     self.send_response(202)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
@@ -126,19 +135,43 @@ def run(binary, scenario):
                                                          "properties": {"label": {"type": "string"}}}}]}
                 elif method == "tools/call":
                     label = request["params"]["arguments"]["label"]
+                    if label == "fast" and scenario == "mcp-http-error":
+                        body = b"fixture rejected request"
+                        self.send_response(502)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        fast_finished.set()
+                        return
                     text = label
                     if label == "slow":
+                        if http_timeout:
+                            slow_request_id = request["id"]
+                            cancellation_seen.wait(timeout=2)
+                            return
                         if fast_finished.wait(timeout=2):
                             time.sleep(0.15)
                         else:
                             text = "sibling-missing"
+                    if label == "recovery" and not cancellation_seen.wait(timeout=0.25):
+                        text = "missing-cancellation"
                     result = {"content": [{"type": "text", "text": text}]}
                 else:
                     self.send_error(400)
                     return
-                body = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}).encode()
+                message = {"jsonrpc": "2.0", "id": request["id"], "result": result}
+                content_type = "application/json"
+                if scenario == "mcp-http-sse" and label is not None:
+                    content_type = "text/event-stream"
+                    progress = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+                        "progressToken": request["params"]["_meta"]["progressToken"],
+                        "progress": 1, "message": label,
+                    }}
+                    body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in (progress, message)).encode()
+                else:
+                    body = json.dumps(message).encode()
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -181,6 +214,8 @@ def run(binary, scenario):
                 elif http_mcp:
                     servers["docs"] = {"url": f"http://127.0.0.1:{server.server_port}/mcp",
                                        "exposure": "direct"}
+                    if http_timeout:
+                        servers["docs"]["timeout"] = 0.5
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
@@ -291,12 +326,12 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks", "mcp-http"):
+            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-", "mcp-http")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events
                            if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
-            expected_requests = 3 if scenario == "mcp-timeout" else 2
+            expected_requests = 3 if expect_recovery else 2
             if len(requests) != expected_requests:
                 raise RuntimeError(f"expected {expected_requests} provider requests, got {len(requests)}")
             if scenario == "mcp-result-hooks-slow":
@@ -325,6 +360,7 @@ if __name__ == "__main__":
         "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers",
         "mcp-peers-disconnect", "mcp-cross-builtin", "mcp-cross-extension",
         "mcp-cross-sequential",
+        "mcp-http", "mcp-http-sse", "mcp-http-timeout", "mcp-http-error",
     )
     for scenario in scenarios:
         reference = run(reference_path, scenario)

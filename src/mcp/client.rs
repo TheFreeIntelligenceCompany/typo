@@ -1,4 +1,7 @@
-use super::{http::Http, stdio::StdioTransport};
+use super::{
+    http::{BatchFrame, BatchReplies, Http},
+    stdio::StdioTransport,
+};
 use crate::Error;
 use json::{JsonValue as Value, object};
 use std::{
@@ -112,7 +115,8 @@ mod batch_tests {
 pub(super) struct Batch {
     method: &'static str,
     pending: std::collections::BTreeMap<u64, (usize, Instant)>,
-    buffered: Option<(Instant, String)>,
+    buffered: Option<BatchFrame>,
+    http_replies: BatchReplies,
 }
 
 impl Batch {
@@ -121,11 +125,17 @@ impl Batch {
             method,
             pending: Default::default(),
             buffered: None,
+            http_replies: BatchReplies::default(),
         }
     }
 
     pub(super) fn pending_indices(self) -> impl Iterator<Item = usize> {
         self.pending.into_values().map(|(index, _)| index)
+    }
+
+    fn complete(&mut self, id: u64) -> Option<usize> {
+        self.http_replies.finish(id);
+        self.pending.remove(&id).map(|(index, _)| index)
     }
 }
 
@@ -236,9 +246,20 @@ impl Client {
         self.next_id += 1;
         let id = self.next_id;
         params["_meta"]["progressToken"] = id.into();
-        self.send(object! {jsonrpc:"2.0",id:id,method:batch.method,params:params})?;
+        let message = object! {jsonrpc:"2.0",id:id,method:batch.method,params:params};
+        let started = match &mut self.transport {
+            Transport::Stdio(transport) => {
+                transport.send(message)?;
+                Instant::now()
+            }
+            Transport::Http(transport) => {
+                let started = Instant::now();
+                transport.start_batch_post(&mut batch.http_replies, id, message);
+                started
+            }
+        };
         // Report requests that expire together in the order they were sent.
-        batch.pending.insert(id, (index, Instant::now()));
+        batch.pending.insert(id, (index, started));
         Ok(())
     }
 
@@ -258,35 +279,45 @@ impl Client {
                     .min()
                     .unwrap_or(Duration::ZERO)
                     .min(max_wait);
-                let Transport::Stdio(transport) = &self.transport else {
-                    return Err("Concurrent MCP HTTP requests are not supported yet".into());
-                };
-                match transport.messages.recv_timeout(wait) {
-                    Ok(frame) => batch.buffered = Some(frame?),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        return Err("MCP connection closed".into());
+                batch.buffered = match &self.transport {
+                    Transport::Http(transport) => {
+                        transport.recv_batch(&mut batch.http_replies, wait)
                     }
-                }
+                    Transport::Stdio(transport) => match transport.messages.recv_timeout(wait) {
+                        Ok(frame) => {
+                            let (received, line) = frame?;
+                            Some(BatchFrame {
+                                received,
+                                request: None,
+                                message: Ok(line),
+                            })
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err("MCP connection closed".into());
+                        }
+                    },
+                };
             }
             // A hook can occupy the agent while replies are already buffered.
             // Expire requests against the arrival time of the next frame.
             let now = batch
                 .buffered
                 .as_ref()
-                .map_or_else(Instant::now, |(received, _)| *received);
+                .map_or_else(Instant::now, |frame| frame.received);
             self.expire_tool_refresh(now);
             let expired = batch.pending.iter().find_map(|(&id, &(_, start))| {
                 (aborted || now.saturating_duration_since(start) >= self.timeout).then_some(id)
             });
             if let Some(id) = expired {
-                let (index, _) = batch.pending.remove(&id).expect("pending request");
+                let index = batch.complete(id).expect("pending request");
                 let reason = if aborted {
                     "Aborted"
                 } else {
                     "Request timed out"
                 };
-                let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}});
+                let message = object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}};
+                let _ = self.send_batch_notification(message);
                 let result = Err(if aborted {
                     "MCP request aborted".into()
                 } else {
@@ -297,11 +328,37 @@ impl Client {
                 });
                 return Ok(Some(BatchEvent::Completed(index, result)));
             }
-            let Some((received, line)) = batch.buffered.take() else {
+            let Some(frame) = batch.buffered.take() else {
                 return Ok(Some(BatchEvent::Waiting));
             };
-            let Some(msg) = self.decode_message(&line)? else {
+            if frame
+                .request
+                .is_some_and(|id| !batch.pending.contains_key(&id))
+            {
                 continue;
+            }
+            let message = frame
+                .message
+                .map_err(Error::from)
+                .and_then(|line| self.decode_message(&line))
+                .and_then(|message| {
+                    if message
+                        .as_ref()
+                        .is_some_and(|message| message["jsonrpc"] != "2.0")
+                    {
+                        return Err("Invalid JSON-RPC version".into());
+                    }
+                    Ok(message)
+                });
+            let msg = match message {
+                Ok(Some(message)) => message,
+                Ok(None) => continue,
+                Err(error) => {
+                    if let Some(index) = frame.request.and_then(|id| batch.complete(id)) {
+                        return Ok(Some(BatchEvent::Completed(index, Err(error.to_string()))));
+                    }
+                    return Err(error);
+                }
             };
             if let Some(notification) = msg["method"].as_str() {
                 if notification == "notifications/progress"
@@ -309,11 +366,13 @@ impl Client {
                     && let Some(id) = msg["params"]["progressToken"].as_u64()
                     && let Some((index, start)) = batch.pending.get_mut(&id)
                 {
-                    *start = received;
+                    *start = frame.received;
                     return Ok(Some(BatchEvent::Progress(*index, msg["params"].clone())));
                 }
-                self.handle_method(notification, &msg)?;
-                self.start_tool_refresh();
+                self.handle_method(notification, &msg, true)?;
+                if matches!(self.transport, Transport::Stdio(_)) {
+                    self.start_tool_refresh();
+                }
                 continue;
             }
             if self.accept_tool_refresh(&msg) {
@@ -322,7 +381,7 @@ impl Client {
             let Some(id) = msg["id"].as_u64() else {
                 continue;
             };
-            let Some((index, _)) = batch.pending.remove(&id) else {
+            let Some(index) = batch.complete(id) else {
                 continue;
             };
             let result = if msg.has_key("error") {
@@ -373,14 +432,19 @@ impl Client {
             .collect())
     }
 
-    pub(super) fn supports_batch(&self) -> bool {
-        matches!(self.transport, Transport::Stdio(_))
-    }
-
     fn send(&mut self, msg: Value) -> Result<(), Error> {
         match &mut self.transport {
             Transport::Stdio(s) => s.send(msg),
             Transport::Http(h) => h.send(msg),
+        }
+    }
+    fn send_batch_notification(&mut self, msg: Value) -> Result<(), Error> {
+        match &mut self.transport {
+            Transport::Stdio(transport) => transport.send(msg),
+            Transport::Http(transport) => {
+                transport.notify_batch(msg);
+                Ok(())
+            }
         }
     }
     pub fn connect(
@@ -567,7 +631,7 @@ impl Client {
                     start = Instant::now();
                     callback(&msg["params"])?;
                 }
-                self.handle_method(method, &msg)?;
+                self.handle_method(method, &msg, false)?;
                 continue;
             }
             if self.accept_tool_refresh(&msg) || msg["id"].as_u64() != Some(id) {
@@ -597,13 +661,11 @@ impl Client {
     ) -> Result<std::io::Result<(Instant, String)>, std::sync::mpsc::RecvTimeoutError> {
         match &self.transport {
             Transport::Stdio(s) => s.messages.recv_timeout(wait),
-            Transport::Http(h) => h
-                .recv(wait)
-                .map(|frame| frame.map(|line| (Instant::now(), line))),
+            Transport::Http(h) => h.recv(wait),
         }
     }
 
-    fn handle_method(&mut self, method: &str, msg: &Value) -> Result<(), Error> {
+    fn handle_method(&mut self, method: &str, msg: &Value, in_batch: bool) -> Result<(), Error> {
         if !msg.has_key("id")
             && method == "notifications/message"
             && let Ok(dir) = crate::resources::agent_dir()
@@ -622,7 +684,11 @@ impl Client {
             } else {
                 reply["error"] = object! {code:-32601,message:"Method not found"};
             }
-            self.send(reply)?;
+            if in_batch {
+                self.send_batch_notification(reply)?;
+            } else {
+                self.send(reply)?;
+            }
         }
         Ok(())
     }
@@ -647,7 +713,7 @@ impl Client {
                 continue;
             }
             if let Some(method) = msg["method"].as_str() {
-                self.handle_method(method, &msg)?;
+                self.handle_method(method, &msg, false)?;
             } else {
                 self.accept_tool_refresh(&msg);
             }

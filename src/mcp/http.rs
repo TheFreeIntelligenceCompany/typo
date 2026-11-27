@@ -6,14 +6,14 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead, BufReader, Read, Write},
     process::{Child, ChildStdout, Stdio},
-    sync::mpsc::{Receiver, RecvTimeoutError, sync_channel},
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
-type Message = io::Result<String>;
+type Message = io::Result<(Instant, String)>;
 
 #[derive(Debug)]
 pub(super) struct HttpError {
@@ -28,7 +28,15 @@ impl HttpError {
 impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(status) = self.status {
-            write!(f, "MCP HTTP {status}: ")?;
+            write!(f, "MCP HTTP request failed with status {status}")?;
+            if self.message.is_empty() {
+                return Ok(());
+            }
+            write!(f, ": ")?;
+            if self.message.encode_utf16().count() > 500 {
+                let prefix: Vec<_> = self.message.encode_utf16().take(497).collect();
+                return write!(f, "{}...", String::from_utf16_lossy(&prefix));
+            }
         }
         f.write_str(&self.message)
     }
@@ -118,6 +126,38 @@ pub(super) struct Http {
     uses_auth_provider: bool,
     listener: Option<Listener>,
     active: Option<Reply>,
+    notifications: Vec<Listener>,
+}
+
+#[derive(Default)]
+pub(super) struct BatchReplies {
+    posts: BTreeMap<u64, BatchPost>,
+    notification: Option<BatchFrame>,
+}
+
+struct BatchPost {
+    reader: Listener,
+    buffered: Option<BatchFrame>,
+}
+
+pub(super) struct BatchFrame {
+    pub(super) received: Instant,
+    pub(super) request: Option<u64>,
+    pub(super) message: Result<String, String>,
+}
+
+impl BatchFrame {
+    fn from_message(request: Option<u64>, message: Message) -> Self {
+        let (received, message) = match message {
+            Ok((received, line)) => (received, Ok(line)),
+            Err(error) => (Instant::now(), Err(error.to_string())),
+        };
+        Self {
+            received,
+            request,
+            message,
+        }
+    }
 }
 
 enum Reply {
@@ -201,6 +241,7 @@ impl Http {
             },
             listener: None,
             active: None,
+            notifications: Vec::new(),
         })
     }
 
@@ -249,6 +290,7 @@ impl Endpoint {
         message: Option<&Value>,
         cursor: Option<&str>,
         token: Option<&str>,
+        deadline_managed_by_client: bool,
     ) -> Result<(Transfer, BufReader<ChildStdout>), Error> {
         let mut headers = self.headers.clone();
         if let Some(token) = token {
@@ -304,7 +346,7 @@ impl Endpoint {
                 "=http,https",
                 "--request",
                 method,
-                if method == "GET" {
+                if method == "GET" || deadline_managed_by_client {
                     "--connect-timeout"
                 } else {
                     "--max-time"
@@ -333,13 +375,39 @@ impl Endpoint {
         message: Option<&Value>,
     ) -> Result<(Transfer, Response), Error> {
         let send = |token: Option<&str>| {
-            let (transfer, body) = self.start(method, message, None, token)?;
+            let (transfer, body) = self.start(method, message, None, token, false)?;
             Ok((transfer, Response::read(body)?))
         };
         if method == "DELETE" {
             return send(self.token()?.as_deref());
         }
         self.authorized(send)
+    }
+
+    fn check_post(&self, response: &mut Response, uses_auth_provider: bool) -> Result<(), Error> {
+        if uses_auth_provider && response.needs_authorization() {
+            let challenge = response.headers.get("www-authenticate");
+            static SCOPE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+                regex_lite::Regex::new(r#"(?i)(?:^|[,\s])scope=(?:"([^"]*)"|([^\s,]+))"#).unwrap()
+            });
+            return Err(AuthRequired {
+                resource: resource_hint(challenge),
+                scope: challenge_field(challenge, &SCOPE).map(str::to_owned),
+                step_up: asks_for_more_scope(challenge),
+            }
+            .into());
+        }
+        if !(200..300).contains(&response.status) {
+            let mut buf = Vec::new();
+            response.body.by_ref().take(4096).read_to_end(&mut buf)?;
+            return Err(HttpError {
+                status: Some(response.status),
+                message: String::from_utf8_lossy(&buf).trim().into(),
+            }
+            .into());
+        }
+        self.capture_session(response)?;
+        Ok(())
     }
 
     fn capture_session(&self, response: &Response) -> Result<(), Error> {
@@ -408,6 +476,20 @@ impl Response {
         }
     }
 
+    fn reply_content_type(&self) -> Result<String, Error> {
+        if matches!(self.status, 202 | 204) {
+            return Err("MCP HTTP request was acknowledged without a result".into());
+        }
+        let content_type = self.content_type();
+        if !matches!(
+            content_type.as_str(),
+            "application/json" | "text/event-stream"
+        ) {
+            return Err(format!("Unexpected MCP HTTP content type: {content_type}").into());
+        }
+        Ok(content_type)
+    }
+
     fn content_type(&self) -> String {
         self.headers
             .get("content-type")
@@ -419,50 +501,101 @@ impl Response {
 }
 
 impl Http {
+    pub(super) fn start_batch_post(&self, replies: &mut BatchReplies, id: u64, message: Value) {
+        replies.posts.insert(
+            id,
+            BatchPost {
+                reader: Listener::post(
+                    self.endpoint.clone(),
+                    Some(id),
+                    message,
+                    self.uses_auth_provider,
+                ),
+                buffered: None,
+            },
+        );
+    }
+
+    pub(super) fn notify_batch(&mut self, message: Value) {
+        self.notifications.retain(|worker| !worker.is_finished());
+        self.notifications.push(Listener::post(
+            self.endpoint.clone(),
+            None,
+            message,
+            self.uses_auth_provider,
+        ));
+    }
+
+    pub(super) fn recv_batch(
+        &self,
+        replies: &mut BatchReplies,
+        wait: Duration,
+    ) -> Option<BatchFrame> {
+        let started = Instant::now();
+        loop {
+            if replies.notification.is_none()
+                && let Some(listener) = &self.listener
+                && let Ok(message) = listener.events.try_recv()
+            {
+                replies.notification = Some(BatchFrame::from_message(None, message));
+            }
+            for (&id, post) in &mut replies.posts {
+                if post.buffered.is_none() {
+                    let message = match post.reader.events.try_recv() {
+                        Ok(message) => message,
+                        Err(TryRecvError::Empty) => continue,
+                        Err(TryRecvError::Disconnected) => {
+                            Err(io::Error::other("MCP server closed the response stream"))
+                        }
+                    };
+                    post.buffered = Some(BatchFrame::from_message(Some(id), message));
+                }
+            }
+            let post = replies
+                .posts
+                .values_mut()
+                .filter_map(|post| {
+                    post.buffered
+                        .as_ref()
+                        .map(|frame| frame.received)
+                        .map(|received| (received, post))
+                })
+                .min_by_key(|(received, _)| *received);
+            if let Some((received, post)) = post {
+                if replies
+                    .notification
+                    .as_ref()
+                    .is_none_or(|frame| received <= frame.received)
+                {
+                    return post.buffered.take();
+                }
+            }
+            if replies.notification.is_some() {
+                return replies.notification.take();
+            }
+            let remaining = wait.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return None;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(1)));
+        }
+    }
+
     pub fn send(&mut self, message: Value) -> Result<(), Error> {
         let request = message.has_key("method") && message.has_key("id");
         if request {
             self.active.take();
         }
-        let (transfer, response) = self.endpoint.transfer("POST", Some(&message))?;
-        if self.uses_auth_provider && response.needs_authorization() {
-            let challenge = response.headers.get("www-authenticate");
-            static SCOPE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-                regex_lite::Regex::new(r#"(?i)(?:^|[,\s])scope=(?:"([^"]*)"|([^\s,]+))"#).unwrap()
-            });
-            return Err(AuthRequired {
-                resource: resource_hint(challenge),
-                scope: challenge_field(challenge, &SCOPE).map(str::to_owned),
-                step_up: asks_for_more_scope(challenge),
-            }
-            .into());
-        }
-        if !(200..300).contains(&response.status) {
-            let mut buf = Vec::new();
-            response.body.take(4096).read_to_end(&mut buf)?;
-            return Err(HttpError {
-                status: Some(response.status),
-                message: String::from_utf8_lossy(&buf).trim().into(),
-            }
-            .into());
-        }
-        self.endpoint.capture_session(&response)?;
+        let (transfer, mut response) = self.endpoint.transfer("POST", Some(&message))?;
+        self.endpoint
+            .check_post(&mut response, self.uses_auth_provider)?;
         if !request {
             if message["method"] == "notifications/initialized" && self.listener.is_none() {
                 self.listener = Some(Listener::start(self.endpoint.clone(), None));
             }
             return Ok(());
         }
-        if matches!(response.status, 202 | 204) {
-            return Err("MCP HTTP request was acknowledged without a result".into());
-        }
-        let content_type = response.content_type();
-        if !matches!(
-            content_type.as_str(),
-            "application/json" | "text/event-stream"
-        ) {
-            return Err(format!("Unexpected MCP HTTP content type: {content_type}").into());
-        }
+        let content_type = response.reply_content_type()?;
         if content_type == "text/event-stream" {
             let id = message["id"].as_u64().ok_or("Missing MCP request ID")?;
             self.active = Some(Reply::Events(Listener::start(
@@ -474,22 +607,8 @@ impl Http {
         let (send, recv) = sync_channel(16);
         let mut body = response.body;
         thread::spawn(move || {
-            let read = read_json(&mut body).and_then(|s| {
-                let parsed = json::parse(&s)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-                if parsed.is_array() {
-                    for msg in parsed.members() {
-                        if send.send(Ok(msg.dump())).is_err() {
-                            break;
-                        }
-                    }
-                } else {
-                    let _ = send.send(Ok(s));
-                }
-                Ok(())
-            });
-            if let Err(e) = read {
-                let _ = send.send(Err(e));
+            if let Err(error) = read_messages(&mut body, &send) {
+                let _ = send.send(Err(error));
             }
         });
         self.active = Some(Reply::Json {
@@ -520,6 +639,29 @@ impl Http {
     }
 }
 
+impl BatchReplies {
+    pub(super) fn finish(&mut self, id: u64) {
+        self.posts.remove(&id);
+    }
+}
+
+fn read_messages(body: &mut impl Read, send: &SyncSender<Message>) -> io::Result<()> {
+    let text = read_json(body)?;
+    let parsed = json::parse(&text)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    let received = Instant::now();
+    if parsed.is_array() {
+        for message in parsed.members() {
+            if send.send(Ok((received, message.dump()))).is_err() {
+                break;
+            }
+        }
+    } else {
+        let _ = send.send(Ok((received, text)));
+    }
+    Ok(())
+}
+
 fn read_json(reader: &mut impl Read) -> io::Result<String> {
     let mut buf = String::new();
     reader
@@ -538,6 +680,7 @@ impl Drop for Http {
     fn drop(&mut self) {
         self.active.take();
         self.listener.take();
+        self.notifications.clear();
         if self.endpoint.session.lock().unwrap().is_some() {
             let _ = self.endpoint.transfer("DELETE", None);
         }

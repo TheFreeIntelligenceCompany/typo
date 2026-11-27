@@ -580,7 +580,13 @@ impl Server {
                 .run_started_input(input, &mut sink)
                 .and_then(|text| agent.run_triggered_messages(&mut sink).map(|()| text));
             agent.release_preflight_turns(&sink);
-            let error = result.err().map(|e| e.to_string());
+            let error = result
+                .err()
+                .filter(|error| {
+                    // An aborted assistant response has already been emitted as an RPC event.
+                    !(sink.cancel.aborted() && error.is::<crate::agent::AssistantFailure>())
+                })
+                .map(|error| error.to_string());
             let _ = tx.send(Input::Finished(agent, error));
         });
         Ok(())

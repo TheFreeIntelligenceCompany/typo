@@ -1092,6 +1092,7 @@ impl Agent {
         on_start: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Value, crate::compaction::Failure> {
         let mut from_extension = false;
+        let mut cancelled_by_extension = false;
         let result = (|| -> Result<Value, Error> {
             let cancel = &sink.cancel;
             let session = self
@@ -1113,6 +1114,7 @@ impl Agent {
                     }
                     let reply = self.session_event_result(event, sink)?;
                     if reply["cancel"] == true {
+                        cancelled_by_extension = true;
                         return Err("Compaction cancelled".into());
                     }
                     let data = &reply["compaction"];
@@ -1206,6 +1208,7 @@ impl Agent {
         result.map_err(|error| crate::compaction::Failure {
             message: error.to_string(),
             from_extension,
+            cancelled_by_extension,
         })
     }
 

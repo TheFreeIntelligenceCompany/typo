@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 pub struct Failure {
     pub message: String,
     pub from_extension: bool,
+    pub cancelled_by_extension: bool,
 }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -19,7 +20,7 @@ impl std::fmt::Display for Failure {
 impl std::error::Error for Failure {}
 impl Failure {
     pub fn aborted(&self, cancel: &provider::Cancellation) -> bool {
-        cancel.aborted() || self.message == "Compaction cancelled"
+        cancel.aborted() || self.cancelled_by_extension
     }
     pub fn event(&self, reason: &str, aborted: bool, will_retry: bool) -> Value {
         let mut event = object! {"type":"session_compact_failed",reason:reason,aborted:aborted,willRetry:will_retry,fromExtension:self.from_extension};
@@ -411,6 +412,9 @@ pub fn checkpoint(
         return Err("Nothing to compact (session too small)".into());
     }
     on_start()?;
+    if cancel.aborted() {
+        return Err("Compaction cancelled".into());
+    }
     let prefix = if rows.get(cut).is_some_and(|r| r.1["role"] == "assistant") {
         rows[..cut]
             .iter()
@@ -589,6 +593,54 @@ pub fn overflow_error(error: &str, provider: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_text_does_not_determine_whether_compaction_was_cancelled() {
+        let cancel = provider::Cancellation::default();
+        let mut failure = Failure {
+            message: "Compaction cancelled".into(),
+            from_extension: false,
+            cancelled_by_extension: false,
+        };
+        assert!(!failure.aborted(&cancel));
+        assert_eq!(
+            failure.event("threshold", failure.aborted(&cancel), false)["errorMessage"],
+            "Auto-compaction failed: Compaction cancelled"
+        );
+        failure.cancelled_by_extension = true;
+        assert!(failure.aborted(&cancel));
+        failure.cancelled_by_extension = false;
+        cancel.abort();
+        assert!(failure.aborted(&cancel));
+    }
+
+    #[test]
+    fn checkpoint_stops_before_hooks_when_cancelled_at_start() {
+        let mut session = Session::memory(None).unwrap();
+        for content in ["old question", "keep this"] {
+            session
+                .record(&object! {role:"user",content:content})
+                .unwrap();
+        }
+        let cancel = provider::Cancellation::default();
+        let error = checkpoint(
+            &session,
+            None,
+            &Settings(object! {keepRecentTokens:1}),
+            "",
+            &cancel,
+            Hooks {
+                on_start: || {
+                    cancel.abort();
+                    Ok(())
+                },
+                before: Some(|_: Value, _: &[&Value]| panic!("called hook after cancellation")),
+                route: |_: &Connection, _: &Value| panic!("routed model after cancellation"),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Compaction cancelled");
+    }
 
     #[test]
     fn model_token_settings_validate_both_levels_and_accept_integral_json_numbers() {

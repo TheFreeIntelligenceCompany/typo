@@ -1710,6 +1710,7 @@ pub struct Extensions {
     direct_functions: Vec<Value>,
     sequential_tools: HashSet<String>,
     pub prompt: HashMap<String, Value>,
+    pub prompt_order: Vec<String>,
     pub registered: HashSet<String>,
     loadout_hooks: HashSet<String>,
     events: HashSet<String>,
@@ -1955,6 +1956,7 @@ impl Extensions {
         host.send(&object!{op:"runtime_catalog",builtins:builtins,allowed:allowed.map(<[String]>::to_vec),excluded:args.exclude_tools.clone()})?;
         let mut direct_functions = Vec::new();
         let mut prompt = HashMap::new();
+        let mut prompt_order = Vec::new();
         let mut registered = HashSet::new();
         let mut loadout_hooks = HashSet::new();
         let mut script_functions = Vec::new();
@@ -1988,6 +1990,7 @@ impl Extensions {
                 if has_loadout_hook {
                     loadout_hooks.insert(name.to_owned());
                 }
+                prompt_order.push(name.to_owned());
                 prompt.insert(
                     name.to_owned(),
                     object! {snippet:snippet,guidelines:guidelines},
@@ -2037,6 +2040,7 @@ impl Extensions {
             direct_functions,
             sequential_tools,
             prompt,
+            prompt_order,
             registered,
             loadout_hooks,
             events: all["events"]

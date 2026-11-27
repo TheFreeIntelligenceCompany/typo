@@ -5,6 +5,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
+/// Pi renders a prompt snippet as one whitespace-normalized line.
+pub(crate) fn normalize_snippet(text: &str) -> Option<String> {
+    let line = text
+        .split(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!line.is_empty()).then_some(line)
+}
+
+/// Pi trims, drops empty, and deduplicates each tool's prompt guidelines.
+pub(crate) fn normalize_guidelines(guidelines: &[json::JsonValue]) -> Vec<String> {
+    let mut unique = HashSet::new();
+    guidelines
+        .iter()
+        .filter_map(json::JsonValue::as_str)
+        .map(js_trim)
+        .filter(|guideline| !guideline.is_empty())
+        .filter(|guideline| unique.insert(guideline.to_owned()))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn context_path(dir: &Path) -> Option<PathBuf> {
     [
         "AGENTS.override.md",
@@ -31,10 +58,11 @@ fn shadowed(cwd: &Path) -> Option<PathBuf> {
     }
     Some(main.join(context_path(root)?.file_name()?))
 }
-fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> String {
+fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, Vec<PathBuf>) {
     let skip = shadowed(&r.cwd);
     let mut paths = HashSet::new();
     let mut files = Vec::new();
+    let mut loaded_files = Vec::new();
     let dirs: Vec<_> = r.cwd.ancestors().collect();
     for dir in std::iter::once(r.agent.as_path()).chain(dirs.into_iter().rev()) {
         if let Some(path) = context_path(dir)
@@ -43,20 +71,22 @@ fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> String {
             && let Some(content) = read_text(&path)
         {
             loaded.push(path.clone());
+            loaded_files.push(path.clone());
             files.push(format!(
                 "<project_instructions path=\"{}\">\n{content}\n</project_instructions>",
                 path.display()
             ))
         }
     }
-    if files.is_empty() {
+    let body = if files.is_empty() {
         String::new()
     } else {
         format!(
             "Project-specific instructions and guidelines:\n\n{}",
             files.join("\n\n")
         )
-    }
+    };
+    (body, loaded_files)
 }
 
 fn resolve(input: &str, cwd: &Path, loaded: &mut Vec<PathBuf>) -> String {
@@ -74,6 +104,20 @@ fn section(sections: &mut json::JsonValue, name: &str, body: &str) {
         sections[name] = format!("<{name}>\n{body}\n</{name}>").into()
     }
 }
+
+/// Base-built-in tools Pi keeps in its registry even when they are inactive.
+/// `codemode` and `tool_search` are registered by built-in extensions after
+/// user extensions, so their prompt metadata follows `extensions.prompt_order`.
+pub(crate) const BUILTIN_PROMPT_NAMES: [&str; 8] = [
+    "read",
+    "bash",
+    "powershell",
+    "edit",
+    "write",
+    "grep",
+    "find",
+    "ls",
+];
 
 pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'static str])> {
     Some(match tool {
@@ -131,7 +175,7 @@ pub(crate) fn tool_sections(
     let mut rules: Vec<String> = Vec::new();
     // Pi's buildRules: trimmed, deduplicated, shell guidance first.
     let add_rule = |rules: &mut Vec<String>, rule: &str| {
-        let rule = rule.trim();
+        let rule = js_trim(rule);
         if !rule.is_empty() && !rules.iter().any(|r| r == rule) {
             rules.push(rule.to_owned());
         }
@@ -152,11 +196,8 @@ pub(crate) fn tool_sections(
     }
     for &tool in tools {
         if let Some(custom) = extension_prompts.get(tool) {
-            if let Some(snippet) = custom["snippet"].as_str() {
-                let line = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !line.is_empty() {
-                    visible.push(format!("- {tool}: {line}"));
-                }
+            if let Some(line) = custom["snippet"].as_str().and_then(normalize_snippet) {
+                visible.push(format!("- {tool}: {line}"));
             }
             for guideline in custom["guidelines"]
                 .members()
@@ -201,6 +242,14 @@ pub(crate) fn tool_sections(
     );
 }
 
+pub(crate) struct Built {
+    pub sections: json::JsonValue,
+    pub loaded: Vec<PathBuf>,
+    pub custom_prompt: Option<String>,
+    pub append_system_prompt: String,
+    pub context_files: Vec<PathBuf>,
+}
+
 pub fn build(
     r: &Resources,
     tools: &[&str],
@@ -209,7 +258,7 @@ pub fn build(
     append: &[String],
     no_context: bool,
     skills: &str,
-) -> (json::JsonValue, Vec<PathBuf>) {
+) -> Built {
     let mut loaded = Vec::new();
     let custom = match base {
         Some(s) => Some(resolve(s, &r.cwd, &mut loaded)),
@@ -218,7 +267,7 @@ pub fn build(
             .and_then(|p| read_text(&p).inspect(|_| loaded.push(p))),
     };
     let mut sections = json::JsonValue::new_object();
-    if let Some(custom) = custom.filter(|s| !s.is_empty()) {
+    if let Some(custom) = custom.as_deref().filter(|s| !s.is_empty()) {
         sections["preamble"] = custom.into()
     } else {
         sections["preamble"]="You are an expert coding assistant operating inside pi-port, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.".into();
@@ -242,16 +291,25 @@ pub fn build(
             .join("\n\n")
     };
     section(&mut sections, "addendum", &addendum);
-    if !no_context {
-        section(&mut sections, "project_context", &context(r, &mut loaded))
-    }
+    let (project_context, context_files) = if no_context {
+        (String::new(), Vec::new())
+    } else {
+        context(r, &mut loaded)
+    };
+    section(&mut sections, "project_context", &project_context);
     section(&mut sections, "skills", skills);
     section(
         &mut sections,
         "cwd",
         &r.cwd.to_string_lossy().replace('\\', "/"),
     );
-    (sections, loaded)
+    Built {
+        sections,
+        loaded,
+        custom_prompt: custom.filter(|s| !s.is_empty()),
+        append_system_prompt: addendum,
+        context_files,
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +345,28 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn extension_snippets_and_guidelines_match_pi_normalization() {
+        let prompts = HashMap::from([(
+            "multi".to_owned(),
+            json::object! {
+                snippet: "  first line\n\n second\t line  ",
+                guidelines: vec!["  rule one  ", "rule one", "rule two"],
+            },
+        )]);
+        let mut sections = json::JsonValue::new_object();
+        tool_sections(&mut sections, &["multi"], &prompts);
+        assert!(
+            sections["tools"]
+                .as_str()
+                .unwrap()
+                .contains("- multi: first line second line")
+        );
+        let rules = sections["rules"].as_str().unwrap();
+        assert!(rules.contains("- rule one\n- rule two"));
+        assert_eq!(rules.matches("- rule one").count(), 1);
     }
 
     #[test]

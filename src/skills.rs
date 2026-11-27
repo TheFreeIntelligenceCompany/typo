@@ -26,6 +26,7 @@ struct Skill {
     name: String,
     description: String,
     path: PathBuf,
+    source_info: json::JsonValue,
     hidden: bool,
 }
 #[derive(Default)]
@@ -186,11 +187,13 @@ impl Discovery {
             self.skills
                 .by_name
                 .insert(name.to_owned(), self.skills.items.len());
-            self.skills.commands.push(json::object!{name:format!("skill:{name}"),description:description,source:"skill",sourceInfo:root.info(path)});
+            let source_info = root.info(path);
+            self.skills.commands.push(json::object!{name:format!("skill:{name}"),description:description,source:"skill",sourceInfo:source_info.clone()});
             self.skills.items.push(Skill {
                 name: name.into(),
                 description: description.into(),
                 path: path.to_owned(),
+                source_info,
                 hidden: fields["disable-model-invocation"].as_bool() == Some(true),
             })
         }
@@ -198,6 +201,23 @@ impl Discovery {
 }
 
 impl Skills {
+    pub fn metadata(&self) -> Vec<json::JsonValue> {
+        self.items
+            .iter()
+            .map(|skill| {
+                let base_dir = skill.path.parent().unwrap_or(Path::new("."));
+                json::object! {
+                    name: skill.name.as_str(),
+                    description: skill.description.as_str(),
+                    filePath: skill.path.to_string_lossy().as_ref(),
+                    baseDir: base_dir.to_string_lossy().as_ref(),
+                    sourceInfo: skill.source_info.clone(),
+                    disableModelInvocation: skill.hidden,
+                }
+            })
+            .collect()
+    }
+
     pub fn section(&self, tools: &[&str]) -> String {
         let tool = if tools.contains(&"read") {
             "the read tool"

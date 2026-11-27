@@ -505,6 +505,23 @@ fn extension_theme_catalog_named_selection_and_runtime_instance() {
 }
 
 #[test]
+fn theme_discovery_keeps_cli_roots_shallow_and_uses_content_names() {
+    let status = Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/theme_resources.py"
+        ))
+        .arg(env!("CARGO_BIN_EXE_pi-port"))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/themes/dark.json"
+        ))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn cross_workspace_session_startup_uses_the_saved_project_and_launcher_files() {
     let status = Command::new("python3")
         .arg(concat!(

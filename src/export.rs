@@ -77,8 +77,12 @@ pub(crate) fn theme_files(
     let mut files = ThemeFiles::new();
     for root in crate::resource_paths::roots(resources, "themes", args.no_themes, &args.theme) {
         let candidates = if root.path.is_dir() {
-            if root.source == "auto" {
-                root.path
+            if root.scope_is_discovered() && root.source != "auto" {
+                crate::package_resources::resource_files(&root.path, "themes")
+            } else {
+                // Auto-discovered and temporary CLI directories are shallow.
+                let mut paths: Vec<_> = root
+                    .path
                     .read_dir()
                     .into_iter()
                     .flatten()
@@ -93,9 +97,9 @@ pub(crate) fn theme_files(
                                 .to_string_lossy()
                                 .starts_with('.')
                     })
-                    .collect()
-            } else {
-                crate::package_resources::resource_files(&root.path, "themes")
+                    .collect();
+                paths.sort();
+                paths
             }
         } else {
             vec![root.path.clone()]
@@ -111,9 +115,9 @@ pub(crate) fn theme_files(
                 .ok()
                 .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok())
                 .and_then(|v| v["name"].as_str().map(str::to_owned));
-            files
-                .entry(declared.unwrap_or_else(|| name.to_owned()))
-                .or_insert(path);
+            // Pi's theme registry is keyed by declaration name, so a later
+            // theme with the same name replaces an earlier one.
+            files.insert(declared.unwrap_or_else(|| name.to_owned()), path);
         }
     }
     files
@@ -141,17 +145,23 @@ pub(crate) fn extension_themes(
         if themes.has_key(name) {
             continue;
         }
-        let result = theme_vars(Some(name), terminal.as_deref(), &files).and_then(|_| {
-            Ok(json::parse(
-                fs::read_to_string(path)?.trim_start_matches('\u{feff}'),
-            )?)
-        });
-        let mut entry = json::object! {path:path.to_string_lossy().as_ref()};
-        match result {
-            Ok(doc) => entry["document"] = doc,
-            Err(e) => entry["error"] = e.to_string().into(),
+        // Pi only exposes successfully loaded, named themes to extensions.
+        let Ok(doc) = fs::read_to_string(path)
+            .map_err(crate::Error::from)
+            .and_then(|s| Ok(json::parse(s.trim_start_matches('\u{feff}'))?))
+        else {
+            continue;
+        };
+        if doc["name"]
+            .as_str()
+            .is_none_or(|declared| declared.trim().is_empty())
+        {
+            continue;
         }
-        themes[name] = entry;
+        if theme_vars(Some(name), terminal.as_deref(), &files).is_err() {
+            continue;
+        }
+        themes[name] = json::object! {path:path.to_string_lossy().as_ref(),document:doc};
     }
     themes
 }

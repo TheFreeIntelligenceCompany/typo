@@ -8555,6 +8555,145 @@ export default function(pi) {
 }
 
 #[test]
+fn before_agent_start_reports_custom_prompt_context_files_and_skills() {
+    let fixture = Fixture::new(
+        "prompt-resources",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}'
+"#,
+    );
+    fixture.enable_node();
+    fs::write(fixture.0.join("SYSTEM.md"), "Custom system.\n").unwrap();
+    fs::write(fixture.0.join("APPEND_SYSTEM.md"), "Appended system.\n").unwrap();
+    let work = fixture.0.join("work");
+    fs::create_dir(&work).unwrap();
+    fs::write(work.join("AGENTS.md"), "Project context.\n").unwrap();
+    fs::create_dir_all(fixture.0.join("skills/demo")).unwrap();
+    fs::write(
+        fixture.0.join("skills/demo/SKILL.md"),
+        "---\nname: demo-skill\ndescription: Demo skill\n---\nBody\n",
+    )
+    .unwrap();
+    fs::write(
+        work.join("options.mjs"),
+        r#"
+import {writeFileSync} from "node:fs";
+export default pi => {
+    pi.on("before_agent_start", event => {
+        writeFileSync("options.json", JSON.stringify(event.systemPromptOptions));
+    });
+}
+"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .current_dir(&work)
+        .args(["-e", "./options.mjs", "--tools", "read"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let options = json::parse(&fs::read_to_string(work.join("options.json")).unwrap()).unwrap();
+    assert_eq!(options["customPrompt"], "Custom system.\n");
+    assert_eq!(options["appendSystemPrompt"], "Appended system.\n");
+    assert_eq!(options["contextFiles"].len(), 1);
+    assert!(
+        options["contextFiles"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/AGENTS.md")
+    );
+    assert_eq!(options["contextFiles"][0]["content"], "Project context.\n");
+    assert_eq!(options["skills"].len(), 1);
+    let skill = &options["skills"][0];
+    assert_eq!(skill["name"], "demo-skill");
+    assert_eq!(skill["description"], "Demo skill");
+    assert!(
+        skill["filePath"]
+            .as_str()
+            .unwrap()
+            .ends_with("/skills/demo/SKILL.md")
+    );
+    assert!(skill["baseDir"].as_str().unwrap().ends_with("/skills/demo"));
+    assert_eq!(skill["sourceInfo"]["source"], "auto");
+    assert_eq!(skill["sourceInfo"]["scope"], "user");
+    assert_eq!(skill["sourceInfo"]["origin"], "top-level");
+    assert_eq!(skill["disableModelInvocation"], false);
+}
+
+#[test]
+fn before_agent_start_exposes_prompt_metadata_for_the_registered_tool_catalog() {
+    let fixture = Fixture::new(
+        "prompt-catalog",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}'
+"#,
+    );
+    fixture.enable_node();
+    fs::write(fixture.0.join("options.mjs"), r#"
+import {writeFileSync} from "node:fs";
+export default pi => {
+    pi.on("before_agent_start", event => {
+        writeFileSync("options-" + process.env.CASE + ".json", JSON.stringify(event.systemPromptOptions));
+    });
+}
+"#).unwrap();
+    let builtins = [
+        "read",
+        "bash",
+        "powershell",
+        "edit",
+        "write",
+        "grep",
+        "find",
+        "ls",
+        "codemode",
+        "tool_search",
+    ];
+    let cases: [(&str, &[&str], &[&str]); 4] = [
+        ("default", &[], &builtins),
+        (
+            "allowlist",
+            &["--tools", "read,codemode"],
+            &["read", "codemode"],
+        ),
+        ("none", &["--no-tools"], &[]),
+        ("no-builtin", &["--no-builtin-tools"], &builtins),
+    ];
+    for (case, arguments, expected) in cases {
+        let output = fixture
+            .command()
+            .env("CASE", case)
+            .args(["-e", "./options.mjs"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let options = json::parse(
+            &fs::read_to_string(fixture.0.join(format!("options-{case}.json"))).unwrap(),
+        )
+        .unwrap();
+        let snippets: Vec<_> = options["toolSnippets"]
+            .entries()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(snippets, expected, "{case}");
+    }
+}
+
+#[test]
 fn before_agent_start_controls_active_tools_and_prompt_guidelines() {
     let fixture = Fixture::new(
         "prompt-loadout",

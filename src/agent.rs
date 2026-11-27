@@ -246,8 +246,13 @@ pub struct PromptResources {
     pub trusted: bool,
     system: String,
     system_message: Value,
+    custom_prompt: Option<String>,
+    append_system_prompt: String,
+    context_files: Vec<std::path::PathBuf>,
     enabled: Vec<&'static str>,
     available_builtins: Vec<&'static str>,
+    prompt_builtins: Vec<&'static str>,
+    trailing_prompt_builtins: Vec<&'static str>,
     pub(crate) context_paths: Vec<std::path::PathBuf>,
     pub(crate) extension_sources: Vec<Value>,
     pub(crate) templates: templates::Templates,
@@ -284,6 +289,36 @@ impl PromptResources {
                     && selected.iter().any(|s| s == name)
             })
             .collect();
+        // Pi keeps prompt metadata for the whole built-in registry. An
+        // allowlist or --no-tools shrinks that registry; --no-builtin-tools
+        // only changes the default active selection.
+        let prompt_builtins: Vec<_> = if args.no_tools {
+            Vec::new()
+        } else if args.tool_allowlist {
+            system_prompt::BUILTIN_PROMPT_NAMES
+                .into_iter()
+                .filter(|name| selected.iter().any(|selected| selected == name))
+                .collect()
+        } else {
+            system_prompt::BUILTIN_PROMPT_NAMES
+                .into_iter()
+                .filter(|name| !args.exclude_tools.iter().any(|excluded| excluded == name))
+                .collect()
+        };
+        // Built-in extension tools are registered after user extension tools.
+        let trailing_prompt_builtins = [
+            ("codemode", "builtin:codemode"),
+            ("tool_search", "builtin:tool-search"),
+        ]
+        .into_iter()
+        .filter(|(name, extension)| {
+            !args.no_tools
+                && resources.builtin_extension_enabled(extension)
+                && !args.exclude_tools.iter().any(|excluded| excluded == name)
+                && (!args.tool_allowlist || selected.iter().any(|selected| selected == name))
+        })
+        .map(|(name, _)| name)
+        .collect();
         let templates =
             templates::Templates::load(resources, args.no_prompt_templates, &args.prompt_template);
         let skills = skills::Skills::load(resources, args.no_skills, &args.skill);
@@ -317,7 +352,7 @@ impl PromptResources {
             .members()
             .filter_map(|d| d["function"]["name"].as_str())
             .collect();
-        let (mut sections, context_paths) = system_prompt::build(
+        let built = system_prompt::build(
             resources,
             &declared,
             &extensions.prompt,
@@ -326,6 +361,7 @@ impl PromptResources {
             args.no_context_files,
             &skills.section(&declared),
         );
+        let mut sections = built.sections;
         mcp.append_servers_section(&mut sections);
         let system = sections
             .entries()
@@ -344,9 +380,14 @@ impl PromptResources {
             Self {
                 system,
                 system_message,
-                context_paths,
+                custom_prompt: built.custom_prompt,
+                append_system_prompt: built.append_system_prompt,
+                context_files: built.context_files,
+                context_paths: built.loaded,
                 extension_sources,
                 enabled,
+                prompt_builtins,
+                trailing_prompt_builtins,
                 available_builtins: tools::NAMES
                     .into_iter()
                     .filter(|name| {
@@ -4115,19 +4156,63 @@ impl Agent {
         available.extend(mcp_active.iter().map(String::as_str));
         let mut snippets = Value::new_object();
         let mut guidelines = Value::new_object();
-        for name in &available {
+        // Pi records prompt metadata for every registered tool, not only the
+        // active loadout, so handlers can activate an inactive tool.
+        let mut prompt_names: Vec<&str> = self.prompt_resources.prompt_builtins.clone();
+        prompt_names.extend(self.extensions.prompt_order.iter().map(String::as_str));
+        prompt_names.extend(
+            self.prompt_resources
+                .trailing_prompt_builtins
+                .iter()
+                .copied(),
+        );
+        prompt_names.extend(available.iter().copied());
+        let mut seen = std::collections::HashSet::new();
+        prompt_names.retain(|name| seen.insert(*name));
+        for name in &prompt_names {
             if let Some(prompt) = self.extensions.prompt.get(*name) {
-                snippets[*name] = prompt["snippet"].clone();
-                guidelines[*name] = prompt["guidelines"].clone();
+                if let Some(snippet) = prompt["snippet"]
+                    .as_str()
+                    .and_then(system_prompt::normalize_snippet)
+                {
+                    snippets[*name] = snippet.into();
+                }
+                let rules = system_prompt::normalize_guidelines(
+                    prompt["guidelines"]
+                        .members()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .as_slice(),
+                );
+                if !rules.is_empty() {
+                    guidelines[*name] = rules.into();
+                }
             } else if let Some((snippet, rules)) = system_prompt::builtin_prompt(name) {
-                snippets[*name] = snippet.into();
-                guidelines[*name] = rules.to_vec().into();
+                if let Some(snippet) = system_prompt::normalize_snippet(snippet) {
+                    snippets[*name] = snippet.into();
+                }
+                let rules = system_prompt::normalize_guidelines(
+                    &rules
+                        .iter()
+                        .map(|rule| Value::from(*rule))
+                        .collect::<Vec<_>>(),
+                );
+                if !rules.is_empty() {
+                    guidelines[*name] = rules.into();
+                }
             }
         }
-        let mut event = object! {"type":"before_agent_start",prompt:prompt,systemPromptOptions:object!{
+        let mut options = object! {
             cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
             selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
-        },baseSections:base,availableTools:available};
+            appendSystemPrompt:self.prompt_resources.append_system_prompt.as_str(),
+            contextFiles:self.prompt_resources.context_files.iter().filter_map(|path| crate::resources::read_text(path).map(|content| object!{path:path.to_string_lossy().as_ref(),content:content})).collect::<Vec<_>>(),
+            skills:self.prompt_resources.skills.metadata(),
+        };
+        if let Some(custom) = &self.prompt_resources.custom_prompt {
+            options["customPrompt"] = custom.as_str().into();
+        }
+        let mut event = object! {"type":"before_agent_start",prompt:prompt,systemPromptOptions:options,baseSections:base,availableTools:available};
         if !images.is_empty() {
             event["images"] = session_message::blocks(&Value::from(images.to_vec()))?;
         }
@@ -4189,7 +4274,9 @@ impl Agent {
                 .lifecycle_with_session_actions(event, context, sink)
                 .map(Some);
         };
-        if let Some(decision) = self.arbitrate_before_agent_start(event.clone(), context.clone(), sink) {
+        if let Some(decision) =
+            self.arbitrate_before_agent_start(event.clone(), context.clone(), sink)
+        {
             return decision;
         }
 

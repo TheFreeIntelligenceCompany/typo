@@ -43,8 +43,7 @@ fn terminal_signals_restore_the_terminal_and_reap_shell_children() {
 fn interactive_conversation_on_a_pseudoterminal() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/terminal.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/terminal.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()

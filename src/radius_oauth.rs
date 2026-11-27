@@ -209,6 +209,7 @@ mod interactive {
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false)?;
                     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
                     let Some(line) = crate::oauth_http::callback_request(&stream) else {
                         continue;

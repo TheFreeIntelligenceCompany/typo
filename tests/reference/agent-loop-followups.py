@@ -32,6 +32,7 @@ export default function(pi) {
         appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
         if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         if (event.prompt === DELAYED) while (!existsSync("release-hook")) await new Promise(r => setTimeout(r, 10));
+        appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
     });
 }
 '''
@@ -91,7 +92,8 @@ def run(binary, scenario, mode="rpc"):
         root = Path(d)
         turn_received, release_turn = threading.Event(), threading.Event()
         hold_for_abort = scenario == "abort-inference"
-        if not hold_for_abort:
+        hold_for_multi = scenario == "multi-held-delay-followup" and mode == "rpc"
+        if not (hold_for_abort or hold_for_multi):
             release_turn.set()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort)) as server:
             t = threading.Thread(target=server.serve_forever); t.start()
@@ -141,11 +143,29 @@ def run(binary, scenario, mode="rpc"):
                         events, acked = [], False
                         abort_sent = abort_ack = ended = settled_after_end = False
                         for _ in range(60):
-                            f = recv(); k = f["type"]
+                            try:
+                                f = recv()
+                            except queue.Empty:
+                                raise AssertionError(f"{binary}: timed out during {scenario}, events={events}, requests={requests}, hooks={hooks(root)}") from None
+                            k = f["type"]
                             if k == "response" and f.get("id") == "original":
                                 events.append(("ack", f["success"], f.get("data", {}).get("disposition"))); acked = True
                                 if scenario == "abort-hook": send("abort", "ab1")
                             elif k in BOUND: events.append(k)
+                            if hold_for_multi:
+                                if k == "agent_settled" and delayed != "none":
+                                    (root / "release-hook").touch()
+                                if acked and events.count("agent_settled") >= 2 and not release_turn.is_set():
+                                    assert turn_received.wait(15), (scenario, requests, events)
+                                    completed = [json.loads(line) for line in (root / "hook-completions.jsonl").read_text().splitlines()]
+                                    assert set(completed) == {SEED, ORIGINAL, F1, F2}, (scenario, completed)
+                                    release_turn.set()
+                                if release_turn.is_set() and k == "agent_end":
+                                    ended = True
+                                if ended and k == "agent_settled":
+                                    settled_after_end = True
+                                    break
+                                continue
                             if hold_for_abort:
                                 if k == "agent_start" and not abort_sent:
                                     assert turn_received.wait(15), "No provider turn to cancel"
@@ -167,6 +187,8 @@ def run(binary, scenario, mode="rpc"):
                             if acked and events.count("agent_settled") >= (2 if delayed != "none" or multi else 1) and scenario not in ("abort-hook",): break
                         if hold_for_abort:
                             assert acked and abort_sent and abort_ack and settled_after_end, events
+                        if hold_for_multi:
+                            assert acked and ended and settled_after_end, events
                         rpc.stdin.close(); rc = rpc.wait(timeout=10); err = rpc.stderr.read()
                         return requests, events, hooks(root), rc, err
                     finally:
@@ -178,7 +200,7 @@ def run(binary, scenario, mode="rpc"):
                 server.shutdown(); t.join()
 
 SCENARIOS = [("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
-             ("multi-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
+             ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
              ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]
 

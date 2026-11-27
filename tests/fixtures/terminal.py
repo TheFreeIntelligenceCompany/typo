@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 
+from pty_helpers import drain_wait
+
 with tempfile.TemporaryDirectory() as temp:
     root = pathlib.Path(temp)
     (root / "settings.json").write_text(json.dumps({"terminal":{"showTerminalProgress":True}}))
@@ -346,11 +348,7 @@ module.exports = pi => {
         send("test current project decision")
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
         os.write(master, b"\x1bOS/finish\r")
-        deadline = time.monotonic() + 5
-        while proc.poll() is None:
-            assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0]
-            os.read(master, 8192)
-        assert proc.returncode == 0
+        assert drain_wait(proc, 5, master) == 0
         assert json.loads((root / "shortcut-model").read_text()) == [True,"openai/gpt-4o-mini"]
         records = [json.loads(line) for line in (root / "session-events").read_text().splitlines()]
         assert all(r["idle"] for r in records)

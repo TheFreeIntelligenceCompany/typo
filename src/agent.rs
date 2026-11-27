@@ -3547,6 +3547,22 @@ impl Agent {
         }
         sink.emit(event)
     }
+    fn end_agent_run(
+        &mut self,
+        messages: Value,
+        may_retry: bool,
+        sink: &Events,
+    ) -> Result<bool, Error> {
+        let mut event = object! {"type":"agent_end",messages:messages};
+        if self.extensions.listens("agent_end") {
+            let context = self.lifecycle_context(&event, sink)?;
+            self.lifecycle_with_session_actions(event.clone(), context, sink)?;
+        }
+        let will_retry = may_retry && !sink.cancel.aborted() && self.settings.retry.enabled.get();
+        event["willRetry"] = will_retry.into();
+        sink.emit(event)?;
+        Ok(will_retry)
+    }
     fn start_turn(&mut self, index: &mut usize, sink: &Events) -> Result<(), Error> {
         self.sync_rpc_selection();
         if self.extensions.listens("turn_start") {
@@ -3952,7 +3968,10 @@ impl Agent {
         while !sink.cancel.aborted() {
             // Input may arrive during automatic compaction after the turn's
             // last queue check. Deliver it before the agent_before_settle hook.
-            let pending = result.is_ok()
+            let pending = result
+                .as_ref()
+                .err()
+                .is_none_or(|error| error.is::<AssistantFailure>())
                 && sink
                     .queue
                     .as_ref()
@@ -4448,10 +4467,11 @@ impl Agent {
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
-                if crate::compaction::overflow_error(
+                let overflow = crate::compaction::overflow_error(
                     &error,
                     assistant["provider"].as_str().unwrap_or(""),
-                ) {
+                );
+                if overflow {
                     if self.recover_overflow(sink, &mut overflow_attempted, false)? {
                         self.start_turn(&mut turn_index, sink)?;
                         continue;
@@ -4462,13 +4482,7 @@ impl Agent {
                     let rpc = sink.mode() == "rpc";
                     if rpc {
                         let messages = std::mem::replace(&mut new_messages, Value::new_array());
-                        let mut event = object! {"type":"agent_end",messages:messages};
-                        self.notify_lifecycle(&event, sink)?;
-                        let will_retry =
-                            !sink.cancel.aborted() && self.settings.retry.enabled.get();
-                        event["willRetry"] = will_retry.into();
-                        sink.emit(event)?;
-                        if !will_retry {
+                        if !self.end_agent_run(messages, true, sink)? {
                             return Err(error.into());
                         }
                     }
@@ -4491,7 +4505,10 @@ impl Agent {
                 } else if attempts > 0 {
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;
                 }
-                self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                self.end_agent_run(new_messages, false, sink)?;
+                if stop == "error" && !overflow {
+                    self.check_threshold(sink)?;
+                }
                 return Err(AssistantFailure(error).into());
             }
             let mut results = json::JsonValue::new_array();
@@ -4529,7 +4546,10 @@ impl Agent {
                     continue;
                 }
                 if matches!(stop, "error" | "aborted") {
-                    self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                    self.end_agent_run(new_messages, false, sink)?;
+                    if stop == "error" && !overflow {
+                        self.check_threshold(sink)?;
+                    }
                     return Err(AssistantFailure(assistant["errorMessage"].to_string()).into());
                 }
                 let final_text = reply["content"]
@@ -4538,7 +4558,7 @@ impl Agent {
                     .to_owned();
                 let mut pending = sink.dequeue(true)?;
                 if pending.is_empty() && !requested {
-                    self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                    self.end_agent_run(new_messages, false, sink)?;
                     self.check_threshold(sink)?;
                     return Ok(final_text);
                 }
@@ -4614,7 +4634,7 @@ impl Agent {
             let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
             let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
-                self.emit_lifecycle(object! {"type":"agent_end",messages:new_messages}, sink)?;
+                self.end_agent_run(new_messages, false, sink)?;
                 self.check_threshold(sink)?;
                 return Ok(reply["content"].as_str().unwrap_or("").to_owned());
             }

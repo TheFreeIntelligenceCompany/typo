@@ -166,11 +166,22 @@ the extension registry. Consequently:
   provider IDs, model counts, or lookups; the static catalog deliberately
   excludes extension-owned entries.
 
-`builtinModels().stream()`/`streamSimple()` delegate to the Rust provider
-bridge. Authentication-gated collection methods (`getAuth`, `checkAuth`,
-`getAvailable*`, `login`, `logout`, deferred streams, image generation, and
-classification) are stubs in the static facade; runtime credentials and those
-operations remain owned by `ctx.modelRegistry` and the C8 authentication lane.
+Each call to `builtinModels()` constructs an independent mutable collection.
+The extension host bundles the MIT-licensed Pi 1.0.0 `createModels` implementation.
+The executable comparison exercises replacing, deleting and clearing providers,
+typed lookups, a provider whose catalog throws, and availability checks with a
+caller-supplied authentication method. Built-in provider callbacks for auth,
+Copilot filtering, Radius refresh, images and classification still need work.
+
+To reproduce [the SDK bundle](../vendor/pi-ai/models.mjs), run esbuild from
+the pinned upstream checkout's `packages/ai` directory using its installed dependencies.
+
+```sh
+echo 'export { createModels } from "./src/models.ts";' | ../../node_modules/.bin/esbuild \
+  --bundle --platform=node --format=esm \
+  '--banner:js=// From earendil-works/pi v1.0.0, packages/ai/src/models.ts and dependencies. MIT license in this directory.' \
+  --outfile=models.mjs
+```
 
 ## Verification
 

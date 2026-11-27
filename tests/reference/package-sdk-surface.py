@@ -150,6 +150,37 @@ export default function (pi) {
       },
     });
 
+    const mutable = providersAll.builtinModels();
+    mutable.clearProviders();
+    const chat = {id: "legacy", provider: "local"};
+    const image = {type: "image", id: "picture", provider: "local"};
+    const local = {
+      id: "local", name: "Local fixture", getModels: () => [chat],
+      getAllModels: () => [chat, image],
+      auth: {apiKey: {name: "test", resolve: async () =>
+        ({auth: {apiKey: "fixture"}, source: "synthetic"})}},
+    };
+    mutable.setProvider(local);
+    mutable.setProvider({id: "broken", getModels() { throw Error("catalog unavailable"); }});
+    const available = await mutable.getAllAvailable("local");
+    const view = {
+      providers: mutable.getProviders().map(p => p.id),
+      sameProvider: mutable.getProvider("local") === local,
+      chat: mutable.getModels().map(m => m.id),
+      typedChat: mutable.getModelOfType("chat", "local", "legacy") === chat,
+      available: available.map(m => m.id),
+      image: mutable.getModelOfType("image", "local", "picture") === image,
+      auth: await mutable.checkAuth("local"),
+    };
+    mutable.setProvider({...local, getModels: () => []});
+    view.replacement = mutable.getModels().length;
+    mutable.deleteProvider("local");
+    view.deleted = mutable.getProvider("local") === undefined;
+    mutable.clearProviders();
+    view.remaining = mutable.getProviders().length;
+    view.freshCatalog = collection1.getProvider("anthropic") !== undefined;
+    record("mutableCatalog", view);
+
     pi.registerProvider("surface-custom", {api: "openai-completions",
       baseUrl: "http://127.0.0.1:1/v1", apiKey: "fixture", models: [{id: "sm", name: "SM"}]});
     pi.registerVirtualModel({provider: "surface-virtual", id: "svm", name: "SVM",
@@ -301,6 +332,14 @@ def main():
     results = {}
     for label, binary in [("pi", PI), ("rust", RUST)]:
         results[label] = scenario(binary)
+        expected = {
+            "providers": ["local", "broken"], "sameProvider": True,
+            "chat": ["legacy"], "typedChat": True, "available": ["legacy", "picture"],
+            "image": True, "auth": {"source": "synthetic", "type": "api_key"},
+            "replacement": 0, "deleted": True, "remaining": 0, "freshCatalog": True,
+        }
+        if results[label]["records"].get("mutableCatalog") != expected:
+            FAIL.append(f"{label} mutableCatalog")
         print(f"--- {label} ---")
         print(json.dumps(results[label], indent=1, sort_keys=True)[:8000])
     for key in sorted(set(results["pi"]) | set(results["rust"])):

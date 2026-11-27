@@ -125,12 +125,13 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
         }
         sources[name] = source.into();
     }
-    let builtin_catalog = "src/extensions/builtin-catalog.mjs";
-    println!("cargo:rerun-if-changed={builtin_catalog}");
     let mut source =
         fs::read_to_string(builtin_catalog_data).expect("read generated builtin catalog");
-    source.push_str(&fs::read_to_string(builtin_catalog).expect("read builtin catalog module"));
-    source.push('\n');
+    for file in ["vendor/pi-ai/models.mjs", "src/extensions/builtin-catalog.mjs"] {
+        println!("cargo:rerun-if-changed={file}");
+        source.push_str(&fs::read_to_string(file).expect("read builtin catalog module"));
+        source.push('\n');
+    }
     sources["builtinCatalog"] = source.into();
     let compressed = miniz_oxide::deflate::compress_to_vec(sources.dump().as_bytes(), 6);
     fs::write(out.join("extension-modules.deflate"), compressed).expect("write extension modules");

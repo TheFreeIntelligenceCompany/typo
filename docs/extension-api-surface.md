@@ -113,9 +113,10 @@ from `pi-ai/providers/all`) is checked by
 [package-sdk-surface.py](../tests/reference/package-sdk-surface.py). After the
 fixture registers a named provider and virtual model, both operations remain
 the 42-provider, 1,532-chat-model (1,604 total) static catalog and contain no
-extension-owned provider or model. Its authentication-gated collection methods
-are static stubs; runtime auth continues to go through `ctx.modelRegistry` and
-C8.
+extension-owned provider or model. Extensions can then modify their own
+collection and supply provider authentication callbacks. Built-in provider
+authentication callbacks and the context registry have separate verification
+tasks in the [worker queue](muse-work-queue.md).
 
 ### 4. Native provider objects
 

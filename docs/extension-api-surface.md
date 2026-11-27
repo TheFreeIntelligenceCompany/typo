@@ -23,14 +23,7 @@ python3 tests/reference/extension-api-surface.py \
 # RESULT: PASS
 ```
 
-Last run in this lane used
-`CARGO_TARGET_DIR=/tmp/pi-b7-target ... cargo build --locked --offline` and
-`/tmp/pi-b7-target/debug/pi-port`; macOS, rustc 1.92, official Pi `1.0.0`.
-
-`PASS` means every parity assertion matched **and every known gap below still
-has the recorded shape**. Closing a gap makes the fixture fail until this
-document and the fixture's expected values are updated; a gap cannot silently
-disappear.
+The surface comparison uses the official Pi 1.0.0 binary as its reference. The default run lists the observed differences and fails on unexpected ones. Add `--strict` to require zero differences.
 
 The fixture:
 
@@ -51,11 +44,11 @@ The fixture:
 | Base context | 15 methods, 10 properties; `compact` present | 14/15, all 10 properties | GAP: `compact` |
 | Command context | 25 keys | 18 keys | GAP: 7 keys |
 | `ctx.sessionManager` | 15/15 methods | 15/15 | MATCH |
-| `ctx.modelRegistry` | 29 methods | 23/29 | GAP: 6 methods |
+| `ctx.modelRegistry` | 29 methods | 29/29 exposed | Named provider authentication differs |
 | `ctx.ui` | 28 keys; same types; sampled values equal | 28/28 | MATCH |
 | Tools/commands/settings | active set, command list, settings keys equal | equal | MATCH; `getAllTools()` order differs |
 | Hook payloads | keys/types/values and mutations compared | equal for fired hooks | MATCH except `systemPrompt` text |
-| Registration diagnostics | 40 operations | 40; 39 exact | GAP: native provider object |
+| Registration diagnostics | 40 operations | 40 | Native provider object registration now matches |
 | Provider request | loopback Chat Completions body | same messages/tools/marker | GAP: two cache-hint keys |
 
 Hook and action parity exercised in both binaries:
@@ -111,51 +104,13 @@ Pi's session-replacement/tree/reload actions. `fork`/`navigateTree`/session
 switching remain available through the CLI/RPC command surface, not through the
 extension command API.
 
-### 3. Six `ctx.modelRegistry` methods are missing
+### 3. Registry operations and named provider authentication
 
-Pi's `ModelRegistry` has 29 public methods. Rust implements 23. Missing:
+Extensions can call `getProvider`, `getRegisteredNativeProvider`, `registerProvider`, `unregisterProvider`, `registerVirtualModel` and `unregisterVirtualModel` through the context registry. The differential checks returned objects, model lookup and removal. With a configured API key, Pi exposes an `auth.apiKey` object on the named provider. Rust returns an empty auth object. Assignment C8 covers the caller-visible authentication operations.
 
-- `getProvider(provider)`
-- `getRegisteredNativeProvider(provider)`
-- `registerProvider(provider | name, config?)`
-- `unregisterProvider(name)`
-- `registerVirtualModel(definition)`
-- `unregisterVirtualModel(provider, id)`
+### 4. Native provider objects
 
-The top-level `pi.registerProvider` / `pi.unregisterProvider` /
-`pi.registerVirtualModel` / `pi.unregisterVirtualModel` methods exist and are
-registration-tested by the fixture. The gap is the registry-object face of
-the same operations, plus native-provider lookup.
-
-Impact: an extension that receives `ctx.modelRegistry` cannot use Pi's
-registry-scoped registration/virtual-model API or inspect a native provider
-object. Model lookup through `find`, `findOfType`, `getModelOfType`,
-`getModelsOfType`, `getAll`, `getAvailable`, `getAvailableOfType`, auth
-status/display, refresh, stream/complete/classify/image generation,
-`getRegisteredProviderConfig`, and `getRegisteredProviderIds` is present.
-
-### 4. Native provider objects are rejected
-
-Pi accepts both forms of `pi.registerProvider`:
-
-```ts
-pi.registerProvider("name", config); // name + config
-pi.registerProvider(providerObject); // native Provider API
-```
-
-Rust accepts the first and throws for the second:
-
-```text
-Expected registerProvider(name, config) with a native provider API
-```
-
-The fixture asserts `provider-object` succeeds in Pi and fails in Rust.
-String-name registration, empty config, unregister, refresh callbacks, and
-the `provider-no-config` error text match.
-
-Impact: extensions that ship an in-process native `Provider` implementation
-cannot load on Rust. Extensions that register provider config/models by name
-work.
+The registration fixture accepts a provider object in both executables. The registry comparison also registers a native provider, checks its identity and streams a request to a loopback server. Both executables return the same text events, terminal message and registration state after removal.
 
 ### 5. `resources_discover` is not emitted
 
@@ -265,12 +220,8 @@ The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 
 ## Remaining work
 
-1. Implement or explicitly waive `ctx.compact`.
-2. Decide whether command-context session actions and the six registry methods
-   are in scope for the Rust extension API.
-3. Native provider object support (`registerProvider(providerObject)`).
-4. Emit `resources_discover` and apply returned skill/prompt/theme paths.
-5. Emit `ui_prompt_start`/`ui_prompt_end` around blocking dialogs.
-6. Normalize `getAllTools()` ordering if index order is intended to be stable.
-7. Keep provider cache hints and packaged-docs layout under their own lanes;
-   do not hide them in the extension fixture.
+1. Verify `ctx.compact` and the command-context session actions through C6.
+2. Match named provider authentication through C8 and check built-in llama.cpp registration.
+3. Compare discovery and blocking-dialog events through C7.
+4. Match `getAllTools()` ordering.
+5. Verify transport cache hints and the packaged documentation layout against the pinned release.

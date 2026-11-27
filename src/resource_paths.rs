@@ -1,8 +1,18 @@
 //! Local resource precedence, filters, and RPC provenance.
 use crate::resources::Resources;
 use json::{JsonValue as Value, object};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
+struct Provenance {
+    source: String,
+    scope: &'static str,
+    base: PathBuf,
+    package_origin: bool,
+}
 pub struct Root<'a> {
     pub path: PathBuf,
     pub source: String,
@@ -12,16 +22,25 @@ pub struct Root<'a> {
     patterns: &'a Value,
     project_overrides: &'a Value,
     pub agents: bool,
+    pub explicit: bool,
+    provenance: Option<Rc<HashMap<PathBuf, Provenance>>>,
 }
 impl Root<'_> {
     pub fn scope_is_discovered(&self) -> bool {
         self.scope != "temporary"
     }
     pub fn info(&self, path: &Path) -> Value {
+        if let Some(source) = self.provenance.as_ref().and_then(|paths| paths.get(path)) {
+            return object! {
+                path: path.to_string_lossy().as_ref(), source: source.source.as_str(),
+                scope: source.scope, origin: if source.package_origin { "package" } else { "top-level" },
+                baseDir: source.base.to_string_lossy().as_ref()
+            };
+        }
         let mut info = object! {path:path.to_string_lossy().as_ref(),source:self.source.as_str(),scope:self.scope,origin:if self.package_origin {"package"} else {"top-level"}};
         if self.source == "auto" || self.package_origin {
             info["baseDir"] = self.base.to_string_lossy().as_ref().into();
-        } else if self.scope == "temporary"
+        } else if (self.explicit || self.scope == "temporary")
             && self.source != "cli"
             && let Some(parent) = path.parent()
         {
@@ -150,6 +169,8 @@ pub fn roots<'a>(r: &'a Resources, kind: &str, disabled: bool, extra: &[String])
             patterns: &Value::Null,
             project_overrides: &Value::Null,
             agents: false,
+            explicit: false,
+            provenance: None,
         }
     };
     // Pi precedence (package-manager resourcePrecedenceRank + loader merge):
@@ -169,26 +190,61 @@ pub fn roots<'a>(r: &'a Resources, kind: &str, disabled: bool, extra: &[String])
                 .map(&to_root),
         );
     }
-    for entry in extra {
-        roots.push(Root {
-            path: resolve(&r.cwd, entry),
-            source: "local".into(),
-            package_origin: false,
-            scope: "temporary",
-            base: r.cwd.clone(),
-            patterns: &Value::Null,
-            project_overrides: &Value::Null,
-            agents: false,
-        });
+    if !extra.is_empty() {
+        let provenance = (kind == "skills").then(|| Rc::new(explicit_skill_provenance(r)));
+        let user_skills = r.agent.join("skills");
+        let project_skills = r.cwd.join(".pi").join("skills");
+        for entry in extra {
+            let path = resolve(&r.cwd, entry);
+            let scope = if kind == "skills" && path.starts_with(&user_skills) {
+                "user"
+            } else if kind == "skills" && path.starts_with(&project_skills) {
+                "project"
+            } else {
+                "temporary"
+            };
+            roots.push(Root {
+                path,
+                source: "local".into(),
+                package_origin: false,
+                scope,
+                base: r.cwd.clone(),
+                patterns: &Value::Null,
+                project_overrides: &Value::Null,
+                agents: false,
+                explicit: true,
+                provenance: provenance.clone(),
+            });
+        }
     }
     roots
 }
 
-pub(crate) fn top_level_roots<'a>(
-    r: &'a Resources,
-    kind: &str,
-    disabled: bool,
-) -> Vec<Root<'a>> {
+fn explicit_skill_provenance(r: &Resources) -> HashMap<PathBuf, Provenance> {
+    // Pi retains metadata from automatic discovery even with --no-skills.
+    // Explicit files excluded by ignores or a parent SKILL.md fall back to local provenance.
+    let mut provenance = HashMap::new();
+    for root in top_level_roots(r, "skills", false) {
+        let paths = if root.path.is_dir() {
+            crate::skills::discovered_paths(&root.path, root.agents)
+        } else if root.path.is_file() {
+            vec![root.path.clone()]
+        } else {
+            continue;
+        };
+        for path in paths {
+            provenance.entry(path).or_insert_with(|| Provenance {
+                source: root.source.clone(),
+                scope: root.scope,
+                base: root.base.clone(),
+                package_origin: root.package_origin,
+            });
+        }
+    }
+    provenance
+}
+
+pub(crate) fn top_level_roots<'a>(r: &'a Resources, kind: &str, disabled: bool) -> Vec<Root<'a>> {
     let mut roots = Vec::new();
     let home_agents = crate::path_input::home_dir().map(|home| home.join(".agents"));
     let home_real = home_agents.as_ref().and_then(|p| p.canonicalize().ok());
@@ -219,6 +275,8 @@ pub(crate) fn top_level_roots<'a>(
                     patterns,
                     project_overrides,
                     agents: false,
+                    explicit: false,
+                    provenance: None,
                 });
             }
             roots.push(Root {
@@ -230,6 +288,8 @@ pub(crate) fn top_level_roots<'a>(
                 patterns,
                 project_overrides,
                 agents: false,
+                explicit: false,
+                provenance: None,
             });
             if kind != "skills" {
                 continue;
@@ -244,6 +304,8 @@ pub(crate) fn top_level_roots<'a>(
                     patterns,
                     project_overrides,
                     agents: true,
+                    explicit: false,
+                    provenance: None,
                 })
             };
             if scope == "user" {

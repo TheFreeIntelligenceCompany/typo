@@ -29,15 +29,29 @@ struct Skill {
     source_info: json::JsonValue,
     hidden: bool,
 }
+#[derive(Clone)]
+pub(crate) struct Collision {
+    pub name: String,
+    pub winner: PathBuf,
+    pub loser: PathBuf,
+}
+#[derive(Clone)]
+pub(crate) struct Diagnostic {
+    pub message: String,
+    pub path: PathBuf,
+    pub collision: Option<Collision>,
+}
 #[derive(Default)]
 pub struct Skills {
     items: Vec<Skill>,
     by_name: HashMap<String, usize>,
     pub commands: Vec<json::JsonValue>,
+    diagnostics: Vec<Diagnostic>,
 }
 struct Discovery {
     skills: Skills,
     files: HashSet<PathBuf>,
+    collisions: Vec<Diagnostic>,
 }
 
 impl Skills {
@@ -45,37 +59,61 @@ impl Skills {
         let mut discovery = Discovery {
             skills: Self::default(),
             files: HashSet::new(),
+            collisions: Vec::new(),
         };
         for root in crate::resource_paths::roots(r, "skills", disabled, extra) {
             if root.path.is_dir() {
-                let mode = if root.agents {
-                    Scan::AgentsRoot
-                } else {
-                    Scan::PiRoot
-                };
-                discovery.scan(
-                    &root.path,
-                    mode,
-                    &mut HashSet::new(),
-                    &mut Vec::new(),
-                    &root,
-                );
+                for path in discovered_paths(&root.path, root.agents) {
+                    discovery.add(&path, &root);
+                }
             } else if root.path.is_file() {
-                discovery.add(&root.path, &root);
+                if root
+                    .path
+                    .extension()
+                    .is_none_or(|extension| extension != "md")
+                {
+                    if root.explicit {
+                        discovery.skills.diagnostics.push(Diagnostic {
+                            message: "skill path is not a markdown file".into(),
+                            path: root.path.clone(),
+                            collision: None,
+                        });
+                    }
+                } else {
+                    discovery.add(&root.path, &root);
+                }
+            } else if root.explicit {
+                discovery.skills.diagnostics.push(Diagnostic {
+                    message: "skill path does not exist".into(),
+                    path: root.path.clone(),
+                    collision: None,
+                });
             }
         }
+        discovery.skills.diagnostics.extend(discovery.collisions);
         discovery.skills
+    }
+
+    pub(crate) fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    pub(crate) fn source_info(&self, path: &Path) -> Option<&json::JsonValue> {
+        self.items
+            .iter()
+            .find(|skill| skill.path == path)
+            .map(|skill| &skill.source_info)
     }
 }
 
-impl Discovery {
-    fn scan(
-        &mut self,
+/// Files `collectSkillEntries` would discover below one auto/local root.
+pub(crate) fn discovered_paths(dir: &Path, agents: bool) -> Vec<PathBuf> {
+    fn walk(
         dir: &Path,
         mode: Scan,
         seen: &mut HashSet<PathBuf>,
         rules: &mut Vec<crate::ignore::Rule>,
-        root: &crate::resource_paths::Root,
+        paths: &mut Vec<PathBuf>,
     ) {
         let Ok(real) = dir.canonicalize() else { return };
         if !seen.insert(real) {
@@ -83,28 +121,25 @@ impl Discovery {
         }
         let inherited = rules.len();
         rules.extend(crate::ignore::Rule::load(dir));
-        self.scan_children(dir, mode, seen, rules, root);
+        walk_children(dir, mode, seen, rules, paths);
         rules.truncate(inherited);
     }
-    fn scan_children(
-        &mut self,
+    fn walk_children(
         dir: &Path,
         mode: Scan,
         seen: &mut HashSet<PathBuf>,
         rules: &mut Vec<crate::ignore::Rule>,
-        root: &crate::resource_paths::Root,
+        paths: &mut Vec<PathBuf>,
     ) {
         let declared = dir.join("SKILL.md");
         if declared.is_file() && !crate::ignore::Rule::ignores(&declared, rules) {
-            self.add(&declared, root);
+            paths.push(declared);
             return;
         }
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
-        paths.sort();
-        for path in paths {
+        for path in entries.flatten().map(|entry| entry.path()) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             if name.starts_with('.') || name == "node_modules" {
                 continue;
@@ -113,12 +148,32 @@ impl Discovery {
                 continue;
             }
             if path.is_dir() {
-                self.scan(&path, mode.child(), seen, rules, root)
-            } else if matches!(mode, Scan::PiRoot | Scan::AgentsChild) && path.is_file() {
-                self.add(&path, root)
+                walk(&path, mode.child(), seen, rules, paths);
+            } else if matches!(mode, Scan::PiRoot | Scan::AgentsChild)
+                && path.is_file()
+                && path.extension().is_some_and(|extension| extension == "md")
+            {
+                paths.push(path);
             }
         }
     }
+
+    let mut paths = Vec::new();
+    walk(
+        dir,
+        if agents {
+            Scan::AgentsRoot
+        } else {
+            Scan::PiRoot
+        },
+        &mut HashSet::new(),
+        &mut Vec::new(),
+        &mut paths,
+    );
+    paths
+}
+
+impl Discovery {
     fn add(&mut self, path: &Path, root: &crate::resource_paths::Root) {
         if !root.enabled(path) || path.extension().is_none_or(|e| e != "md") {
             return;
@@ -130,57 +185,86 @@ impl Discovery {
         let declared = path.file_name().is_some_and(|name| name == "SKILL.md");
         let (fields, _) = match read_frontmatter(path) {
             Ok(f) => f,
-            Err(e) => {
-                if declared {
-                    eprintln!("Warning: {}: {e}", path.display());
+            Err(error) => {
+                if declared || error.is::<std::io::Error>() {
+                    self.skills.diagnostics.push(Diagnostic {
+                        message: error.to_string(),
+                        path: path.to_owned(),
+                        collision: None,
+                    });
                 }
                 return;
             }
         };
-        let Some(description) = fields["description"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        else {
-            if declared {
-                eprintln!("Warning: {}: description is required", path.display());
-            }
+        let description = fields["description"].as_str();
+        let has_description = description.is_some_and(|text| !text.trim().is_empty());
+        if !declared && !has_description {
             return;
+        }
+        let mut diagnostics = Vec::new();
+        let mut warning = |message: String| {
+            diagnostics.push(Diagnostic {
+                message,
+                path: path.to_owned(),
+                collision: None,
+            })
         };
+        match description {
+            Some(description) => {
+                let description_length = description.encode_utf16().count();
+                if description_length > 1024 {
+                    warning(format!(
+                        "description exceeds 1024 characters ({description_length})"
+                    ));
+                }
+            }
+            None => warning("description is required".into()),
+        }
+        if description.is_some() && !has_description {
+            warning("description is required".into());
+            // A whitespace-only description is still not a usable skill, but
+            // name validation diagnostics are emitted before it is skipped.
+        }
         let name = fields["name"]
             .as_str()
-            .filter(|s| !s.is_empty())
+            .filter(|name| !name.is_empty())
             .or_else(|| path.parent()?.file_name()?.to_str())
             .unwrap_or("");
-        let warn = |message: &str| eprintln!("Warning: {}: {message}", path.display());
-        let description_length = description.encode_utf16().count();
-        if description_length > 1024 {
-            warn(&format!(
-                "description exceeds 1024 characters ({description_length})"
-            ));
-        }
         let name_length = name.encode_utf16().count();
         if name_length > 64 {
-            warn(&format!("name exceeds 64 characters ({name_length})"));
+            warning(format!("name exceeds 64 characters ({name_length})"));
         }
         if name.is_empty()
             || !name
                 .bytes()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
         {
-            warn("name contains invalid characters (must be lowercase a-z, 0-9, hyphens only)");
+            warning(
+                "name contains invalid characters (must be lowercase a-z, 0-9, hyphens only)"
+                    .into(),
+            );
         }
         if name.starts_with('-') || name.ends_with('-') {
-            warn("name must not start or end with a hyphen");
+            warning("name must not start or end with a hyphen".into());
         }
         if name.contains("--") {
-            warn("name must not contain consecutive hyphens");
+            warning("name must not contain consecutive hyphens".into());
         }
+        self.skills.diagnostics.extend(diagnostics);
+        if !has_description {
+            return;
+        }
+        let description = description.unwrap_or_default();
         if let Some(&index) = self.skills.by_name.get(name) {
-            eprintln!(
-                "Warning: skill name {name:?} collision: {} and {}",
-                self.skills.items[index].path.display(),
-                path.display()
-            );
+            self.collisions.push(Diagnostic {
+                message: format!("name \"{name}\" collision"),
+                path: path.to_owned(),
+                collision: Some(Collision {
+                    name: name.to_owned(),
+                    winner: self.skills.items[index].path.clone(),
+                    loser: path.to_owned(),
+                }),
+            });
         } else {
             self.files.insert(canonical);
             self.skills

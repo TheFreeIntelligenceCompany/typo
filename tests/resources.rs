@@ -60,6 +60,39 @@ impl Project {
         .unwrap();
         json::parse(payload.as_str().unwrap()).unwrap()
     }
+    fn rpc(&self, args: &[&str], command: &str) -> (json::JsonValue, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .args(["--mode", "rpc", "--no-session"])
+            .args(args)
+            .env("HOME", &self.dir)
+            .env("PI_CODING_AGENT_DIR", &self.agent)
+            .env("PI_OFFLINE", "1")
+            .env("PI_SKIP_VERSION_CHECK", "1")
+            .current_dir(&self.cwd)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write;
+            writeln!(
+                child.stdin.take().unwrap(),
+                "{}",
+                json::object! {"type": command}.dump()
+            )
+            .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let response = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| json::parse(line).unwrap())
+            .find(|message| message["command"] == command)
+            .unwrap();
+        (response, String::from_utf8(output.stderr).unwrap())
+    }
 }
 impl Drop for Project {
     fn drop(&mut self) {
@@ -3015,16 +3048,7 @@ fn skill_metadata_warnings_preserve_usable_skills_and_skip_plain_markdown() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     let error = String::from_utf8(output.stderr).unwrap();
-    for expected in [
-        "description is required",
-        "description exceeds 1024 characters (1026)",
-        "invalid characters",
-        "start or end",
-        "consecutive hyphens",
-    ] {
-        assert!(error.contains(expected), "{error}");
-    }
-    assert!(!error.contains("notes.md"), "{error}");
+    assert_eq!(error, "", "skill diagnostics belong in interactive startup");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let response = stdout
         .lines()
@@ -3037,6 +3061,162 @@ fn skill_metadata_warnings_preserve_usable_skills_and_skip_plain_markdown() {
         .collect();
     assert_eq!(skills.len(), 1);
     assert_eq!(skills[0]["name"], "skill:BAD--name-");
+}
+
+#[test]
+fn explicit_skills_inherit_discovered_provenance_and_report_bad_paths() {
+    let p = Project::new("skill-provenance");
+    let user = p.agent.join("skills/user-skill");
+    let project = p.cwd.join(".pi/skills/project-skill");
+    let outside = p.dir.join("extra/outside");
+    for (directory, name) in [
+        (&user, "user-skill"),
+        (&project, "project-skill"),
+        (&outside, "outside"),
+    ] {
+        fs::create_dir_all(directory).unwrap();
+        fs::write(
+            directory.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name}\n---\nbody\n"),
+        )
+        .unwrap();
+    }
+    let missing = p.dir.join("missing.md");
+    let note = p.dir.join("note.txt");
+    fs::write(&note, "not markdown").unwrap();
+    let (response, stderr) = p.rpc(
+        &[
+            "--approve",
+            "--skill",
+            user.to_str().unwrap(),
+            "--skill",
+            project.to_str().unwrap(),
+            "--skill",
+            outside.to_str().unwrap(),
+            "--skill",
+            missing.to_str().unwrap(),
+            "--skill",
+            note.to_str().unwrap(),
+        ],
+        "get_commands",
+    );
+    assert_eq!(stderr, "");
+    let commands = response["data"]["commands"]
+        .members()
+        .filter(|command| command["source"] == "skill")
+        .collect::<Vec<_>>();
+    assert_eq!(commands.len(), 3);
+    let command = |name: &str| {
+        commands
+            .iter()
+            .find(|command| command["name"].as_str() == Some(&format!("skill:{name}")))
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let canonical = |relative: &std::path::Path| fs::canonicalize(relative).unwrap();
+    let base = |name: &str| {
+        canonical(std::path::Path::new(
+            command(name)["sourceInfo"]["baseDir"].as_str().unwrap(),
+        ))
+    };
+    let source = |name: &str| command(name)["sourceInfo"].clone();
+    assert_eq!(source("user-skill")["source"], "auto");
+    assert_eq!(source("user-skill")["scope"], "user");
+    assert_eq!(base("user-skill"), canonical(&p.agent));
+    assert_eq!(source("project-skill")["source"], "auto");
+    assert_eq!(source("project-skill")["scope"], "project");
+    assert_eq!(base("project-skill"), canonical(&p.cwd.join(".pi")));
+    assert_eq!(source("outside")["source"], "local");
+    assert_eq!(source("outside")["scope"], "temporary");
+    assert_eq!(base("outside"), canonical(&outside));
+}
+
+#[test]
+fn explicit_skill_fallbacks_follow_pi_source_roots() {
+    let p = Project::new("skill-fallback-provenance");
+    let skills = p.agent.join("skills");
+    let nested = skills.join("nested");
+    let ignored = skills.join("ignored");
+    let prompt = p.agent.join("prompts/tool");
+    let project = p.cwd.join(".pi/skills/project");
+    for (directory, name) in [
+        (&skills, "root-skill"),
+        (&nested, "nested-skill"),
+        (&ignored, "ignored-skill"),
+        (&prompt, "prompt-tool"),
+        (&project, "project-skill"),
+    ] {
+        fs::create_dir_all(directory).unwrap();
+        fs::write(
+            directory.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name}\n---\nbody\n"),
+        )
+        .unwrap();
+    }
+    fs::write(skills.join(".gitignore"), "ignored/\n").unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let (response, stderr) = p.rpc(
+        &[
+            "--skill",
+            nested.to_str().unwrap(),
+            "--skill",
+            ignored.to_str().unwrap(),
+            "--skill",
+            prompt.to_str().unwrap(),
+            "--skill",
+            project.to_str().unwrap(),
+        ],
+        "get_commands",
+    );
+    assert_eq!(stderr, "");
+    let commands = response["data"]["commands"]
+        .members()
+        .filter(|command| command["source"] == "skill")
+        .collect::<Vec<_>>();
+    let command = |name: &str| {
+        commands
+            .iter()
+            .find(|command| command["name"].as_str() == Some(&format!("skill:{name}")))
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let source = |name: &str| command(name)["sourceInfo"].clone();
+    let canonical = |path: &std::path::Path| fs::canonicalize(path).unwrap();
+    let base = |name: &str| {
+        canonical(std::path::Path::new(
+            command(name)["sourceInfo"]["baseDir"].as_str().unwrap(),
+        ))
+    };
+    // The declared root SKILL.md prevents auto-discovery below it, and the
+    // ignore rule hides ignored/. Explicit paths still load, but Pi's default
+    // source for agent/skills is local/user relative to the skill directory.
+    assert_eq!(source("root-skill")["source"], "auto");
+    assert_eq!(source("root-skill")["scope"], "user");
+    assert_eq!(source("nested-skill")["source"], "local");
+    assert_eq!(source("nested-skill")["scope"], "user");
+    assert_eq!(base("nested-skill"), canonical(&nested));
+    assert_eq!(source("ignored-skill")["source"], "local");
+    assert_eq!(source("ignored-skill")["scope"], "user");
+    assert_eq!(base("ignored-skill"), canonical(&ignored));
+    assert_eq!(source("prompt-tool")["source"], "local");
+    assert_eq!(source("prompt-tool")["scope"], "temporary");
+    assert_eq!(base("prompt-tool"), canonical(&prompt));
+    assert_eq!(source("project-skill")["source"], "local");
+    assert_eq!(source("project-skill")["scope"], "project");
+    assert_eq!(base("project-skill"), canonical(&project));
+}
+
+#[test]
+fn skills_match_reference_expectations() {
+    let status = Command::new("python3")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/reference/skills-parity.py"
+            ),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -3079,7 +3259,6 @@ fn config_resource_precedence_matches_pi_ranking() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/reference/config-resource-precedence.py"
             ),
-            env!("CARGO_BIN_EXE_pi-port"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()

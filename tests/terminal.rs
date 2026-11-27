@@ -567,6 +567,21 @@ fn startup_lists_the_loaded_resources_and_scoped_models() {
 }
 
 #[test]
+fn startup_surfaces_ordered_skill_diagnostics_even_when_quiet() {
+    assert!(
+        Command::new("python3")
+            .args([
+                "-c",
+                include_str!("fixtures/skill_diagnostics.py"),
+                env!("CARGO_BIN_EXE_pi-port"),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
 fn extension_custom_components_render_and_process_terminal_input() {
     let status = Command::new("python3")
         .arg(concat!(

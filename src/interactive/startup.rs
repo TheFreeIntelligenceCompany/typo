@@ -131,65 +131,146 @@ fn listed_section<'a>(
     Some(lines.join("\n"))
 }
 
-pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
-    let diagnostics = &agent.prompt_resources.templates.diagnostics;
-    let prompt_warnings = || {
-        let mut lines = vec!["[Prompt conflicts]".to_owned()];
-        for (path, message) in diagnostics {
-            lines.push(format!("  {}", display_path(path)));
-            lines.push(format!("    {}", printable(message)));
-        }
-        (false, lines.join("\n"))
-    };
-    if !agent.settings.show_startup_details {
-        return (!diagnostics.is_empty()).then(prompt_warnings).into_iter().collect();
+fn source_label(info: &json::JsonValue) -> String {
+    let source = info["source"].as_str().unwrap_or("local");
+    let scope = info["scope"].as_str().unwrap_or("project");
+    if source == "local" {
+        return match scope {
+            "user" => "user".into(),
+            "project" => "project".into(),
+            "temporary" => "path (temp)".into(),
+            _ => "path".into(),
+        };
     }
+    if source == "cli" {
+        return if scope == "temporary" {
+            "path (temp)".into()
+        } else {
+            "path".into()
+        };
+    }
+    let scope = match scope {
+        "user" => Some("user"),
+        "project" => Some("project"),
+        "temporary" => Some("temp"),
+        _ => None,
+    };
+    scope.map_or_else(|| source.to_owned(), |scope| format!("{source} ({scope})"))
+}
+
+fn diagnostic_path(agent: &Agent, path: &std::path::Path) -> String {
+    let Some(info) = agent.prompt_resources.skills.source_info(path) else {
+        return display_path(path);
+    };
+    format!("{} {}", source_label(info), display_path(path))
+}
+
+fn skill_diagnostics(agent: &Agent) -> Option<String> {
+    let diagnostics = agent.prompt_resources.skills.diagnostics();
+    if diagnostics.is_empty() {
+        return None;
+    }
+    let mut collisions: Vec<(&str, Vec<&crate::skills::Diagnostic>)> = Vec::new();
+    let mut other = Vec::new();
+    for diagnostic in diagnostics {
+        if let Some(collision) = &diagnostic.collision {
+            if let Some((_, group)) = collisions
+                .iter_mut()
+                .find(|(name, _)| *name == collision.name)
+            {
+                group.push(diagnostic);
+            } else {
+                collisions.push((&collision.name, vec![diagnostic]));
+            }
+        } else {
+            other.push(diagnostic);
+        }
+    }
+    let mut lines = Vec::new();
+    for (name, group) in collisions {
+        let Some(first) = group
+            .first()
+            .and_then(|diagnostic| diagnostic.collision.as_ref())
+        else {
+            continue;
+        };
+        lines.push(format!("  \"{name}\" collision:"));
+        lines.push(format!("    ✓ {}", diagnostic_path(agent, &first.winner)));
+        for diagnostic in group {
+            let Some(collision) = &diagnostic.collision else {
+                continue;
+            };
+            lines.push(format!(
+                "    ✗ {} (skipped)",
+                diagnostic_path(agent, &collision.loser)
+            ));
+        }
+    }
+    for diagnostic in other {
+        lines.push(format!("  {}", diagnostic_path(agent, &diagnostic.path)));
+        lines.push(format!("    {}", printable(&diagnostic.message)));
+    }
+    Some(format!("[Skill conflicts]\n{}", lines.join("\n")))
+}
+
+pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
     let expanded =
         agent.settings.verbose || agent.settings.transcript_display.lock().unwrap().expanded;
     let r = &agent.prompt_resources;
     let mut rows = Vec::new();
-    if !r.context_paths.is_empty() {
-        let paths = r
-            .context_paths
-            .iter()
-            .map(|path| {
-                if !expanded && let Ok(relative) = path.strip_prefix(&agent.settings.shell.cwd) {
-                    return printable(&relative.to_string_lossy());
-                }
-                display_path(path)
-            })
-            .collect::<Vec<_>>();
-        rows.push((
-            false,
-            format!(
-                "[Context]\n  {}",
-                paths.join(if expanded { "\n  " } else { ", " })
-            ),
-        ));
-    }
-    for (name, commands) in [
-        ("Skills", &r.skills.commands),
-        ("Prompts", &r.templates.commands),
-    ] {
-        if let Some(text) = listed_section(
-            name,
-            commands
+    if agent.settings.show_startup_details {
+        if !r.context_paths.is_empty() {
+            let paths = r
+                .context_paths
                 .iter()
-                .filter_map(|c| Some((c["name"].as_str()?, &c["sourceInfo"]))),
+                .map(|path| {
+                    if !expanded && let Ok(relative) = path.strip_prefix(&agent.settings.shell.cwd) {
+                        return printable(&relative.to_string_lossy());
+                    }
+                    display_path(path)
+                })
+                .collect::<Vec<_>>();
+            rows.push((
+                false,
+                format!(
+                    "[Context]\n  {}",
+                    paths.join(if expanded { "\n  " } else { ", " })
+                ),
+            ));
+        }
+        for (name, commands) in [
+            ("Skills", &r.skills.commands),
+            ("Prompts", &r.templates.commands),
+        ] {
+            if let Some(text) = listed_section(
+                name,
+                commands
+                    .iter()
+                    .filter_map(|c| Some((c["name"].as_str()?, &c["sourceInfo"]))),
+                expanded,
+            ) {
+                rows.push((false, text));
+            }
+        }
+        if let Some(text) = listed_section(
+            "Extensions",
+            r.extension_sources.iter().map(|info| ("", info)),
             expanded,
         ) {
             rows.push((false, text));
         }
     }
-    if let Some(text) = listed_section(
-        "Extensions",
-        r.extension_sources.iter().map(|info| ("", info)),
-        expanded,
-    ) {
+    if let Some(text) = skill_diagnostics(agent) {
         rows.push((false, text));
     }
+    let diagnostics = &r.templates.diagnostics;
     if !diagnostics.is_empty() {
-        rows.push(prompt_warnings());
+        let mut lines = vec!["[Prompt conflicts]".to_owned()];
+        for (path, message) in diagnostics {
+            lines.push(format!("  {}", display_path(path)));
+            lines.push(format!("    {}", printable(message)));
+        }
+        rows.push((false, lines.join("\n")));
     }
     rows
 }

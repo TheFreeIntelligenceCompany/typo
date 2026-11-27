@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 def run(binary, scenario):
@@ -25,10 +26,16 @@ def run(binary, scenario):
         requests = []
         multi_peer = scenario.startswith("mcp-peers")
         mixed_mcp = scenario.startswith("mcp-cross-")
+        http_mcp = scenario == "mcp-http"
+        fast_finished = threading.Event()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/mcp" and http_mcp:
+                    self.do_mcp(request)
+                    return
+                requests.append(request)
                 if len(requests) == 1:
                     calls = [
                         {
@@ -99,6 +106,45 @@ def run(binary, scenario):
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_GET(self):
+                self.send_error(405)
+
+            def do_mcp(self, request):
+                method = request["method"]
+                if "id" not in request:
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                label = None
+                if method == "initialize":
+                    result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                              "serverInfo": {"name": "fixture", "version": "1"}}
+                elif method == "tools/list":
+                    result = {"tools": [{"name": "probe", "description": "Coordinate HTTP calls",
+                                         "inputSchema": {"type": "object", "required": ["label"],
+                                                         "properties": {"label": {"type": "string"}}}}]}
+                elif method == "tools/call":
+                    label = request["params"]["arguments"]["label"]
+                    text = label
+                    if label == "slow":
+                        if fast_finished.wait(timeout=2):
+                            time.sleep(0.15)
+                        else:
+                            text = "sibling-missing"
+                    result = {"content": [{"type": "text", "text": text}]}
+                else:
+                    self.send_error(400)
+                    return
+                body = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                if label == "fast":
+                    fast_finished.set()
+
             def log_message(self, *_args):
                 pass
 
@@ -132,6 +178,9 @@ def run(binary, scenario):
                         servers["fast"]["env"]["MCP_BATCH_PEER_DISCONNECT"] = "1"
                 elif mixed_mcp:
                     servers["docs"]["env"]["MCP_BATCH_PEER"] = "fast"
+                elif http_mcp:
+                    servers["docs"] = {"url": f"http://127.0.0.1:{server.server_port}/mcp",
+                                       "exposure": "direct"}
                 (agent / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
             (root / "sample.txt").write_text("sample contents\n")
             (root / "target.txt").write_text("original")
@@ -242,7 +291,7 @@ export default pi => { %s pi.registerTool({
                     if event.get("type") == "tool_execution_update" and event.get("toolCallId") == "slow" and truncation.get("truncated"):
                         text = partial["content"][0]["text"]
                         updates.append((truncation.get("truncatedBy"), truncation.get("totalLines"), truncation.get("totalBytes"), truncation.get("outputLines"), truncation.get("outputBytes"), truncation.get("lastLinePartial"), text[:20], text[-20:], bool(details.get("fullOutputPath"))))
-            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks"):
+            if scenario.startswith(("mcp-disconnect", "mcp-result-hooks", "mcp-peers", "mcp-cross-")) or scenario in ("mcp-noise", "mcp-timeout", "mcp-hooks", "mcp-http"):
                 results = [(event["message"]["toolCallId"], event["message"]["isError"],
                             event["message"]["content"][0]["text"])
                            for event in events

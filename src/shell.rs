@@ -677,15 +677,24 @@ fn run_command(
                 let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
             }
             #[cfg(windows)]
-            if !job.as_ref().is_some_and(|job| job.terminate().is_ok()) {
-                let system = std::env::var_os("SystemRoot")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-                let _ = Command::new(system.join("System32/taskkill.exe"))
-                    .args(["/F", "/T", "/PID", &child.id().to_string()])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+            {
+                // Git Bash may launch a native process outside the job object.
+                // Walk the live shell tree before terminating its root. The job
+                // still covers descendants when the shell has already exited.
+                if !exited || job.is_none() {
+                    let system = std::env::var_os("SystemRoot")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+                    let _ = Command::new(system.join("System32/taskkill.exe"))
+                        .args(["/F", "/T", "/PID", &child.id().to_string()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                if let Some(job) = &job {
+                    let _ = job.terminate();
+                }
             }
             let _ = child.kill();
             let status = child.wait()?;

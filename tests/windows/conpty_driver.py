@@ -14,7 +14,7 @@ consumes bracketed-paste markers.
 Coverage:
   * fullscreen startup, alt-screen entry, typing, bracketed paste, clear,
     resize, single/double Ctrl+C, and exit;
-  * a regular-mode foreground editor handoff, draft round-trip, and /quit;
+  * a regular-mode foreground editor handoff, draft round-trip, shell cancellation, and /quit;
   * input/output console mode differences during the run and restoration after
     exit, when GetConsoleMode is available;
   * optional differential comparison against an official Pi executable.
@@ -143,6 +143,8 @@ if IS_WINDOWS:
         ctypes.c_void_p,
     ]
     kernel32.WriteFile.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.GetExitCodeProcess.argtypes = [
@@ -558,6 +560,7 @@ def scenario_semantics(observations):
         "foreground_cooked_input": observations.get("foreground_cooked_input"),
         "foreground_returned_draft": observations.get("foreground_returned_draft"),
         "foreground_resumed_raw_input": observations.get("foreground_resumed_raw_input"),
+        "shell_child_cancelled": observations.get("shell_child_cancelled"),
         "input_mode_changed": observations.get("console_input_changed"),
         "input_mode_restored": observations.get("console_input_restored"),
         "output_mode_restored": observations.get("console_output_restored"),
@@ -904,6 +907,36 @@ def _read_probe(path):
         return {"error": f"probe result unreadable: {error}", "samples": []}
 
 
+def check_shell_cancellation(project, pty, send, timeout):
+    # A held child makes it possible to distinguish actual cancellation from
+    # an early prompt redraw while the user's command is still running.
+    (project / "held_shell.py").write_text(
+        "import os, time\nfrom pathlib import Path\n"
+        "Path('child.tmp').write_text(str(os.getpid()))\n"
+        "Path('child.tmp').replace('child.pid')\n"
+        "while not Path('release-child').exists(): time.sleep(.05)\n",
+        encoding="utf-8",
+    )
+    handle = None
+    try:
+        send(b"!python held_shell.py\r")
+        pid_file = project / "child.pid"
+        wait_for(pty, lambda _: pid_file.exists(), timeout, "shell child startup")
+        synchronize = 0x00100000
+        handle = kernel32.OpenProcess(synchronize, False, int(pid_file.read_text()))
+        if not handle:
+            raise _win_error("OpenProcess(shell child)")
+        if kernel32.WaitForSingleObject(handle, 0) != WAIT_TIMEOUT:
+            raise ScenarioFailure("Shell child exited before Escape")
+        send(b"\x1b")
+        wait_for(pty, lambda _: kernel32.WaitForSingleObject(handle, 0) == WAIT_OBJECT_0,
+                 timeout, "Escape to stop shell child")
+    finally:
+        (project / "release-child").touch()
+        if handle:
+            kernel32.CloseHandle(handle)
+
+
 def run_scenario(exe, label, mode, root, timeout, cols=80, rows=24, log_dir=None):
     scenario = f"{mode}-{'ctrl-c' if mode == 'fullscreen' else 'quit'}"
     root.mkdir(parents=True, exist_ok=True)
@@ -1097,6 +1130,10 @@ def run_scenario(exe, label, mode, root, timeout, cols=80, rows=24, log_dir=None
             )
             _check(checks, "foreground_resumed_raw_input", observations["foreground_resumed_raw_input"],
                    {"before": editor_mode, "resumed": cleared["input_mode"]})
+            wait_for_quiet(pty, timeout)
+            check_shell_cancellation(project, pty, send, timeout)
+            observations["shell_child_cancelled"] = True
+            _check(checks, "escape_stopped_shell_child", True)
             wait_for_quiet(pty, timeout)
             draft = b"/quit"
             echo_start = len(pty.snapshot())
@@ -1426,7 +1463,6 @@ def selftest():
         {item["name"] for item in without_reference}
         == {
             "physical_terminal_manual",
-            "interactive_shell_cancellation",
             "official_pi_reference",
         },
     )
@@ -1434,7 +1470,7 @@ def selftest():
     check(
         "pending_with_reference",
         {item["name"] for item in with_reference}
-        == {"physical_terminal_manual", "interactive_shell_cancellation"},
+        == {"physical_terminal_manual"},
     )
 
     quoting = subprocess.list2cmdline(
@@ -1515,14 +1551,6 @@ def pending_checks(reference_supplied):
                 "ConPTY covers the Windows console API path; a person must still "
                 "check a physical console/Windows Terminal with real keyboard, "
                 "clipboard paste, and window drag-resize."
-            ),
-        },
-        {
-            "name": "interactive_shell_cancellation",
-            "status": "pending",
-            "detail": (
-                "The regular-mode scenario runs a foreground editor. Escape cancellation "
-                "of a running !shell command remains on the Windows checklist."
             ),
         },
     ]

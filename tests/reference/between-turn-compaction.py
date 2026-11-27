@@ -13,7 +13,7 @@ import threading
 
 
 def run_rpc(command, root, env, action, tool_started, release_tool, summary_started, release_summary):
-    abort = action in ("abort", "overflow-abort")
+    abort = action in ("abort", "overflow-abort", "http-overflow-abort")
     frames = queue.Queue()
     with subprocess.Popen(
         command, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -102,14 +102,19 @@ def run(binary, tool_response_tokens, action=None):
                 elif not requests:
                     phase = "seed"
                     delta = {"content": "seed answer"}
-                elif len(requests) == 1 and action == "overflow-abort":
+                elif len(requests) == 1 and action in ("overflow-abort", "http-overflow-abort"):
                     requests.append(("overflow", messages))
                     frame = json.dumps({
                         "error": {"message": "Your input exceeds the context window of this model"},
                     })
-                    body = f"data: {frame}\n\ndata: [DONE]\n\n".encode()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
+                    if action == "http-overflow-abort":
+                        body = frame.encode()
+                        self.send_response(400)
+                        self.send_header("Content-Type", "application/json")
+                    else:
+                        body = f"data: {frame}\n\ndata: [DONE]\n\n".encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
@@ -134,7 +139,7 @@ def run(binary, tool_response_tokens, action=None):
                 if phase == "summary" and action:
                     summary_started.set()
                     assert release_summary.wait(timeout=15)
-                    if action in ("abort", "overflow-abort"):
+                    if action in ("abort", "overflow-abort", "http-overflow-abort"):
                         return
                 chunk = {
                     "choices": [{"index": 0, "delta": delta, "finish_reason": stop}],
@@ -211,13 +216,13 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     # With 19,990 reported tokens, the read result takes context over the threshold.
     cases = ((20, None), (19990, None), (19990, "during"), (19990, "before-and-during"),
-             (19990, "abort"), (20, "overflow-abort"))
+             (19990, "abort"), (20, "overflow-abort"), (20, "http-overflow-abort"))
     for tokens, action in cases:
         reference, candidate = (run(binary, tokens, action) for binary in sys.argv[1:])
         print(tokens, action, "Pi:", reference)
         print(tokens, action, "Rust:", candidate)
         phases, events, summarized, retained_tool_result, before, during = reference
-        overflow = action == "overflow-abort"
+        overflow = action in ("overflow-abort", "http-overflow-abort")
         aborted = action == "abort" or overflow
         should_compact = tokens == 19990 or overflow
         reason = "overflow" if overflow else "threshold"

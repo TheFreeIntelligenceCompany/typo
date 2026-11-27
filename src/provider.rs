@@ -1328,11 +1328,12 @@ fn post_with_headers<T>(
     } else {
         command.args(["--dump-header", "-", "--suppress-connect-headers"]);
     }
+    // The provider adapter reports HTTP failures from the status and response body.
+    // Keep curl's duplicate diagnostic off the CLI and RPC stderr.
     let mut child = command
         .args([
             "--silent",
             "--no-buffer",
-            "--show-error",
             "--fail-with-body",
             "--config",
             "-",

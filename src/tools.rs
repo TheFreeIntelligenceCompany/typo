@@ -3,7 +3,7 @@ pub(crate) mod strict_schema;
 use json::{JsonValue, object};
 use std::{
     fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -166,9 +166,15 @@ pub fn execute(
     shell: &crate::shell::Settings,
 ) -> Result<JsonValue, Error> {
     let args = validate(name, arguments)?;
-    execute_prepared(name, &args, cancel, model, resize, shell)
+    execute_prepared(name, &args, cancel, model, resize, shell, None)
 }
 
+/// Execute validated tool arguments.
+///
+/// Parallel batches reserve the file mutation queue while preparing, in source
+/// order, and hand the reservation to the worker thread so that mutations of
+/// the same file still run in call order. Every other caller passes `None` and
+/// the write/edit tool reserves the queue itself.
 pub(crate) fn execute_prepared(
     name: &str,
     args: &JsonValue,
@@ -176,9 +182,10 @@ pub(crate) fn execute_prepared(
     model: &JsonValue,
     resize: bool,
     shell: &crate::shell::Settings,
+    reservation: Option<crate::file_mutation::Reservation>,
 ) -> Result<JsonValue, Error> {
     if name == "edit" {
-        return crate::edit::execute(&shell.cwd, args, cancel);
+        return crate::edit::execute(&shell.cwd, args, cancel, reservation);
     }
     if name == "read" {
         return crate::read_tool::read(&shell.cwd, args, model, resize, cancel);
@@ -200,6 +207,11 @@ pub(crate) fn execute_prepared(
             let name = string(args, "path")?;
             let path = resolve_path(&shell.cwd, name)?;
             let content = string(args, "content")?;
+            let reservation = match reservation {
+                Some(reservation) => reservation,
+                None => crate::file_mutation::reserve(&path)?,
+            };
+            reservation.wait();
             if cancel.aborted() {
                 return Err("Operation aborted".into());
             }
@@ -237,12 +249,7 @@ pub(crate) fn execute_prepared(
             if cancel.aborted() {
                 return Err("Operation aborted".into());
             }
-            file.write_all(content.as_bytes())
-                .map_err(|error| fs_error(error, "write", None))?;
-            if regular {
-                file.set_len(content.len() as u64)
-                    .map_err(|error| fs_error(error, "ftruncate", None))?;
-            }
+            crate::file_mutation::write_contents(&mut file, &[], content.as_bytes(), regular)?;
             if cancel.aborted() {
                 return Err("Operation aborted".into());
             }

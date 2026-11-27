@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 999 normalized keys
+- Rust tests indexed: 1010 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -745,17 +745,17 @@ Cases in `packages/coding-agent/test/external-editor.test.ts`:
 - L52 `keeps the original content when the editor exits unsuccessfully` → **UNVERIFIED** —
 - L58 `returns empty content when the editor clears the prompt` → **UNVERIFIED** —
 
-| `file-mutation-queue.test.ts` | 7 | UNRESOLVED | 0/0/0/0/7 |
+| `file-mutation-queue.test.ts` | 7 | UNRESOLVED | 7/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/file-mutation-queue.test.ts`:
 
-- L38 `serializes operations for the same file` → **UNVERIFIED** —
-- L56 `allows different files to proceed in parallel` → **UNVERIFIED** —
-- L77 `uses the same queue for symlink aliases` → **UNVERIFIED** —
-- L102 `preserves both parallel edits on the same file` → **UNVERIFIED** —
-- L131 `shares the queue between edit and write` → **UNVERIFIED** —
-- L176 `keeps write queue locked while an aborted write is still in flight` → **UNVERIFIED** —
-- L221 `keeps edit queue locked while an aborted edit write is still in flight` → **UNVERIFIED** —
+- L38 `serializes operations for the same file` → **REVIEWED** src/file_mutation.rs::reservations_run_in_registration_order
+- L56 `allows different files to proceed in parallel` → **REVIEWED** src/file_mutation.rs::different_files_do_not_wait
+- L77 `uses the same queue for symlink aliases` → **REVIEWED** src/file_mutation.rs::symlink_aliases_share_one_queue
+- L102 `preserves both parallel edits on the same file` → **REVIEWED** src/file_mutation.rs::parallel_edits_preserve_both_changes
+- L131 `shares the queue between edit and write` → **REVIEWED** src/file_mutation.rs::edit_and_write_share_the_queue
+- L176 `keeps write queue locked while an aborted write is still in flight` → **REVIEWED** src/file_mutation.rs::write_keeps_the_queue_until_an_aborted_write_settles
+- L221 `keeps edit queue locked while an aborted edit write is still in flight` → **REVIEWED** src/file_mutation.rs::edit_keeps_the_queue_until_an_aborted_write_settles
 
 | `first-time-setup-fork.test.ts` | 1 | UNRESOLVED | 0/0/0/0/1 |
 
@@ -4492,10 +4492,10 @@ Cases in `packages/tui/test/word-navigation.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 400
+- REVIEWED: 407
 - RUST: 0
 - DIFF: 305
 - TS-ONLY: 37
-- UNVERIFIED: 4302
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4644 entries)
+- UNVERIFIED: 4295
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4637 entries)
 

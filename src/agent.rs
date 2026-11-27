@@ -2066,16 +2066,32 @@ impl Agent {
             None
         };
         let resize = self.settings.resize_images;
-        let mut mutation_queues = std::collections::HashMap::new();
-        let mut mutation_waits = Vec::with_capacity(jobs.len());
-        for (index, (_, name, _, kind)) in jobs.iter().enumerate() {
-            let wait = prepared[index]
-                .as_ref()
-                .filter(|_| *kind == ParallelToolKind::Builtin)
-                .and_then(|args| {
-                    Self::parallel_mutation_wait(&mut mutation_queues, &shell.cwd, name, args)
-                });
-            mutation_waits.push(wait);
+        // Reserve file mutation queues for the whole batch, in call order, so
+        // mutations of one file still settle in the requested order even though
+        // their workers start in parallel.
+        let mut reservations = Vec::with_capacity(jobs.len());
+        for (index, (call, name, _, kind)) in jobs.iter().enumerate() {
+            let reservation = match (prepared[index].as_ref(), *kind) {
+                (Some(args), ParallelToolKind::Builtin) => {
+                    Self::parallel_mutation_reservation(&shell.cwd, name, args)
+                }
+                _ => Ok(None),
+            };
+            match reservation {
+                Ok(reservation) => reservations.push(reservation),
+                Err(error) => {
+                    let message = error.to_string();
+                    let payload =
+                        object! {content:[{"type":"text","text":message.as_str()}],details:{}};
+                    if !already_started {
+                        self.emit_lifecycle(object! {"type":"tool_execution_end",toolName:name.as_str(),toolCallId:call["id"].clone(),result:payload.clone(),isError:true}, sink)?;
+                    }
+                    ordered[index] = Some((payload, true));
+                    prepared[index] = None;
+                    result_events[index] = None;
+                    reservations.push(None);
+                }
+            }
         }
         std::thread::scope(|scope| -> Result<(), Error> {
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -2086,8 +2102,8 @@ impl Agent {
             let mut deferred_sequential = std::collections::VecDeque::<NestedToolRequest>::new();
             let mut deferred_done =
                 std::collections::HashMap::<usize, (Result<Value, String>, bool)>::new();
-            for (index, ((call, name, original_args, kind), wait)) in
-                jobs.iter().zip(mutation_waits.into_iter()).enumerate()
+            for (index, ((call, name, original_args, kind), reservation)) in
+                jobs.iter().zip(reservations.into_iter()).enumerate()
             {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
@@ -2197,8 +2213,9 @@ impl Agent {
                     model.clone()
                 };
                 scope.spawn(move || {
-                    if let Some((Some(previous), _)) = &wait {
-                        let _ = previous.recv();
+                    let mut reservation = reservation;
+                    if let Some(reservation) = &reservation {
+                        reservation.wait();
                     }
                     let ran = !cancel.aborted();
                     let result = if !ran {
@@ -2216,12 +2233,19 @@ impl Agent {
                         )
                     } else {
                         Self::run_parallel_builtin(
-                            name, args, &cancel, &model, resize, &shell, index, &sender, false,
+                            name,
+                            args,
+                            &cancel,
+                            &model,
+                            resize,
+                            &shell,
+                            index,
+                            &sender,
+                            false,
+                            reservation.take(),
                         )
                     };
-                    if let Some((_, release)) = wait {
-                        let _ = release.send(());
-                    }
+                    drop(reservation);
                     let _ = sender.send(ParallelExtensionMessage::Done(
                         index,
                         result.map_err(|e| e.to_string()),
@@ -2360,6 +2384,31 @@ impl Agent {
                         };
                         let cancel = request.cancel.clone();
                         let id = request.id.clone();
+                        let nested_shell = self.contextual_shell(self.selected()?);
+                        let reservation = if is_builtin {
+                            match Self::parallel_mutation_reservation(
+                                &nested_shell.cwd,
+                                &name,
+                                &input,
+                            ) {
+                                Ok(reservation) => reservation,
+                                Err(error) => {
+                                    let result = self.emit_nested_end(
+                                        &parent["id"],
+                                        &name,
+                                        &request.id,
+                                        Err(error),
+                                        sink,
+                                    );
+                                    request
+                                        .reply
+                                        .finish(result.map_err(|error| error.to_string()));
+                                    continue;
+                                }
+                            }
+                        } else {
+                            None
+                        };
                         nested.insert(
                             index,
                             ParallelNestedTool {
@@ -2397,17 +2446,7 @@ impl Agent {
                             Value::Null
                         };
                         let extensions = self.extensions.clone();
-                        let shell = self.contextual_shell(self.selected()?);
-                        let wait = if is_builtin {
-                            Self::parallel_mutation_wait(
-                                &mut mutation_queues,
-                                &shell.cwd,
-                                &name,
-                                &input,
-                            )
-                        } else {
-                            None
-                        };
+                        let shell = nested_shell;
                         let model = if name == "read" {
                             let connection = self.selected()?;
                             crate::context::routed_model(
@@ -2424,8 +2463,9 @@ impl Agent {
                         let sender = sender.clone();
                         let resize = self.settings.resize_images;
                         scope.spawn(move || {
-                            if let Some((Some(previous), _)) = &wait {
-                                let _ = previous.recv();
+                            let mut reservation = reservation;
+                            if let Some(reservation) = &reservation {
+                                reservation.wait();
                             }
                             let ran = !cancel.aborted();
                             let result = if !ran {
@@ -2443,13 +2483,19 @@ impl Agent {
                                 )
                             } else {
                                 Self::run_parallel_builtin(
-                                    &name, &input, &cancel, &model, resize, &shell, index, &sender,
+                                    &name,
+                                    &input,
+                                    &cancel,
+                                    &model,
+                                    resize,
+                                    &shell,
+                                    index,
+                                    &sender,
                                     true,
+                                    reservation.take(),
                                 )
                             };
-                            if let Some((_, release)) = wait {
-                                let _ = release.send(());
-                            }
+                            drop(reservation);
                             let _ = sender.send(ParallelExtensionMessage::Done(
                                 index,
                                 result.map_err(|e| e.to_string()),
@@ -2602,22 +2648,22 @@ impl Agent {
                 .collect(),
         ))
     }
-    fn parallel_mutation_wait(
-        queues: &mut std::collections::HashMap<std::path::PathBuf, std::sync::mpsc::Receiver<()>>,
+    fn parallel_mutation_reservation(
         cwd: &std::path::Path,
         name: &str,
         args: &Value,
-    ) -> Option<(
-        Option<std::sync::mpsc::Receiver<()>>,
-        std::sync::mpsc::Sender<()>,
-    )> {
+    ) -> Result<Option<crate::file_mutation::Reservation>, Error> {
         if !matches!(name, "write" | "edit") {
-            return None;
+            return Ok(None);
         }
-        let path = tools::resolve_path(cwd, args["path"].as_str()?).ok()?;
-        let key = std::fs::canonicalize(&path).unwrap_or(path);
-        let (release, next) = std::sync::mpsc::channel();
-        Some((queues.insert(key, next), release))
+        let Some(path) = args["path"].as_str() else {
+            return Ok(None);
+        };
+        // A path that cannot be resolved is reported by the tool itself.
+        let Ok(path) = tools::resolve_path(cwd, path) else {
+            return Ok(None);
+        };
+        crate::file_mutation::reserve(&path).map(Some)
     }
 
     fn run_parallel_extension(
@@ -2660,9 +2706,10 @@ impl Agent {
         index: usize,
         sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
         report_shell_start: bool,
+        reservation: Option<crate::file_mutation::Reservation>,
     ) -> Result<Value, Error> {
         if !matches!(name, "bash" | "powershell") {
-            return tools::execute_prepared(name, args, cancel, model, resize, shell);
+            return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);
         }
         let command = args["command"]
             .as_str()

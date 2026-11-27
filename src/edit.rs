@@ -7,7 +7,7 @@ mod diff;
 use std::{
     fmt::Write as _,
     fs::OpenOptions,
-    io::{Read, Seek, Write},
+    io::{Read, Seek},
     ops::Range,
 };
 use unicode_normalization::UnicodeNormalization;
@@ -249,10 +249,20 @@ fn details(path: &str, old: &str, new: &str) -> Value {
     object! {diff:display.join("\n"),patch:patch,firstChangedLine:first}
 }
 
-pub fn execute(cwd: &std::path::Path, args: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+pub fn execute(
+    cwd: &std::path::Path,
+    args: &Value,
+    cancel: &Cancellation,
+    reservation: Option<crate::file_mutation::Reservation>,
+) -> Result<Value, Error> {
     let path = args["path"].as_str().ok_or("Expected string field path")?;
     let edits = arguments(args)?;
     let target = crate::tools::resolve_path(cwd, path)?;
+    let reservation = match reservation {
+        Some(reservation) => reservation,
+        None => crate::file_mutation::reserve(&target)?,
+    };
+    reservation.wait();
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -298,11 +308,7 @@ pub fn execute(cwd: &std::path::Path, args: &Value, cancel: &Cancellation) -> Re
         return Err("Operation aborted".into());
     }
     file.rewind()?;
-    file.write_all(bom.as_bytes())
-        .and_then(|()| file.write_all(content.as_bytes()))
-        .map_err(|error| crate::tools::fs_error(error, "write", None))?;
-    file.set_len((bom.len() + content.len()) as u64)
-        .map_err(|error| crate::tools::fs_error(error, "ftruncate", None))?;
+    crate::file_mutation::write_contents(&mut file, bom.as_bytes(), content.as_bytes(), true)?;
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }

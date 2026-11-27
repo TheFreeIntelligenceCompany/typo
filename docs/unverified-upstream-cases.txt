@@ -507,13 +507,6 @@ packages/coding-agent/test/extensions-runner.test.ts:1381 :: isolates a throwing
 packages/coding-agent/test/external-editor.test.ts:36 :: edits a prompt inside a private temporary directory
 packages/coding-agent/test/external-editor.test.ts:52 :: keeps the original content when the editor exits unsuccessfully
 packages/coding-agent/test/external-editor.test.ts:58 :: returns empty content when the editor clears the prompt
-packages/coding-agent/test/file-mutation-queue.test.ts:38 :: serializes operations for the same file
-packages/coding-agent/test/file-mutation-queue.test.ts:56 :: allows different files to proceed in parallel
-packages/coding-agent/test/file-mutation-queue.test.ts:77 :: uses the same queue for symlink aliases
-packages/coding-agent/test/file-mutation-queue.test.ts:102 :: preserves both parallel edits on the same file
-packages/coding-agent/test/file-mutation-queue.test.ts:131 :: shares the queue between edit and write
-packages/coding-agent/test/file-mutation-queue.test.ts:176 :: keeps write queue locked while an aborted write is still in flight
-packages/coding-agent/test/file-mutation-queue.test.ts:221 :: keeps edit queue locked while an aborted edit write is still in flight
 packages/coding-agent/test/first-time-setup-fork.test.ts:36 :: returns false for a forked package
 packages/coding-agent/test/first-time-setup.test.ts:36 :: returns true when experimental, default agent dir, and no settings.json
 packages/coding-agent/test/first-time-setup.test.ts:40 :: returns false when experimental features are disabled

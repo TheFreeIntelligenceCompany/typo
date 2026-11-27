@@ -85,6 +85,13 @@ cases. The resolver suite has four additional pending titles. This timing
 measures repeat comparisons. Time spent investigating failures, writing
 adapters, and reviewing evidence is measured separately from reruns.
 
+The file mutation comparison covers all seven upstream queue cases, including
+cancellation during an edit or write. The Rust fixture suspends the actual
+writer at the same point as the upstream asynchronous write fixture. The
+separate `tests/reference/mutation-queue-ordering.py` comparison exercises
+nine CLI scenarios, including aliases, nested calls, blocked hooks and
+cancellation during preparation and execution.
+
 ## Batch A — focused compatibility gaps
 
 | ID | Complete assignment | Acceptance evidence |

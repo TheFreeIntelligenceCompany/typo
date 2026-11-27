@@ -1511,17 +1511,18 @@ async function initialize(request) {
                 }, getFlag(name) {
                     if (localFlags.has(name)) return flagValues.has(name) ? flagValues.get(name) : pendingDefaults.get(name);
                 }, on(name, handler) {
-                    const registration = [name, handler];
+                    const registeredHandler = (...args) => handler(...args);
+                    const registration = [name, registeredHandler];
                     listeners.push(registration);
                     return () => {
-                        const index = listeners.findIndex(([event, candidate]) =>
-                            event === name && candidate === handler);
-                        if (index >= 0) listeners.splice(index, 1);
+                        const index = listeners.indexOf(registration);
+                        if (index < 0) return;
+                        listeners.splice(index, 1);
                         const bucket = hooks.get(name);
                         if (bucket) {
-                            const hookIndex = bucket.findIndex(entry =>
-                                entry.path === path && entry.handler === handler);
+                            const hookIndex = bucket.findIndex(entry => entry.handler === registeredHandler);
                             if (hookIndex >= 0) bucket.splice(hookIndex, 1);
+                            if (bucket.length === 0) hooks.delete(name);
                         }
                     };
                 }});

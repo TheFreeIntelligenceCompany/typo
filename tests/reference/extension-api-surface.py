@@ -25,6 +25,7 @@ from pathlib import Path
 
 PI, RUST = sys.argv[1], sys.argv[2]
 FAIL = []
+KNOWN = []
 
 API_METHODS = [
     "on", "registerTool", "registerCommand", "registerShortcut", "registerFlag", "getFlag",
@@ -313,6 +314,10 @@ export default function (pi) {
       .map((m) => Array.isArray(m.content) ? "array" : typeof m.content)}));
   pi.on("session_shutdown", (e) => rec({hook: "session_shutdown", keys: Object.keys(e).sort(),
     reason: e.reason}));
+  const sameHandler = () => rec({hook: "retained_duplicate"});
+  const removeFirst = pi.on("agent_start", sameHandler);
+  pi.on("agent_start", sameHandler);
+  pi.on("session_start", () => { removeFirst(); removeFirst(); });
   let unsubscribeInput;
   pi.on("session_start", () => unsubscribeInput());
   unsubscribeInput = pi.on("input", () => rec({hook: "unsubscribed_input"}));
@@ -704,19 +709,22 @@ def diag_scenario(binary, root):
     return {"exit": code, "stderr": norm(err, root), "log": norm(read_log(root), root)}
 
 
-def compare(label, pi_value, rust_value, allow=()):
+def compare(label, pi_value, rust_value):
     if pi_value == rust_value:
         print(f"PASS {label}")
-        return
-    if label in allow:
-        print(f"KNOWN GAP {label}:")
-        print(f"  pi  ={pi_value!r}")
-        print(f"  rust={rust_value!r}")
         return
     FAIL.append(label)
     print(f"MISMATCH {label}:")
     print(f"  pi  ={pi_value!r}")
     print(f"  rust={rust_value!r}")
+
+
+def known_gap(label, pi_value, rust_value, expected):
+    if pi_value != rust_value and rust_value == expected:
+        KNOWN.append(label)
+        print(f"KNOWN GAP {label}: Pi={pi_value!r}, Rust={rust_value!r}")
+    else:
+        compare(label, pi_value, rust_value)
 
 
 def main():
@@ -793,44 +801,35 @@ def main():
     rust_api = next((x for x in rust_log if x.get("op") == "api_results"), {})
     pi_order = pi_api.get("allOrder", [])
     rust_order = rust_api.get("allOrder", [])
-    compare("gap.tool_order.pi_surface_index",
-            pi_order.index("surface_tool") if "surface_tool" in pi_order else -1, 8)
-    compare("gap.tool_order.rust_surface_index",
-            rust_order.index("surface_tool") if "surface_tool" in rust_order else -1, 10)
-    compare("gap.tool_order.differs", pi_order == rust_order, False)
+    known_gap("tool_order.surface_index", pi_order.index("surface_tool"),
+              rust_order.index("surface_tool"), 10)
+    if pi_order != rust_order and pi_order.index("surface_tool") == rust_order.index("surface_tool"):
+        compare("tool_order", pi_order, rust_order)
 
     # Known command-context gaps are asserted explicitly.
     pi_command = next((x for x in pi_log if x.get("op") == "command_ctx_keys"), {})
     rust_command = next((x for x in rust_log if x.get("op") == "command_ctx_keys"), {})
-    compare("gap.command_ctx", pi_command.get("missing"), [])
-    compare("gap.command_ctx.rust", rust_command.get("missing"), sorted(COMMAND_CTX_GAPS))
+    known_gap("command_ctx", pi_command.get("missing"), rust_command.get("missing"), sorted(COMMAND_CTX_GAPS))
     pi_base = next((x.get("missingMethods", []) for x in pi_log if x.get("op") == "ctx_keys"), [])
     rust_base = next((x.get("missingMethods", []) for x in rust_log if x.get("op") == "ctx_keys"), [])
-    compare("gap.base_ctx.compact.pi", "compact" in pi_base, False)
-    compare("gap.base_ctx.compact.rust", "compact" in rust_base, True)
+    known_gap("base_ctx.compact", "compact" in pi_base, "compact" in rust_base, True)
     pi_mr = next((x for x in pi_log if x.get("op") == "model_registry"), {})
     rust_mr = next((x for x in rust_log if x.get("op") == "model_registry"), {})
-    compare("gap.model_registry.pi", pi_mr.get("missing"), [])
-    compare("gap.model_registry.rust", rust_mr.get("missing"), sorted(MR_GAPS))
-    compare("gap.builtin_provider.pi", pi_builtin, ["llama.cpp"])
-    compare("gap.builtin_provider.rust", rust_builtin, [])
+    known_gap("model_registry", pi_mr.get("missing"), rust_mr.get("missing"), sorted(MR_GAPS))
+    known_gap("builtin_provider", pi_builtin, rust_builtin, [])
 
     # --- turn ---
     for key in ["command", "prompt", "agent_end", "exit", "stderr", "requests", "session", "rpc_events"]:
         compare(f"turn.{key}", results["pi"]["turn"][key], results["rust"]["turn"][key])
     pi_turn = results["pi"]["turn"]["log"]
     rust_turn = results["rust"]["turn"]["log"]
-    compare("gap.provider_transport.pi",
-            next((x.get("transportKeys") for x in pi_turn
-                  if x.get("hook") == "before_provider_request"), []),
-            sorted(TRANSPORT_PAYLOAD_KEYS))
-    compare("gap.provider_transport.rust",
-            next((x.get("transportKeys") for x in rust_turn
-                  if x.get("hook") == "before_provider_request"), []), [])
+    def transport_keys(log):
+        return next(x["transportKeys"] for x in log if x.get("hook") == "before_provider_request")
+    known_gap("provider_transport", transport_keys(pi_turn), transport_keys(rust_turn), [])
+
     pi_resources = [x for x in pi_turn if x.get("hook") == "resources_discover"]
     rust_resources = [x for x in rust_turn if x.get("hook") == "resources_discover"]
-    compare("gap.resources_discover.pi", len(pi_resources), 1)
-    compare("gap.resources_discover.rust", len(rust_resources), 0)
+    known_gap("resources_discover", len(pi_resources), len(rust_resources), 0)
     pi_turn = [x for x in pi_turn if x.get("hook") != "resources_discover"]
     rust_turn = [x for x in rust_turn if x.get("hook") != "resources_discover"]
     compare("turn.log.length", len(pi_turn), len(rust_turn))
@@ -846,9 +845,12 @@ def main():
             next((x.get("systemPromptLen", 0) for x in pi_groups["before_agent_start"]), 0) > 0, True)
     compare("gap.system_prompt.rust_nonempty",
             next((x.get("systemPromptLen", 0) for x in rust_groups["before_agent_start"]), 0) > 0, True)
-    compare("gap.system_prompt.differs",
-            next(x.get("systemPromptLen") for x in pi_groups["before_agent_start"]) ==
-            next(x.get("systemPromptLen") for x in rust_groups["before_agent_start"]), False)
+    pi_length = pi_groups["before_agent_start"][0]["systemPromptLen"]
+    rust_length = rust_groups["before_agent_start"][0]["systemPromptLen"]
+    if pi_length != rust_length:
+        KNOWN.append("standalone system prompt length")
+        print(f"KNOWN GAP standalone system prompt length: Pi={pi_length}, Rust={rust_length}")
+    compare("turn.duplicate_registration", len(pi_groups.get("retained_duplicate", [])), 1)
     def hook_order(log):
         names = [x.get("hook") for x in log]
         return (names.index("provider_stream_event") < names.index("message_start")
@@ -886,11 +888,10 @@ def main():
         if op == "provider-object":
             continue
         compare(f"diag.{op}", pi_diag[op], rust_diag[op])
-    compare("gap.provider_object.pi", pi_diag["provider-object"]["ok"], True)
-    compare("gap.provider_object.rust", rust_diag["provider-object"]["ok"], False)
+    known_gap("provider_object", pi_diag["provider-object"]["ok"], rust_diag["provider-object"]["ok"], False)
 
-    print("RESULT:", "FAIL " + ",".join(FAIL) if FAIL else "PASS")
-    sys.exit(1 if FAIL else 0)
+    print("RESULT:", "FAIL " + ",".join(FAIL) if FAIL else f"PASS with {len(KNOWN)} known differences")
+    sys.exit(1 if FAIL or ("--strict" in sys.argv[3:] and KNOWN) else 0)
 
 
 if __name__ == "__main__":

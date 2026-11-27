@@ -1696,13 +1696,27 @@ fn rpc_bash_captures_output_written_by_descendants_after_shell_exit() {
     // descendant holds the pipe open, must be captured as long as it keeps
     // arriving; the wait re-arms its idle grace on every chunk.
     let mut c = Client::new("shell-descendant-ticks", ANSWER);
-    c.send(object! {"type":"bash",id:"shell",command:"(i=1; while [ $i -le 6 ]; do sleep 0.03; echo tick$i; i=$((i+1)); done) & printf 'head\n'"});
+    // Start the writer before the shell exits. Spawning a new sleep process
+    // for each tick can consume the entire 100 ms grace on a busy runner.
+    let command = r#"python3 -c '
+import os, time
+parent = os.getppid()
+print("head", flush=True)
+open("writer-ready", "w").close()
+while os.getppid() == parent:
+    time.sleep(0.002)
+for i in range(1, 25):
+    print(f"tick{i}", flush=True)
+    time.sleep(0.01)
+' & while [ ! -f writer-ready ]; do sleep 0.01; done"#;
+    c.send(object! {"type":"bash",id:"shell",command:command});
     let result = c.until("type", "response");
     assert_eq!(result["data"]["exitCode"], 0);
-    assert_eq!(
-        result["data"]["output"],
-        "head\ntick1\ntick2\ntick3\ntick4\ntick5\ntick6\n"
-    );
+    let mut expected = String::from("head\n");
+    for i in 1..=24 {
+        expected.push_str(&format!("tick{i}\n"));
+    }
+    assert_eq!(result["data"]["output"].as_str(), Some(expected.as_str()));
 }
 
 #[test]

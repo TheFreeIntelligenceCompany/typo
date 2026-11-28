@@ -58,6 +58,56 @@ output, detached descendant surviving normal completion, 60 KB single-line
 truncation. All matched; Pi’s full-output file is flushed asynchronously
 (its own tests poll for it), while Rust flushes before responding.
 
+## Public extension shell tool progress
+
+The `createBashTool` / `createLocalBashOperations` factories exported to extensions
+had no streaming contract: `BashOutput` concatenated chunks and only assigned
+text in `finish()`, so every `onUpdate` frame carried `content: []`. It also kept
+an unbounded string, spooled nothing, and cut the 1 MiB structured head/tail
+out of already-truncated text.
+
+[core-api.mjs](../src/extensions/core-api.mjs) now ports Pi's
+`output-accumulator.ts` as a module-private class (the upstream one is not part
+of the public surface, so the extension API inventory is unchanged): a streaming
+`TextDecoder`, a rolling tail bounded by `maxLines`/`maxBytes` with a line
+boundary flag, byte/line counters, a temp-file spool written as chunks arrive,
+`snapshot({persistIfTruncated})`, an awaited `closeTempFile()`, and a
+Unicode-safe `readFullOutput(maxBytes)` that keeps head and tail around
+`[... N bytes omitted ...]`. The tool emits Pi's initial empty update, throttles
+later updates on the 100 ms leading-edge timer with a trailing flush, drops data
+that arrives after `finish`, persists truncated output before resolving, and
+returns the same truncation details as upstream. Timeout bounds
+(`Invalid timeout: must be a finite number of seconds` / `maximum is
+2147483.647 seconds`) and the `128 + signal` exit code moved to the same layer
+as upstream.
+
+The [SDK shell progress comparison](../tests/reference/sdk-shell-progress.mjs)
+imports the official `dist/core/tools/bash.js` and the port factory in one
+process, runs 19 scripted and real-shell scenarios through
+`tool.execute(...)` with a recording `onUpdate`, and compares every frame,
+result, truncation record, spool file (size and SHA-256) and error string. It
+covers three spaced chunks, empty output, a euro sign split across buffers, a
+3001-line overflow, a 60 KB single line, 1 MiB structured head/tail, a
+Unicode-split head/tail boundary, 2.5 MB awaited spool writes, 5000 synchronous
+chunks, post-finish data, no update callback, non-zero and null exit codes,
+mid-command and pre-start aborts, a 0.15 s timeout, five invalid timeouts, a
+SIGKILL child and a real-shell 3000-line limit. All 19 scenarios match
+(6 consecutive runs); timing-sensitive scenarios replay up to three times so a
+loaded machine cannot turn coalesced frames into a false difference.
+
+Measured before and after with `/tmp/pi-r88-sdk-progress.mjs` (three chunks,
+0/60/160 ms): the port reported frames `["","",""]`, official Pi
+`["","first","first second","first second third"]`; after the change the port
+reports the same four frames.
+
+Native Rust evidence is unchanged and was re-checked: `bash-updates`,
+`bash-throttle`, `bash-truncation` and `bash-byte-truncation` in
+[parallel-tool-comparison.py](../tests/reference/parallel-tool-comparison.py)
+match official Pi on three consecutive runs, `cargo test --bin pi-port shell`
+passes 32 tests (plus 24 for `output` and six for `update`), and
+[extension-api-surface.py](../tests/reference/extension-api-surface.py) reports
+262 checks passing with no mismatch and its two known gaps.
+
 ## Remaining gaps
 
 - The native ConPTY comparison confirmed that Escape terminates an actual shell child on both CLIs. Physical Windows terminal interaction still awaits a manual check. [ConPTY report and raw logs](https://github.com/dennisonbertram/pi-port/actions/runs/46082318798)
@@ -75,3 +125,17 @@ truncation. All matched; Pi’s full-output file is flushed asynchronously
 - Shell fallback when `/bin/bash` is absent (`which bash`, then `sh`)
   mirrors upstream in `Settings::executable` but is not exercised on this
   host, where `/bin/bash` exists.
+- Default shell resolution: the public `createBashTool` path resolves from the
+  configured shell (Pi prefers `$SHELL`), so the SDK comparison pins
+  `shellPath` for both implementations in the mechanics scenarios. Matching
+  Pi's `$SHELL` default is a separate item.
+- `createLocalPowerShellOperations` and the Windows-only PowerShell tool path
+  are not ported in the extension factories; `description` still uses
+  `config.name` where upstream uses `config.shellName`, and the port does not
+  emit `outputSchema`/`constrainedSampling` on the shell tool.
+- The `bash-throttle` native comparison produced one early run with frames
+  `[None, 'ab', 'abc', 'abcd']` from official Pi while Rust reported
+  `[None, 'a', 'abc', 'abcd']`. SDK-level timing under the same command was
+  identical (`a` at 14-15 ms, `abc` at 114 ms, `abcd` at 286-295 ms), and 12
+  further native runs matched, so this was scheduler jitter in the official CLI,
+  not a tool difference.

@@ -5,7 +5,7 @@ import {
     access as fsAccess, mkdir as fsMkdir, open as fsOpen, readFile as fsReadFile, readdir as fsReaddir,
     realpath as fsRealpath, stat as fsStat, writeFile as fsWriteFile,
 } from "node:fs/promises";
-import {homedir, tmpdir} from "node:os";
+import {constants as osConstants, homedir, tmpdir} from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {randomBytes} from "node:crypto";
@@ -16,6 +16,11 @@ export const VERSION = "1.0.0";
 export const DEFAULT_MAX_LINES = 2000;
 export const DEFAULT_MAX_BYTES = 50 * 1024;
 export const GREP_MAX_LINE_LENGTH = 500;
+/** Interval of Pi's coalesced shell progress updates. */
+const BASH_UPDATE_THROTTLE_MS = 100;
+/** Output limit of `structuredContent.output`, which programmatic callers receive. */
+const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 function splitLinesForCounting(content) {
     if (content.length === 0) return [];
@@ -437,11 +442,18 @@ function renderer(name) {
     };
 }
 
+function resolveTimeoutMs(timeout) {
+    if (timeout === undefined) return undefined;
+    if (!Number.isFinite(timeout) || timeout <= 0) throw new Error("Invalid timeout: must be a finite number of seconds");
+    const timeoutMs = timeout * 1000;
+    if (timeoutMs > MAX_TIMEOUT_MS) throw new Error(`Invalid timeout: maximum is ${MAX_TIMEOUT_MS / 1000} seconds`);
+    return timeoutMs;
+}
+
 function createShellOperations(shellPath, shellArgs = ["-c"], shellName = "bash") {
     return {
         exec(command, cwd, {onData, signal, timeout, env}) {
-            const timeoutMs = timeout === undefined ? undefined : timeout * 1000;
-            if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0)) throw new Error("Invalid timeout: must be a finite number of seconds");
+            const timeoutMs = resolveTimeoutMs(timeout);
             if (signal?.aborted) throw new Error("aborted");
             return fsAccess(cwd, fsConstants.F_OK).catch(() => {
                 throw new Error(`Working directory does not exist: ${cwd}\nCannot execute ${shellName} commands.`);
@@ -476,7 +488,9 @@ function createShellOperations(shellPath, shellArgs = ["-c"], shellName = "bash"
                     signal?.removeEventListener("abort", onAbort);
                     if (signal?.aborted) return reject(new Error("aborted"));
                     if (timedOut) return reject(new Error(`timeout:${timeout}`));
-                    resolve({exitCode: code ?? (signalName ? 128 : 1)});
+                    // A signal-killed shell has no exit code. Use the standard shell convention so
+                    // callers do not mistake the termination for a successful command.
+                    resolve({exitCode: code ?? (signalName ? 128 + (osConstants.signals[signalName] ?? 0) : 1)});
                 });
             }));
         },
@@ -499,33 +513,151 @@ export function createLocalPowerShellOperations() {
     };
 }
 
-class BashOutput {
-    constructor(prefix) {
-        this.prefix = prefix;
-        this.chunks = [];
-        this.byteLength = 0;
-        this.text = "";
-        this.path = undefined;
+// Port of Pi's packages/coding-agent/src/core/tools/output-accumulator.ts.
+//
+// Incrementally tracks streaming output with bounded memory: chunks are decoded
+// with a streaming UTF-8 decoder, only a decoded tail is kept for display
+// snapshots, and the complete output moves to a temp file once it no longer fits.
+class OutputAccumulator {
+    constructor(options = {}) {
+        this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
+        this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+        this.maxRollingBytes = Math.max(this.maxBytes * 2, 1);
+        this.tempFilePrefix = options.tempFilePrefix ?? "pi-output";
+        this.decoder = new TextDecoder();
+        this.rawChunks = [];
+        this.tailText = "";
+        this.tailBytes = 0;
+        this.tailStartsAtLineBoundary = true;
+        this.totalRawBytes = 0;
+        this.totalDecodedBytes = 0;
+        this.completedLines = 0;
+        this.totalLines = 0;
+        this.currentLineBytes = 0;
+        this.hasOpenLine = false;
+        this.finished = false;
+        this.tempFilePath = undefined;
+        this.tempFileStream = undefined;
     }
-    append(data) { this.chunks.push(Buffer.from(data)); this.byteLength += data.length; }
-    async finish() {
-        this.text = Buffer.concat(this.chunks).toString("utf-8");
-        const truncation = truncateTail(this.text);
-        if (truncation.truncated) {
-            this.path = path.join(tmpdir(), `${this.prefix}-${randomBytes(8).toString("hex")}.log`);
-            await fsWriteFile(this.path, this.text, {flag:"wx", mode:0o600});
+    append(data) {
+        if (this.finished) throw new Error("Cannot append to a finished output accumulator");
+        this.totalRawBytes += data.length;
+        this.appendDecodedText(this.decoder.decode(data, {stream: true}));
+        if (this.tempFileStream || this.shouldUseTempFile()) {
+            this.ensureTempFile();
+            this.tempFileStream?.write(data);
+        } else if (data.length > 0) {
+            this.rawChunks.push(data);
         }
-        return this.snapshot();
     }
-    snapshot() {
-        const truncation = truncateTail(this.text);
-        return {content: truncation.content, truncation, fullOutputPath: this.path};
+    finish() {
+        if (this.finished) return;
+        this.finished = true;
+        this.appendDecodedText(this.decoder.decode());
+        if (this.shouldUseTempFile()) this.ensureTempFile();
     }
-    getLastLineBytes() { const index = this.text.lastIndexOf("\n"); return Buffer.byteLength(this.text.slice(index + 1), "utf-8"); }
-    readFullOutput(maxBytes) {
-        const buffer = Buffer.from(this.text, "utf-8");
-        if (buffer.length <= maxBytes) return {content: this.text, truncated: false};
-        return {content: `${buffer.subarray(0, Math.floor(maxBytes / 2)).toString("utf-8")}\n\n[... ${buffer.length - maxBytes} bytes omitted ...]\n\n${truncateStringToBytesFromEnd(this.text, maxBytes - Math.floor(maxBytes / 2))}`, truncated: true};
+    snapshot(options = {}) {
+        const tailTruncation = truncateTail(this.getSnapshotText(), {maxLines: this.maxLines, maxBytes: this.maxBytes});
+        const truncated = this.totalLines > this.maxLines || this.totalDecodedBytes > this.maxBytes;
+        const truncatedBy = truncated
+            ? (tailTruncation.truncatedBy ?? (this.totalDecodedBytes > this.maxBytes ? "bytes" : "lines"))
+            : null;
+        const truncation = {...tailTruncation, truncated, truncatedBy, totalLines: this.totalLines,
+            totalBytes: this.totalDecodedBytes, maxLines: this.maxLines, maxBytes: this.maxBytes};
+        if (options.persistIfTruncated && truncation.truncated) this.ensureTempFile();
+        return {content: truncation.content, truncation, fullOutputPath: this.tempFilePath};
+    }
+    async closeTempFile() {
+        if (!this.tempFileStream) return;
+        const stream = this.tempFileStream;
+        this.tempFileStream = undefined;
+        await new Promise((resolve, reject) => {
+            const onError = (error) => { stream.off("finish", onFinish); reject(error); };
+            const onFinish = () => { stream.off("error", onError); resolve(); };
+            stream.once("error", onError);
+            stream.once("finish", onFinish);
+            stream.end();
+        });
+    }
+    // The complete output, for callers that can take more than the display snapshot. Call after
+    // finish() and closeTempFile(). Output longer than maxBytes keeps its first and last maxBytes/2
+    // bytes around an omission marker.
+    async readFullOutput(maxBytes) {
+        if (!this.tempFilePath) return {content: new TextDecoder().decode(Buffer.concat(this.rawChunks)), truncated: false};
+        const file = await fsOpen(this.tempFilePath, "r");
+        try {
+            const size = (await file.stat()).size;
+            if (size <= maxBytes) return {content: new TextDecoder().decode(await file.readFile()), truncated: false};
+            const headBytes = Math.floor(maxBytes / 2);
+            const tailBytes = maxBytes - headBytes;
+            const head = Buffer.alloc(headBytes);
+            const tail = Buffer.alloc(tailBytes);
+            await file.read(head, 0, headBytes, 0);
+            await file.read(tail, 0, tailBytes, size - tailBytes);
+            // Cut at character boundaries: streaming decode holds back an incomplete trailing sequence,
+            // and the tail skips leading continuation bytes.
+            const headText = new TextDecoder().decode(head, {stream: true});
+            let tailStart = 0;
+            while (tailStart < tail.length && (tail[tailStart] & 0xc0) === 0x80) tailStart++;
+            const tailText = new TextDecoder().decode(tail.subarray(tailStart));
+            const omitted = size - headBytes - tailBytes;
+            return {content: `${headText}\n\n[... ${omitted} bytes omitted ...]\n\n${tailText}`, truncated: true};
+        } finally {
+            await file.close();
+        }
+    }
+    getLastLineBytes() { return this.currentLineBytes; }
+    appendDecodedText(text) {
+        if (text.length === 0) return;
+        const bytes = Buffer.byteLength(text, "utf-8");
+        this.totalDecodedBytes += bytes;
+        this.tailText += text;
+        this.tailBytes += bytes;
+        if (this.tailBytes > this.maxRollingBytes * 2) this.trimTail();
+        let newlines = 0;
+        let lastNewline = -1;
+        for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) {
+            newlines++;
+            lastNewline = i;
+        }
+        if (newlines === 0) {
+            this.currentLineBytes += bytes;
+            this.hasOpenLine = true;
+        } else {
+            this.completedLines += newlines;
+            const tail = text.slice(lastNewline + 1);
+            this.currentLineBytes = Buffer.byteLength(tail, "utf-8");
+            this.hasOpenLine = tail.length > 0;
+        }
+        this.totalLines = this.completedLines + (this.hasOpenLine ? 1 : 0);
+    }
+    trimTail() {
+        const buffer = Buffer.from(this.tailText, "utf-8");
+        if (buffer.length <= this.maxRollingBytes) {
+            this.tailBytes = buffer.length;
+            return;
+        }
+        let start = buffer.length - this.maxRollingBytes;
+        while (start < buffer.length && (buffer[start] & 0xc0) === 0x80) start++;
+        this.tailStartsAtLineBoundary = start === 0 ? this.tailStartsAtLineBoundary : buffer[start - 1] === 0x0a;
+        this.tailText = buffer.subarray(start).toString("utf-8");
+        this.tailBytes = Buffer.byteLength(this.tailText, "utf-8");
+    }
+    getSnapshotText() {
+        if (this.tailStartsAtLineBoundary) return this.tailText;
+        const firstNewline = this.tailText.indexOf("\n");
+        return firstNewline === -1 ? this.tailText : this.tailText.slice(firstNewline + 1);
+    }
+    shouldUseTempFile() {
+        return this.totalRawBytes > this.maxBytes || this.totalDecodedBytes > this.maxBytes
+            || this.totalLines > this.maxLines;
+    }
+    ensureTempFile() {
+        if (this.tempFilePath) return;
+        this.tempFilePath = path.join(tmpdir(), `${this.tempFilePrefix}-${randomBytes(8).toString("hex")}.log`);
+        this.tempFileStream = createWriteStream(this.tempFilePath);
+        for (const chunk of this.rawChunks) this.tempFileStream.write(chunk);
+        this.rawChunks = [];
     }
 }
 
@@ -556,18 +688,44 @@ function createShellToolDefinition(cwd, config, options = {}) {
             }
             let spawnContext = {command: resolvedCommand, cwd: ctx?.cwd || cwd, env};
             if (options.spawnHook) spawnContext = options.spawnHook(spawnContext);
-            const output = new BashOutput(config.tempFilePrefix);
-            const startedAt = performance.now();
+            const output = new OutputAccumulator({tempFilePrefix: config.tempFilePrefix});
+            let acceptingOutput = true;
+            let updateTimer;
+            let updateDirty = false;
             let lastUpdateAt = 0;
+            const emitOutputUpdate = () => {
+                if (!onUpdate || !updateDirty) return;
+                updateDirty = false;
+                lastUpdateAt = Date.now();
+                const snapshot = output.snapshot({persistIfTruncated: true});
+                onUpdate({content: [{type: "text", text: snapshot.content || ""}], details: {
+                    truncation: snapshot.truncation.truncated ? snapshot.truncation : undefined,
+                    fullOutputPath: snapshot.fullOutputPath}});
+            };
+            const clearUpdateTimer = () => {
+                if (updateTimer) { clearTimeout(updateTimer); updateTimer = undefined; }
+            };
+            const scheduleOutputUpdate = () => {
+                if (!onUpdate) return;
+                updateDirty = true;
+                const delay = BASH_UPDATE_THROTTLE_MS - (Date.now() - lastUpdateAt);
+                if (delay <= 0) { clearUpdateTimer(); emitOutputUpdate(); return; }
+                updateTimer ??= setTimeout(() => { updateTimer = undefined; emitOutputUpdate(); }, delay);
+            };
+            if (onUpdate) onUpdate({content: [], details: undefined});
             const handleData = (data) => {
+                if (!acceptingOutput) return;
                 output.append(data);
-                if (onUpdate && Date.now() - lastUpdateAt >= 100) {
-                    lastUpdateAt = Date.now();
-                    const snapshot = output.snapshot();
-                    onUpdate({content: [{type: "text", text: snapshot.content}], details: {
-                        truncation: snapshot.truncation.truncated ? snapshot.truncation : undefined,
-                        fullOutputPath: snapshot.fullOutputPath}});
-                }
+                scheduleOutputUpdate();
+            };
+            const finishOutput = async () => {
+                acceptingOutput = false;
+                output.finish();
+                clearUpdateTimer();
+                emitOutputUpdate();
+                const snapshot = output.snapshot({persistIfTruncated: true});
+                await output.closeTempFile();
+                return snapshot;
             };
             const formatOutput = (snapshot, empty = "(no output)") => {
                 const truncation = snapshot.truncation;
@@ -584,27 +742,31 @@ function createShellToolDefinition(cwd, config, options = {}) {
                 return {text, details};
             };
             const appendStatus = (text, status) => `${text ? `${text}\n\n` : ""}${status}`;
-            if (onUpdate) onUpdate({content: [], details: undefined});
-            let exitCode;
+            const startedAt = performance.now();
             try {
-                const result = await operations.exec(spawnContext.command, spawnContext.cwd, {onData: handleData, signal, timeout, env: spawnContext.env});
-                exitCode = result.exitCode;
-            } catch (error) {
-                const {text} = formatOutput(await output.finish(), "");
-                if (error instanceof Error && error.message === "aborted") throw new Error(appendStatus(text, "Command aborted"));
-                if (error instanceof Error && error.message.startsWith("timeout:")) throw new Error(appendStatus(text, `Command timed out after ${error.message.split(":")[1]} seconds`));
-                throw error;
+                let exitCode;
+                try {
+                    const result = await operations.exec(spawnContext.command, spawnContext.cwd, {onData: handleData, signal, timeout, env: spawnContext.env});
+                    exitCode = result.exitCode;
+                } catch (error) {
+                    const {text} = formatOutput(await finishOutput(), "");
+                    if (error instanceof Error && error.message === "aborted") throw new Error(appendStatus(text, "Command aborted"));
+                    if (error instanceof Error && error.message.startsWith("timeout:")) throw new Error(appendStatus(text, `Command timed out after ${error.message.split(":")[1]} seconds`));
+                    throw error;
+                }
+                const snapshot = await finishOutput();
+                const {text: outputText, details} = formatOutput(snapshot);
+                if (exitCode === null) throw new Error(appendStatus(outputText, "Command terminated without an exit code"));
+                const wallTimeSeconds = Math.round((performance.now() - startedAt) / 100) / 10;
+                const fullOutput = await output.readFullOutput(STRUCTURED_OUTPUT_MAX_BYTES);
+                const structuredContent = {output: fullOutput.content, truncated: fullOutput.truncated,
+                    ...(fullOutput.truncated && snapshot.fullOutputPath ? {full_output_path: snapshot.fullOutputPath} : {}),
+                    exit_code: exitCode, wall_time_seconds: wallTimeSeconds};
+                if (exitCode !== 0) return {content: [{type: "text", text: appendStatus(outputText, `Command exited with code ${exitCode}`)}], details, structuredContent, isError: true};
+                return {content: [{type: "text", text: outputText}], details, structuredContent};
+            } finally {
+                clearUpdateTimer();
             }
-            const snapshot = await output.finish();
-            const {text: outputText, details} = formatOutput(snapshot);
-            if (exitCode === null) throw new Error(appendStatus(outputText, "Command terminated without an exit code"));
-            const wallTimeSeconds = Math.round((performance.now() - startedAt) / 100) / 10;
-            const fullOutput = output.readFullOutput(1024 * 1024);
-            const structuredContent = {output: fullOutput.content, truncated: fullOutput.truncated,
-                ...(fullOutput.truncated && snapshot.fullOutputPath ? {full_output_path: snapshot.fullOutputPath} : {}),
-                exit_code: exitCode, wall_time_seconds: wallTimeSeconds};
-            if (exitCode !== 0) return {content: [{type: "text", text: appendStatus(outputText, `Command exited with code ${exitCode}`)}], details, structuredContent, isError: true};
-            return {content: [{type: "text", text: outputText}], details, structuredContent};
         },
         ...renderer(config.name),
     };

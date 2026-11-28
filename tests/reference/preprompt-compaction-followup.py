@@ -5,16 +5,9 @@ Delayed JSON cases release the held hook when the first ``agent_settled``
 boundary appears on stdout, so request order is derived from observable
 process state rather than sleeps.
 
-Additional probes still to run against Pi (not yet asserted here):
-- Multiple follow-ups: queue two or more ``followUp`` messages from
-  ``session_compact`` with one held ``before_agent_start`` hook, and
-  record provider order, hook order, and settlements in RPC and JSON.
-- Input hooks: add an ``input`` handler that transforms or handles the
-  original or follow-up prompt (the Rust race currently falls back to
-  sequential handling when input interception is registered), with
-  synchronous and delayed ``before_agent_start`` hooks in both modes.
-- A delayed hook combined with ``agent_settled``/``session_shutdown``
-  listeners, to confirm no duplicate settlement boundaries in JSON.
+The companion agent-loop-followups.py driver covers two competing
+follow-ups and input interception. This driver also checks the persisted
+session when a single-shot JSON prompt disposes its listeners.
 """
 
 import http.server
@@ -54,7 +47,7 @@ export default function(pi) {
 '''
 
 
-def run_json_delayed(command, env, root, requests, recorded_hooks):
+def run_json_delayed(command, env, root, requests, recorded_hooks, delayed):
     """Run one delayed JSON case.
 
     The barrier is observable process state: the delayed hook is released
@@ -67,8 +60,15 @@ def run_json_delayed(command, env, root, requests, recorded_hooks):
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
         released = False
-        try:
+        lines = queue.Queue()
+        def read():
             for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)
+        reader = threading.Thread(target=read)
+        reader.start()
+        try:
+            while (line := lines.get(timeout=15)) is not None:
                 frame = json.loads(line)
                 if frame["type"] in BOUNDARIES | {"compaction_start", "compaction_end", "extension_error"}:
                     events.append(frame["type"])
@@ -81,8 +81,17 @@ def run_json_delayed(command, env, root, requests, recorded_hooks):
             (root / "release-hook").touch()
             if proc.poll() is None:
                 proc.kill()
+            reader.join(timeout=5)
     assert returncode == 0, (returncode, stderr, events)
     assert not stderr, stderr
+    entries = [json.loads(line) for line in (root / "session.jsonl").read_text().splitlines()]
+    transcript = [(msg["role"], [part["text"] for part in msg["content"]])
+                  for entry in entries if (msg := entry.get("message", {})).get("role") in ("user", "assistant")]
+    turns = [SEED, FOLLOWUP, ORIGINAL] if delayed == ORIGINAL else [SEED, ORIGINAL]
+    expected_messages = []
+    for turn in turns:
+        expected_messages.extend([("user", [turn]), ("assistant", ["seed answer" if turn == SEED else "turn answer"])])
+    assert transcript == expected_messages, (delayed, transcript, expected_messages)
     return requests, events, recorded_hooks()
 
 
@@ -94,7 +103,13 @@ def run(binary, delayed, mode="rpc"):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             messages = json.dumps(data["messages"])
-            prompts = tuple(prompt for prompt in (ORIGINAL, FOLLOWUP) if prompt in messages)
+            prompts = []
+            for message in data["messages"]:
+                if message["role"] == "user":
+                    content = message["content"]
+                    texts = [content] if isinstance(content, str) else [part.get("text") for part in content]
+                    prompts.extend(text for text in texts if text in (ORIGINAL, FOLLOWUP))
+            prompts = tuple(prompts)
             if "context summarization assistant" in messages:
                 requests.append(("summary", prompts, SUMMARY in messages))
                 tokens, answer = 20, SUMMARY
@@ -159,7 +174,7 @@ def run(binary, delayed, mode="rpc"):
                     settings["compaction"]["enabled"] = True
                     settings_path.write_text(json.dumps(settings))
                     if delayed in (ORIGINAL, FOLLOWUP):
-                        return run_json_delayed(command, env, root, requests, recorded_hooks)
+                        return run_json_delayed(command, env, root, requests, recorded_hooks, delayed)
                     result = subprocess.run([*command, ORIGINAL], env=env, cwd=root, stdin=subprocess.DEVNULL,
                                             capture_output=True, text=True, timeout=20)
                     assert result.returncode == 1, result
@@ -240,7 +255,7 @@ def expected(delayed):
     full_turn = ["agent_start", "agent_end", "agent_settled"]
     hooks = [] if delayed == "none" else [SEED, FOLLOWUP, ORIGINAL]
     if delayed == ORIGINAL:
-        requests.extend([("turn", (FOLLOWUP,), True), ("turn", (ORIGINAL, FOLLOWUP), True)])
+        requests.extend([("turn", (FOLLOWUP,), True), ("turn", (FOLLOWUP, ORIGINAL), True)])
         events.extend([*full_turn, "ack", *full_turn])
     elif delayed == FOLLOWUP:
         requests.extend([("turn", (ORIGINAL,), True), ("turn", (ORIGINAL, FOLLOWUP), True)])
@@ -263,7 +278,8 @@ def expected_json(delayed):
     if delayed == FOLLOWUP:
         # The original turn settles first and releases the follow-up hook.
         # Single-shot disposal has already unsubscribed from the session,
-        # so the follow-up reaches the provider without new boundaries.
+        # so the transport uses the last persisted history on its next request.
+        requests[-1] = ("turn", (ORIGINAL,), True)
         boundaries = ["compaction_start", "compaction_end",
                       "agent_start", "agent_end", "agent_settled"]
         return requests, boundaries, hooks

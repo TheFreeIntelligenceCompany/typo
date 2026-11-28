@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1214 normalized keys
+- Rust tests indexed: 1231 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -5692,16 +5692,16 @@ Cases in `packages/tui/test/visible-width.test.ts`:
 - L17 `measures styled non-ASCII text` → **REVIEWED** src/width.rs::upstream_suite_adapter
 - L22 `treats unterminated escape sequences as zero-width control characters` → **REVIEWED** src/width.rs::upstream_suite_adapter
 
-| `wheel-scroll.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
+| `wheel-scroll.test.ts` | 6 | PARTIAL | 6/0/0/0/0 |
 
 Cases in `packages/tui/test/wheel-scroll.test.ts`:
 
-- L11 `uses fixed line counts regardless of timing` → **UNVERIFIED** —
-- L18 `keeps one line per event in auto mode when the terminal already accelerates` → **UNVERIFIED** —
-- L23 `scales auto mode with wheel velocity` → **UNVERIFIED** —
-- L31 `does not accelerate bursts of events for a single notch` → **UNVERIFIED** —
-- L36 `resets acceleration on direction changes and pauses` → **UNVERIFIED** —
-- L43 `carries fractional lines between events` → **UNVERIFIED** —
+- L11 `uses fixed line counts regardless of timing` → **REVIEWED** src/wheel_scroll.rs::upstream_suite_adapter
+- L18 `keeps one line per event in auto mode when the terminal already accelerates` → **REVIEWED** src/wheel_scroll.rs::upstream_suite_adapter
+- L23 `scales auto mode with wheel velocity` → **REVIEWED** src/wheel_scroll.rs::upstream_suite_adapter
+- L31 `does not accelerate bursts of events for a single notch` → **REVIEWED** src/wheel_scroll.rs::upstream_suite_adapter
+- L36 `resets acceleration on direction changes and pauses` → **REVIEWED** src/wheel_scroll.rs::upstream_suite_adapter
+- L43 `carries fractional lines between events` → **REVIEWED** src/wheel_scroll.rs::upstream_suite_adapter
 
 | `word-navigation.test.ts` | 19 | RUST | 19/0/0/0/0 |
 
@@ -5760,10 +5760,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1608
+- REVIEWED: 1614
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3194
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3436 entries)
+- UNVERIFIED: 3188
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3430 entries)
 

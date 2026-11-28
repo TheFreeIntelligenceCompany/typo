@@ -11,6 +11,8 @@ pub(crate) mod markdown;
 mod scoped_models;
 #[cfg(any(unix, windows))]
 pub(crate) mod settings;
+#[cfg(any(unix, windows))]
+mod settings_thinking;
 mod share;
 mod startup;
 pub(crate) mod transcript;

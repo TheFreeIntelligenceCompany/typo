@@ -480,6 +480,11 @@ pub(crate) struct SettingRow {
     pub current: String,
 }
 
+/// Score text with Pi's preference-picker fuzzy token rules.
+pub(crate) fn filter_score(query: &str, text: &str) -> Option<i64> {
+    Query::parse_filter(query).score(text)
+}
+
 /// Applies changes made in [`settings_menu`]. A handler is one mutable borrow
 /// of the owning state, which lets a submenu reuse the same terminal.
 pub(crate) trait SettingsHandler {
@@ -548,7 +553,9 @@ pub fn settings_menu(
                             }
                         }
                         SettingChoices::Static(values) => {
-                            let next = values.iter().position(|&v| v == row.current)
+                            let next = values
+                                .iter()
+                                .position(|&v| v == row.current)
                                 .map_or(0, |n| (n + 1) % values.len());
                             row.current = handler.change(i, values[next])?;
                         }

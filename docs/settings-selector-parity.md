@@ -37,6 +37,7 @@ process starts.
 | Default project trust | `defaultProjectTrust` | `ask`, `always`, `never` (`ask`) shown as `Ask`, `Always trust`, `Never trust` | Updates trust fallback immediately for undecided projects; read on the next startup. Loaded from **global** settings only, matching Pi. |
 | Double-escape action | `doubleEscapeAction` | `tree`, `fork`, `none` (`tree`) | Next double Escape on an empty editor. |
 | Tree filter mode | `treeFilterMode` | `default`, `no-tools`, `user-only`, `labeled-only`, `all` (`default`) | Next `/tree` invocation. |
+| Default thinking level per model | `modelThinkingLevels` | `none`, `N configured` (default `none`); a two-step submenu sets or clears one exact `provider/modelId` key | Persists immediately and applies to the current session when the edited model is active. See [settings-thinking-parity.md](settings-thinking-parity.md). |
 | TUI mode | `tuiMode` | `regular`, `fullscreen` (`fullscreen`) | Immediately switches the editor/alternate-screen mode after `/settings` returns, prints ` TUI mode: <mode>`, recreates the editor, and redraws the transcript. Also the startup default when `--tui-mode` is absent. |
 | Fullscreen exit output | `fullscreenExitOutput` | `transcript`, `resume-hint` (`transcript`) | Next fullscreen exit. |
 | Fullscreen scrollbar | `fullscreenScrollbar` | `auto`, `always`, `hidden` (`auto`) | Next render; the editor scrollbar is reconfigured before the next prompt. |
@@ -76,11 +77,18 @@ These Pi controls still require implementation and verification.
 | Collapse changelog | No changelog auto-display/collapse state to control. |
 | Install telemetry | Native build has no install telemetry or update-install prompt. |
 | Warnings toggles | No corresponding startup warning subsystem/toggles. |
-| Per-model thinking overrides | Native thinking selection is session/model-driven without Pi's per-model override table. |
 | Hardware cursor | Native editor draws a software cursor and does not switch cursor rendering modes. |
 | Clear-on-shrink | No clear-on-shrink status-region behaviour to configure. |
 | Fullscreen copy on select | Fullscreen renderer has no mouse reporting, drag selection, or OSC 52 selection-copy path. |
 | Fullscreen wheel scrolling | Fullscreen renderer has no mouse-wheel input path; scrolling uses keys. |
+
+## Per-model thinking submenu
+
+Enter on **Default thinking level per model** opens Pi's two-step stepped
+submenu: a searchable model list, then the model's supported thinking levels
+plus a clear row. The model key is the exact `provider/modelId` reference. The
+submenu and its request-level effects are covered by
+[settings-thinking-parity.md](settings-thinking-parity.md).
 
 ## Theme navigation
 

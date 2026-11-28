@@ -3,7 +3,7 @@
 //! Labels, order, values, and defaults follow Pi 1.0.0's settings selector.
 //! Controls for features the native harness does not implement (Mermaid,
 //! cache-miss notices, changelog collapsing, install telemetry, warning
-//! toggles, per-model thinking overrides, hardware cursor, clear-on-shrink,
+//! toggles, hardware cursor, clear-on-shrink,
 //! fullscreen drag-selection/copy-on-select, and mouse-wheel line scaling) are
 //! intentionally absent: exposing a value that cannot affect behavior would
 //! make the selector lie.
@@ -210,6 +210,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Text,
     },
     Setting {
+        id: "model-thinking",
+        path: &["modelThinkingLevels"],
+        label: "Default thinking level per model",
+        description: "Override the default thinking level for specific models. Shift+Tab cycles in-session.",
+        choices: Choices::Submenu,
+        kind: Kind::Text,
+    },
+    Setting {
         id: "tui-mode",
         path: &["tuiMode"],
         label: "TUI mode",
@@ -271,6 +279,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         .into(),
         "double-escape-action" => settings.double_escape_action.clone(),
         "tree-filter-mode" => settings.tree_filter_mode.clone(),
+        "model-thinking" => super::settings_thinking::summary(agent),
         "tui-mode" => if settings.fullscreen {
             "fullscreen"
         } else {
@@ -311,6 +320,10 @@ impl SettingsHandler for Handler<'_> {
 
     fn submenu(&mut self, index: usize, term: &mut Terminal) -> Result<Option<String>, Error> {
         match self.active[index].id {
+            "model-thinking" => {
+                super::settings_thinking::show(self.agent, self.sink, term)?;
+                Ok(Some(value(self.agent, self.active[index])))
+            }
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;

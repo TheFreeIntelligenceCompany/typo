@@ -60,7 +60,7 @@ Without an explicit model, the CLI restores an authenticated session model, then
 
 Use `--models "provider/model:high,provider/other*"` to choose the models available to the terminal selector and RPC cycling. Patterns run in order, and each model keeps its first matching thinking level. The `enabledModels` setting supplies the list when the flag is omitted. A new session uses its configured default model if the list includes it, otherwise it starts with the first match.
 
-Use `--thinking high` to request a reasoning level. The CLI selects a level supported by the model and saves the effective level with the session. The agent directory’s `settings.json` supports `defaultThinkingLevel`, `modelThinkingLevels` keyed by `provider/model`, and `thinkingBudgets`.
+Use `--thinking high` to request a reasoning level. The CLI selects a level supported by the model and saves the effective level with the session. The agent directory’s `settings.json` supports `defaultThinkingLevel`, `modelThinkingLevels` keyed by `provider/model`, and `thinkingBudgets`. Use `/settings` and **Default thinking level per model** to edit per-model overrides.
 
 Transient provider failures use exponential backoff. The `retry` settings object accepts `enabled`, `maxRetries`, `baseDelayMs`, and `maxAgentDelayMs`. RPC clients can change the saved retry setting with `set_auto_retry`, including during a turn, or cancel a pending delay with `abort_retry`.
 

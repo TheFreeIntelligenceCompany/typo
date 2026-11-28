@@ -6697,8 +6697,14 @@ esac"#;
         ),
     )
     .unwrap();
+    // Each session discovers direct servers asynchronously. A settled model turn
+    // has observed its catalog, while the switch acknowledgement can arrive earlier.
+    c.send(object! {"type":"prompt",message:"inspect the initial catalog"});
+    c.until("type", "agent_settled");
     c.send(object! {"type":"switch_session",id:"disk",sessionPath:path.to_str().unwrap()});
     assert_eq!(c.until("id", "disk")["success"], true);
+    c.send(object! {"type":"prompt",message:"inspect the switched catalog"});
+    c.until("type", "agent_settled");
     assert_eq!(
         fs::read_to_string(c.dir.join("challenges")).unwrap(),
         "attempt\nattempt\n"

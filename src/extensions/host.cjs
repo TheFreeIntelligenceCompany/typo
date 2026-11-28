@@ -1558,6 +1558,12 @@ export default exports_value;
         ["@earendil-works/pi-ai/compat", piAi],
         ["@mariozechner/pi-ai", `export * from "@earendil-works/pi-ai/compat";`],
         ["@mariozechner/pi-ai/compat", `export * from "@earendil-works/pi-ai/compat";`],
+        ["@earendil-works/pi-ai/api/llama-cpp-classify",
+            `export const {answerFromProbabilities, classify, labelProbabilities,
+                llamaServerRoot, peakConfidence, renderQuestion}
+                = globalThis[Symbol.for("pi-port.llama-classify")];`],
+        ["@mariozechner/pi-ai/api/llama-cpp-classify",
+            `export * from "@earendil-works/pi-ai/api/llama-cpp-classify";`],
         ["@earendil-works/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@mariozechner/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@earendil-works/pi-ai/providers/all", providersAll],
@@ -2928,6 +2934,8 @@ async function initialize(request) {
         globalThis[Symbol.for("pi-port.faux-rpc")]=fauxRequest;
         globalThis[Symbol.for("pi-port.registry-operation")] = (name, model, context, options) =>
             registryOperation(name, model, context, options, undefined, true);
+        const llamaClassifyUrl = "data:text/javascript;base64," + Buffer.from(request.llamaClassify).toString("base64");
+        globalThis[Symbol.for("pi-port.llama-classify")] = await import(llamaClassifyUrl);
         const tuiUrl = "data:text/javascript;base64," + Buffer.from(request.renderComponents).toString("base64");
         installModuleHooks(request, transcriptUrl, tuiUrl);
         customUi=await import("data:text/javascript;base64,"+Buffer.from(request.customUi).toString("base64"));

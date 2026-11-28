@@ -1,0 +1,114 @@
+{
+  "suite": "packages/ai/test/llama-cpp-classify.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/llama-classifier-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--audit"
+  ],
+  "cases": [
+    {
+      "title": "answers choice, bool and score questions from label log-probabilities",
+      "line": 117,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "repeats the state around all questions and ends with this question's labels",
+      "line": 157,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "shares everything before the final question across the questions of a request",
+      "line": 201,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "divides label log-probabilities by the temperature",
+      "line": 216,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "rejects non-positive temperatures before sending requests",
+      "line": 229,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "retries deeper readouts when a label is missing and fails without inventing zeros",
+      "line": 238,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "closes a reasoning block the template leaves open",
+      "line": 257,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "reads labels in reply position and rejects labels that are not one token",
+      "line": 269,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "caches label tokens per server and model",
+      "line": 292,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "validates option counts before sending requests",
+      "line": 306,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "passes completion payloads and responses through the request hooks",
+      "line": 325,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "reports server errors and cancellation",
+      "line": 352,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "rejects models for other classifier APIs",
+      "line": 373,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "derives the server root from OpenAI-compatible base URLs",
+      "line": 381,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    },
+    {
+      "title": "computes TypeSafe's confidence and expected scores",
+      "line": 387,
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-suite.py"
+    }
+  ],
+  "supplemental": [
+    {
+      "title": "separates cached label IDs by server root and model ID",
+      "status": "verified",
+      "evidence": "tests/reference/llama-classifier-reporter.ts"
+    }
+  ]
+}

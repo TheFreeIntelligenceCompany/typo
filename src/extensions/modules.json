@@ -44,5 +44,8 @@
   ],
   "assistantMessageFrames": [
     "vendor/pi-ai/assistant-message-frame.mjs"
+  ],
+  "llamaClassify": [
+    "src/extensions/llama-classify.mjs"
   ]
 }

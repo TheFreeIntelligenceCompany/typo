@@ -1,0 +1,168 @@
+# Terminal images
+
+Pi 1.0.0 renders tool-result images as inline Kitty or iTerm2 images and falls
+back to a text indicator when the terminal cannot show them. The Rust port
+implements both encoders natively and mirrors the same rendering path for
+extensions. This document describes the observable behavior and where each
+piece is wired.
+
+## Settings and precedence
+
+The stored `terminal` object is read before extensions initialize and again
+after project settings are merged. The relevant fields are:
+
+| Setting | Meaning |
+| --- | --- |
+| `terminal.images` | `"kitty"`, `"iterm2"`, or `false`. `true` or an unknown value leaves auto-detection in charge. |
+| `terminal.trueColor` | Boolean override for 24-bit color. |
+| `terminal.hyperlinks` | Boolean override for OSC 8 hyperlinks. |
+| `terminal.showImages` | Whether images (or their text fallbacks) appear in the transcript. |
+| `terminal.imageWidthCells` | Maximum image width in terminal cells. |
+
+`PI_IMAGE_PROTOCOL` (`kitty`, `iterm2`, `none`/`0`) and `PI_TRUE_COLOR` /
+`PI_HYPERLINKS` remain environment-level overrides. Stored `terminal.images`
+is applied after the environment settings, so it takes precedence over
+`PI_IMAGE_PROTOCOL`; see `ImageProtocol::detect` and
+`configure_from_settings` in [src/terminal_image.rs](../src/terminal_image.rs).
+
+The official `/settings` selector does **not** expose a protocol, true-color,
+or hyperlink row. It exposes `show-images` and `image-width`; those two are
+applied live. Protocol/true-color/hyperlink changes are picked up from stored
+settings on startup or reload.
+
+## Detection and encoders
+
+[src/terminal_image.rs](../src/terminal_image.rs) contains the native port of
+the TUI image module:
+
+- `detect_capabilities` / `get_capabilities` negotiate Kitty and iTerm2 from
+  the environment, including the tmux hyperlink probe and the `PI_*`
+  overrides.
+- `encode_kitty` chunks base64 payloads, emits `C=1` when Pi wants Kitty to
+  reserve rows, and registers image metadata used to avoid leaking placements.
+- `encode_iterm2` emits `inline=1`, the decoded byte size, width/height
+  metadata, and the base64 payload.
+- `get_image_dimensions` handles PNG, JPEG, GIF, and WebP; the `Image`
+  component uses the native `calculateImageCellSize` logic and the Rust
+  renderer's width calculation.
+- `Image::render_for(images, width)` is the explicit-protocol entry point used
+  by the transcript. It does not re-read capabilities behind the caller's
+  back.
+
+`effective_capabilities(fullscreen)` is the single layout-aware view: iTerm2
+images are dropped while the alternate screen is active, while Kitty remains
+available. This is used by both the native transcript and the extension host.
+
+## Transcript behavior
+
+[src/interactive/transcript.rs](../src/interactive/transcript.rs) centralizes
+image handling in `Images`:
+
+- `Images::for_agent` snapshots `showImages`, `imageWidthCells`, and the
+  unfiltered protocol from the agent settings.
+- `protocol_for(fullscreen)` applies `showImages` and the fullscreen
+  suppression at render time, so a live layout switch cannot leave a stale
+  iTerm2 protocol behind.
+- `fallbacks` renders Pi's text form, for example
+  `[Image: [image/png] 20x20]`.
+- `rendered` inserts the same spacer-before-image structure as Pi. Kitty's
+  `C=1` reserves one empty row per image row. iTerm2 emits cursor-up on the
+  last reserved row and, for multi-row images, leaves one additional empty row
+  so the following transcript line cannot overwrite the image.
+- `decorate` appends image rows when the protocol is usable, otherwise appends
+  the fallback. It is called from the native `tool_result` renderer and from
+  the saved/live extension-renderer paths. The fallback is only appended when
+  the renderer output does not already contain it.
+
+Fallbacks are therefore shown when images are disabled, when the terminal has
+no image protocol, and for iTerm2 in fullscreen mode. They are not inserted
+next to a successful Kitty/iTerm2 placement. Fallback text is valid for both
+regular and fullscreen mode.
+
+## Extension host
+
+[src/extensions/terminal-image.mjs](../src/extensions/terminal-image.mjs) is the
+vendored, transpiled mirror of the pinned upstream module. It exports `Image`,
+`getCapabilities`, `detectCapabilities`, the encoders, dimension readers, and
+the cache controls. The host concatenates it with the render-component and key
+modules in [build.rs](../build.rs).
+
+The Rust host sends a capability snapshot in the extension initialize request
+and on `terminal_capabilities` updates. Both paths call
+`setHostTerminalCapabilities`, which applies the snapshot through
+`setCapabilityOverrides`. The snapshot is computed with
+`effective_capabilities(fullscreen)`, so extension renderers see:
+
+- `images: "kitty"` in regular and fullscreen Kitty sessions;
+- `images: "iterm2"` in regular iTerm2 sessions;
+- `images: null` in fullscreen iTerm2 sessions and when images are disabled.
+
+A live `/settings` change to `tui-mode` recomputes the snapshot and sends a
+`terminal_capabilities` update. No protocol/true-color/hyperlink row is added
+to `/settings`; doing so would diverge from official Pi.
+
+## Fallback format
+
+`imageFallback` produces `[Image: <mime> <width>x<height>]`, with the mime type
+itself bracketed by the outer `[Image: ...]`. For the 20x20 PNG used by the
+tests, the exact string is:
+
+```text
+[Image: [image/png] 20x20]
+```
+
+Filename links are only emitted when hyperlinks are available.
+
+## Verification
+
+Pinned native/oracle suite:
+
+```bash
+python3 tests/reference/terminal-image-suite.py \
+  --upstream /path/to/pinned/pi \
+  --output /tmp/terminal-image-result.json
+```
+
+The suite drives Pi's own pinned image cases through the Rust adapter. The last
+recorded run verified 73 cases with 149 adapter calls.
+
+Vendored JavaScript behavior suite:
+
+```bash
+node --test tests/reference/terminal-image-js-suite.mjs
+```
+
+The 17 tests cover detection, `PI_*` and host overrides, Kitty chunking,
+iTerm2 encoding, dimensions, `renderImage`, the `Image` component, fallback
+selection, `isImageLine`, and cell sizing.
+
+True-PTY differential:
+
+```bash
+python3 tests/reference/terminal-image-pty.py \
+  /path/to/pinned/pi/packages/coding-agent/dist/cli.js \
+  target/debug/pi-port
+```
+
+The eight scenarios cover Kitty and iTerm2 in regular and fullscreen mode,
+images disabled, `showImages: false`, and the extension capability snapshot in
+regular Kitty and fullscreen iTerm2. The harness checks the transmitted PNG payload and header, the exact fallback
+text and its position in the transcript.
+
+Rust unit tests:
+
+```bash
+cargo test --bin pi-port interactive::transcript::tests
+cargo test --bin pi-port terminal_image::
+```
+
+The transcript regressions cover fallback-only behavior, Kitty's reserved
+rows, and iTerm2's last-row cursor-up plus fullscreen suppression.
+
+## Verification limits
+
+The PTY check compares the emitted protocol, fallback text and ordering for a
+saved tool result. Stable Kitty image IDs across repeated repaints, crop/delete
+sequences after scrolling, and non-PNG conversion still need comparisons in
+the running CLI. The Rust suite separately exercises the image component and
+its metadata operations against the pinned TypeScript assertions.

@@ -2679,6 +2679,9 @@ function mcpServerApi(path, local) {
 }
 
 async function initialize(request) {
+    if (request.terminalCapabilities) {
+        globalThis[Symbol.for("pi-port.terminal-capabilities")] = request.terminalCapabilities;
+    }
     if (!modulesInstalled) {
         const sources = require("node:zlib").inflateRawSync(Buffer.from(request.modules, "base64"));
         Object.assign(request, JSON.parse(sources.toString("utf8")));
@@ -2702,6 +2705,7 @@ async function initialize(request) {
         globalThis[Symbol.for("pi-port.editor-components")]=componentTools;
         modulesInstalled = true;
     }
+    componentTools?.setHostTerminalCapabilities?.(request.terminalCapabilities);
     componentBindings=request.componentBindings;
     globalThis[Symbol.for("pi-port.select-keybindings")] =
         customUi.createKeybindings(componentBindings,componentTools.matchesKey);
@@ -3811,6 +3815,11 @@ async function handle(request) {
         return;
     }
     if (request.op === "add_themes") { themeApi.addThemes(request.themes); return; }
+    if (request.op === "terminal_capabilities") {
+        globalThis[Symbol.for("pi-port.terminal-capabilities")] = request.capabilities;
+        componentTools?.setHostTerminalCapabilities?.(request.capabilities);
+        return;
+    }
     try {
         if(request.op==="editor_event"){
             send({result:editorEvent(request)});

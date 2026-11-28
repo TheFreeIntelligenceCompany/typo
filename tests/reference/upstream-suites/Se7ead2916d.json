@@ -1,0 +1,549 @@
+{
+  "suite": "packages/tui/test/terminal-image.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-node-suite.mjs",
+    "{suite}",
+    "--shim",
+    "tests/reference/terminal-image-suite.mjs",
+    "--",
+    "{rust_tests}",
+    "terminal_image::tests::upstream_suite_adapter",
+    "--ignored",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "title": "should detect iTerm2 image escape sequence at start of line",
+      "line": 74,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"\\x1b]1337;File=size=100,100;inline=1:base64encodeddata==\\x07\") is true"
+    },
+    {
+      "title": "should detect iTerm2 image escape sequence with text before it",
+      "line": 80,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"Some text \\x1b]1337;File=size=100,100;inline=1:base64data==\\x07 more text\") is true"
+    },
+    {
+      "title": "should detect iTerm2 image escape sequence in middle of long line",
+      "line": 86,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line of a long line with an inline OSC 1337 payload in the middle is true"
+    },
+    {
+      "title": "should detect iTerm2 image escape sequence at end of line",
+      "line": 93,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"Regular text ending with \\x1b]1337;File=inline=1:base64data==\\x07\") is true"
+    },
+    {
+      "title": "should detect minimal iTerm2 image escape sequence",
+      "line": 98,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"\\x1b]1337;File=:\\x07\") is true, so an empty parameter list still detects"
+    },
+    {
+      "title": "should detect Kitty image escape sequence at start of line",
+      "line": 105,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line of a transmission plus placement Kitty pair at column 0 is true"
+    },
+    {
+      "title": "should detect Kitty image escape sequence with text before it",
+      "line": 111,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"Output: \\x1b_Ga=T,f=100;data...\\x1b\\\\\\x1b_Gm=i=1;\\x1b\\\\\") is true"
+    },
+    {
+      "title": "should detect Kitty image escape sequence with padding",
+      "line": 117,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line of a padded Kitty pair (leading and trailing spaces) is true"
+    },
+    {
+      "title": "should detect image sequences in very long lines (304k+ chars)",
+      "line": 125,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line of a 300k+ character line holding an OSC 1337 payload is true without truncation"
+    },
+    {
+      "title": "should detect image sequences when terminal doesn't support images",
+      "line": 142,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"Read image file [image/jpeg]\\x1b]1337;File=inline=1:base64data==\\x07\") is true"
+    },
+    {
+      "title": "should detect image sequences with ANSI codes before them",
+      "line": 149,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"\\x1b[31mError output \\x1b]1337;File=inline=1:image==\\x07\") is true"
+    },
+    {
+      "title": "should detect image sequences with ANSI codes after them",
+      "line": 155,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line of a Kitty pair followed by \\x1b[0m reset text is true"
+    },
+    {
+      "title": "should not detect images in plain text lines",
+      "line": 162,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"This is just a regular text line without any escape sequences\") is false"
+    },
+    {
+      "title": "should not detect images in lines with only ANSI codes",
+      "line": 167,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line of SGR-coloured text (\\x1b[31m/\\x1b[32m) is false"
+    },
+    {
+      "title": "should not detect images in lines with cursor movement codes",
+      "line": 172,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"\\x1b[1A\\x1b[2KLine cleared and moved up\") is false"
+    },
+    {
+      "title": "should not detect images in lines with partial iTerm2 sequences",
+      "line": 177,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"Some text with ]1337;File but missing ESC at start\") is false"
+    },
+    {
+      "title": "should not detect images in lines with partial Kitty sequences",
+      "line": 183,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"Some text with _G but missing ESC at start\") is false"
+    },
+    {
+      "title": "should not detect images in empty lines",
+      "line": 189,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"\") is false"
+    },
+    {
+      "title": "should not detect images in lines with newlines only",
+      "line": 193,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"\\n\") and is_image_line(\"\\n\\n\") are both false"
+    },
+    {
+      "title": "should detect images when line has both Kitty and iTerm2 sequences",
+      "line": 200,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "a line holding a Kitty pair and an OSC 1337 payload is true"
+    },
+    {
+      "title": "should detect image in line with multiple text and image segments",
+      "line": 205,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "a line with two OSC 1337 payloads separated by text is true"
+    },
+    {
+      "title": "should not falsely detect image in line with file path containing keywords",
+      "line": 210,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "is_image_line(\"/path/to/File_1337_backup/image.jpg\") is false"
+    },
+    {
+      "title": "defaults to hyperlinks: false for unknown terminals",
+      "line": 219,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "detect_capabilities() with every capability env var unset yields hyperlinks false and images null"
+    },
+    {
+      "title": "applies environment overrides",
+      "line": 227,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "PI_HYPERLINKS=1/PI_IMAGE_PROTOCOL=kitty/PI_TRUE_COLOR=1 yields {kitty, true, true}; TERM_PROGRAM=iterm.app with PI_* = 0/none/0 yields {null, false, false}"
+    },
+    {
+      "title": "preserves auto-detection for auto environment overrides",
+      "line": 240,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=ghostty with all three PI_* overrides set to auto still detects {kitty, true, true}"
+    },
+    {
+      "title": "applies and clears programmatic overrides",
+      "line": 255,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "setCapabilityOverrides({null,false,false}) makes get_capabilities() return that object; an empty override falls back to the detected {kitty, true, true}"
+    },
+    {
+      "title": "bypasses the tmux probe when hyperlinks are overridden",
+      "line": 269,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "inside tmux with PI_HYPERLINKS=1 the probe callback is never invoked and caps stay {kitty, true}"
+    },
+    {
+      "title": "enables hyperlinks under tmux when the client forwards them",
+      "line": 284,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "inside tmux with TERM_PROGRAM=ghostty a probe returning true gives hyperlinks true and images null"
+    },
+    {
+      "title": "disables hyperlinks under tmux when the client does not forward them",
+      "line": 292,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "the same environment with a probe returning false gives hyperlinks false and images null"
+    },
+    {
+      "title": "checks tmux capability when TERM starts with 'tmux'",
+      "line": 300,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM=tmux-256color consults the probe: true gives hyperlinks true, false gives hyperlinks false"
+    },
+    {
+      "title": "forces hyperlinks: false when TERM starts with 'screen'",
+      "line": 311,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM=screen-256color forces hyperlinks false and images null without probing"
+    },
+    {
+      "title": "enables hyperlinks for Ghostty",
+      "line": 319,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=ghostty alone gives hyperlinks true"
+    },
+    {
+      "title": "does not disable Ghostty images solely because cmux is present",
+      "line": 326,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=ghostty with CMUX_WORKSPACE_ID set keeps images kitty and hyperlinks true"
+    },
+    {
+      "title": "enables hyperlinks for Kitty",
+      "line": 334,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "KITTY_WINDOW_ID=1 gives hyperlinks true"
+    },
+    {
+      "title": "enables hyperlinks for WezTerm",
+      "line": 341,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "WEZTERM_PANE=0 gives hyperlinks true"
+    },
+    {
+      "title": "enables images and hyperlinks for Warp via TERM_PROGRAM",
+      "line": 348,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=WarpTerminal gives {kitty, trueColor true, hyperlinks true}"
+    },
+    {
+      "title": "enables images and hyperlinks for Warp via WARP_SESSION_ID",
+      "line": 357,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "WARP_SESSION_ID alone gives {kitty, trueColor true, hyperlinks true}"
+    },
+    {
+      "title": "enables images and hyperlinks for Warp via WARP_TERMINAL_SESSION_UUID",
+      "line": 366,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "WARP_TERMINAL_SESSION_UUID alone gives {kitty, trueColor true, hyperlinks true}"
+    },
+    {
+      "title": "disables images for Warp inside tmux",
+      "line": 375,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "Warp inside tmux (TERM=tmux-256color) keeps hyperlinks true but drops images to null"
+    },
+    {
+      "title": "enables hyperlinks for iTerm2",
+      "line": 390,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=iterm.app gives hyperlinks true"
+    },
+    {
+      "title": "enables hyperlinks for VSCode",
+      "line": 397,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=vscode gives hyperlinks true"
+    },
+    {
+      "title": "enables Alacritty capabilities for Zed",
+      "line": 404,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM_PROGRAM=zed yields exactly {images null, trueColor true, hyperlinks true}"
+    },
+    {
+      "title": "enables truecolor and hyperlinks for Windows Terminal outside multiplexers",
+      "line": 410,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "WT_SESSION with TERM=xterm-256color gives trueColor true, hyperlinks true, images null"
+    },
+    {
+      "title": "enables truecolor without hyperlinks for JetBrains terminal",
+      "line": 419,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERMINAL_EMULATOR=JetBrains-JediTerm gives trueColor true, hyperlinks false, images null"
+    },
+    {
+      "title": "does not inherit Windows Terminal truecolor through tmux",
+      "line": 428,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "WT_SESSION inside tmux with a false probe gives trueColor false, hyperlinks false, images null"
+    },
+    {
+      "title": "trusts explicit truecolor hints through tmux",
+      "line": 437,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "COLORTERM=truecolor inside tmux keeps trueColor true while hyperlinks stay false"
+    },
+    {
+      "title": "detects truecolor from direct-color TERM values",
+      "line": 446,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "TERM=xterm-direct gives trueColor true"
+    },
+    {
+      "title": "includes the decoded payload size in OSC 1337 metadata",
+      "line": 454,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "encode_i_term2(\"AAAA\", {width 2, height \"auto\"}) is \"\\x1b]1337;File=inline=1;size=3;width=2;height=auto:AAAA\\x07\" with the decoded length 3"
+    },
+    {
+      "title": "can request no terminal-side cursor movement",
+      "line": 461,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "encode_kitty(\"AAAA\", {columns 2, rows 2, moveCursor false}) starts with \"\\x1b_Ga=T,f=100,q=2,C=1,c=2,r=2;\""
+    },
+    {
+      "title": "suppresses Kitty replies for delete commands",
+      "line": 466,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "delete_kitty_image(42) is \"\\x1b_Ga=d,d=I,i=42,q=2\\x1b\\\\\", delete_all_kitty_images() is \"\\x1b_Ga=d,d=A,q=2\\x1b\\\\\" and delete_all_kitty_placements() is \"\\x1b_Ga=d,d=a,q=2\\x1b\\\\\""
+    },
+    {
+      "title": "preserves renderImage's default terminal-side cursor movement",
+      "line": 472,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "render_image of 20x20 px on 10x10 cells at maxWidthCells 2 gives rows 2 and no \",C=1,\""
+    },
+    {
+      "title": "can opt renderImage into no terminal-side cursor movement",
+      "line": 486,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "the same call with moveCursor false gives rows 2 and a sequence containing \",C=1,\""
+    },
+    {
+      "title": "registers metadata and crops a partially visible placement",
+      "line": 500,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "render_image 100x100 px, maxWidthCells 3, imageId 42 registers {imageId 42, columns 3, rows 3, widthPx 100, heightPx 100} and crop(2, 1) contains \"y=66,h=34,r=1\""
+    },
+    {
+      "title": "creates placement-only commands for uploaded and cropped images",
+      "line": 524,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "an 8192-byte transmission cropped at row 2 of 3 yields transmissionBytes line.length-10, estimatedDecodedBytes 40000 and sequence \"\\x1b_Ga=p,q=2,C=1,c=3,i=42,y=66,h=34,r=1\\x1b\\\\\""
+    },
+    {
+      "title": "honors maxHeightCells by reducing rendered width",
+      "line": 542,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "render_image 10x100 px with maxHeightCells 5 gives rows 5 and a sequence containing \",c=1,r=5\""
+    },
+    {
+      "title": "caps Image component height to a square pixel box by default",
+      "line": 556,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "Image(10x100 px, maxWidthCells 10).render(12) yields 5 lines and \",c=1,r=5\" on the first"
+    },
+    {
+      "title": "places image sequence on first line with empty padding rows",
+      "line": 576,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "Image(20x20 px, maxWidthCells 2).render(4) starts with \\x1b_G, carries \",C=1,\" and \",i=<allocated id>\", ends with \\x1b\\\\ and pads with a single empty line"
+    },
+    {
+      "title": "truncates long image fallback lines to render width",
+      "line": 601,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "a very long home-prefixed filename rendered at width 40 keeps visible width <= 40 and shows both \"...\" and \"~\""
+    },
+    {
+      "title": "reserves at least one Kitty row for thin images",
+      "line": 643,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "render_image 1200x12 px at 9x18 cells, maxWidthCells 60 gives rows 1 and \",c=60,r=1;\""
+    },
+    {
+      "title": "keeps Kitty placement, reserved lines, and cropping metadata consistent across width changes",
+      "line": 651,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "Image(615x86, maxWidthCells 60, imageId 8938).render(62) reserves 4 lines with \",c=60,r=4,i=8938;\", registers the 615x86 metadata, crops to \"y=21,h=44,r=2\" and re-renders at 32 as 2 lines of \",c=30,r=2,i=8938;\""
+    },
+    {
+      "title": "keeps the ceiling placement when rounding down would increase distortion",
+      "line": 683,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "render_image 615x86 px at 15x28 cells, maxWidthCells 60 keeps the ceiling: rows 5 and \",c=60,r=5;\""
+    },
+    {
+      "title": "keeps height-limited Kitty columns, reservations, and crop metadata consistent",
+      "line": 691,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "Image(400x900, maxWidthCells 30, imageId 8938).render(32) gives 15 lines of \",c=13,r=15,i=8938;\", crops to \"y=60,h=120,r=2\" and re-renders at 22 as 10 lines of \",c=9,r=10,i=8938;\""
+    },
+    {
+      "title": "chooses thin Kitty widths by proportions while keeping at least one column",
+      "line": 719,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "at 1x1 cells with maxWidthCells 30 and maxHeightCells 10, widths 1, 140 and 149 give columns 1, 1 and 2 (always at least one) with rows 10"
+    },
+    {
+      "title": "keeps iTerm2's ceiling width when height-limited",
+      "line": 740,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "render_image 400x900 px at 14x28 cells, maxWidthCells 30/maxHeightCells 15 gives 14 columns, 15 rows and \"\\x1b]1337;File=inline=1;size=3;width=14;height=auto:AAAA\\x07\""
+    },
+    {
+      "title": "keeps iTerm2's ceiling-based reserved lines and cursor offset",
+      "line": 749,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "Image(615x86, maxWidthCells 60).render(62) is four empty lines followed by \"\\x1b[4A\\x1b]1337;File=inline=1;size=3;width=60;height=auto:AAAA\\x07\""
+    },
+    {
+      "title": "shortens home-prefixed absolute paths without hyperlinks",
+      "line": 770,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "image_fallback(\"image/png\", 1280x720, ~/.pi/agent/shot.png) is \"[Image: ~/.pi/agent/shot.png [image/png] 1280x720]\""
+    },
+    {
+      "title": "wraps shortened absolute paths in OSC 8 file links when hyperlinks are enabled",
+      "line": 781,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "with hyperlinks enabled the 10x10 fallback contains \"\\x1b]8;;file://\" plus the absolute path and its visible text is \"[Image: ~/.pi/agent/shot.png [image/png] 10x10]\""
+    },
+    {
+      "title": "leaves bare basenames unchanged and does not hyperlink them",
+      "line": 799,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "a bare \"clankolas.png\" yields \"[Image: clankolas.png [image/png] 1x1]\" with no \"\\x1b]8;\""
+    },
+    {
+      "title": "omits filename segment when not provided",
+      "line": 810,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "image_fallback(\"image/png\", 8x6) is \"[Image: [image/png] 8x6]\""
+    },
+    {
+      "title": "wraps text in OSC 8 open and close sequences",
+      "line": 821,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "hyperlink(\"click me\", \"https://example.com\") is \"\\x1b]8;;https://example.com\\x1b\\\\click me\\x1b]8;;\\x1b\\\\\""
+    },
+    {
+      "title": "preserves ANSI styling inside the hyperlink",
+      "line": 826,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "a styled \"click me\" keeps its SGR bytes inside the OSC 8 open/close pair"
+    },
+    {
+      "title": "works with empty text",
+      "line": 834,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "hyperlink(\"\", \"https://example.com\") is the open sequence followed by the close sequence"
+    },
+    {
+      "title": "works with file:// URIs",
+      "line": 839,
+      "status": "verified",
+      "evidence": "src/terminal_image.rs::upstream_suite_adapter",
+      "check": "hyperlink(\"README.md\", \"file:///home/user/README.md\") contains both the URI and the text"
+    }
+  ],
+  "generated_cases": [],
+  "runner_milliseconds": {
+    "pi": 1968,
+    "adapter": 1409,
+    "rust": 1602
+  },
+  "seconds": 9.55,
+  "command": "node tests/reference/run-node-suite.mjs packages/tui/test/terminal-image.test.ts --shim tests/reference/terminal-image-suite.mjs -- {rust_tests} terminal_image::tests::upstream_suite_adapter --ignored --exact",
+  "production_path": "src/terminal_image.rs::render_image_in / encode_kitty / encode_iterm2 / image_fallback drive the same Kitty and iTerm2 escape sequences, cell sizing and OSC 8 links that Pi's TUI uses through src/terminal_image.rs; the Image component in the same module wraps them the way src/components/image.ts does",
+  "skipped": 0,
+  "generated": 0,
+  "setup_seconds": 1.759,
+  "oracle_milliseconds": 2166,
+  "notes": [
+    "The suite runs unmodified. tests/reference/terminal-image-suite.mjs binds the nineteen terminal-image.ts exports, the Image component and visibleWidth to src/terminal_image.rs, so Pi's own assertions decide every case.",
+    "Pass 1 runs the suite against Pi's TypeScript and records each call with its environment snapshot; pass 2 replays the recorded Rust answers through the same assertions. The runner fails on a skipped test, an empty call list or a case whose call count changes.",
+    "detectCapabilities is the only probe-owning API: both passes resolve the injected probe once, and the adapter independently recomputes whether Pi would invoke it from the recorded environment, so tmux probing cannot pass by luck.",
+    "Kitty image ids are allocated by the adapter, so image placement cases assert the id that render_image returned rather than a fixed number (the 8938 cases pin an explicit id).",
+    "Oracle: node --test --test-reporter=tap packages/tui/test/terminal-image.test.ts reported 73/73 passing with no skips, todos or failures in 2.166s."
+  ]
+}

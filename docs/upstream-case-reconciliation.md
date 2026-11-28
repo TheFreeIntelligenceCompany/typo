@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1164 normalized keys
+- Rust tests indexed: 1167 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -5379,7 +5379,84 @@ Cases in `packages/tui/test/terminal-colors.test.ts`:
 - L161 `resolves on DA1 with the replies that arrived, in query order` → **UNVERIFIED** —
 - L179 `reports late replies after a timeout and consumes them until DA1` → **UNVERIFIED** —
 
-| `terminal-image.test.ts` | 73 | PARTIAL | 0/0/0/0/73 |
+| `terminal-image.test.ts` | 73 | PARTIAL | 73/0/0/0/0 |
+
+Cases in `packages/tui/test/terminal-image.test.ts`:
+
+- L74 `should detect iTerm2 image escape sequence at start of line` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L80 `should detect iTerm2 image escape sequence with text before it` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L86 `should detect iTerm2 image escape sequence in middle of long line` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L93 `should detect iTerm2 image escape sequence at end of line` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L98 `should detect minimal iTerm2 image escape sequence` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L105 `should detect Kitty image escape sequence at start of line` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L111 `should detect Kitty image escape sequence with text before it` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L117 `should detect Kitty image escape sequence with padding` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L125 `should detect image sequences in very long lines (304k+ chars)` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L142 `should detect image sequences when terminal doesn't support images` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L149 `should detect image sequences with ANSI codes before them` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L155 `should detect image sequences with ANSI codes after them` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L162 `should not detect images in plain text lines` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L167 `should not detect images in lines with only ANSI codes` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L172 `should not detect images in lines with cursor movement codes` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L177 `should not detect images in lines with partial iTerm2 sequences` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L183 `should not detect images in lines with partial Kitty sequences` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L189 `should not detect images in empty lines` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L193 `should not detect images in lines with newlines only` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L200 `should detect images when line has both Kitty and iTerm2 sequences` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L205 `should detect image in line with multiple text and image segments` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L210 `should not falsely detect image in line with file path containing keywords` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L219 `defaults to hyperlinks: false for unknown terminals` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L227 `applies environment overrides` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L240 `preserves auto-detection for auto environment overrides` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L255 `applies and clears programmatic overrides` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L269 `bypasses the tmux probe when hyperlinks are overridden` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L284 `enables hyperlinks under tmux when the client forwards them` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L292 `disables hyperlinks under tmux when the client does not forward them` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L300 `checks tmux capability when TERM starts with 'tmux'` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L311 `forces hyperlinks: false when TERM starts with 'screen'` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L319 `enables hyperlinks for Ghostty` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L326 `does not disable Ghostty images solely because cmux is present` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L334 `enables hyperlinks for Kitty` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L341 `enables hyperlinks for WezTerm` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L348 `enables images and hyperlinks for Warp via TERM_PROGRAM` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L357 `enables images and hyperlinks for Warp via WARP_SESSION_ID` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L366 `enables images and hyperlinks for Warp via WARP_TERMINAL_SESSION_UUID` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L375 `disables images for Warp inside tmux` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L390 `enables hyperlinks for iTerm2` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L397 `enables hyperlinks for VSCode` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L404 `enables Alacritty capabilities for Zed` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L410 `enables truecolor and hyperlinks for Windows Terminal outside multiplexers` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L419 `enables truecolor without hyperlinks for JetBrains terminal` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L428 `does not inherit Windows Terminal truecolor through tmux` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L437 `trusts explicit truecolor hints through tmux` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L446 `detects truecolor from direct-color TERM values` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L454 `includes the decoded payload size in OSC 1337 metadata` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L461 `can request no terminal-side cursor movement` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L466 `suppresses Kitty replies for delete commands` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L472 `preserves renderImage's default terminal-side cursor movement` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L486 `can opt renderImage into no terminal-side cursor movement` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L500 `registers metadata and crops a partially visible placement` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L524 `creates placement-only commands for uploaded and cropped images` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L542 `honors maxHeightCells by reducing rendered width` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L556 `caps Image component height to a square pixel box by default` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L576 `places image sequence on first line with empty padding rows` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L601 `truncates long image fallback lines to render width` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L643 `reserves at least one Kitty row for thin images` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L651 `keeps Kitty placement, reserved lines, and cropping metadata consistent across width changes` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L683 `keeps the ceiling placement when rounding down would increase distortion` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L691 `keeps height-limited Kitty columns, reservations, and crop metadata consistent` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L719 `chooses thin Kitty widths by proportions while keeping at least one column` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L740 `keeps iTerm2's ceiling width when height-limited` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L749 `keeps iTerm2's ceiling-based reserved lines and cursor offset` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L770 `shortens home-prefixed absolute paths without hyperlinks` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L781 `wraps shortened absolute paths in OSC 8 file links when hyperlinks are enabled` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L799 `leaves bare basenames unchanged and does not hyperlink them` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L810 `omits filename segment when not provided` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L821 `wraps text in OSC 8 open and close sequences` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L826 `preserves ANSI styling inside the hyperlink` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L834 `works with empty text` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+- L839 `works with file:// URIs` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
+
 | `terminal.test.ts` | 22 | PARTIAL | 0/0/0/0/22 |
 | `truncate-to-width.test.ts` | 16 | PARTIAL | 15/0/0/0/1 |
 
@@ -5515,10 +5592,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1369
+- REVIEWED: 1442
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3410
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3675 entries)
+- UNVERIFIED: 3337
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3602 entries)
 

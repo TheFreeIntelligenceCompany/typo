@@ -546,6 +546,9 @@ impl Host {
     pub fn resize_widgets(&self, width: usize, height: usize) -> Result<(), Error> {
         self.send(&object! {op:"widget_resize",columns:width,rows:height})
     }
+    pub(crate) fn terminal_capabilities(&self, capabilities: Value) -> Result<(), Error> {
+        self.send(&object! {op:"terminal_capabilities",capabilities:capabilities})
+    }
     #[cfg(any(unix, windows))]
     pub(crate) fn footer_provider_count(&self, count: usize) -> Result<(), Error> {
         self.send(&object! {op:"footer_provider_count",count:count})
@@ -1724,6 +1727,13 @@ impl MarkdownTransformer {
 }
 
 impl Commands {
+    pub(crate) fn set_terminal_capabilities(&self, capabilities: Value) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.terminal_capabilities(capabilities)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn dispose_print_context(&self) -> Result<(), Error> {
         if let Some(host) = &self.host {
             host.send(&object! {op:"dispose_print_context"})?;
@@ -2287,6 +2297,14 @@ impl Extensions {
             crate::keybinding_config::load(&crate::resources::agent_dir()?)
                 .ok()
                 .unwrap_or(Value::Null);
+        let fullscreen = args.mode.is_none()
+            && args.tui_mode.as_deref().map_or_else(
+                || *resources.setting("tuiMode") != "regular",
+                |mode| mode == "fullscreen",
+            );
+        request["terminalCapabilities"] = crate::terminal_image::capabilities_json(
+            crate::terminal_image::effective_capabilities(fullscreen),
+        );
         request["themes"] = crate::export::extension_themes(resources, args);
         request["themeSetting"] = resources.initial_theme(args).into();
         request["themeAssetsDir"] = crate::resources::agent_dir()?

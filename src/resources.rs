@@ -659,6 +659,9 @@ impl Resources {
             project_settings: Value::Null,
             bootstrap_host: None,
         };
+        // Extensions must see the same stored terminal overrides as the
+        // native renderer. Project settings can refine this after trust.
+        crate::terminal_image::configure_from_settings(resources.setting("terminal"));
         let mut packages = crate::package_startup::Preparation::default();
         let extension_decision = if decision.is_none()
             && has_resources
@@ -700,6 +703,7 @@ impl Resources {
                 ));
             }
         }
+        crate::terminal_image::configure_from_settings(resources.setting("terminal"));
         if activate_packages && let Some(args) = args {
             packages.run(&mut resources, args)?;
         }

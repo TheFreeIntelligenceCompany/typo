@@ -133,16 +133,146 @@ fn tool_text(result: &Value) -> String {
     }
     result["content"]
         .members()
-        .filter_map(|part| match part["type"].as_str() {
-            Some("text") => part["text"].as_str().map(printable),
-            Some("image") => Some("[image]".to_owned()),
-            _ => None,
+        .filter_map(|part| {
+            (part["type"] == "text")
+                .then(|| part["text"].as_str())
+                .flatten()
+                .map(printable)
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn tool_result(result: &Value, error: bool, expanded: bool) -> String {
+/// The image settings and negotiated protocol a transcript render should use.
+/// `protocol` is the un-filtered stored/environment answer; fullscreen iTerm2
+/// suppression is applied per render so a live `/settings` mode switch cannot
+/// leave a stale protocol behind.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Images {
+    pub(crate) show: bool,
+    pub(crate) width_cells: usize,
+    pub(crate) protocol: Option<crate::terminal_image::ImageProtocol>,
+}
+
+impl Default for Images {
+    fn default() -> Self {
+        Self {
+            show: false,
+            width_cells: 60,
+            protocol: None,
+        }
+    }
+}
+
+impl Images {
+    pub(crate) fn for_agent(agent: &crate::agent::Agent) -> Self {
+        Self {
+            show: agent.settings.show_images,
+            width_cells: agent.settings.image_width_cells,
+            protocol: agent.settings.image_protocol,
+        }
+    }
+
+    fn protocol_for(&self, fullscreen: bool) -> Option<crate::terminal_image::ImageProtocol> {
+        self.protocol
+            .filter(|protocol| self.show && protocol.available_in(fullscreen))
+    }
+
+    fn fallbacks(&self, result: &Value) -> Vec<String> {
+        result["content"]
+            .members()
+            .filter(|part| part["type"] == "image")
+            .map(|part| {
+                let mime = part["mimeType"].as_str().unwrap_or("image/unknown");
+                let dimensions = part["data"]
+                    .as_str()
+                    .zip(part["mimeType"].as_str())
+                    .and_then(|(data, mime)| {
+                        crate::terminal_image::get_image_dimensions(data, mime)
+                    });
+                crate::terminal_image::image_fallback(mime, dimensions, None)
+            })
+            .collect()
+    }
+
+    /// Append Pi's image components below a tool result's text. Official Pi
+    /// creates the `Spacer` + `Image` children outside every tool renderer, so
+    /// this applies to generic renderers as well as the native fallback.
+    fn decorate(&self, result: &Value, fullscreen: bool, width: usize, output: String) -> String {
+        let mut output = output;
+        if self.protocol_for(fullscreen).is_some() {
+            for line in self.rendered(result, fullscreen, width) {
+                output.push('\n');
+                output.push_str(&line);
+            }
+            return output;
+        }
+        for fallback in self.fallbacks(result) {
+            if !output.contains(&fallback) {
+                if !output.is_empty() {
+                    output.push('\n');
+                }
+                output.push_str(&fallback);
+            }
+        }
+        output
+    }
+
+    /// Render the result's image blocks the way Pi's `Image` component does.
+    /// Kitty's `C=1` reserves rows after the sequence; iTerm2 moves the
+    /// cursor up on the last reserved row and needs one extra row after it so
+    /// following output cannot overwrite the image.
+    fn rendered(&self, result: &Value, fullscreen: bool, width: usize) -> Vec<String> {
+        let Some(protocol) = self.protocol_for(fullscreen) else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+        for part in result["content"]
+            .members()
+            .filter(|part| part["type"] == "image")
+        {
+            let (Some(data), Some(mime)) = (part["data"].as_str(), part["mimeType"].as_str())
+            else {
+                continue;
+            };
+            if protocol == crate::terminal_image::ImageProtocol::Kitty && mime != "image/png" {
+                continue;
+            }
+            let dimensions = crate::terminal_image::get_image_dimensions(data, mime);
+            let mut image = crate::terminal_image::Image::new(
+                data,
+                mime,
+                crate::terminal_image::ImageTheme::new(|text| text.to_owned()),
+                crate::terminal_image::ImageOptions {
+                    max_width_cells: Some(self.width_cells as f64),
+                    ..Default::default()
+                },
+                dimensions,
+            );
+            let rendered = image.render_for(Some(protocol), width);
+            let rows = rendered.len();
+            lines.push(String::new()); // Pi inserts a Spacer before every image.
+            lines.extend(rendered);
+            if protocol == crate::terminal_image::ImageProtocol::Iterm2 && rows > 1 {
+                // The iTerm2 sequence is drawn on the last reserved row after
+                // moving the cursor up. The writer's newline returns to that
+                // row, so keep one more row before the next component to avoid
+                // painting over the image's last row.
+                lines.push(String::new());
+            }
+        }
+        lines
+    }
+}
+
+fn tool_result(
+    result: &Value,
+    error: bool,
+    expanded: bool,
+    images: &Images,
+    fullscreen: bool,
+    width: usize,
+) -> String {
     let mut output = tool_text(result);
     if !expanded {
         let mut lines = output.split('\n');
@@ -152,7 +282,7 @@ fn tool_result(result: &Value, error: bool, expanded: bool) -> String {
             output = format!("{}\n... ({remaining} more lines)", preview.join("\n"));
         }
     }
-    if error {
+    let output = if error {
         format!(
             "Tool error: {}",
             if output.is_empty() {
@@ -163,7 +293,8 @@ fn tool_result(result: &Value, error: bool, expanded: bool) -> String {
         )
     } else {
         output
-    }
+    };
+    images.decorate(result, fullscreen, width, output)
 }
 
 /// Pi renders consecutive reasoning blocks as a single collapsible item.
@@ -216,6 +347,8 @@ pub(super) fn saved(
     display: &Display,
     rendered: &Value,
     markdown: &super::markdown::Markdown,
+    images: &Images,
+    fullscreen: bool,
 ) -> Option<(bool, String)> {
     match message["role"].as_str()? {
         "bashExecution" => {
@@ -297,9 +430,22 @@ pub(super) fn saved(
                     .as_str()
                     .map(renderer_text)
                     .unwrap_or_else(|| {
-                        tool_result(message, message["isError"] == true, display.expanded)
+                        tool_result(
+                            message,
+                            message["isError"] == true,
+                            display.expanded,
+                            images,
+                            fullscreen,
+                            super::terminal_width(),
+                        )
                     })
             };
+            let output =
+                if rendered["renderResult"].is_string() || rendered["renderShell"].is_string() {
+                    images.decorate(message, fullscreen, super::terminal_width(), output)
+                } else {
+                    output
+                };
             (!output.is_empty()).then_some((false, output))
         }
         _ => None,
@@ -384,6 +530,7 @@ pub(crate) struct Live {
     pub(crate) commands: crate::extensions::Commands,
     pub(crate) output_pad: usize,
     pub(crate) markdown: super::markdown::Markdown,
+    pub(crate) images: Images,
     stream: StreamText,
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
@@ -600,12 +747,29 @@ impl Live {
                     let body = rendered["renderResult"]
                         .as_str()
                         .map(renderer_text)
-                        .unwrap_or_else(|| tool_result(result, event["isError"] == true, expanded));
+                        .unwrap_or_else(|| {
+                            tool_result(
+                                result,
+                                event["isError"] == true,
+                                expanded,
+                                &self.images,
+                                fullscreen,
+                                super::terminal_width(),
+                            )
+                        });
                     [header, body]
                         .into_iter()
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                         .join("\n")
+                };
+                let text = if rendered["renderShell"].is_string()
+                    || rendered["renderResult"].is_string()
+                {
+                    self.images
+                        .decorate(result, fullscreen, super::terminal_width(), text)
+                } else {
+                    text
                 }
                 .replace('\t', "    ");
                 if !text.is_empty() {
@@ -646,7 +810,14 @@ impl Live {
                 }
             }
             "tool_execution_end" if generic_tool => {
-                let output = tool_result(&event["result"], event["isError"] == true, expanded);
+                let output = tool_result(
+                    &event["result"],
+                    event["isError"] == true,
+                    expanded,
+                    &self.images,
+                    fullscreen,
+                    super::terminal_width(),
+                );
                 if !output.is_empty() {
                     writeln!(out, "{output}")?;
                 }
@@ -659,8 +830,94 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{Display, Live, saved};
+    use super::{Display, Images, Live, saved, tool_result};
+    use crate::terminal_image::ImageProtocol;
     use json::{JsonValue, object};
+
+    const IMAGE_20X20: &str = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAAHklEQVR4nGP4z8Dwn5qYYdTAUQNHDRw1cNTAkWogAPbLHQ6m4Q56AAAAAElFTkSuQmCC";
+
+    fn image_result() -> JsonValue {
+        object! {content:[
+            {"type":"text",text:"PROBE RESULT"},
+            {"type":"image",data:IMAGE_20X20,mimeType:"image/png"},
+        ]}
+    }
+
+    #[test]
+    fn tool_results_show_a_fallback_only_when_images_are_hidden() {
+        let result = image_result();
+        for (images, label) in [
+            (
+                Images {
+                    show: false,
+                    width_cells: 4,
+                    protocol: Some(ImageProtocol::Kitty),
+                },
+                "show_images=false",
+            ),
+            (
+                Images {
+                    show: true,
+                    width_cells: 4,
+                    protocol: None,
+                },
+                "no protocol",
+            ),
+        ] {
+            let output = tool_result(&result, false, false, &images, false, 80);
+            assert!(
+                output.ends_with("PROBE RESULT\n[Image: [image/png] 20x20]"),
+                "{label}: {output:?}"
+            );
+            assert!(!output.contains("\x1b_G"), "{label}: {output:?}");
+            assert!(!output.contains("\x1b]1337;File="), "{label}: {output:?}");
+        }
+    }
+
+    #[test]
+    fn kitty_reserves_one_empty_row_per_image_row() {
+        let images = Images {
+            show: true,
+            width_cells: 4,
+            protocol: Some(ImageProtocol::Kitty),
+        };
+        let output = tool_result(&image_result(), false, false, &images, false, 80);
+        let lines = output.split('\n').collect::<Vec<_>>();
+        assert_eq!(lines.len(), 4, "{output:?}");
+        assert_eq!(lines[0], "PROBE RESULT");
+        assert_eq!(lines[1], "");
+        assert!(
+            lines[2].starts_with("\x1b_Ga=T,f=100,q=2,C=1,c=4,r=2,i="),
+            "{output:?}"
+        );
+        assert!(lines[2].ends_with(";iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAAHklEQVR4nGP4z8Dwn5qYYdTAUQNHDRw1cNTAkWogAPbLHQ6m4Q56AAAAAElFTkSuQmCC\x1b\\"), "{output:?}");
+        assert_eq!(lines[3], "");
+        assert!(!output.contains("[Image:"), "{output:?}");
+    }
+
+    #[test]
+    fn iterm2_uses_the_last_reserved_row_and_is_hidden_in_fullscreen() {
+        let images = Images {
+            show: true,
+            width_cells: 4,
+            protocol: Some(ImageProtocol::Iterm2),
+        };
+        let regular = tool_result(&image_result(), false, false, &images, false, 80);
+        let lines = regular.split('\n').collect::<Vec<_>>();
+        assert_eq!(lines.len(), 5, "{regular:?}");
+        assert_eq!(&lines[..3], ["PROBE RESULT", "", ""]);
+        assert!(
+            lines[3].starts_with("\x1b[1A\x1b]1337;File=inline=1;size=87;width=4;height=auto:"),
+            "{regular:?}"
+        );
+        assert!(lines[3].ends_with("\x07"), "{regular:?}");
+        assert_eq!(lines[4], "");
+        assert!(!regular.contains("\x1b[1B"), "{regular:?}");
+
+        let fullscreen = tool_result(&image_result(), false, false, &images, true, 80);
+        assert_eq!(fullscreen, "PROBE RESULT\n[Image: [image/png] 20x20]");
+        assert!(!fullscreen.contains("\x1b]1337;File="), "{fullscreen:?}");
+    }
 
     #[cfg(any(unix, windows))]
     #[test]
@@ -755,8 +1012,17 @@ mod tests {
                     " first thought\n\n second thought\n\n answer\n third thought",
                 ),
             ] {
-                let replay = saved(&message, hidden, &display, &JsonValue::Null, &markdown)
-                    .unwrap().1;
+                let replay = saved(
+                    &message,
+                    hidden,
+                    &display,
+                    &JsonValue::Null,
+                    &markdown,
+                    &Images::default(),
+                    false,
+                )
+                .unwrap()
+                .1;
                 assert_eq!(sgr.replace_all(&replay, ""), expected);
                 assert_eq!(sgr.is_match(&replay), styled && !hidden);
                 for streamed in [0, 1, content.len()] {

@@ -904,7 +904,7 @@ pub(crate) fn tool_display(agent: &Agent) -> Value {
     json::object! {session:agent.session.as_ref().map(|s|s.header["id"].clone()),width:terminal_width(),expanded:agent.settings.transcript_display.lock().unwrap().expanded,theme:agent.settings.theme.as_deref(),showImages:agent.settings.show_images,imageWidthCells:agent.settings.image_width_cells,cwd:agent.settings.shell.cwd.to_string_lossy().as_ref()}
 }
 
-fn history_text(agent: &Agent) -> impl Iterator<Item = (bool, String)> {
+fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, String)> {
     let mut entries: Vec<_> = agent
         .session
         .as_ref()
@@ -946,6 +946,7 @@ fn history_text(agent: &Agent) -> impl Iterator<Item = (bool, String)> {
     };
     let display = agent.settings.transcript_display.lock().unwrap().clone();
     let markdown = markdown::Markdown::for_agent(agent);
+    let images = transcript::Images::for_agent(agent);
     entries.into_iter().filter_map(move |entry| {
         if let Some(text) = transcript::custom_entry(
             entry,
@@ -966,6 +967,8 @@ fn history_text(agent: &Agent) -> impl Iterator<Item = (bool, String)> {
             &display,
             &rendered,
             &markdown,
+            &images,
+            fullscreen,
         )
     })
 }
@@ -989,7 +992,7 @@ fn builtin_header(agent: &Agent) -> String {
 }
 
 #[cfg(any(unix, windows))]
-fn viewport_messages(agent: &Agent) -> Vec<(bool, String)> {
+fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
     agent
         .extension_commands()
         .terminal_header()
@@ -999,7 +1002,7 @@ fn viewport_messages(agent: &Agent) -> Vec<(bool, String)> {
         .into_iter()
         .map(|line| (false, line))
         .chain(startup::details(agent))
-        .chain(history_text(agent))
+        .chain(history_text(agent, fullscreen))
         .map(|(prompt, text)| (prompt, text.replace('\t', "    ")))
         .collect()
 }
@@ -1017,7 +1020,7 @@ fn write_debug_log(
     let mut rows = if let Some(scrolled) = editor.scrolled_transcript() {
         scrolled
     } else {
-        let sections = viewport_messages(agent);
+        let sections = viewport_messages(agent, fullscreen);
         let mut rows = Vec::new();
         for (_, section) in sections {
             rows.extend(
@@ -1080,11 +1083,11 @@ fn show_document(agent: &Agent) {
     for (_, section) in startup::details(agent) {
         println!("{section}");
     }
-    show_history(agent);
+    show_history(agent, false);
 }
 
-fn show_history(agent: &Agent) {
-    for (_, text) in history_text(agent) {
+fn show_history(agent: &Agent, fullscreen: bool) {
+    for (_, text) in history_text(agent, fullscreen) {
         println!("{text}");
     }
 }
@@ -1219,12 +1222,12 @@ pub fn run(
     populate_history(&mut editor, &agent);
     #[cfg(any(unix, windows))]
     if fullscreen {
-        editor.show_initial_transcript(viewport_messages(&agent))?;
+        editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;
     } else {
-        show_history(&agent);
+        show_history(&agent, fullscreen);
     }
     #[cfg(not(any(unix, windows)))]
-    show_history(&agent);
+    show_history(&agent, fullscreen);
     // Upstream mounts the TUI, then fetches fd and rg in parallel before the
     // editor accepts input. Without this, search silently depends on the
     // user's PATH even though Pi provisions its own copies.
@@ -1246,7 +1249,7 @@ pub fn run(
     {
         editor.set_widget_host(agent.extension_commands().widget_host());
         if editor.sync_header() {
-            editor.update_header(viewport_messages(&agent))?;
+            editor.update_header(viewport_messages(&agent, fullscreen))?;
         }
     }
     #[cfg(not(any(unix, windows)))]
@@ -1410,7 +1413,7 @@ pub fn run(
                                             "Tool output: collapsed"
                                         }
                                     };
-                                    editor.redraw_transcript(viewport_messages(&agent))?;
+                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
                                     println!("{status}");
                                     Ok(())
                                 })();
@@ -1424,18 +1427,18 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::RefreshHeader => {
-                                if let Err(e) = editor.update_header(viewport_messages(&agent)) {
+                                if let Err(e) = editor.update_header(viewport_messages(&agent, fullscreen)) {
                                     eprintln!("{}", printable(&e.to_string()));
                                 }
                             }
                             crate::terminal::EditorEvent::RefreshTranscript => {
-                                if let Err(e) = editor.redraw_transcript(viewport_messages(&agent))
+                                if let Err(e) = editor.redraw_transcript(viewport_messages(&agent, fullscreen))
                                 {
                                     eprintln!("{}", printable(&e.to_string()));
                                 }
                             }
                             crate::terminal::EditorEvent::LoadTranscript => {
-                                editor.set_transcript(viewport_messages(&agent));
+                                editor.set_transcript(viewport_messages(&agent, fullscreen));
                             }
                             crate::terminal::EditorEvent::CopyMessage => {
                                 if let Err(error) = copy_message(&agent) {
@@ -1535,6 +1538,12 @@ pub fn run(
                             if agent.settings.fullscreen != fullscreen {
                                 fullscreen = agent.settings.fullscreen;
                                 sink.set_fullscreen(fullscreen);
+                                let capabilities = crate::terminal_image::effective_capabilities(fullscreen);
+                                if let Err(error) = agent.extension_commands()
+                                    .set_terminal_capabilities(crate::terminal_image::capabilities_json(capabilities))
+                                {
+                                    eprintln!("{}", printable(&error.to_string()));
+                                }
                                 drop(editor);
                                 println!(
                                     " TUI mode: {}",
@@ -1547,12 +1556,12 @@ pub fn run(
                                 })?;
                                 populate_history(&mut editor, &agent);
                                 if fullscreen {
-                                    editor.show_initial_transcript(viewport_messages(&agent))?;
+                                    editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;
                                 } else {
-                                    show_history(&agent);
+                                    show_history(&agent, fullscreen);
                                 }
                             } else if fullscreen {
-                                editor.redraw_transcript(viewport_messages(&agent))?;
+                                editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
                             }
                         }
                         #[cfg(any(unix, windows))]
@@ -1624,7 +1633,7 @@ pub fn run(
     // resume hint or exit transcript printed by an interactive quit.
     let signalled = crate::terminal::process_signal() != 0;
     if fullscreen && agent.settings.exit_transcript && !signalled {
-        show_history(&agent);
+        show_history(&agent, fullscreen);
     }
     if !signalled
         && let Some(session) = &agent.session

@@ -97,6 +97,7 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
                 "vendor/pi-tui/text.mjs",
                 "src/extensions/render-components.mjs",
                 "vendor/pi-tui/keys.mjs",
+                "src/extensions/terminal-image.mjs",
             ],
         ),
         ("transcriptHelpers", &["vendor/pi-ai/transcript.mjs"]),

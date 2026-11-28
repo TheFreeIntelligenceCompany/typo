@@ -613,7 +613,7 @@ fn navigate(
     if !has_draft && !draft.trim().is_empty() {
         sink.edit_draft(crate::events::EditorChange::Set(super::printable(&draft)));
     }
-    super::show_history(agent);
+    super::show_history(agent, agent.settings.fullscreen);
     println!("Navigated to selected point");
     Ok(true)
 }

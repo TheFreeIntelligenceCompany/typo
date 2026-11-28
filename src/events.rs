@@ -185,6 +185,7 @@ impl Events {
             live.markdown = crate::interactive::markdown::Markdown::for_agent(agent);
             live.commands = agent.extension_commands().clone();
             live.output_pad = agent.settings.output_pad;
+            live.images = crate::interactive::transcript::Images::for_agent(agent);
         }
     }
     pub fn fullscreen(&self) -> bool {

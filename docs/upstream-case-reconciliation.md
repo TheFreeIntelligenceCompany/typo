@@ -6341,17 +6341,17 @@ Cases in `packages/tui/test/mouse-components.test.ts`:
 - L267 `positions and focuses the multiline editor through alternate-screen dispatch` → **UNVERIFIED** —
 - L286 `selects and copies editor text on drag instead of moving the cursor` → **UNVERIFIED** —
 
-| `native-clipboard-linux.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
+| `native-clipboard-linux.test.ts` | 10 | PARTIAL | 5/0/0/0/5 |
 
 Cases in `packages/tui/test/native-clipboard-linux.test.ts`:
 
-- L113 `validates X11 incremental property metadata before accumulating bytes` → **UNVERIFIED** —
+- L113 `validates X11 incremental property metadata before accumulating bytes` → **REVIEWED** src/clipboard_native_linux.rs::tests::validates_incremental_property_metadata_before_accumulating
 - L118 `bounds private clipboard work and preserves cleanup: ${mode}` → **UNVERIFIED** —
 - L129 `keeps JS responsive during stalled X11 connection setup: ${method}` → **UNVERIFIED** —
-- L159 `decodes X11 STRING as Latin-1` → **UNVERIFIED** —
-- L172 `reads UTF8_STRING when X11 TARGETS is refused` → **UNVERIFIED** —
-- L180 `returns null for empty X11 clipboards and text-only selections` → **UNVERIFIED** —
-- L193 `preserves X11 Unicode and incremental text/image transfers` → **UNVERIFIED** —
+- L159 `decodes X11 STRING as Latin-1` → **REVIEWED** tests/clipboard_native_linux.rs::reads_utf8_latin1_and_large_incremental_text_and_images
+- L172 `reads UTF8_STRING when X11 TARGETS is refused` → **REVIEWED** tests/clipboard_native_linux.rs::reads_utf8_string_when_targets_is_refused
+- L180 `returns null for empty X11 clipboards and text-only selections` → **REVIEWED** tests/clipboard_native_linux.rs::empty_selections_and_text_only_selections_have_no_image
+- L193 `preserves X11 Unicode and incremental text/image transfers` → **REVIEWED** tests/clipboard_native_linux.rs::reads_utf8_latin1_and_large_incremental_text_and_images
 - L214 `reports X11 transfer ${mode} as an exception, not an unavailable display` → **UNVERIFIED** —
 - L230 `frees partially received X11 ${content} after invalid metadata` → **UNVERIFIED** —
 - L237 `times out stalled X11 ${content} after a partial transfer without blocking JS` → **UNVERIFIED** —
@@ -6783,10 +6783,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2611
+- REVIEWED: 2616
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2203
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2433 entries)
+- UNVERIFIED: 2198
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2428 entries)
 

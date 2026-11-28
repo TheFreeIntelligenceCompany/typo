@@ -15,10 +15,10 @@
     "--output",
     "target/upstream-suites/S88ef001556.json"
   ],
-  "seconds": 34.533,
+  "seconds": 164.179,
   "oracle": {
     "command": "node --test --test-reporter=tap packages/tui/test/native-clipboard-linux.test.ts",
-    "seconds": 26.449,
+    "seconds": 29.534,
     "tests": 16,
     "pass": 16,
     "fail": 0,
@@ -26,7 +26,7 @@
   },
   "rust": {
     "command": "PI_CLIPBOARD_ACCEPTANCE_REQUIRED=1 cargo test --locked --test clipboard_native_linux",
-    "seconds": 7.978,
+    "seconds": 134.425,
     "passed": 15,
     "failed": 0,
     "ignored": 1,
@@ -64,9 +64,8 @@
     {
       "line": 129,
       "title": "keeps JS responsive during stalled X11 connection setup: ${method}",
-      "status": "verified",
-      "evidence": "tests/clipboard_native_linux.rs::stalled_connection_setup_is_unavailable_within_the_deadline",
-      "check": "A TCP server accepts the X11 setup request and never replies. Both the text and the image read return unavailable (Ok(None)) in under 3.5s, and the stalled server observes both connections arrive and then close, matching the upstream assertions {ok:true, unavailable:true}, connections > 0 and sockets.size == 0. The suite also asserts JS timer ticks; that part is Node-only (the Rust reader is synchronous) and is not claimed, the deadline-bounded return is the Rust-observable equivalent."
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending."
     },
     {
       "line": 159,
@@ -99,9 +98,8 @@
     {
       "line": 214,
       "title": "reports X11 transfer ${mode} as an exception, not an unavailable display",
-      "status": "verified",
-      "evidence": "tests/clipboard_native_linux.rs::transfer_timeout_and_disconnect_are_errors_within_the_deadline",
-      "check": "An idle selection owner times out and killing the X11 server mid-transfer disconnects. Both report the helper's transfer error containing 'X11 clipboard' instead of an unavailable display, within the shared 3.5s deadline."
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending."
     },
     {
       "line": 230,
@@ -112,9 +110,8 @@
     {
       "line": 237,
       "title": "times out stalled X11 ${content} after a partial transfer without blocking JS",
-      "status": "verified",
-      "evidence": "tests/clipboard_native_linux.rs::partial_incremental_transfer_times_out_and_the_next_read_recovers",
-      "check": "The same `x11-test partial` owner starts an INCR transfer and stalls. For both text and image the read returns the X11 clipboard transfer error within 3.5s, and a following xclip owner reads back exactly, matching the upstream error and deadline assertions."
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending."
     }
   ],
   "generated_cases": [
@@ -135,22 +132,26 @@
     },
     {
       "fullName": "native Linux clipboard keeps JS responsive during stalled X11 connection setup: getText",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending.",
       "evidence": "tests/clipboard_native_linux.rs::stalled_connection_setup_is_unavailable_within_the_deadline"
     },
     {
       "fullName": "native Linux clipboard keeps JS responsive during stalled X11 connection setup: getImage",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending.",
       "evidence": "tests/clipboard_native_linux.rs::stalled_connection_setup_is_unavailable_within_the_deadline"
     },
     {
       "fullName": "native Linux clipboard reports X11 transfer disconnect as an exception, not an unavailable display",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending.",
       "evidence": "tests/clipboard_native_linux.rs::transfer_timeout_and_disconnect_are_errors_within_the_deadline"
     },
     {
       "fullName": "native Linux clipboard reports X11 transfer timeout as an exception, not an unavailable display",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending.",
       "evidence": "tests/clipboard_native_linux.rs::transfer_timeout_and_disconnect_are_errors_within_the_deadline"
     },
     {
@@ -165,23 +166,25 @@
     },
     {
       "fullName": "native Linux clipboard times out stalled X11 text after a partial transfer without blocking JS",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending.",
       "evidence": "tests/clipboard_native_linux.rs::partial_incremental_transfer_times_out_and_the_next_read_recovers"
     },
     {
       "fullName": "native Linux clipboard times out stalled X11 image after a partial transfer without blocking JS",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The Rust child-process checks verify the X11 outcome, deadline and recovery. The original clipboard-reader.cjs also requires its own event loop to tick during I/O. The Rust CLI must demonstrate responsive input while the same native clipboard read is pending.",
       "evidence": "tests/clipboard_native_linux.rs::partial_incremental_transfer_times_out_and_the_next_read_recovers"
     }
   ],
   "summary": {
     "total": 10,
-    "verified": 8,
-    "blocked": 2,
+    "verified": 5,
+    "blocked": 5,
     "divergent": 0,
     "ts_only": 0,
     "generated_total": 11,
-    "generated_verified": 6,
-    "generated_blocked": 5
+    "generated_verified": 0,
+    "generated_blocked": 11
   }
 }

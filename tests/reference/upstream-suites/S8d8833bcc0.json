@@ -1,0 +1,564 @@
+{
+  "suite": "packages/coding-agent/test/model-registry.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/model-registry-public-suite.py",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--upstream",
+    "{upstream}",
+    "--report-json",
+    "{report_json}"
+  ],
+  "command": "{python} tests/reference/model-registry-public-suite.py --pi {pi} --rust {rust} --upstream {upstream} --report-json {report_json}",
+  "seconds": 156.583,
+  "cases": [
+    {
+      "line": 95,
+      "title": "overriding baseUrl keeps all built-in models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 108,
+      "title": "overriding baseUrl changes URL on all built-in models",
+      "status": "verified-adapted",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
+      "reason": "loopback provider request captures the effective URL and headers at request time"
+    },
+    {
+      "line": 122,
+      "title": "overriding headers resolves at request time",
+      "status": "verified-adapted",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
+      "reason": "loopback provider request captures the effective URL and headers at request time"
+    },
+    {
+      "line": 141,
+      "title": "headers-only override resolves at request time",
+      "status": "verified-adapted",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
+      "reason": "loopback provider request captures the effective URL and headers at request time"
+    },
+    {
+      "line": 163,
+      "title": "unconfigured compatibility auth includes static model headers",
+      "status": "verified-adapted",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
+      "reason": "public SDK cannot construct an unregistered model; a registered but unconfigured provider checks static compatibility headers"
+    },
+    {
+      "line": 177,
+      "title": "baseUrl-only override does not affect other providers",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 190,
+      "title": "can mix baseUrl override and models merge",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 215,
+      "title": "refresh() picks up baseUrl override changes",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 234,
+      "title": "built-in provider custom models inherit api and baseUrl without explicit fields",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 259,
+      "title": "non-built-in provider custom models still require baseUrl",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 278,
+      "title": "reports every provider composition error",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 291,
+      "title": "custom provider with same name as built-in merges with built-in models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 304,
+      "title": "custom model with same id replaces built-in model by id",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 321,
+      "title": "custom provider with same name as built-in does not affect other built-in providers",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 332,
+      "title": "provider-level baseUrl applies to both built-in and custom models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 345,
+      "title": "provider-level compat applies to custom models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 375,
+      "title": "model-level compat overrides provider-level compat for custom models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 409,
+      "title": "provider-level compat applies to built-in models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 430,
+      "title": "model schema accepts thinkingLevelMap and compat schema accepts supportsStrictMode and cacheControlFormat",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 467,
+      "title": "compat schema accepts chat template thinking configuration",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 523,
+      "title": "compat schema accepts Anthropic eager tool input streaming flag",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 552,
+      "title": "compat schema accepts long cache retention flag",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 581,
+      "title": "model-level baseUrl overrides provider-level baseUrl for custom models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 618,
+      "title": "modelOverrides still apply when provider also defines models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 652,
+      "title": "refresh() reloads merged custom models from disk",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 671,
+      "title": "removing custom models from models.json keeps built-in provider models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 689,
+      "title": "model override applies to a single built-in model",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 711,
+      "title": "Anthropic model override replaces allowed fallback metadata",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 741,
+      "title": "empty allowed fallback model override disables server-side fallback",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 757,
+      "title": "custom model and model override carry sampling params",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 790,
+      "title": "custom model and model override carry prompt cache lifetimes",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 819,
+      "title": "model override deep-merges image resize limits",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 866,
+      "title": "model override with compat.openRouterRouting",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 887,
+      "title": "supportsFinishReason can be configured at provider and model levels",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 907,
+      "title": "model override deep merges compat settings",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 929,
+      "title": "multiple model overrides on same provider",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 955,
+      "title": "model override combined with baseUrl override",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 981,
+      "title": "model override for non-existent model ID is ignored",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1001,
+      "title": "model override can change cost fields partially",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1022,
+      "title": "model override can add headers at request time",
+      "status": "verified-adapted",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
+      "reason": "loopback provider request captures the effective URL and headers at request time"
+    },
+    {
+      "line": 1045,
+      "title": "refresh() picks up model override changes",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1078,
+      "title": "removing model override restores built-in values",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1107,
+      "title": "getProviderDisplayName resolves registered, OAuth, built-in, and fallback names",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1158,
+      "title": "modelOverrides apply to dynamically registered provider models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1215,
+      "title": "stored API key env propagates to request auth and resolves headers",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1253,
+      "title": "registerProvider treats uppercase apiKey and headers as literals",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1306,
+      "title": "failed registerProvider does not persist invalid streamSimple config",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1320,
+      "title": "failed registerProvider does not remove existing provider models",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1365,
+      "title": "unregisterProvider removes the runtime OAuth overlay without mutating global state",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1388,
+      "title": "streamSimple overlays do not mutate the global compat API registry",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1419,
+      "title": "baseUrl-only override keeps built-in provider models after refresh",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1430,
+      "title": "models-only override replaces built-in provider models after refresh",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1443,
+      "title": "models plus baseUrl override replaces built-in provider models after refresh",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1457,
+      "title": "models-only custom provider registration survives refresh",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1472,
+      "title": "baseUrl-only override keeps custom provider models after refresh",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1493,
+      "title": "headers-only override keeps custom provider models after refresh",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1535,
+      "title": "apiKey with ! prefix executes command and uses stdout",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1546,
+      "title": "apiKey with ! prefix trims whitespace from command output",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1557,
+      "title": "apiKey with ! prefix handles multiline output (uses trimmed result)",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1568,
+      "title": "apiKey with ! prefix returns undefined on command failure",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1579,
+      "title": "apiKey with ! prefix returns undefined on nonexistent command",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1590,
+      "title": "apiKey with ! prefix returns undefined on empty output",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1601,
+      "title": "apiKey with $ prefix resolves to env value",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1623,
+      "title": "apiKey with braced env syntax resolves to env value",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1646,
+      "title": "apiKey interpolates braced env references inside literals",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1678,
+      "title": "apiKey with $$ prefix escapes a leading dollar",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1689,
+      "title": "apiKey with $! escapes a literal bang and still interpolates later env refs",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1711,
+      "title": "plain apiKey is used directly even when it matches an env var",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1733,
+      "title": "apiKey as literal value is used directly when not an env var",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1747,
+      "title": "apiKey command can use shell features like pipes",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1759,
+      "title": "command is executed on every provider lookup",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1778,
+      "title": "commands are re-executed across registry instances",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1798,
+      "title": "different commands resolve independently",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1813,
+      "title": "failed commands are retried",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1834,
+      "title": "provider auth status reports apiKey environment variables from models.json",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1861,
+      "title": "provider auth status reports interpolated apiKey environment variables",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1896,
+      "title": "provider auth status reports non-env apiKey values from models.json as a config key",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1909,
+      "title": "missing explicit env apiKey keeps provider unavailable",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1932,
+      "title": "provider auth status reports command apiKey values from models.json without executing them",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1950,
+      "title": "environment variables are not cached (changes are picked up)",
+      "status": "divergent",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
+      "reason": "rust expectation failed: {'path': 'out.key2', 'equals': 'second-value'} (actual 'first-value') -- the extension host's process.env is a Node object; Rust resolves ambient credentials from its own process environment, so a JavaScript-only mutation is not visible",
+      "details": {
+        "rust_out": {
+          "key1": "first-value",
+          "key2": "first-value"
+        },
+        "official_out": {
+          "key1": "first-value",
+          "key2": "second-value"
+        }
+      }
+    },
+    {
+      "line": 1979,
+      "title": "getAvailable does not execute command-backed apiKey resolution",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 1997,
+      "title": "getAvailable filters GitHub Copilot OAuth models to account picker availability",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 2019,
+      "title": "getApiKeyAndHeaders resolves authHeader on every request",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 2052,
+      "title": "getApiKeyAndHeaders resolves configured auth exactly once",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 2076,
+      "title": "stored credentials bypass lower-priority configured auth commands",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 2092,
+      "title": "getApiKeyAndHeaders preserves the legacy missing-key authHeader error",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    },
+    {
+      "line": 2108,
+      "title": "getApiKeyAndHeaders returns an error for failed authHeader resolution",
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
+    }
+  ],
+  "generated_cases": [],
+  "summary": {
+    "verified": 81,
+    "verified-adapted": 5,
+    "divergent": 1
+  }
+}

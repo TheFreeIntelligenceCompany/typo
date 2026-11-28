@@ -937,10 +937,26 @@ impl Connection {
         if let Some(base_url) = self.authenticated_base_url(&key) {
             result["baseUrl"] = base_url.into();
         }
-        if !key.is_empty() {
+        if self.provider == "cloudflare-ai-gateway" {
+            result["headers"]["cf-aig-authorization"] = format!("Bearer {key}").into();
+            result["headers"]["Authorization"] = Value::Null;
+            result["headers"]["x-api-key"] = Value::Null;
+            result.remove("apiKey");
+        } else if !key.is_empty() {
             result["apiKey"] = key.into();
         }
-        if self.credential_env.is_object() {
+        if matches!(self.provider.as_str(), "cloudflare-ai-gateway" | "cloudflare-workers-ai") {
+            let mut resolved = Value::new_object();
+            for name in ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] {
+                if name == "CLOUDFLARE_GATEWAY_ID" && self.provider != "cloudflare-ai-gateway" {
+                    continue;
+                }
+                if let Some(value) = environment_value(&self.credential_env, name) {
+                    resolved[name] = value.into();
+                }
+            }
+            result["env"] = resolved;
+        } else if self.credential_env.is_object() {
             result["env"] = self.credential_env.clone();
         }
         Ok(result)
@@ -967,7 +983,7 @@ impl Connection {
                 cancel,
             )?,
             None => match self.key_source {
-                KeySource::ProviderConfig if self.extension => resolve_described(
+                KeySource::ProviderConfig => resolve_described(
                     &self.key,
                     &Value::Null,
                     false,

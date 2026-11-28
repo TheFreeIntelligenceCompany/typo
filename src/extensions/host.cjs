@@ -2461,7 +2461,7 @@ function syncLocalProvider(name, config) {
     const oauth = config.oauth !== undefined ? true : previous.oauth === true;
     const status = localProviderStatus(config, previous);
     registryProviders[name] = {
-        name:config.name ?? previous.name ?? name,
+        name:config.name ?? config.oauth?.name ?? previous.name ?? name,
         configured:status.configured === true,
         oauth,
         status,

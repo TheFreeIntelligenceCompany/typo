@@ -809,6 +809,28 @@ pub(crate) fn extension_registry_snapshot(
         auth: &auth,
         extensions: registry,
     };
+    // Match the SDK registry: a bad provider is reported through getError()
+    // instead of making the whole model list unusable.
+    let mut composition_errors = Vec::new();
+    for (name, cfg) in configs["providers"].entries() {
+        let builtin = chat_group(name).is_some()
+            || ADDITIONAL.iter().any(|group| group.provider == name);
+        if builtin || !cfg["models"].is_array() {
+            continue;
+        }
+        if let Err(error) =
+            resolve_provider_models(name, &cfg["models"], cfg, &configs, registry)
+        {
+            composition_errors.push(format!("Provider \"{name}\": {error}"));
+        }
+    }
+    if !composition_errors.is_empty() {
+        let mut error = composition_errors.join("\n\n");
+        if let Some(existing) = registry.config_error.lock().unwrap().as_deref() {
+            error = format!("{existing}\n\n{error}");
+        }
+        *registry.config_error.lock().unwrap() = Some(error);
+    }
     let mut models = source.models("chat", None, None, Visibility::All, true)?;
     for kind in ["image", "classifier"] {
         models.extend(source.models(kind, None, None, Visibility::All, true)?);

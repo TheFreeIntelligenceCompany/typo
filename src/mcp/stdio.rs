@@ -17,13 +17,19 @@ pub(super) struct StdioTransport {
     closed: bool,
 }
 
-fn expand_home(value: &str) -> String {
+pub(super) fn expand_home(value: &str) -> String {
     let rest = value
         .strip_prefix("~/")
         .or_else(|| (cfg!(windows) && value.starts_with("~\\")).then(|| &value[2..]))
         .or_else(|| (value == "~").then_some(""));
     rest.and_then(|path| {
-        crate::path_input::home_dir().map(|home| home.join(path).to_string_lossy().into_owned())
+        crate::path_input::home_dir().map(|home| {
+            if path.is_empty() {
+                home.to_string_lossy().into_owned()
+            } else {
+                home.join(path).to_string_lossy().into_owned()
+            }
+        })
     })
     .unwrap_or_else(|| value.into())
 }

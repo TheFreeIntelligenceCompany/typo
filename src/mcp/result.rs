@@ -125,6 +125,18 @@ fn block_content(block: &Value, server: &str, readable: bool) -> Result<Value, E
     }
 }
 
+pub(super) fn middle_bounds(text: &str, limit: usize) -> (usize, usize) {
+    let mut head = limit / 2;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - limit / 2;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    (head, tail)
+}
+
 pub(super) fn convert(
     server: &str,
     tool: &str,
@@ -152,14 +164,7 @@ pub(super) fn convert(
     let mut details = object! {server:server,tool:tool};
     const LIMIT: usize = 20 * 1024;
     if combined.len() > LIMIT {
-        let mut head = LIMIT / 2;
-        while !combined.is_char_boundary(head) {
-            head -= 1;
-        }
-        let mut tail = combined.len() - LIMIT / 2;
-        while !combined.is_char_boundary(tail) {
-            tail += 1;
-        }
+        let (head, tail) = middle_bounds(&combined, LIMIT);
         let location = match save(combined.as_bytes(), "txt") {
             Ok(path) => {
                 details["fullOutputPath"] = path.to_string_lossy().as_ref().into();

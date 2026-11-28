@@ -7,8 +7,8 @@ use std::{env, path::Path};
 pub(super) struct Server {
     pub(super) name: String,
     pub(super) config: Value,
-    scope: &'static str,
-    source: String,
+    pub(super) scope: &'static str,
+    pub(super) source: String,
 }
 
 impl Server {
@@ -146,6 +146,19 @@ pub(super) fn validate(name: &str, cfg: &Value, scope: &str) -> Result<(), Strin
     Ok(())
 }
 
+fn normalize_aliases(cfg: &mut Value) {
+    if cfg["exposure"] == "codemode-deferred" {
+        cfg["exposure"] = "codemode".into();
+    }
+    if cfg["toolExposure"].is_object() {
+        for (_, value) in cfg["toolExposure"].entries_mut() {
+            if *value == "codemode-deferred" {
+                *value = "codemode".into();
+            }
+        }
+    }
+}
+
 pub(super) fn load(
     dir: &Path,
     scope: &'static str,
@@ -174,9 +187,11 @@ pub(super) fn load(
             errors.push(format!("{source}: {e}"));
             continue;
         }
+        let mut config = cfg.clone();
+        normalize_aliases(&mut config);
         let entry = Server {
             name: name.into(),
-            config: cfg.clone(),
+            config,
             scope,
             source: source.clone(),
         };

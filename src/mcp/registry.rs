@@ -667,7 +667,11 @@ impl Registry {
     }
 
     fn ensure_connection(&mut self, server: &str) -> Result<(), String> {
-        if let Some(connection) = self.connections.iter_mut().find(|c| c.server.name == server) {
+        if let Some(connection) = self
+            .connections
+            .iter_mut()
+            .find(|c| c.server.name == server)
+        {
             if !connection.client.peer_exited() {
                 return Ok(());
             }
@@ -2731,7 +2735,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let second = registry
-            .call("mcp__life__probe", object! {label:"second"}, &cancel, |_| Ok(()))
+            .call(
+                "mcp__life__probe",
+                object! {label:"second"},
+                &cancel,
+                |_| Ok(()),
+            )
             .unwrap();
         assert_eq!(second["content"][0]["text"], "second");
         let third = registry
@@ -2877,3 +2886,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod extension_suite;

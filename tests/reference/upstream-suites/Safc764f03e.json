@@ -1,0 +1,257 @@
+{
+  "suite": "packages/coding-agent/test/mcp-extension.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/Safc764f03e.json",
+    "{rust_tests}",
+    "mcp::registry::extension_suite"
+  ],
+  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/Safc764f03e.json {rust_tests} mcp::registry::extension_suite",
+  "skips": [
+    {
+      "line": 429,
+      "title": "expands ~ in the command, arguments, and cwd of stdio servers",
+      "registration": "it.skipIf(process.platform === \"win32\")",
+      "status": "runs on macOS",
+      "reason": "Win32-only platform skip. The suite ran 24/24 on this host; the row is generated because the literal extractor only matches it(...)."
+    }
+  ],
+  "additional_checks": [
+    {
+      "name": "project trust gate",
+      "status": "verified",
+      "evidence": "tests/resources.rs::mcp_list_discovers_stdio_tools_and_respects_project_trust",
+      "command": "cargo test --locked --test resources mcp_list_discovers_stdio_tools_and_respects_project_trust -- --exact"
+    },
+    {
+      "name": "provider token delivery and refresh",
+      "status": "verified",
+      "evidence": "tests/resources.rs::mcp_provider_auth_refreshes_the_api_key_between_requests",
+      "command": "cargo test --locked --test resources mcp_provider_auth_refreshes_the_api_key_between_requests -- --exact"
+    },
+    {
+      "name": "sign-in challenge becomes needs-auth",
+      "status": "verified",
+      "evidence": "tests/resources.rs::mcp_list_distinguishes_sign_in_challenges_and_invalid_provider_auth",
+      "command": "cargo test --locked --test resources mcp_list_distinguishes_sign_in_challenges_and_invalid_provider_auth -- --exact"
+    },
+    {
+      "name": "stdio crash reconnects and republishes the catalog",
+      "status": "verified",
+      "evidence": "tests/resources.rs::stdio_mcp_reconnects_after_a_crash_and_publishes_the_new_catalog",
+      "command": "cargo test --locked --test resources stdio_mcp_reconnects_after_a_crash_and_publishes_the_new_catalog -- --exact"
+    }
+  ],
+  "summary": {
+    "literal_cases": 23,
+    "generated_cases": 1,
+    "registered_cases": 24,
+    "scope": "MCP config parsing, tool/result conversion, stdio and streamable-HTTP connection behavior, OAuth/provider sign-in, logging, and servers-section rendering. All servers are in-memory or loopback fixtures; no live provider or endpoint is used.",
+    "statuses": {
+      "verified": 24
+    },
+    "oracle": {
+      "runner": "Vitest on the pristine a13d35a upstream tree",
+      "passed": 24,
+      "failed": 0,
+      "skipped": 0,
+      "seconds": 3.757
+    },
+    "rust": {
+      "tests": 24,
+      "passed": 24,
+      "failed": 0,
+      "seconds": 2.43
+    },
+    "comparison": "tests/reference/compare-vitest-rust.py matches all 24 runtime titles and requires each verified Rust test to appear as passing.",
+    "timing": {
+      "oracle_seconds": 3.757,
+      "rust_suite_seconds": 2.43,
+      "candidate_comparison_seconds": 10.153,
+      "candidate_wall_seconds": 10.784
+    },
+    "candidate": {
+      "exit": 0,
+      "literal_cases": 23,
+      "generated_cases": 1,
+      "verified_literals": 23
+    }
+  },
+  "cases": [
+    {
+      "line": 49,
+      "title": "merges global and trusted project servers and validates entries",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::config_merges_global_and_trusted_project_servers",
+      "reason": "Loads the global and trusted project mcp.json, then asserts merged order, scopes, the project override, disabled-server retention, and all four validation errors. The global-only branch is the untrusted result; the production trust gate is separately exercised by the cited integration test."
+    },
+    {
+      "line": 84,
+      "title": "rejects server names that differ only in - and _",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::config_rejects_server_names_differing_only_in_dash_and_underscore",
+      "reason": "Asserts only the first server survives and the second is reported as a dash/underscore collision."
+    },
+    {
+      "line": 91,
+      "title": "validates exposure and reads autoEnableCodemode with project precedence",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::config_validates_exposure_and_auto_enable_codemode",
+      "reason": "Asserts per-server exposure values, invalid server and description errors, project precedence, and the untrusted autoEnableCodemode=false result."
+    },
+    {
+      "line": 128,
+      "title": "validates the OAuth callback URL, scope, and client name",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::config_validates_oauth_callback_url_scope_and_client_name",
+      "reason": "Asserts the five accepted servers, the five ordered callback/port/scope/client-name/metadata errors, and the exact oauth validation messages."
+    },
+    {
+      "line": 163,
+      "title": "resolves per-tool exposure from exact names, then patterns in order",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::config_resolves_per_tool_exposure_from_exact_names_then_patterns",
+      "reason": "Asserts exact-name wins, first matching pattern wins, only '*' is special, and the invalid toolExposure error."
+    },
+    {
+      "line": 191,
+      "title": "validates provider auth and accepts it only in the global mcp.json",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::config_validates_provider_auth_global_only",
+      "reason": "Asserts provider auth is accepted only for global HTTPS servers, that a project entry cannot replace the credential URL, and the three validation errors."
+    },
+    {
+      "line": 220,
+      "title": "creates provider-safe tool names",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::tool_names_are_provider_safe",
+      "reason": "Asserts sanitized names, 64-character truncation with the 8-hex hash, distinct long names, and hash-suffixed collisions."
+    },
+    {
+      "line": 233,
+      "title": "converts results, passing the CallToolResult to scripts and flagging errors",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::tool_result_conversion_preserves_structured_content",
+      "reason": "Asserts the complete converted payload, the script-visible blocks without _meta, empty-content structured output, and the complete error payload."
+    },
+    {
+      "line": 271,
+      "title": "points resource links to read_mcp_resource and saves binary resources",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::resource_links_and_binary_resources",
+      "reason": "Asserts the resource-link text, saves the PDF blob with a .pdf extension and %PDF bytes, and preserves image blocks."
+    },
+    {
+      "line": 311,
+      "title": "cuts the middle of model-facing text over 20KB and keeps the full result for scripts",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::truncation_saves_full_output_and_keeps_images",
+      "reason": "Asserts the header/token count, truncation marker, saved full output, size bound, exact details, image retention, and structuredContent round-trip."
+    },
+    {
+      "line": 343,
+      "title": "cuts multi-byte text only at character boundaries",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::multibyte_truncation_uses_character_boundaries",
+      "reason": "Asserts UTF-8 character boundaries, no replacement characters, preserved tail, and a positive removed-character count."
+    },
+    {
+      "line": 415,
+      "title": "starts a new session and retries once when the session expired",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::session_expiry_recovers_concurrent_calls",
+      "reason": "Runs two concurrent tool calls over loopback HTTP; the first session returns 404, both calls complete, and the fixture records exactly two initializations."
+    },
+    {
+      "line": 473,
+      "title": "connects to servers without the tools capability without listing tools",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::connects_without_tools_capability_without_listing",
+      "reason": "Spawns a real stdio peer with only the prompts capability and asserts no tools/list request, empty tools, and retained prompts capability."
+    },
+    {
+      "line": 485,
+      "title": "marks a dropped connection and reconnects on the next call",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::dropped_connection_reconnects_on_next_call",
+      "reason": "Asserts the peer is observed gone after the first call and the next call transparently reconnects and succeeds with a second handshake. Rust does not expose the TypeScript McpServerConnection state/error fields; the observable reconnect behavior matches."
+    },
+    {
+      "line": 501,
+      "title": "retries HTTP connections that fail with a transient error",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::transient_http_connections_retry_but_permanent_failures_do_not",
+      "reason": "Loopback HTML fixture fails the first initialize with 503 and permanently fails another with 400; asserts one retry succeeds and a permanent error does not retry."
+    },
+    {
+      "line": 537,
+      "title": "retries resource reads, but not tool calls, after a transient HTTP error",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::resource_reads_retry_after_transient_http_errors_but_tool_calls_do_not",
+      "reason": "Loopback fixture returns 502 once for resources/read and always for tools/call; asserts the read retries and succeeds while the tool call fails without retry."
+    },
+    {
+      "line": 558,
+      "title": "asks OAuth servers that keep rejecting requests for a new sign-in",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::oauth_rejection_asks_for_sign_in",
+      "reason": "Loopback 401 with resource_metadata produces the production connect error 'MCP server requires sign-in' and the exact /mcp sign-in message. The registry needs-auth surface is separately exercised by the cited integration test."
+    },
+    {
+      "line": 573,
+      "title": "sends the provider token and asks for the provider login when the server rejects it",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::provider_auth_asks_for_the_provider_login",
+      "reason": "The mapped unit asserts the exact /login provider message. Provider-token delivery and refresh are exercised by the cited integration tests, which run the real provider credential path at the curl boundary."
+    },
+    {
+      "line": 607,
+      "title": "appends server log messages to the log file",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::server_log_messages_are_appended",
+      "reason": "Appends warning and error notifications and asserts the timestamp-stripped [server] lines, including indented continuation text and JSON data."
+    },
+    {
+      "line": 637,
+      "title": "resolves the OAuth client secret lazily",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::oauth_client_secret_is_resolved_lazily",
+      "reason": "Connects with a failing !clientSecret command without running it, then asserts token exchange fails with the provider-credential command error before any POST."
+    },
+    {
+      "line": 661,
+      "title": "lists servers with how their tools are reached and the first line of their description",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::servers_section_lists_reachable_servers",
+      "reason": "Renders the production servers section and asserts the first description line, tool_search label, instructions fallback, and omission of direct/failed servers."
+    },
+    {
+      "line": 676,
+      "title": "shortens descriptions to fit the size limit",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::servers_section_shortens_descriptions_to_fit",
+      "reason": "Asserts the production section stays within 4096 characters, keeps all 40 lines, and retains the last shortened description."
+    },
+    {
+      "line": 684,
+      "title": "leaves out the last servers when their names alone do not fit",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::servers_section_omits_servers_that_do_not_fit",
+      "reason": "Asserts the size bound, the exact omitted-server trailer, and that retained plus omitted servers total 200."
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 429,
+      "title": "expands ~ in the command, arguments, and cwd of stdio servers",
+      "fullName": "MCP connections expands ~ in the command, arguments, and cwd of stdio servers",
+      "status": "verified",
+      "evidence": "src/mcp/registry/extension_suite.rs::stdio_expands_home_in_command_arguments_and_cwd",
+      "reason": "The literal extractor sees 23 it(...) registrations; this row is registered with it.skipIf(process.platform === \"win32\"), so it is recorded as generated. The Rust test checks the production expand_home function and then spawns a real stdio peer with cwd \"~\" and asserts the peer's process cwd is the user's home."
+    }
+  ],
+  "rust_test_count": 24
+}

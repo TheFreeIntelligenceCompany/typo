@@ -1475,7 +1475,7 @@ export default exports_value;
                 wrapToolDefinition, wrapToolDefinitions, createToolDefinitionFromAgentTool,
                 getLatestCompactionEntry, sessionEntryToContextMessages,
                 buildContextEntries, buildSessionProjection, buildSessionContext,
-                SettingsManager,
+                SettingsManager, SessionManager,
             }=coreApi;
             export const createTool=(name,cwd,options)=>coreApi.createToolForName(name,cwd,options);
             export const getMarkdownTheme=()=>({
@@ -2846,6 +2846,7 @@ async function initialize(request) {
     if (request.terminalCapabilities) {
         globalThis[Symbol.for("pi-port.terminal-capabilities")] = request.terminalCapabilities;
     }
+    if (request.agentDir) globalThis[Symbol.for("pi-port.agent-dir")]=request.agentDir;
     if (!modulesInstalled) {
         const sources = require("node:zlib").inflateRawSync(Buffer.from(request.modules, "base64"));
         Object.assign(request, JSON.parse(sources.toString("utf8")));

@@ -250,8 +250,10 @@ The event bus was also checked for `clear`; Pi 1.0.0 exposes only `emit` and
 
 ### Session-operation gaps
 
-The session fixture covers extension-provided summaries and labels, but a few
-corners remain:
+The session fixture covers extension-provided summaries and labels. The
+package's standalone `SessionManager` export is implemented and differentially
+exercised by `tests/reference/session-manager-sdk.py`; the 15-method
+`ctx.sessionManager` snapshot is intentionally unchanged. A few corners remain:
 
 - `navigateTree(..., {summarize: true})` without an extension-provided summary
   needs the provider-backed branch summarizer. The port returns the explicit
@@ -276,7 +278,7 @@ corners remain:
 
 2. Check built-in llama.cpp registration. The package-SDK comparison exercises built-in provider callbacks.
 5. Verify the packaged documentation layout against the pinned release.
-5. Close the provider-backed branch-summary and `setup`/SessionManager gaps in
-   the session-operations section above.
+5. Close the provider-backed branch-summary and `setup`/`ctx.sessionManager`
+   gaps in the session-operations section above.
 6. Route the RPC `navigateTree` `session_before_tree` hook through session
    actions so hook `ctx.compact` matches Pi.

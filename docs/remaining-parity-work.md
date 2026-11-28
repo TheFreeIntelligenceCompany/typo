@@ -336,3 +336,6 @@ The extension runner adds 49 reviewed literal cases and six generated rows. Both
 The ledger covers **2,023 of 5,044 literal cases**, with **3,021 open**.
 
 The terminal comparison checks visible tabs, Thai and Lao AM characters, and tabs embedded in terminal control sequences across the prompt, widgets, custom header/footer, and overlays. All eight regular/fullscreen checks passed on macOS. Fullscreen history retained its first message after a queued prompt was restored. The Kitty redraw probe observed three cropped placements in official Pi and 28 in Rust in each of the two scroll runs. Both applications reused image IDs and produced valid source crops; exact redraw frequency remains open. [Terminal normalization comparison](../tests/reference/native-terminal-normalization.py) and [Kitty redraw probe](../tests/reference/terminal-image-kitty-redraw.py).
+
+
+The local mock-provider dogfood suite passed 81 of 82 checks at `bbe205e` with the pinned upstream session fixtures and an isolated tmux socket. With `NO_COLOR=1`, dark and light produced identical captured output in the Rust theme test. Official Pi passed the same case. A rerun on `37e7bc1` also reproduced the difference.

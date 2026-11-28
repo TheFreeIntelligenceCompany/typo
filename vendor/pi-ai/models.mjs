@@ -89,6 +89,9 @@ var AssistantMessageEventStream = class extends EventStream {
     );
   }
 };
+function createAssistantMessageEventStream() {
+  return new AssistantMessageEventStream();
+}
 
 // src/api/lazy.ts
 function createSetupErrorMessage(model, error) {
@@ -128,6 +131,27 @@ function lazyStream(model, setup) {
     outer.end(message);
   });
   return outer;
+}
+function lazyApi(load, capabilities) {
+  const api = {
+    stream: (model, context, options) => lazyStream(model, async () => (await load()).stream(model, context, options)),
+    streamSimple: (model, context, options) => lazyStream(model, async () => (await load()).streamSimple(model, context, options))
+  };
+  if (capabilities?.fetchDeferred) {
+    api.fetchDeferred = (model, handle, options) => lazyStream(model, async () => {
+      const implementation = await load();
+      if (!implementation.fetchDeferred) throw new Error("API does not support deferred responses");
+      return implementation.fetchDeferred(model, handle, options);
+    });
+  }
+  if (capabilities?.cancelDeferred) {
+    api.cancelDeferred = async (model, handle, options) => {
+      const implementation = await load();
+      if (!implementation.cancelDeferred) throw new Error("API cannot cancel deferred responses");
+      await implementation.cancelDeferred(model, handle, options);
+    };
+  }
+  return api;
 }
 
 // src/auth/context.ts
@@ -1080,9 +1104,14 @@ function createProvider(input) {
   return provider;
 }
 export {
+  AssistantMessageEventStream,
+  EventStream,
   InMemoryCredentialStore,
   InMemoryModelsStore,
   ModelsError,
+  createAssistantMessageEventStream,
   createModels,
-  createProvider
+  createProvider,
+  lazyApi,
+  lazyStream
 };

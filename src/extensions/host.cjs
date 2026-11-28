@@ -771,8 +771,9 @@ export default exports_value;
         export {Type};
         export {validateToolCall, validateToolArguments} from ${JSON.stringify(validationUrl)};
         export * from ${JSON.stringify(transcriptUrl)};
-        ${request.streamHelpers}
-        export const {createModels, createProvider, ModelsError, InMemoryCredentialStore, InMemoryModelsStore}
+        ${request.modelUtils}
+        export const {createModels, createProvider, ModelsError, InMemoryCredentialStore, InMemoryModelsStore,
+            EventStream, AssistantMessageEventStream, createAssistantMessageEventStream, lazyApi, lazyStream}
             = globalThis[Symbol.for("pi-port.builtin-catalog")];
         export function StringEnum(values, options) {
             return Type.Unsafe({type:"string", enum:values,
@@ -1310,7 +1311,7 @@ async function runModelHook(request) {
 }
 let modelStreamApi;
 function registryChat(name, model, context, options, sdkProvider = false) {
-    const stream = modelStreamApi.createAssistantMessageEventStream();
+    const stream = builtinCatalogApi.createAssistantMessageEventStream();
     const state = {};
     const dispatch = async () => {
         const transcript = transcriptApi.normalizeContext(context);

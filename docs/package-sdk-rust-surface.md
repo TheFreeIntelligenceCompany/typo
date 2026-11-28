@@ -168,6 +168,8 @@ the extension registry. Consequently:
 
 Each call to `builtinModels()` constructs an independent mutable collection.
 The root and compat extension imports expose `createModels`, `createProvider`, `ModelsError`, `InMemoryCredentialStore`, and `InMemoryModelsStore` from the same MIT-licensed Pi 1.0.0 bundle. The [models runtime comparison](../tests/reference/models-runtime-parity.py) runs all 40 upstream cases in Vitest and through both extension hosts. They exercise model listing, dynamic refresh, cancellation, credential ownership, OAuth refresh and stream dispatch using synthetic providers.
+
+Extensions can use the same `EventStream` and `AssistantMessageEventStream` constructors to identify streams from the SDK factories, lazy providers, and the session model registry. The [chat route comparison](../tests/reference/chat-model-route.py) checks this on five local HTTP requests and an unknown-provider error on both binaries.
 Built-in providers implement the same observable callbacks as Pi 1.0.0:
 
 - Standard api-key auth, stored credentials, explicit api keys, environment
@@ -215,6 +217,8 @@ the pinned upstream checkout's `packages/ai` directory using its installed depen
 export { createModels, createProvider, ModelsError } from "./src/models.ts";
 export { InMemoryCredentialStore } from "./src/auth/credential-store.ts";
 export { InMemoryModelsStore } from "./src/models-store.ts";
+export { EventStream, AssistantMessageEventStream, createAssistantMessageEventStream } from "./src/utils/event-stream.ts";
+export { lazyApi, lazyStream } from "./src/api/lazy.ts";
 EOF
 ```
 

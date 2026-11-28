@@ -17,9 +17,39 @@ REGISTER = """
 import {appendFileSync, writeFileSync} from "node:fs";
 import * as root from "@earendil-works/pi-ai";
 import * as compat from "@earendil-works/pi-ai/compat";
-for (const name of ["createModels", "createProvider", "ModelsError", "InMemoryCredentialStore", "InMemoryModelsStore"]) {
+for (const name of ["createModels", "createProvider", "ModelsError", "InMemoryCredentialStore", "InMemoryModelsStore",
+    "EventStream", "AssistantMessageEventStream", "createAssistantMessageEventStream", "lazyStream", "lazyApi"]) {
     expect(typeof root[name]).toBe("function");
     expect(compat[name]).toBe(root[name]);
+}
+{
+    const model = {provider:"missing", id:"missing", api:"none"};
+    const context = {messages:[]};
+    const missing = root.createModels().stream(model, context);
+    expect(missing).toBeInstanceOf(root.EventStream);
+    expect(missing.constructor).toBe(root.AssistantMessageEventStream);
+    expect((await missing.result()).stopReason).toBe("error");
+
+    const inner = compat.createAssistantMessageEventStream();
+    const message = {stopReason:"stop"};
+    const event = {type:"done", reason:"stop", message};
+    inner.push(event);
+    inner.end();
+    const api = root.lazyApi(async () => ({streamSimple: () => inner}));
+    expect(api.fetchDeferred).toBeUndefined();
+    const outer = api.streamSimple(model, context);
+    expect(outer.constructor).toBe(inner.constructor);
+    const events = [];
+    for await (const value of outer) events.push(value);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toBe(event);
+    expect(await outer.result()).toBe(message);
+
+    const failed = root.lazyStream(model, async () => { throw Error("setup failed"); });
+    expect(failed.constructor).toBe(root.AssistantMessageEventStream);
+    const failure = await failed.result();
+    expect(failure.errorMessage).toBe("setup failed");
+    for await (const value of failed) expect(value.error).toBe(failure);
 }
 const cases = [];
 const describe = (_name, callback) => callback();

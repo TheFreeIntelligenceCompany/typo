@@ -99,22 +99,10 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
             ],
         ),
         ("transcriptHelpers", &["vendor/pi-ai/transcript.mjs"]),
-        (
-            "streamHelpers",
-            &[
-                "vendor/pi-ai/event-stream.mjs",
-                "vendor/pi-ai/model-utils.mjs",
-            ],
-        ),
+        ("modelUtils", &["vendor/pi-ai/model-utils.mjs"]),
         ("toolValidation", &["vendor/typebox/validation.mjs"]),
         ("agentCore", &["src/extensions/agent-core.mjs"]),
-        (
-            "modelStream",
-            &[
-                "vendor/pi-ai/event-stream.mjs",
-                "src/extensions/model-stream.mjs",
-            ],
-        ),
+        ("modelStream", &["src/extensions/model-stream.mjs"]),
         ("typebox", &["vendor/typebox/index.mjs"]),
     ];
     let mut sources = json::JsonValue::new_object();

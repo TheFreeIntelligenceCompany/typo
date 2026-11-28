@@ -25,7 +25,7 @@ class Recorder(BaseHTTPRequestHandler):
 
 
 EXTENSION = '''
-import {stream, streamSimple} from "@earendil-works/pi-ai";
+import {AssistantMessageEventStream, EventStream, stream, streamSimple} from "@earendil-works/pi-ai";
 import {writeFileSync} from "node:fs";
 export default pi => pi.on("session_start", async (_event, ctx) => {
     const catalog = ctx.modelRegistry.find("openai", "gpt-4.1");
@@ -41,7 +41,10 @@ export default pi => pi.on("session_start", async (_event, ctx) => {
         () => stream({...model, provider:"unlisted"}, context, {apiKey:"custom-key",headers:{"X-Route-Call":"custom"}}),
         () => ctx.modelRegistry.stream({...model, provider:"unlisted"}, context, {apiKey:"custom-key"}),
     ]) {
-        const result = await call().result();
+        const response = call();
+        if (response.constructor !== AssistantMessageEventStream || !(response instanceof EventStream))
+            throw Error("Unexpected SDK stream constructor for call " + results.length);
+        const result = await response.result();
         results.push([result.api,result.model,result.stopReason,result.content?.[0]?.text ?? result.errorMessage]);
     }
     writeFileSync("observed.json", JSON.stringify(results));
@@ -70,7 +73,9 @@ def probe(binary):
                                   cwd=root, env=env, input='{"type":"get_state","id":"s"}\n',
                                   text=True, capture_output=True, timeout=30)
             assert proc.returncode == 0, proc.stderr
-            answers = json.loads((root / "observed.json").read_text())
+            observations = root / "observed.json"
+            assert observations.is_file(), (binary, proc.stdout, proc.stderr)
+            answers = json.loads(observations.read_text())
             return {"routes":server.routes, "answers":answers}
         finally:
             server.shutdown()

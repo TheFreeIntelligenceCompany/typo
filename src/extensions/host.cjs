@@ -718,10 +718,12 @@ function loadTypeScriptSource(url, context) {
     return {format,source,shortCircuit:true};
 }
 
-function installModuleHooks(request, transcriptUrl) {
+function installModuleHooks(request, transcriptUrl, tuiUrl) {
     // Pi exposes these package names to extensions through its virtual-module
     // map. The Rust host backs the names it can provide exactly and leaves the
     // in-process agent runtime as a documented TypeScript-only gap.
+    // All TUI aliases and the host must see the same negotiated keyboard state.
+    const tuiExports = 'export * from ' + JSON.stringify(tuiUrl) + ';';
     const typeboxValueExports = [
         "Assert","Check","Clean","Clone","Convert","Create","Decode","Default","Diff",
         "Encode","Equal","Errors","HasCodec","Hash","Parse","Patch","Pointer","Repair"
@@ -1441,8 +1443,8 @@ export default exports_value;
         ["@sinclair/typebox", request.typebox],
         ["@sinclair/typebox/compile", typeboxCompile],
         ["@sinclair/typebox/value", typeboxValue],
-        ["@mariozechner/pi-tui", request.renderComponents],
-        ["@earendil-works/pi-tui", request.renderComponents],
+        ["@mariozechner/pi-tui", tuiExports],
+        ["@earendil-works/pi-tui", tuiExports],
         ["@earendil-works/pi-agent-core", request.agentCore],
         ["@mariozechner/pi-agent-core", `export * from "@earendil-works/pi-agent-core";`],
         ["@earendil-works/pi-coding-agent", `
@@ -2867,12 +2869,14 @@ async function initialize(request) {
         globalThis[Symbol.for("pi-port.faux-rpc")]=fauxRequest;
         globalThis[Symbol.for("pi-port.registry-operation")] = (name, model, context, options) =>
             registryOperation(name, model, context, options, undefined, true);
-        installModuleHooks(request, transcriptUrl);
+        const tuiUrl = "data:text/javascript;base64," + Buffer.from(request.renderComponents).toString("base64");
+        installModuleHooks(request, transcriptUrl, tuiUrl);
         customUi=await import("data:text/javascript;base64,"+Buffer.from(request.customUi).toString("base64"));
-        componentTools=await import("data:text/javascript;base64,"+Buffer.from(request.renderComponents).toString("base64"));
+        componentTools=await import(tuiUrl);
         globalThis[Symbol.for("pi-port.editor-components")]=componentTools;
         modulesInstalled = true;
     }
+    componentTools.setKittyProtocolActive(request.kittyProtocolActive === true);
     componentTools?.setHostTerminalCapabilities?.(request.terminalCapabilities);
     componentBindings=request.componentBindings;
     globalThis[Symbol.for("pi-port.select-keybindings")] =
@@ -3988,6 +3992,10 @@ async function handle(request) {
         // Let immediately resolved hooks publish their replies before the
         // agent begins inference. A pending promise can finish on a later turn.
         setImmediate(() => send({result:true}));
+        return;
+    }
+    if (request.op === "keyboard_protocol") {
+        componentTools?.setKittyProtocolActive(request.active);
         return;
     }
     if(request.op==="working_frame"){

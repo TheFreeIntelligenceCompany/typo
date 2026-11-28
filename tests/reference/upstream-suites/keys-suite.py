@@ -35,8 +35,7 @@ three ways:
  5. PTY      drive the production terminal reader in a real PTY for the
              internal `decodePrintableKey` case (tests/fixtures/
              key_decoding.py), and for Kitty / modifyOtherKeys negotiation,
-             fragmented replies and shutdown cleanup
-             (tests/fixtures/kitty_negotiation.py). Both binaries negotiate,
+             fragmented replies and shutdown cleanup. Both binaries negotiate,
              submit the draft to a loopback provider and restore the terminal.
              The two undefined returns are checked directly on the Rust
              decoder used for text input, as well as through the PTY.
@@ -91,7 +90,6 @@ DEFAULT_PI = "/tmp/pi-v100-darwin-reference/pi/pi"
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 PTY_FIXTURE = REPO / "tests/fixtures/key_decoding.py"
-NEGOTIATION_FIXTURE = REPO / "tests/fixtures/kitty_negotiation.py"
 PUBLIC_PACKAGES = ("@earendil-works/pi-tui", "@mariozechner/pi-tui")
 PRIVATE_TITLE = "should decode printable xterm modifyOtherKeys sequences"
 
@@ -100,7 +98,6 @@ PUBLIC_EVIDENCE = ("tests/reference/tui-text-sdk.py", "vendor/pi-tui/keys.mjs")
 BINDING_EVIDENCE = ("src/upstream_keys_cases.rs", "src/keybindings.rs")
 PTY_EVIDENCE = (
     "tests/fixtures/key_decoding.py",
-    "tests/fixtures/kitty_negotiation.py",
     "src/terminal.rs",
     "src/keyboard_protocol.rs",
 )
@@ -390,28 +387,6 @@ def public_replay(upstream: Path, binary: Path, package: str) -> dict:
     }
 
 
-def pty_decode(binary: Path) -> dict:
-    """Run the real-terminal evidence for the internal decodePrintableKey case."""
-    with tempfile.TemporaryDirectory(prefix="pi-keys-pty-") as name:
-        results = Path(name) / "decoding.json"
-        env = dict(os.environ)
-        env["PI_KEY_DECODING_RESULTS"] = str(results)
-        result, elapsed = run(
-            [sys.executable, "-c", PTY_FIXTURE.read_text(), str(binary)],
-            env=env,
-        )
-        data = json.loads(results.read_text()) if results.exists() else {}
-        data.update(
-            ok=result.returncode == 0 and bool(data),
-            exit=result.returncode,
-            duration_ms=elapsed,
-            evidence="tests/fixtures/key_decoding.py (real PTY, production decoder)",
-            stdout=(result.stdout or "")[-2000:],
-            stderr=(result.stderr or "")[-4000:],
-        )
-        return data
-
-
 def pty_negotiation(binary: Path) -> dict:
     """Run the real-terminal Kitty negotiation and cleanup evidence."""
     with tempfile.TemporaryDirectory(prefix="pi-keys-negotiation-") as name:
@@ -419,7 +394,7 @@ def pty_negotiation(binary: Path) -> dict:
         env = dict(os.environ)
         env["PI_KITTY_NEGOTIATION_RESULTS"] = str(results)
         result, elapsed = run(
-            [sys.executable, "-c", NEGOTIATION_FIXTURE.read_text(), str(binary)],
+            [sys.executable, str(PTY_FIXTURE), str(binary), "--negotiate"],
             env=env,
         )
         data = json.loads(results.read_text()) if results.exists() else {}
@@ -427,7 +402,7 @@ def pty_negotiation(binary: Path) -> dict:
             ok=result.returncode == 0 and bool(data),
             exit=result.returncode,
             duration_ms=elapsed,
-            evidence="tests/fixtures/kitty_negotiation.py (real PTY, production terminal)",
+            evidence="tests/fixtures/key_decoding.py (real PTY, production terminal)",
             stdout=(result.stdout or "")[-2000:],
             stderr=(result.stderr or "")[-4000:],
         )
@@ -1078,7 +1053,7 @@ def evaluate(
         "generated_by": "tests/reference/upstream-suites/keys-suite.py",
         "adapter": "src/upstream_keys_cases.rs::upstream_keys_cases",
         "public_adapter": "tests/reference/tui-text-sdk.py",
-        "pty_evidence": "tests/fixtures/key_decoding.py; tests/fixtures/kitty_negotiation.py",
+        "pty_evidence": "tests/fixtures/key_decoding.py",
         "platform_notes": [
             "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; "
             "no Windows Terminal or Windows ConPTY process was exercised.",
@@ -1137,7 +1112,7 @@ def evaluate(
             "fragments_absent": pty.get("fragments_absent"),
         },
         "pty_negotiation": {
-            "evidence": "tests/fixtures/kitty_negotiation.py",
+            "evidence": "tests/fixtures/key_decoding.py",
             "ok": bool(negotiation.get("ok")),
             "hosts": ["Pi", "Rust"],
             "query": negotiation.get("query"),
@@ -1419,8 +1394,6 @@ def main() -> int:
             key: rust_matrix(work, fixture, key, rust_tests) for key in ENVS
         }
         timings["rust"] = sum(run["duration_ms"] for run in rust.values())
-        pty = pty_decode(rust_bin)
-        timings["pty"] = pty.get("duration_ms", 0)
         official_negotiation = pty_negotiation(pi)
         negotiation = pty_negotiation(rust_bin)
         for host, observed in (("Pi", official_negotiation), ("Rust", negotiation)):
@@ -1428,6 +1401,7 @@ def main() -> int:
                 raise SystemExit(f"{host} negotiation fixture failed: {observed['stderr']}")
         if official_negotiation["cases"] != negotiation["cases"]:
             raise SystemExit(f"PTY observations differ: {official_negotiation['cases']} != {negotiation['cases']}")
+        pty = dict(negotiation["decoding"], ok=True)
         timings["pty_negotiation"] = official_negotiation["duration_ms"] + negotiation["duration_ms"]
         print(
             f"public replay: {sum(len(rows) for packages in public.values() for rows in packages.values())} case runs; "

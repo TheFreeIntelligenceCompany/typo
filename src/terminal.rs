@@ -85,10 +85,22 @@ pub(crate) fn publish_working_frame(active: bool, frame: &str, message: &str, ve
     }
 }
 pub(crate) fn set_input_host(host: Option<std::sync::Arc<crate::extensions::Host>>) {
-    *INPUT_HOST.lock().unwrap() = host
+    let mut input_host = INPUT_HOST.lock().unwrap();
+    if let Some(host) = &host {
+        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
+    }
+    *input_host = host
         .as_ref()
         .map(std::sync::Arc::downgrade)
         .unwrap_or_default();
+}
+
+fn update_keyboard_protocol(active: bool) {
+    if crate::keyboard_protocol::set_kitty_protocol_active(active)
+        && let Some(host) = INPUT_HOST.lock().unwrap().upgrade()
+    {
+        host.keyboard_protocol(active);
+    }
 }
 
 // A popup may open on the model thread while the prompt thread is waiting for
@@ -715,7 +727,7 @@ impl Terminal {
                 let writes = protocol.start();
                 (writes, protocol.kitty_active())
             };
-            crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+            update_keyboard_protocol(kitty_active);
             for write in writes {
                 self.output.write_all(write.as_bytes())?;
             }
@@ -1016,7 +1028,7 @@ impl Terminal {
             let feed = protocol.feed(data, Instant::now());
             (feed, protocol.kitty_active())
         };
-        crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+        update_keyboard_protocol(kitty_active);
         if !feed.writes.is_empty() {
             for write in &feed.writes {
                 self.output.write_all(write.as_bytes())?;
@@ -1065,7 +1077,7 @@ impl Terminal {
                 let timed_out = protocol.flush_due(Instant::now());
                 let kitty_active = protocol.kitty_active();
                 drop(protocol);
-                crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+                update_keyboard_protocol(kitty_active);
                 timed_out
             };
             if let Some(sequence) = timed_out {
@@ -1689,7 +1701,7 @@ impl Terminal {
                     let writes = protocol.stop();
                     (writes, protocol.kitty_active())
                 };
-                crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+                update_keyboard_protocol(kitty_active);
                 for write in writes {
                     let _ = self.output.write_all(write.as_bytes());
                 }

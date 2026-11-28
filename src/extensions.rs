@@ -782,6 +782,10 @@ impl Drop for Host {
 }
 impl Host {
     #[cfg(any(unix, windows))]
+    pub(crate) fn keyboard_protocol(&self, active: bool) {
+        let _ = self.send(&object! {op:"keyboard_protocol",active:active});
+    }
+    #[cfg(any(unix, windows))]
     pub(crate) fn working_frame(&self, active: bool, frame: &str, message: &str, verbatim: bool) {
         let _=self.send(&object!{op:"working_frame",active:active,frame:frame,message:message,verbatim:verbatim});
     }
@@ -2675,6 +2679,10 @@ impl Extensions {
                 || *resources.setting("tuiMode") != "regular",
                 |mode| mode == "fullscreen",
             );
+        #[cfg(any(unix, windows))]
+        {
+            request["kittyProtocolActive"] = crate::keyboard_protocol::is_kitty_protocol_active().into();
+        }
         request["terminalCapabilities"] = crate::terminal_image::capabilities_json(
             crate::terminal_image::effective_capabilities(fullscreen),
         );

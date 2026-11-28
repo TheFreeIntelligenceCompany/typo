@@ -23,8 +23,8 @@ pub(crate) fn is_kitty_protocol_active() -> bool {
     KITTY_PROTOCOL_ACTIVE.load(Ordering::Relaxed)
 }
 
-pub(crate) fn set_kitty_protocol_active(active: bool) {
-    KITTY_PROTOCOL_ACTIVE.store(active, Ordering::Relaxed);
+pub(crate) fn set_kitty_protocol_active(active: bool) -> bool {
+    KITTY_PROTOCOL_ACTIVE.swap(active, Ordering::Relaxed) != active
 }
 
 static PROTOCOL: LazyLock<Mutex<KeyboardProtocol>> =

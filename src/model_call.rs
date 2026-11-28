@@ -613,13 +613,6 @@ pub(crate) fn finish_chat_reply(
 ) {
     let discard_partial = stream.discards_partial_on_failure(descriptor);
     stream.finish_message(reply, descriptor);
-    // `start` is published as soon as response headers arrive, which can race
-    // with a pre-aborted signal.  Treat the presence of streamed content or
-    // response metadata as the reliable signal that a request actually ran.
-    let produced_output = !reply["content"].is_empty()
-        || !reply["responseId"].is_null()
-        || !reply["usage"].is_null()
-        || !reply["rawStopReason"].is_null();
     match result {
         Ok((_, reason)) => {
             reply["stopReason"] = match reason.as_str() {
@@ -633,6 +626,12 @@ pub(crate) fn finish_chat_reply(
         Err(error) => {
             reply["stopReason"] = if aborted { "aborted" } else { "error" }.into();
             reply["errorMessage"] = if aborted {
+                // Every assistant reply starts with a zeroed usage object, even
+                // if the transport never received a response.
+                let produced_output = !reply["content"].is_empty()
+                    || !reply["responseId"].is_null()
+                    || reply["usage"]["totalTokens"].as_u64().unwrap_or(0) > 0
+                    || !reply["rawStopReason"].is_null();
                 aborted_error_message(&descriptor["api"], produced_output).into()
             } else {
                 error.to_string().into()

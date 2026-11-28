@@ -15,11 +15,9 @@
     "--pi",
     "{pi}",
     "--rust",
-    "{rust}",
-    "--write-report"
+    "{rust}"
   ],
-  "command": "{python} tests/reference/abort-suite-loopback.py --upstream {upstream} --pi {pi} --rust {rust} --write-report",
-  "seconds": 46.583,
+  "command": "{python} tests/reference/abort-suite-loopback.py --upstream {upstream} --pi {pi} --rust {rust}",
   "notes": [
     "All 41 literals across 20 groups are registered. The 19 advertised provider names include openai in both Chat Completions and Responses groups, and Bedrock adds the third abort-then-new-message case.",
     "The upstream mid-stream body returns after the first post-abort event (`if (abortFired) return;`), so its explicit stopReason/content assertions and the continue follow-up are not executed. This adapter captures the SDK result separately and verifies an aborted stop reason, non-empty partial content, and matching post-abort frames.",

@@ -967,7 +967,7 @@ def compare_traces(pi: list[dict], rust: list[dict]) -> list[str]:
     return failures
 
 
-def build_report(cases: list[dict], rows: list[dict], failures: list[str], seconds: float) -> dict:
+def build_report(cases: list[dict], rows: list[dict]) -> dict:
     by_key = {(row["line"], row["title"]): row for row in rows}
     report_cases = []
     for case in cases:
@@ -1011,13 +1011,11 @@ def build_report(cases: list[dict], rows: list[dict], failures: list[str], secon
             "{pi}",
             "--rust",
             "{rust}",
-            "--write-report",
         ],
         "command": (
             "{python} tests/reference/abort-suite-loopback.py --upstream {upstream} "
-            "--pi {pi} --rust {rust} --write-report"
+            "--pi {pi} --rust {rust}"
         ),
-        "seconds": round(seconds, 3),
         "notes": [
             (
                 "All 41 literals across 20 groups are registered. The 19 advertised provider "
@@ -1081,7 +1079,6 @@ def main():
     if len(providers) != 19:
         raise RuntimeError(f"expected 19 advertised provider names, found {len(providers)}: {providers}")
 
-    started = time.time()
     server = Server(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1143,7 +1140,6 @@ def main():
                 failures += check_traces("rust", runs["rust"])
                 failures += compare_traces(runs["pi"], runs["rust"])
 
-            report = build_report(cases, runs.get("pi", []), failures, time.time() - started)
             if failures:
                 print("FAILURES:")
                 for failure in failures:
@@ -1153,9 +1149,8 @@ def main():
                         print(f"[{label}] request kinds:")
                         for provider, by_kind in sorted(request_counts(request_runs.get(label, [])).items()):
                             print(f"  {provider}: {dict(by_kind)}")
-                if args.write_report:
-                    REPORT.write_text(json.dumps(report, indent=2) + "\n")
                 return 1
+            report = build_report(cases, runs["pi"])
             print(
                 f"verified {report['summary']['verified']}/{report['summary']['literal_cases']} "
                 f"literal abort cases on Pi 1.0.0 and Rust"

@@ -1614,35 +1614,20 @@ packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:140 :: uses the
 packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:152 :: registers with the configured client name
 packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:163 :: adds the listening port to a callback URL without one
 packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:175 :: uses credentials from pi mcp login on the next turn
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:214 :: exposes codemode-only MCP tools through codemode and hides them from the model
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:269 :: keeps codemode-only MCP tools callable across tree navigation
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:307 :: rejects direct model calls to codemode-only MCP tools
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:324 :: declares directly exposed MCP tools to the model
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:372 :: lists and reads resources with Codex's resource tools
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:414 :: makes the resource tools callable from codemode for codemode servers
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:440 :: applies per-tool exposure overrides
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:453 :: describes the server with its configured description and returns its instructions to scripts
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:494 :: lists servers by the first line of their instructions without a configured description
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:505 :: does not activate codemode when autoEnableCodemode is false
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:517 :: treats codemode MCP tools as reachable through an active tool_search
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:536 :: reaches deferred MCP tools through codemode when tool_search is not available
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:549 :: warns when deferred MCP tools have neither tool_search nor codemode
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:560 :: does not activate another extension's tool named codemode
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:617 :: does not hold the first prompt for codemode servers that are still connecting
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:629 :: keeps the codemode description unchanged when the server connects
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:638 :: lists a server before it connects and appends its summary with the next prompt
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:660 :: waits for servers with direct tools before listing the servers
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:672 :: leaves servers with only direct tools out of the servers section
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:681 :: waits for the servers a codemode script names
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:703 :: waits for servers whose script identifiers differ from their names
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:724 :: does not wait for servers a codemode script does not name
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:736 :: waits for servers before tool_search searches
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:751 :: holds the first prompt for servers with direct tools
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:760 :: holds the first prompt for servers with direct tools only up to startupWaitMs
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:771 :: does not let codemode call itself or inactive direct tools
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:780 :: finds tools from scripts with searchTools() and describeTool()
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:822 :: activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:866 :: finds nothing to load when every matching tool is already declared
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:909 :: connects servers registered while extensions load
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:920 :: connects and disconnects servers registered during the session
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:956 :: rejects names another extension registered

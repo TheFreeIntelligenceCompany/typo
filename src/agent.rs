@@ -3054,7 +3054,14 @@ impl Agent {
     }
 
     fn codemode_bindings(&self) -> crate::codemode::Bindings {
-        let mut available = self.mcp.script_tools(&self.prompt_resources.enabled);
+        let declared: std::collections::HashSet<&str> = self
+            .definitions
+            .members()
+            .filter_map(|definition| definition["function"]["name"].as_str())
+            .collect();
+        let mut available = self
+            .mcp
+            .script_tools(&self.prompt_resources.enabled, &declared);
         available.retain(|f| {
             !self
                 .extensions

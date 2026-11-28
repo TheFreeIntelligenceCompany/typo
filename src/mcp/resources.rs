@@ -33,6 +33,27 @@ impl ResourceTool {
             Self::Read => "resources/read",
         }
     }
+    pub fn output_schema(self) -> Value {
+        let string = object! { "type": "string" };
+        let mut item = object! {server: string.clone(), name:string.clone(), title:string.clone(), description:string.clone(), mimeType:string.clone()};
+        if self == Self::Read {
+            let text = object! {"type":"object",properties:{uri:string.clone(),mimeType:string.clone(),text:string.clone()},required:["uri","text"]};
+            let blob = object! {"type":"object",properties:{uri:string.clone(),mimeType:string.clone(),blob:{"type":"string",description:"base64"}},required:["uri","blob"]};
+            return object! {"type":"object",properties:{server:string.clone(),uri:string.clone(),contents:{"type":"array",items:{anyOf:[text,blob]}}},required:["server","uri","contents"]};
+        }
+        let id = if self == Self::List {
+            item["uri"] = string.clone();
+            item["size"] = object! {"type":"number"};
+            "uri"
+        } else {
+            item["uriTemplate"] = object! {"type":"string",description:"RFC 6570 URI template"};
+            "uriTemplate"
+        };
+        let errors = object! {"type":"array",description:"Servers that could not be listed",items:{"type":"object",properties:{server:string.clone(),error:string.clone()},required:["server","error"]}};
+        let mut properties = object! {server:string.clone(),nextCursor:string,errors:errors};
+        properties[self.key()] = object! {"type":"array",items:{"type":"object",properties:item,required:["server",id,"name"]}};
+        object! {"type":"object",properties:properties,required:[self.key()]}
+    }
     pub fn definition(self) -> Value {
         let desc = match self {
             Self::List => {

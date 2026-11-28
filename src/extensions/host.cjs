@@ -2365,9 +2365,9 @@ async function initialize(request) {
         }
         for (const [name, tool] of registered) { tools.set(name,tool); toolSources.set(name,sourceInfo); }
     }
-    const functions = [...tools.values()].map(({name,description,parameters,constrainedSampling,exposure,
+    const functions = [...tools.values()].map(({name,description,parameters,outputSchema,constrainedSampling,exposure,
         defaultActive,promptSnippet,promptGuidelines,prepareLoadout,executionMode}) => ({
-        name,description,parameters,constrainedSampling,exposure,defaultActive,promptSnippet,
+        name,description,parameters,outputSchema,constrainedSampling,exposure,defaultActive,promptSnippet,
         promptGuidelines,executionMode,hasLoadoutHook:typeof prepareLoadout === "function"
     }));
     const counts = new Map();

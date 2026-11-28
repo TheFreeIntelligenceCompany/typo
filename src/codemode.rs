@@ -8,6 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod declarations;
+pub(crate) use declarations::identifier;
+
 const WORKER: &str = include_str!("codemode/worker.cjs");
 const GRAMMAR: &str = r#"
 start: options_source | plain_source
@@ -152,15 +155,13 @@ fn discover(
     }
     let query = args[0]
         .as_str()
-        .ok_or_else(|| format!("{name}() expects a string"))?;
-    let sample = |f: &Value| {
-        format!(
-            "{}\n{}({})",
-            f["description"],
-            f["name"],
-            f["parameters"].dump()
-        )
-    };
+        .ok_or_else(|| match name {
+            "describeTool" => "describeTool() expects a tool name",
+            "describeNamespace" => "describeNamespace() expects a namespace name",
+            "searchTools" => "searchTools() expects a query string",
+            _ => "Unknown discovery helper",
+        })?;
+    let sample = declarations::sample;
     let namespace_matches = |ns: &Value, query: &str| {
         ns.as_str().is_some_and(|s| {
             s == query
@@ -171,7 +172,7 @@ fn discover(
     match name {
         "describeTool" => Ok(tools
             .iter()
-            .find(|f| f["name"] == query)
+            .find(|f| f["name"] == query || f["jsName"] == query)
             .map(|f| sample(f).into())),
         "describeNamespace" => {
             let group: Vec<_> = tools
@@ -179,7 +180,7 @@ fn discover(
                 .filter(|f| namespace_matches(&f["namespace"], query))
                 .collect();
             Ok(group.first().map(|f|{
-                let mut v=object!{name:f["namespace"].clone(),tools:group.iter().map(|t|t["name"].clone()).collect::<Vec<_>>()};
+                let mut v=object!{name:f["namespace"].clone(),tools:group.iter().map(|t|t["jsName"].clone()).collect::<Vec<_>>()};
                 for (key, dst) in [("namespaceDescription","description"),("instructions","instructions")] {
                     if !f[key].is_empty() {v[dst]=f[key].clone();}
                 }
@@ -434,9 +435,13 @@ pub fn execute(
                 include_bytes!("../vendor/quickjs-wasi/quickjs.wasm"),
             )?;
             frame(&mut stdin, include_bytes!("codemode/guest.js"))?;
+            let tools: Vec<Value> = available
+                .iter()
+                .map(|f| object! {name:f["name"].clone(),jsName:f["jsName"].clone(),description:declarations::sample(f)})
+                .collect();
             frame(
                 &mut stdin,
-                object! {code:source.code,tools:available.clone(),store:store}
+                object! {code:source.code,tools:tools,store:store}
                     .dump()
                     .as_bytes(),
             )?;

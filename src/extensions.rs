@@ -2318,6 +2318,7 @@ impl Extensions {
             if take_sequential_mode(&mut function) {
                 sequential_tools.insert(name.to_owned());
             }
+            let output_schema = function.remove("outputSchema");
             let has_loadout_hook = function.remove("hasLoadoutHook") == true;
             function.remove("exposure");
             function.remove("defaultActive");
@@ -2346,7 +2347,10 @@ impl Extensions {
                 defs.array_remove(i);
             }
             if matches!(exposure, "codemode" | "deferred") || exposure == "direct" && active {
-                function["jsName"] = name.into();
+                if !output_schema.is_null() {
+                    function["outputSchema"] = output_schema;
+                }
+                function["jsName"] = crate::codemode::identifier(name).into();
                 script_functions.push(function);
             }
         }

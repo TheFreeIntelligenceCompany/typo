@@ -1912,7 +1912,47 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts`:
 - L163 `adds the listening port to a callback URL without one` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 - L175 `uses credentials from pi mcp login on the next turn` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 
-| `suite/agent-session-mcp.test.ts` | 36 | RUST | 0/0/36/0/0 |
+| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 15/0/0/0/21 |
+
+Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
+
+- L214 `exposes codemode-only MCP tools through codemode and hides them from the model` → **REVIEWED** tests/fixtures/mcp_session_fixture.py::search/fail/shot -> Rust codemode result and call log equal the upstream assertions; direct declarations stay [codemode]
+- L269 `keeps codemode-only MCP tools callable across tree navigation` → **UNVERIFIED** —
+- L307 `rejects direct model calls to codemode-only MCP tools` → **REVIEWED** src/mcp/registry.rs::active_names/definitions; Rust result 'Tool mcp__docs__search not found'
+- L324 `declares directly exposed MCP tools to the model` → **REVIEWED** src/mcp/registry.rs::declaration -> declared search/fail/shot, fail annotations {destructiveHint:true,readOnlyHint:false}
+- L372 `lists and reads resources with Codex's resource tools` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::resources compares active names, resource metadata, unknown server error, calls and annotations
+- L414 `makes the resource tools callable from codemode for codemode servers` → **UNVERIFIED** —
+- L440 `applies per-tool exposure overrides` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::override checks exposure in the wire request, tool description and script
+- L453 `describes the server with its configured description and returns its instructions to scripts` → **UNVERIFIED** —
+- L494 `lists servers by the first line of their instructions without a configured description` → **UNVERIFIED** —
+- L505 `does not activate codemode when autoEnableCodemode is false` → **UNVERIFIED** —
+- L517 `treats codemode MCP tools as reachable through an active tool_search` → **UNVERIFIED** —
+- L536 `reaches deferred MCP tools through codemode when tool_search is not available` → **UNVERIFIED** —
+- L549 `warns when deferred MCP tools have neither tool_search nor codemode` → **UNVERIFIED** —
+- L560 `does not activate another extension's tool named codemode` → **REVIEWED** src/extensions/host.cjs::mcpReplacement -> another extension's defaultActive:false codemode is not activated
+- L617 `does not hold the first prompt for codemode servers that are still connecting` → **UNVERIFIED** —
+- L629 `keeps the codemode description unchanged when the server connects` → **UNVERIFIED** —
+- L638 `lists a server before it connects and appends its summary with the next prompt` → **UNVERIFIED** —
+- L660 `waits for servers with direct tools before listing the servers` → **REVIEWED** src/mcp/registry.rs::load waits for direct server before append_servers_section
+- L672 `leaves servers with only direct tools out of the servers section` → **REVIEWED** src/mcp/registry.rs::append_servers_section omits servers with only direct tools
+- L681 `waits for the servers a codemode script names` → **REVIEWED** src/mcp/registry.rs::load connects before codemode script execution
+- L703 `waits for servers whose script identifiers differ from their names` → **REVIEWED** src/mcp/registry.rs::script_tools alias -> mcp__slow_docs; script call succeeds
+- L724 `does not wait for servers a codemode script does not name` → **UNVERIFIED** —
+- L736 `waits for servers before tool_search searches` → **REVIEWED** src/mcp/registry.rs::search -> waited server is loaded and callable
+- L751 `holds the first prompt for servers with direct tools` → **REVIEWED** src/mcp/registry.rs::load holds first prompt for direct servers
+- L760 `holds the first prompt for servers with direct tools only up to startupWaitMs` → **UNVERIFIED** —
+- L771 `does not let codemode call itself or inactive direct tools` → **REVIEWED** src/mcp/registry.rs::script_tools(declared) excludes codemode and inactive direct tools
+- L780 `finds tools from scripts with searchTools() and describeTool()` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::search_tools compares the result and exact server call in both CLIs
+- L822 `activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch` → **UNVERIFIED** —
+- L866 `finds nothing to load when every matching tool is already declared` → **REVIEWED** src/mcp/registry.rs::search ignores already-declared direct tools
+- L909 `connects servers registered while extensions load` → **UNVERIFIED** —
+- L920 `connects and disconnects servers registered during the session` → **UNVERIFIED** —
+- L956 `rejects names another extension registered` → **UNVERIFIED** —
+- L982 `reports registered servers when no extension connects them` → **UNVERIFIED** —
+- L1053 `declares tools tool_search loaded again on resume once their server connects` → **UNVERIFIED** —
+- L1095 `does not activate restored tools that register after the next prompt starts` → **UNVERIFIED** —
+- L1110 `declares tools tool_search loaded again after /reload` → **UNVERIFIED** —
+
 | `suite/agent-session-model-extension.test.ts` | 18 | RUST | 0/0/0/0/18 |
 | `suite/agent-session-prompt.test.ts` | 17 | RUST | 0/0/0/0/17 |
 | `suite/agent-session-queue.test.ts` | 15 | RUST | 0/0/0/0/15 |
@@ -5340,10 +5380,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1142
+- REVIEWED: 1157
 - RUST: 1
-- DIFF: 271
+- DIFF: 235
 - TS-ONLY: 37
-- UNVERIFIED: 3593
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3902 entries)
+- UNVERIFIED: 3614
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3887 entries)
 

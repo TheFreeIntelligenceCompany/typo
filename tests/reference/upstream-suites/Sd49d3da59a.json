@@ -1,0 +1,379 @@
+{
+  "suite": "packages/coding-agent/test/suite/agent-session-mcp.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "oracle": {
+    "command": "vitest run test/suite/agent-session-mcp.test.ts --reporter=json",
+    "passed": 44,
+    "failed": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "argv": [
+    "{python}",
+    "tests/reference/agent-session-mcp-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/agent-session-mcp-suite.py --upstream {upstream} --suite {suite} --pi {pi} --rust {rust}",
+  "seconds": 143.405,
+  "summary": {
+    "verified": 17,
+    "blocked": 22,
+    "divergent": 5
+  },
+  "literal_count": 36,
+  "generated_count": 8,
+  "cases": [
+    {
+      "line": 214,
+      "title": "exposes codemode-only MCP tools through codemode and hides them from the model",
+      "status": "verified",
+      "evidence": "tests/fixtures/mcp_session_fixture.py::search/fail/shot -> Rust codemode result and call log equal the upstream assertions; direct declarations stay [codemode]",
+      "seconds": 2.347
+    },
+    {
+      "line": 269,
+      "title": "keeps codemode-only MCP tools callable across tree navigation",
+      "status": "blocked",
+      "seconds": 0.0,
+      "reason": "This adapter has no tree-navigation driver. Exercise an extension calling navigateTree and inspect the tools on each restored branch.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 307,
+      "title": "rejects direct model calls to codemode-only MCP tools",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::active_names/definitions; Rust result 'Tool mcp__docs__search not found'",
+      "seconds": 1.767
+    },
+    {
+      "line": 324,
+      "title": "declares directly exposed MCP tools to the model",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::declaration -> declared search/fail/shot, fail annotations {destructiveHint:true,readOnlyHint:false}",
+      "seconds": 1.773
+    },
+    {
+      "line": 372,
+      "title": "lists and reads resources with Codex's resource tools",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::resources compares active names, resource metadata, unknown server error, calls and annotations",
+      "seconds": 1.988
+    },
+    {
+      "line": 414,
+      "title": "makes the resource tools callable from codemode for codemode servers",
+      "status": "blocked",
+      "seconds": 1.965,
+      "reason": "The official CLI first script could not use this resource, while the upstream in-process harness could: No tool calls were made.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 440,
+      "title": "applies per-tool exposure overrides",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::override checks exposure in the wire request, tool description and script",
+      "seconds": 2.244
+    },
+    {
+      "line": 453,
+      "title": "describes the server with its configured description and returns its instructions to scripts",
+      "status": "blocked",
+      "seconds": 2.05,
+      "reason": "The namespace comparison does not yet cover the exact tool_search description.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 494,
+      "title": "lists servers by the first line of their instructions without a configured description",
+      "status": "blocked",
+      "evidence": "src/mcp/registry.rs::append_servers_section -> '<mcp_servers>\\nMCP servers whose tools are not declared to you. Load the tools of `tool_search` servers with `tool_search`.\\n- mcp__docs (tool_search): Docs search.\\n</mcp_servers>'",
+      "seconds": 2.277,
+      "reason": "Official CLI started the prompt before it received server instructions. The upstream in-process assertion waits for discovery."
+    },
+    {
+      "line": 505,
+      "title": "does not activate codemode when autoEnableCodemode is false",
+      "status": "blocked",
+      "seconds": 2.52,
+      "reason": "active tools match ([]) but the suite also asserts a UI notification; --mode json has no notification event: Rust declared [[]]",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 517,
+      "title": "treats codemode MCP tools as reachable through an active tool_search",
+      "status": "blocked",
+      "seconds": 2.311,
+      "reason": "The upstream case also checks UI notifications during discovery.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 536,
+      "title": "reaches deferred MCP tools through codemode when tool_search is not available",
+      "status": "blocked",
+      "seconds": 2.93,
+      "reason": "The script sees the deferred tool; the upstream case also checks the activation notification stream.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 549,
+      "title": "warns when deferred MCP tools have neither tool_search nor codemode",
+      "status": "blocked",
+      "seconds": 1.877,
+      "reason": "active tools match ([]) but the warning is UI-only and absent from --mode json",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 560,
+      "title": "does not activate another extension's tool named codemode",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::mcpReplacement -> another extension's defaultActive:false codemode is not activated",
+      "seconds": 1.879
+    },
+    {
+      "line": 617,
+      "title": "does not hold the first prompt for codemode servers that are still connecting",
+      "status": "divergent",
+      "evidence": "src/mcp/registry.rs::load is synchronous: Pi first assistant 1.16s with [codemode]; Rust no request/declarations in 3s",
+      "seconds": 6.685,
+      "reason": "src/mcp/registry.rs::load is synchronous: Pi first assistant 1.16s with [codemode]; Rust no request/declarations in 3s"
+    },
+    {
+      "line": 629,
+      "title": "keeps the codemode description unchanged when the server connects",
+      "status": "blocked",
+      "seconds": 2.772,
+      "reason": "The fixture does not yet witness a description before the connection completes.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 638,
+      "title": "lists a server before it connects and appends its summary with the next prompt",
+      "status": "divergent",
+      "evidence": "src/mcp/registry.rs::load blocks before first prompt: Rust first section '<mcp_servers>\\nMCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts.\\n- mcp__docs (codemode): Slow docs.\\n</mcp_servers>'; upstream first section must omit ': Slow docs.' and append it as a second system patch; Pi CLI appends none",
+      "seconds": 3.291,
+      "reason": "src/mcp/registry.rs::load blocks before first prompt: Rust first section '<mcp_servers>\\nMCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts.\\n- mcp__docs (codemode): Slow docs.\\n</mcp_servers>'; upstream first section must omit ': Slow docs.' and append it as a second system patch; Pi CLI appends none"
+    },
+    {
+      "line": 660,
+      "title": "waits for servers with direct tools before listing the servers",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::load waits for direct server before append_servers_section",
+      "seconds": 2.728
+    },
+    {
+      "line": 672,
+      "title": "leaves servers with only direct tools out of the servers section",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::append_servers_section omits servers with only direct tools",
+      "seconds": 2.161
+    },
+    {
+      "line": 681,
+      "title": "waits for the servers a codemode script names",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::load connects before codemode script execution",
+      "seconds": 2.198
+    },
+    {
+      "line": 703,
+      "title": "waits for servers whose script identifiers differ from their names",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::script_tools alias -> mcp__slow_docs; script call succeeds",
+      "seconds": 2.403
+    },
+    {
+      "line": 724,
+      "title": "does not wait for servers a codemode script does not name",
+      "status": "divergent",
+      "evidence": "src/mcp/registry.rs::load blocks on initialize: Pi returns '2'; Rust has no request in 3s (0 requests)",
+      "seconds": 6.725,
+      "reason": "src/mcp/registry.rs::load blocks on initialize: Pi returns '2'; Rust has no request in 3s (0 requests)"
+    },
+    {
+      "line": 736,
+      "title": "waits for servers before tool_search searches",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::search -> waited server is loaded and callable",
+      "seconds": 2.308
+    },
+    {
+      "line": 751,
+      "title": "holds the first prompt for servers with direct tools",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::load holds first prompt for direct servers",
+      "seconds": 2.147
+    },
+    {
+      "line": 760,
+      "title": "holds the first prompt for servers with direct tools only up to startupWaitMs",
+      "status": "divergent",
+      "seconds": 24.271,
+      "reason": "no startupWaitMs surface in src/mcp/registry.rs; Pi default wait answers at 10.71s with no tools, Rust has no request in 12s",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 771,
+      "title": "does not let codemode call itself or inactive direct tools",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::script_tools(declared) excludes codemode and inactive direct tools",
+      "seconds": 2.223
+    },
+    {
+      "line": 780,
+      "title": "finds tools from scripts with searchTools() and describeTool()",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::search_tools compares the result and exact server call in both CLIs",
+      "seconds": 2.215
+    },
+    {
+      "line": 822,
+      "title": "activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch",
+      "status": "blocked",
+      "seconds": 0.0,
+      "reason": "The fixture does not navigate between branches and check each branch\u2019s tool-search loadout.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 866,
+      "title": "finds nothing to load when every matching tool is already declared",
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::search ignores already-declared direct tools",
+      "seconds": 2.421
+    },
+    {
+      "line": 909,
+      "title": "connects servers registered while extensions load",
+      "status": "blocked",
+      "seconds": 2.105,
+      "reason": "The upstream case also observes the registered server scope through the MCP connection callback.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 920,
+      "title": "connects and disconnects servers registered during the session",
+      "status": "blocked",
+      "seconds": 2.555,
+      "reason": "Reachability changes on unregister, but connection callbacks and active tools require separate checks.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 956,
+      "title": "rejects names another extension registered",
+      "status": "blocked",
+      "seconds": 3.109,
+      "reason": "Both diagnostics appear, but the fixture does not yet compare the full errors and source paths.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 982,
+      "title": "reports registered servers when no extension connects them",
+      "status": "divergent",
+      "evidence": "src/extensions/host.cjs::registerMcpServer has no unhandled-server report; Pi: ...no loaded extension..., Rust stderr 'Warning: Extension <plugins>/plugin_orphan.mjs registers /mcp, replacing the built-in MCP extension.\\n'",
+      "seconds": 1.894,
+      "reason": "src/extensions/host.cjs::registerMcpServer has no unhandled-server report; Pi: ...no loaded extension..., Rust stderr 'Warning: Extension <plugins>/plugin_orphan.mjs registers /mcp, replacing the built-in MCP extension.\\n'"
+    },
+    {
+      "line": 1053,
+      "title": "declares tools tool_search loaded again on resume once their server connects",
+      "status": "blocked",
+      "seconds": 0.0,
+      "reason": "The fixture does not reopen the persisted session after its MCP connection completes.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 1095,
+      "title": "does not activate restored tools that register after the next prompt starts",
+      "status": "blocked",
+      "seconds": 0.0,
+      "reason": "assertions inspect getActiveToolNames before the postponed connection registers tools; not exposed by the CLI event stream",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    },
+    {
+      "line": 1110,
+      "title": "declares tools tool_search loaded again after /reload",
+      "status": "blocked",
+      "seconds": 2.39,
+      "reason": "Pi CLI /reload drops the tool_search-loaded tool (call error True); suite's in-process reload keeps it, so CLI differential is not equivalent",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 289,
+      "title": "routes tools whose names differ only in - and _ (reverse: false)",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::dash_reverse exercises both server declaration orders",
+      "seconds": 3.892,
+      "fullName": "AgentSession MCP integration routes tools whose names differ only in - and _ (reverse: false)"
+    },
+    {
+      "line": 289,
+      "title": "routes tools whose names differ only in - and _ (reverse: true)",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::dash_reverse exercises both server declaration orders",
+      "seconds": 3.892,
+      "fullName": "AgentSession MCP integration routes tools whose names differ only in - and _ (reverse: true)"
+    },
+    {
+      "line": 343,
+      "title": "withdraws and restores direct MCP tools the server changes",
+      "status": "blocked",
+      "seconds": 2.791,
+      "reason": "The prompt-boundary observations do not establish immediate withdrawal and restoration after each notification.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS",
+      "fullName": "AgentSession MCP integration withdraws and restores direct MCP tools the server changes"
+    },
+    {
+      "line": 343,
+      "title": "withdraws and restores codemode MCP tools the server changes",
+      "status": "blocked",
+      "evidence": "src/mcp/registry.rs::script_tools order/refresh; prompt-boundary ALL_TOOLS [['mcp__docs__search', 'mcp__docs__fail', 'mcp__docs__shot'], ['mcp__docs__search', 'mcp__docs__shot'], ['mcp__docs__search', 'mcp__docs__fail', 'mcp__docs__shot']]; immediate getCallableToolNames() after list_changed is not exposed by the CLI",
+      "seconds": 3.641,
+      "reason": "src/mcp/registry.rs::script_tools order/refresh; prompt-boundary ALL_TOOLS [['mcp__docs__search', 'mcp__docs__fail', 'mcp__docs__shot'], ['mcp__docs__search', 'mcp__docs__shot'], ['mcp__docs__search', 'mcp__docs__fail', 'mcp__docs__shot']]; immediate getCallableToolNames() after list_changed is not exposed by the CLI",
+      "fullName": "AgentSession MCP integration withdraws and restores codemode MCP tools the server changes"
+    },
+    {
+      "line": 939,
+      "title": "prefers the mcp.json server over a registered my-docs",
+      "status": "blocked",
+      "seconds": 3.991,
+      "reason": "Wire calls select the configured server. The upstream case additionally asserts the complete connection callback list.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS",
+      "fullName": "AgentSession MCP integration prefers the mcp.json server over a registered my-docs"
+    },
+    {
+      "line": 939,
+      "title": "prefers the mcp.json server over a registered my_docs",
+      "status": "blocked",
+      "seconds": 3.991,
+      "reason": "Wire calls select the configured server. The upstream case additionally asserts the complete connection callback list.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS",
+      "fullName": "AgentSession MCP integration prefers the mcp.json server over a registered my_docs"
+    },
+    {
+      "line": 1073,
+      "title": "drops restored tools when an extension sets the loadout before they register",
+      "status": "blocked",
+      "seconds": 0.0,
+      "reason": "The fixture does not capture the restored session state at session_start and at the first prompt.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS",
+      "fullName": "AgentSession MCP integration drops restored tools when an extension sets the loadout before they register"
+    },
+    {
+      "line": 1073,
+      "title": "keeps restored tools when an extension sets the loadout before they register",
+      "status": "blocked",
+      "seconds": 0.0,
+      "reason": "The fixture does not capture the restored session state at session_start and at the first prompt.",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS",
+      "fullName": "AgentSession MCP integration keeps restored tools when an extension sets the loadout before they register"
+    }
+  ]
+}

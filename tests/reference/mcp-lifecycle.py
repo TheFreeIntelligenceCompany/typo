@@ -4,9 +4,10 @@
 Usage: python3 tests/reference/mcp-lifecycle.py PI_BINARY RUST_BINARY [scenario]
 Both binary paths must be absolute. Scenarios:
 
-  stdio-reconnect           Peer exits after a reply; the call that observes
-                            the drop fails, the next call reconnects with one
-                            fresh handshake (stdio).
+  stdio-reconnect           Peer exits after a successful reply. The provider waits
+                            for its exit before issuing the next call.
+  stdio-drop-in-call        Peer exits during a call. The CLI reports that error,
+                            opens a new transport for the next call, and stops cleanly.
   http-discovery-retry      Initialize answers 503 twice, then succeeds:
                             three handshakes, one session DELETE at exit.
   http-discovery-exhausted  Initialize always answers 503: three handshakes,
@@ -34,6 +35,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import socket
+import errno
 
 
 def run(binary, scenario):
@@ -64,8 +68,22 @@ def run(binary, scenario):
                     "http-readonly-retry": [
                         [("read", {"server": "docs", "uri": "docs://a"})],
                     ],
-                }.get(scenario, [[("call", {"label": "work"})]])
+                }.get("stdio-reconnect" if scenario == "stdio-drop-in-call" else scenario, [[("call", {"label": "work"})]])
                 index = len(provider_requests) - 1
+                if scenario == "stdio-reconnect" and index == 1:
+                    # Submit the second call only after the first peer has exited.
+                    # A drop while a call is pending has its own scenario.
+                    address = ("127.0.0.1", int((state / "lifetime-port").read_text()))
+                    deadline = time.monotonic() + 3
+                    with socket.socket() as probe:
+                        while True:
+                            try:
+                                probe.bind(address)
+                                break
+                            except OSError as error:
+                                if error.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
+                                    raise
+                                time.sleep(0.01)
                 if index < len(calls):
                     tool_calls = [
                         {"index": i, "id": call_id, "type": "function", "function": {
@@ -190,10 +208,10 @@ def run(binary, scenario):
                 "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}],
             }}}
             (agent / "models.json").write_text(json.dumps(model))
-            if scenario == "stdio-reconnect":
+            if scenario in ("stdio-reconnect", "stdio-drop-in-call"):
                 fixture = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "mcp_lifecycle.py"
                 docs = {"command": sys.executable, "args": [str(fixture)],
-                        "env": {"MCP_STATE": str(state), "MCP_EXIT_AFTER": "first"},
+                        "env": {"MCP_STATE": str(state), **({"MCP_EXIT_DURING": "second"} if scenario == "stdio-drop-in-call" else {"MCP_EXIT_AFTER":"first","MCP_WATCH_EXIT":"1"})},
                         "exposure": "direct"}
             elif scenario == "http-header-auth-call":
                 docs = {"url": f"http://127.0.0.1:{server.server_port}/mcp",
@@ -224,13 +242,15 @@ def run(binary, scenario):
                 if tool["function"]["name"].startswith("mcp__"))
             outcome = (results, provider_tools, len(provider_requests),
                        tuple(sorted(counters.items())))
-            if scenario == "stdio-reconnect":
+            if scenario in ("stdio-reconnect", "stdio-drop-in-call"):
                 inits = len((state / "inits").read_text().splitlines())
                 outcome += ((inits, (state / "shutdown").exists()),)
                 assert results == [("first", False, "first"),
-                                   ("second", False, "second"),
+                                   ("second", True, "MCP connection closed") if scenario == "stdio-drop-in-call" else ("second", False, "second"),
                                    ("third", False, "third")], results
                 assert outcome[-1] == (2, True), outcome
+                if scenario == "stdio-drop-in-call":
+                    assert (state / "calls").read_text().splitlines() == ["first","second","third"]
             elif scenario == "http-discovery-retry":
                 assert counters == {"initialize": 3, "tools_call": 1,
                                     "resources_read": 0, "delete": 1}, counters
@@ -266,7 +286,7 @@ if __name__ == "__main__":
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
     scenarios = sys.argv[3:] or (
-        "stdio-reconnect", "http-discovery-retry", "http-discovery-exhausted",
+        "stdio-reconnect", "stdio-drop-in-call", "http-discovery-retry", "http-discovery-exhausted",
         "http-header-auth-call", "http-provider-auth-call", "http-readonly-retry",
         "http-tool-no-retry")
     for scenario in scenarios:

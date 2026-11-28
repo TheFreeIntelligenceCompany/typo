@@ -19,6 +19,7 @@ struct Tool {
     catalog_only: bool,
     target: Target,
     definition: Value,
+    output_schema: Value,
     document: search::Document,
     active: bool,
     direct: bool,
@@ -123,6 +124,9 @@ pub struct Registry {
     providers: crate::catalog::ProviderRegistrations,
     selection: Selection,
     tools: HashMap<String, Tool>,
+    /// MCP tool names in the order the servers declared them. `tools` is a map,
+    /// but Pi keeps the catalog order for script discovery and `describeNamespace`.
+    order: Vec<String>,
 }
 
 struct ServerStatus {
@@ -1175,14 +1179,17 @@ impl Registry {
             entries.push((
                 name,
                 Tool {
+                    output_schema: kind.output_schema(),
                     validator: Default::default(),
                     catalog_only: false,
                     info: self.tool_info.as_ref().map(|_| {
-                        crate::extensions::Extensions::builtin_info(
+                        let mut info = crate::extensions::Extensions::builtin_info(
                             &definition["function"],
                             "mcp",
                             if direct { "direct" } else { "deferred" },
-                        )
+                        );
+                        info["annotations"] = object! {readOnlyHint:true};
+                        info
                     }),
                     target: Target::Resource(kind),
                     direct,
@@ -1259,9 +1266,14 @@ impl Registry {
                 cfg["description"].as_str().unwrap_or(""),
                 instructions,
             );
+            let mut output = object! {"type":"object",properties:{content:{"type":"array",items:{"type":"object"}},isError:{"type":"boolean"},_meta:{"type":"object"}},required:["content"]};
+            if tool["outputSchema"].is_object() {
+                output["properties"]["structuredContent"] = tool["outputSchema"].clone();
+            }
             entries.push((
                 name.clone(),
                 Tool {
+                    output_schema: output,
                     validator: Default::default(),
                     catalog_only,
                     info: self
@@ -1283,6 +1295,7 @@ impl Registry {
     }
 
     fn insert(&mut self, entries: Vec<(String, Tool)>, definitions: &mut Value) {
+        self.order.retain(|name| self.tools.contains_key(name));
         for (name, mut tool) in entries {
             if let (Some(catalog), Some(info)) = (&mut self.tool_info, tool.info.take()) {
                 catalog[&name] = info;
@@ -1296,6 +1309,9 @@ impl Registry {
                     .expect("tool definitions array");
             } else if !tool.active {
                 self.searchable.push(name.clone());
+            }
+            if !self.tools.contains_key(&name) {
+                self.order.push(name.clone());
             }
             self.tools.insert(name, tool);
         }
@@ -1531,15 +1547,20 @@ impl Registry {
         };
         Ok(object! {content:vec![object!{"type":"text",text:text}],details:{loaded:loaded}})
     }
-    pub fn script_tools(&self, builtins: &[&str]) -> Vec<Value> {
+    pub fn script_tools(&self, builtins: &[&str], declared: &HashSet<&str>) -> Vec<Value> {
         let mut tools: Vec<_> = crate::tools::definitions(builtins)
             .members()
             .map(|d| d["function"].clone())
             .collect();
-        let mut names: Vec<_> = self.tools.keys().collect();
-        names.sort();
-        for name in names {
+        for name in &self.order {
+            let Some(tool) = self.tools.get(name) else {
+                continue;
+            };
+            if tool.direct && !self.scripts_only && !declared.contains(name.as_str()) {
+                continue;
+            }
             let mut f = self.declaration(name);
+            f["outputSchema"] = self.tools[name].output_schema.clone();
             if let Target::Server { server, .. } = &self.tools[name].target
                 && let Some(conn) = self.connections.iter().find(|c| c.server.name == *server)
             {
@@ -1550,7 +1571,7 @@ impl Registry {
             tools.push(f);
         }
         for f in &mut tools {
-            f["jsName"] = f["name"].clone();
+            f["jsName"] = crate::codemode::identifier(f["name"].as_str().unwrap_or("")).into();
         }
         tools
     }

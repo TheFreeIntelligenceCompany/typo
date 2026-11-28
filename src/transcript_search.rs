@@ -31,6 +31,7 @@ impl SearchMatch {
 struct SourceSpan {
     text_start: usize,
     text_end: usize,
+    linear_columns: bool,
     row: usize,
     start_col: usize,
     end_col: usize,
@@ -82,7 +83,7 @@ fn is_printable_ascii(text: &str) -> bool {
 }
 
 fn is_whitespace(segment: &str) -> bool {
-    !segment.is_empty() && segment.chars().all(char::is_whitespace)
+    !segment.is_empty() && segment.chars().all(pi_port::ecmascript_whitespace)
 }
 
 fn push_separator(corpus: &mut SearchCorpus) {
@@ -98,9 +99,10 @@ fn append_source_span(
     text_end: usize,
     start_col: usize,
     end_col: usize,
+    linear_columns: bool,
 ) {
     if text_start < text_end {
-        corpus.spans.push(SourceSpan { text_start, text_end, row, start_col, end_col });
+        corpus.spans.push(SourceSpan { text_start, text_end, linear_columns, row, start_col, end_col });
     }
 }
 
@@ -144,6 +146,7 @@ fn build_search_corpus(lines: &[String]) -> SearchCorpus {
                     text_end,
                     column - (index - start),
                     column,
+                    true,
                 );
             }
             if !corpus.text.is_empty() {
@@ -169,7 +172,7 @@ fn build_search_corpus(lines: &[String]) -> SearchCorpus {
             let text_start = corpus.text.len();
             corpus.text.push_str(grapheme);
             let text_end = corpus.text.len();
-            append_source_span(&mut corpus, row, text_start, text_end, column, column + width);
+            append_source_span(&mut corpus, row, text_start, text_end, column, column + width, false);
             column += width;
         }
         if !corpus.text.is_empty() {
@@ -183,7 +186,7 @@ fn normalize_search_query(query: &str) -> String {
     let mut normalized = String::with_capacity(query.len());
     let mut pending_separator = false;
     for character in query.chars() {
-        if character.is_whitespace() {
+        if pi_port::ecmascript_whitespace(character) {
             pending_separator = true;
             continue;
         }
@@ -196,105 +199,39 @@ fn normalize_search_query(query: &str) -> String {
     normalized
 }
 
-/// Unicode simple case folding, close to the `u`/`i` flags on upstream's
-/// search regexp. Lower-casing alone misses the case-folded variants below;
-/// multi-character lower-case expansions stay unfolded because simple folding
-/// never expands one source character into several search characters.
-fn simple_case_fold(character: char) -> char {
-    match character {
-        '\u{00B5}' => '\u{03BC}', // micro sign -> Greek small mu
-        '\u{017F}' => 's',         // long s
-        '\u{0345}' => '\u{03B9}', // combining Greek ypogegrammeni
-        '\u{03C2}' => '\u{03C3}', // final sigma
-        '\u{03D0}' => '\u{03B2}',
-        '\u{03D1}' => '\u{03B8}',
-        '\u{03D5}' => '\u{03C6}',
-        '\u{03D6}' => '\u{03C0}',
-        '\u{03F0}' => '\u{03BA}',
-        '\u{03F1}' => '\u{03C1}',
-        '\u{03F5}' => '\u{03B5}',
-        '\u{1E9B}' => '\u{1E61}',
-        '\u{1FBE}' => '\u{03B9}',
-        _ => {
-            let mut lower = character.to_lowercase();
-            let first = lower.next().unwrap_or(character);
-            if lower.next().is_some() {
-                character
-            } else {
-                first
-            }
-        }
-    }
-}
-
-/// Fold one character while recording the original byte span for every folded
-/// byte. This keeps highlight columns anchored to the original rendered text.
-fn fold_with_map(text: &str) -> (String, Vec<(usize, usize)>) {
-    let mut folded = String::with_capacity(text.len());
-    let mut map = Vec::with_capacity(text.len());
-    for (start, character) in text.char_indices() {
-        let end = start + character.len_utf8();
-        let lower = simple_case_fold(character);
-        for _ in 0..lower.len_utf8() {
-            map.push((start, end));
-        }
-        folded.push(lower);
-    }
-    (folded, map)
-}
-
 fn find_matches_in_corpus(corpus: &SearchCorpus, normalized_query: &str) -> Vec<SearchMatch> {
     if normalized_query.is_empty() || corpus.text.is_empty() {
         return Vec::new();
     }
-    let (folded_text, folded_map) = fold_with_map(&corpus.text);
-    let (folded_query, _) = fold_with_map(normalized_query);
-    if folded_query.is_empty() {
+    let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(normalized_query))
+        .case_insensitive(true)
+        .size_limit(usize::MAX)
+        .build()
+    else {
         return Vec::new();
-    }
+    };
 
     let mut matches = Vec::new();
-    let mut search_from = 0;
-    while search_from <= folded_text.len() {
-        let Some(relative) = folded_text[search_from..].find(&folded_query) else {
-            break;
-        };
-        let start = search_from + relative;
-        let end = start + folded_query.len();
-        search_from = end;
-
-        let Some((source_start, _)) = folded_map.get(start) else {
-            continue;
-        };
-        let Some((_, source_end)) = folded_map.get(end.saturating_sub(1)) else {
-            continue;
-        };
-        let source_start = *source_start;
-        let source_end = *source_end;
-
+    let mut span_index = 0;
+    for found in pattern.find_iter(&corpus.text) {
+        let start = found.start();
+        let end = found.end();
+        while span_index < corpus.spans.len() && corpus.spans[span_index].text_end <= start {
+            span_index += 1;
+        }
         let mut segments: Vec<SearchSegment> = Vec::new();
-        for span in &corpus.spans {
-            if span.text_end <= source_start {
-                continue;
-            }
-            if span.text_start >= source_end {
+        for span in &corpus.spans[span_index..] {
+            if span.text_start >= end {
                 break;
             }
-            let segment_start = if span.text_start >= source_start {
-                span.start_col
+            // ASCII runs use one byte per cell. Every other span is a whole
+            // grapheme, including when only its combining mark matches.
+            let (segment_start, segment_end) = if span.linear_columns {
+                (span.start_col + start.saturating_sub(span.text_start),
+                 span.start_col + end.min(span.text_end) - span.text_start)
             } else {
-                span.start_col
-                    + crate::width::visible_width(&corpus.text[span.text_start..source_start])
+                (span.start_col, span.end_col)
             };
-            let segment_end = if span.text_end <= source_end {
-                span.end_col
-            } else {
-                span.start_col
-                    + crate::width::visible_width(&corpus.text[span.text_start..source_end])
-            };
-            if segment_start >= segment_end {
-                continue;
-            }
             if let Some(last) = segments.last_mut()
                 && last.row == span.row
                 && segment_start <= last.end_col
@@ -629,6 +566,16 @@ mod tests {
         assert_eq!(find_matches(&["µ micro"], "μ")[0].segments[0].start_col, 0);
         // `İ` has a multi-character lower-case expansion and must not match `i`.
         assert!(find_matches(&["İ dotted"], "i").is_empty());
+    }
+
+    #[test]
+    fn search_uses_unicode_fold_ecmascript_space_and_whole_grapheme_columns() {
+        assert_eq!(find_matches(&["xᲀ"], "В")[0].key(), Some((0, 1, 0, 2)));
+        assert_eq!(find_matches(&["A\u{feff}B"], "a b").len(), 1);
+        assert!(find_matches(&["A\u{85}B"], "a b").is_empty());
+        assert_eq!(find_matches(&["xe\u{301}y"], "\u{301}")[0].key(), Some((0, 1, 0, 2)));
+        assert_eq!(find_matches(&["x🙂y"], "🙂")[0].key(), Some((0, 1, 0, 3)));
+        assert_eq!(find_matches(&["a[.*]z"], "[.*]")[0].key(), Some((0, 1, 0, 5)));
     }
 
     #[test]

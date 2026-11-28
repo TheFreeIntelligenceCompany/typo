@@ -789,6 +789,7 @@ impl Editor {
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
+            search_styles: Default::default(),
             history: Default::default(),
             padding_x: 0,
             show_hardware_cursor: false,

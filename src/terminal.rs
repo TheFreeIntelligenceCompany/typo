@@ -565,6 +565,7 @@ impl Terminal {
             menu_visible: false,
             menu_action: None,
             key_bytes: None,
+            last_raw: None,
             editor_input: None,
             input: Arc::new(Mutex::new(TerminalInput::new())),
             pending_paste: None,

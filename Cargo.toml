@@ -30,6 +30,7 @@ yaml-rust = { path = "vendor/yaml-rust", version = "=0.4.5" }
 glob = { path = "vendor/glob", version = "=0.3.3" }
 similar = { path = "vendor/similar" }
 unicode-normalization = { path = "vendor/unicode-normalization" }
+regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-case"] }
 regex-lite = { path = "vendor/regex-lite" }
 unicode-segmentation = { path = "vendor/unicode-segmentation", version = "=1.12.0" }
 unicode-width = { path = "vendor/unicode-width", version = "=0.2.2", default-features = false }

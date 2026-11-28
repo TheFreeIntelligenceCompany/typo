@@ -879,6 +879,7 @@ impl Editor {
                 messages,
                 self.scrollbar,
                 self.scrollbar_styles.clone(),
+                self.term.is_fullscreen(),
             )
             .show_initial(self.term.width, initial_height, &mut self.term.output)?,
         );
@@ -890,8 +891,15 @@ impl Editor {
         if let Some(host) = &self.widget_host {
             self.last_display = host.transcript_display.lock().unwrap().clone();
         }
-        write!(self.term.output, "\x1b[H\x1b[2J")?;
-        self.show_initial_transcript(messages)
+        if self.viewport.is_none() {
+            return self.show_initial_transcript(messages);
+        }
+        self.set_transcript(messages);
+        let height = self.viewport_height(1);
+        if let Some(viewport) = &mut self.viewport {
+            viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+        }
+        Ok(())
     }
     pub fn set_transcript(&mut self, messages: Vec<(bool, String)>) {
         if let Some(viewport) = &mut self.viewport {
@@ -901,6 +909,7 @@ impl Editor {
                 messages,
                 self.scrollbar,
                 self.scrollbar_styles.clone(),
+                self.term.is_fullscreen(),
             ));
         }
     }
@@ -1945,5 +1954,20 @@ mod tests {
         assert_eq!(text.len() - pastes.motion(text, true, true), 26);
         assert_eq!(26 - pastes.motion(&text[..26], true, true), 6);
         assert_eq!(6 + pastes.motion(&text[6..], false, true), 25);
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        if self.term.is_fullscreen()
+            && crate::terminal_image::get_capabilities().images
+                == Some(crate::terminal_image::ImageProtocol::Kitty)
+        {
+            let _ = write!(
+                self.term.output,
+                "{}",
+                crate::terminal_image::delete_all_kitty_images()
+            );
+        }
     }
 }

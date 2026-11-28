@@ -202,5 +202,37 @@ The Rust-only test for this scenario also intermittently accepts the original
 under load. Reproduce with `tests/reference/agent-loop-followups.py` and
 arguments `--scenario multi-sync --mode json`.
 
+### File mutation completion and terminal handoff
+
+On Linux arm64 at 11a13bc, a nested Code Mode write followed by an edit through
+a symlink produced the right bytes but occasionally reported the edit as
+finished first. The file reservation now covers delivery of the completion to
+the event dispatcher. On 4484144, the [file mutation comparison](../tests/reference/mutation-queue-ordering.py)
+passed all nine scenarios on both macOS and Linux arm64. The Linux nested
+same-file regression also passed 32 consecutive runs. The fork and nested-picker
+PTY tests now wait for the new token total in the idle editor before sending
+keys that assume the turn has completed.
+
+### Remaining compaction retry cancellation difference
+
+Send RPC `compact` to a local provider that returns one HTTP 503 and then
+succeeds. At `summarization_retry_scheduled`, send either `abort` or
+`abort_retry`. The latter acknowledges immediately on both CLIs. Official Pi
+then retries and saves a summary. Rust at 730a469 instead cancels that wait
+and returns the earlier HTTP 503. A general `abort` makes one request and saves
+nothing in both CLIs, but Rust also reports the stale HTTP error in this case.
+
+| Cut point | Official Pi after abort | Official Pi after abort_retry |
+| --- | --- | --- |
+| Inside the last turn | Turn prefix summarization failed: The operation was aborted. | Three requests and one saved entry |
+| At the start of the last user turn | Compaction cancelled | Two requests and one saved entry |
+
+In the [branch-summary fixture](../tests/reference/branch-summaries.py), use
+`keepRecentTokens = 1` on its four-message tree for the split case. Append
+one user message as the child of the last assistant for the whole-turn case.
+Use `maxRetries = 2` and a retry delay long enough to send the second RPC
+command before the next attempt. Check the saved session and the ordering of
+both command responses and all retry events.
+
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

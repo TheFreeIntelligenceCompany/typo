@@ -108,7 +108,7 @@ sys.exit(int(text == "retain"))
                 assert time.monotonic() < deadline, (marker, proc.poll(), bytes(incoming))
                 time.sleep(0.005)
 
-        def next_answer(marker=b"fixture answer", *, wait_for_idle=False):
+        def next_answer(marker=b"fixture answer", *, wait_for_idle=True):
             global answer_count
             answer_count += 1
             answer = marker + f"{answer_count:03}".encode()
@@ -245,7 +245,7 @@ sys.exit(int(text == "retain"))
                 assert b"\r\no " in resized, resized
                 os.write(master, b"\x1b[A!\r")
                 # Fullscreen can write wrapped rows by absolute cursor position.
-                output = next_answer(b"answer")
+                output = next_answer(b"answer", wait_for_idle=False)
                 suffix = f"answer{answer_count:03}".encode()
                 if b"fixture\r\n " + suffix not in output:
                     positions = re.search(rb"\x1b\[(\d+);1H fixture\x1b\[(\d+);1H " + suffix, output)
@@ -365,9 +365,9 @@ sys.exit(int(text == "retain"))
                 start, end = b"\x1b[200~", b"\x1b[201~"
                 cases.append((start + long_text.encode() + end + start + b"more" + end + b"!",
                               long_text + "more!"))
-                for index, (keys, prompt) in enumerate(cases):
+                for keys, prompt in cases:
                     os.write(master, keys + b"\r")
-                    next_answer(wait_for_idle=index == len(cases) - 1)
+                    next_answer()
                     line = (root / "request").read_text().splitlines()[-1]
                     body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                     assert body["messages"][-1]["content"][0]["text"] == prompt, (keys, body["messages"][-1])
@@ -434,6 +434,7 @@ sys.exit(int(text == "retain"))
                 until(b"Session name set: previous session")
                 os.write(master, b"\x1b[15~")
                 until(b"New session")
+                session_first_request = answer_count
                 os.write(master, b"/name\r")
                 until(b"Usage: /name <name>")
                 os.write(master, b"first prompt in the new session\r")

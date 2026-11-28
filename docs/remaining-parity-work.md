@@ -342,3 +342,13 @@ The local mock-provider dogfood suite passed 81 of 82 checks at `bbe205e` with t
 
 
 The [named-theme comparison](../tests/reference/named-theme-parity.py) reproduced this difference on the submitted user message itself. At `fb6403b`, Rust and official Pi produced the same foreground RGB values under `NO_COLOR=1`: (222, 224, 225) for dark and (59, 63, 65) for light.
+
+## Provider SDK verification at `1cd4cab`
+
+The full macOS run passed all 74 approved suites with 1,779 verified literal cases. The wider ledger records 2,048 of 5,044 cases reviewed, with 2,996 open. Six additional upstream files cover classifier models, sampling options, Mistral transport and stop reasons, and OpenAI Responses sign-in and usage-limit errors. Both real OpenRouter smoke tests passed. [Case ledger](upstream-case-reconciliation.md) and [public SDK comparison](../tests/reference/models-runtime-parity.py).
+
+Rust now omits the top-level temperature on ChatGPT sign-in requests, preserves in-place changes made by SDK payload hooks, and serializes Mistral payloads after those hooks. The Mistral timeout assertion passes in Node Vitest and the Rust extension host. The standalone Pi binary aborts the same pending read but reports “The operation timed out.” Its own test expects the contiguous word “timeout”. That literal remains open.
+
+The full default Rust suite passed 1,174 tests on macOS arm64 and 1,175 on Linux arm64, with 14 ignored on each. The Linux pass ran as the ordinary `tester` account. An earlier root run bypassed the read-only file restriction and also caught an intermittent MCP catalog refresh ordering difference. The HTTP test observed the previous tool description after a change notification. That race remains under investigation even though the unprivileged run passed.
+
+Two additional branches have executable comparisons. `review/sdk-fetch-options` at `c52a73f` adds six upstream fetch-option assertions, image API registration, Google global fetch handling, and an OpenAI header-auth regression. `review/system-palette` at `adb35dd` includes that work and terminal-reported color handling. Before integrating the combined branch, check the full platform and upstream results and the mock dogfood suite. Both CLIs passed the focused unsolicited color reply test in regular and fullscreen modes. The Rust and official default footer matched in all 19 comparisons.

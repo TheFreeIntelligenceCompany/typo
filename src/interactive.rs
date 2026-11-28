@@ -636,6 +636,7 @@ fn command(
                 "Compacted {} tokens to approximately {}",
                 result["tokensBefore"], result["estimatedTokensAfter"]
             );
+            agent.show_compaction_cost(&result, sink)?;
         }
         "/fork" if arg.is_empty() => {
             let session = agent.session.as_ref().ok_or("Missing session")?;
@@ -938,6 +939,19 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     } else {
         Default::default()
     };
+    let mut summary_costs = std::collections::HashMap::new();
+    if agent.settings.show_cache_miss_notices {
+        for entry in crate::session_message::context_entries(entries.clone()) {
+            let label = match entry["type"].as_str() {
+                Some("branch_summary") if entry["summary"].as_str().is_some_and(|text| !text.is_empty()) => "Branch summary",
+                Some("compaction") => "Compaction",
+                _ => continue,
+            };
+            if let Some(cost) = crate::cache_stats::summary_cost(label, &entry["usage"]) {
+                summary_costs.insert(std::ptr::from_ref(entry), cost);
+            }
+        }
+    }
     let warning = agent
         .anthropic_warning
         .as_ref()
@@ -950,6 +964,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             && let Some(warning) = &warning
         {
             output.push((false, warning.clone()));
+        }
+        if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
+            output.push((false, notice_text(&markdown, &cost)));
         }
         if let Some(text) = transcript::custom_entry(
             entry,

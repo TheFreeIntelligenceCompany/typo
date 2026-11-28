@@ -32,6 +32,7 @@ import copy
 import json
 import os
 import re
+import runpy
 import sys
 import tempfile
 import threading
@@ -83,6 +84,23 @@ class Mock(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
             self.wfile.flush()
 
+        if self.path.partition("?")[0].rstrip("/").endswith("/messages"):
+            turn = sum(message.get("role") == "assistant" for message in messages)
+            count = [1, 1, 2, 0][min(turn, 3)]
+            for event in [
+                {"type":"message_start","message":{"type":"message","id":f"turn-{turn}","role":"assistant",
+                    "model":body["model"],"content":[],"usage":{"input_tokens":10,"output_tokens":0}}},
+                {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},
+                {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":f"reply {turn}"}},
+                {"type":"content_block_stop","index":0},
+                {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":None},
+                    "usage":{"output_tokens":1},
+                    "input_transformations":[{"type":"thinking_dropped","path":"messages.0","reason":"fixture"}]*count},
+                {"type":"message_stop"},
+            ]:
+                self.wfile.write(f"event: {event['type']}\n".encode())
+                send(event)
+            return
         send(
             {
                 "id": "x",
@@ -595,6 +613,101 @@ def project_override_case(ref_bin, cand_bin, root, check):
     check("project override user warning write", outcomes["ref"][6], outcomes["cand"][6], True)
 
 
+def diagnostic_case(ref_bin, cand_bin, root, check, server_url):
+    for enabled in (True, False):
+        counts = {}
+        for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
+            agent = root / f"diagnostics-{enabled}-{name}"
+            models = anthropic_models()
+            models["providers"]["anthropic"].update(apiKey="fixture", baseUrl=server_url.removesuffix("/v1"))
+            write_root(agent, settings_with({"showCacheMissNotices": enabled}), models)
+            pty = launch(binary, agent, agent / "project", "fullscreen", "anthropic/claude-x")
+            counts[name] = []
+            try:
+                for turn in range(4):
+                    pty.send(f"question {turn}\r".encode())
+                    assert wait_text(pty, "fullscreen", f"↓{turn+1}"), (name, turn, [row["text"].strip() for row in rows(pty, "fullscreen") if row["text"].strip()])
+                    notices = [row["text"].strip() for row in rows(pty, "fullscreen")
+                               if "Anthropic dropped" in row["text"]]
+                    counts[name].append(notices)
+            finally:
+                pty.close()
+        one = "Anthropic dropped 1 thinking block (details in session)"
+        two = "Anthropic dropped 2 thinking blocks (details in session)"
+        expected = [[one], [one], [one, two], [one, two]] if enabled else [[], [], [], []]
+        check(f"thinking drop notices, enabled={enabled}", counts["ref"], counts["cand"], expected)
+
+
+def summary_cost_case(ref_bin, cand_bin, root, check):
+    for mode in ("regular", "fullscreen"):
+        for enabled in (True, False):
+            outcomes = {}
+            for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
+                agent = root.resolve() / f"summary-cost-{mode}-{enabled}-{name}"
+                project = write_root(agent, settings_with({"showCacheMissNotices": enabled}),
+                                     openai_models("http://127.0.0.1:1/v1"))
+                timestamp = "2026-01-01T00:00:00.000Z"
+                usage = {"input": 1130, "output": 94, "cacheRead": 20, "cacheWrite": 6,
+                         "cost": {"input": 0.125, "cacheRead": 0, "cacheWrite": 0, "output": 0, "total": 0.125}}
+                entries = [
+                    {"type":"session","version":3,"id":"summary-cost","cwd":str(project)},
+                    {"type":"message","id":"u1","parentId":None,
+                     "message":{"role":"user","content":"start","timestamp":0}},
+                    {"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","api":"openai-completions",
+                     "provider":"mock","model":"a","content":[{"type":"text","text":"initial response"}],
+                     "usage":{**usage,"totalTokens":1250},"stopReason":"stop","timestamp":1}},
+                    {"type":"branch_summary","id":"b1","parentId":"a1","fromId":"u1",
+                     "summary":"branch summary","usage":usage},
+                    {"type":"compaction","id":"c1","parentId":"b1","firstKeptEntryId":"b1",
+                     "tokensBefore":700,"summary":"compacted history","usage":{**usage,"cost":{**usage["cost"],"total":0.009}}},
+                    {"type":"message","id":"u2","parentId":"c1",
+                     "message":{"role":"user","content":"cost fixture ready","timestamp":1}},
+                ]
+                session = project / "cost-example.jsonl"
+                session.write_text("".join(json.dumps({**entry,"timestamp":timestamp})+"\n" for entry in entries))
+                pty = Pty(str(binary), ["--offline","--session",str(session),"--tui-mode",mode,"--model","mock/a"],
+                          base_env(agent),str(project),WIDTH,HEIGHT)
+                try:
+                    assert wait_text(pty, mode, "cost fixture ready"), (name, mode, [row["text"].strip() for row in rows(pty, mode) if row["text"].strip()])
+                    pty.settle(0.2, 5)
+                    lines = [row["text"].strip() for row in rows(pty, mode) if "tokens billed" in row["text"]]
+                    outcomes[name] = sorted(lines)
+                finally:
+                    pty.close()
+            expected = ["Branch summary: 1.3k tokens billed (~$0.13)", "Compaction: 1.3k tokens billed"] if enabled else []
+            check(f"saved summary cost, {mode}, enabled={enabled}", outcomes["ref"], outcomes["cand"], expected)
+
+
+def live_compaction_cost(ref_bin, cand_bin, root, check):
+    fixture = runpy.run_path(str(Path(__file__).with_name("branch-summaries.py")))
+    provider = fixture["Provider"]()
+    try:
+        for mode in ("regular", "fullscreen"):
+            observed = {}
+            for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
+                home = root.resolve() / f"live-compaction-{mode}-{name}"
+                home.mkdir()
+                box = fixture["Box"](home, binary, provider)
+                (box.agent / "settings.json").write_text(json.dumps(settings_with({
+                    "defaultProvider": "fixture", "defaultModel": "summary-model",
+                    "compaction": {"keepRecentTokens": 1}, "showCacheMissNotices": True})))
+                pty = Pty(str(binary), ["--offline","--session",str(box.session),"--tui-mode",mode],
+                          base_env(box.agent), str(box.project), WIDTH, HEIGHT)
+                try:
+                    assert wait_text(pty, mode, "abandoned"), (name, mode)
+                    pty.send(b"/compact\r")
+                    text = "Compaction: 20 tokens billed"
+                    found = wait_text(pty, mode, text)
+                    saved = [e for e in box.entries() if e.get("type") == "compaction"]
+                    observed[name] = (found, len(provider.requests), len(saved))
+                finally:
+                    pty.close()
+            check(f"live manual compaction cost in {mode}", observed["ref"], observed["cand"], (True, 2, 1))
+    finally:
+        provider.server.shutdown()
+        provider.server.server_close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pi", default="/tmp/pi-v100-darwin-reference/pi/pi")
@@ -628,6 +741,9 @@ def main():
             model_switch_warning_case(ref_bin, cand_bin, root, check, server_url)
             warning_restart_case(ref_bin, cand_bin, root, check, server_url)
             project_override_case(ref_bin, cand_bin, root, check)
+            diagnostic_case(ref_bin, cand_bin, root, check, server_url)
+            summary_cost_case(ref_bin, cand_bin, root, check)
+            live_compaction_cost(ref_bin, cand_bin, root, check)
     finally:
         server.shutdown()
     print(f"\n{check.checks - check.failures}/{check.checks} checks passed")

@@ -102,11 +102,19 @@ pub fn format_count(n: u64) -> String {
 }
 
 pub fn format_tokens(n: u64) -> String {
+    // JS toFixed(1) rounds an exact quarter up. Rust would round it to even.
+    let tenth = |unit: u64, suffix: char| {
+        if (n % unit) * 4 == unit {
+            format!("{}.3{suffix}", n / unit)
+        } else {
+            format!("{:.1}{suffix}", n as f64 / unit as f64)
+        }
+    };
     match n {
         0..1000 => n.to_string(),
-        1000..10000 => format!("{:.1}k", n as f64 / 1000.),
+        1000..10000 => tenth(1000, 'k'),
         10000..1000000 => format!("{}k", (n + 500) / 1000),
-        1000000..10000000 => format!("{:.1}M", n as f64 / 1_000_000.),
+        1000000..10000000 => tenth(1_000_000, 'M'),
         _ => format!("{}M", n.saturating_add(500_000) / 1_000_000),
     }
 }

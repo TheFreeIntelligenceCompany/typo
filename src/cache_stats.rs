@@ -210,6 +210,52 @@ fn format_cost(value: f64) -> String {
     text
 }
 
+pub(crate) fn summary_cost(label: &str, usage: &Value) -> Option<String> {
+    if !usage.is_object() {
+        return None;
+    }
+    let tokens = ["input", "output", "cacheRead", "cacheWrite"]
+        .iter()
+        .fold(0_u64, |n, key| n.saturating_add(metric(&usage[*key])));
+    let cost = number(&usage["cost"]["total"]);
+    let suffix = if cost >= 0.01 {
+        format!(" (~${})", format_cost(cost))
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{label}: {} tokens billed{suffix}",
+        crate::usage::format_tokens(tokens)
+    ))
+}
+
+pub(crate) fn dropped_thinking_notice<'a>(
+    message: &Value,
+    mut branch_from_leaf: impl Iterator<Item = &'a Value>,
+) -> Option<String> {
+    fn count(message: &Value) -> usize {
+        message["diagnostics"]
+            .members()
+            .filter(|diagnostic| diagnostic["type"] == "anthropic_input_transformations")
+            .flat_map(|diagnostic| diagnostic["details"]["transformations"].members())
+            .filter(|change| change["type"] == "thinking_dropped")
+            .count()
+    }
+    let dropped = count(message);
+    if dropped == 0 {
+        return None;
+    }
+    let previous = branch_from_leaf
+        .find(|entry| entry["type"] == "message" && entry["message"]["role"] == "assistant");
+    if previous.is_some_and(|entry| count(&entry["message"]) >= dropped) {
+        return None;
+    }
+    let noun = if dropped == 1 { "block" } else { "blocks" };
+    Some(format!(
+        "Anthropic dropped {dropped} thinking {noun} (details in session)"
+    ))
+}
+
 /// Reference `addCacheMissNotice`: only significant misses, and only state
 /// observable causes (model switch or idle past the cache TTL).
 pub(crate) fn notice(miss: &CacheMiss) -> Option<String> {

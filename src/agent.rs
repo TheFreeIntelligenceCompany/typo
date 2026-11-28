@@ -2286,6 +2286,16 @@ impl Agent {
         Ok(())
     }
 
+    pub(crate) fn show_compaction_cost(&self, result: &Value, sink: &Events) -> Result<(), Error> {
+        if sink.mode() == "tui" && self.settings.show_cache_miss_notices
+            && let Some(cost) = crate::cache_stats::summary_cost("Compaction", &result["usage"])
+        {
+            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+            sink.notice(&crate::interactive::notice_text(&markdown, &cost))?;
+        }
+        Ok(())
+    }
+
     fn auto_compact(
         &mut self,
         sink: &Events,
@@ -2316,6 +2326,7 @@ impl Agent {
         {
             event["errorMessage"] = failed["errorMessage"].clone();
         }
+        self.show_compaction_cost(&event["result"], sink)?;
         sink.emit(event)?;
         if let Some(failed) = failed_event {
             self.session_event_result(failed, sink)?;
@@ -6746,11 +6757,15 @@ impl Agent {
                 .tokens(crate::cache_warmer::prompt_tokens(&assistant["usage"]));
             if sink.mode() == "tui" && self.settings.show_cache_miss_notices
                 && !matches!(assistant["stopReason"].as_str(), Some("aborted" | "error"))
-                && let Some(miss) = self.detect_cache_miss(&assistant)
-                && let Some(text) = crate::cache_stats::notice(&miss)
             {
-                let markdown = crate::interactive::markdown::Markdown::for_agent(self);
-                sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
+                let dropped = crate::cache_stats::dropped_thinking_notice(
+                    &assistant, self.session.iter().flat_map(session::Session::branch_entries));
+                let rebilled = self.detect_cache_miss(&assistant)
+                    .and_then(|miss| crate::cache_stats::notice(&miss));
+                for text in dropped.into_iter().chain(rebilled) {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                    sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
+                }
             }
             self.record(&assistant, sink)?;
             new_messages.push(assistant.clone())?;

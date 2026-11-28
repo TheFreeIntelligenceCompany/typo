@@ -1436,6 +1436,27 @@ export default exports_value;
         export const builtinModels = options => requireBuiltin().builtinModels(options);
         export const radiusProvider = options => requireBuiltin().radiusProvider(options);
     `;
+    // Pi 1.0.0 publishes these three accessors on the package subpath rather
+    // than the root entrypoint (packages/ai/src/api/openai-codex-responses.ts).
+    // The transport is native, so the counters live in Rust and the host keeps
+    // the last snapshot; the stream pair is the same compat facade the root
+    // entrypoint exports.
+    const codexResponsesApi = `
+        const debug = globalThis[Symbol.for("pi-port.codex-websocket-debug")];
+        export {
+            streamOpenAICodexResponses as stream,
+            streamSimpleOpenAICodexResponses as streamSimple,
+        } from "@earendil-works/pi-ai/compat";
+        export function getOpenAICodexWebSocketDebugStats(sessionId) {
+            return debug?.get(sessionId);
+        }
+        export function resetOpenAICodexWebSocketDebugStats(sessionId) {
+            debug?.reset(sessionId);
+        }
+        export function closeOpenAICodexWebSocketSessions(sessionId) {
+            debug?.close(sessionId);
+        }
+    `;
     const modules = new Map([
         ["typebox", request.typebox],
         ["typebox/compile", typeboxCompile],
@@ -1541,11 +1562,20 @@ export default exports_value;
         ["@mariozechner/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@earendil-works/pi-ai/providers/all", providersAll],
         ["@mariozechner/pi-ai/providers/all", `export * from "@earendil-works/pi-ai/providers/all";`],
+        ["@earendil-works/pi-ai/api/openai-codex-responses", codexResponsesApi],
+        ["@mariozechner/pi-ai/api/openai-codex-responses", `export * from "@earendil-works/pi-ai/api/openai-codex-responses";`],
+    ]);
+    // These two names always resolve to the host implementation. The port only
+    // ships the native transport, so a project-local copy of `@earendil-works/pi-ai`
+    // would report counters for a JavaScript transport this runtime never uses.
+    const hostOwned = new Set([
+        "@earendil-works/pi-ai/api/openai-codex-responses",
+        "@mariozechner/pi-ai/api/openai-codex-responses",
     ]);
     registerHooks({
         resolve(name, context, next) {
             if (modules.has(name)) {
-                if (!context.parentURL?.startsWith("pi-extension:")) {
+                if (!hostOwned.has(name) && !context.parentURL?.startsWith("pi-extension:")) {
                     try { return next(name, context); }
                     catch (err) { if (!["MODULE_NOT_FOUND","ERR_MODULE_NOT_FOUND"].includes(err.code)) throw err; }
                 }
@@ -2742,6 +2772,27 @@ function ensureManagedTool(name) {
     });
 }
 globalThis[Symbol.for("pi-port.managed-tools")] = {ensure:ensureManagedTool};
+// The public Codex WebSocket debug accessors are synchronous, so the host keeps
+// the most recent counters published by the native transport. Reset and close
+// have side effects that only Rust can perform and are forwarded.
+const codexWebSocketDebugStats = new Map();
+globalThis[Symbol.for("pi-port.codex-websocket-debug")] = {
+    get(sessionId) {
+        if (typeof sessionId !== "string" || !sessionId) return undefined;
+        const stats = codexWebSocketDebugStats.get(sessionId);
+        return stats ? {...stats} : undefined;
+    },
+    reset(sessionId) {
+        const session = typeof sessionId === "string" && sessionId ? sessionId : null;
+        if (session) codexWebSocketDebugStats.delete(session);
+        else codexWebSocketDebugStats.clear();
+        write(JSON.stringify({codexWebSocketDebug:{op:"reset",session}})+"\n");
+    },
+    close(sessionId) {
+        const session = typeof sessionId === "string" && sessionId ? sessionId : null;
+        write(JSON.stringify({codexWebSocketDebug:{op:"close",session}})+"\n");
+    },
+};
 let loadingExtensions = false;
 let activeExtensions = new Set();
 function mcpServerApi(path, local) {
@@ -3943,6 +3994,12 @@ async function handle(request) {
         return;
     }
     if (request.op === "model_registry") { updateModelRegistry(request.snapshot); return; }
+    if (request.op === "codex_websocket_stats") {
+        const session = typeof request.session === "string" && request.session ? request.session : null;
+        if (session && request.stats && typeof request.stats === "object")
+            codexWebSocketDebugStats.set(session, request.stats);
+        return;
+    }
     if (request.op === "model_operation_result") {
         const operation = modelOperations.get(request.operationId);
         if (operation) {

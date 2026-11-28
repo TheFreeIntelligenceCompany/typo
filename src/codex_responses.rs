@@ -1,5 +1,6 @@
 //! HTTP and WebSocket transports for the OpenAI Codex Responses API.
 mod socket;
+pub(crate) mod stats;
 #[cfg(test)]
 mod upstream_stream_tests;
 pub(crate) mod websocket;

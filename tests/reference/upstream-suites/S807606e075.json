@@ -114,30 +114,30 @@
     {
       "line": 1283,
       "title": "forwards auto transport and raw provider events from streamSimple",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_auto_websocket_events_and_end_turn",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior. The differential driver runs streamSimple with transport=auto on both hosts, requires one native WebSocket request, asserts auto-after counters {requests:1, connectionsCreated:1, cachedContextRequests:1, fullContextRequests:1}, and compares the exact provider event sequence from both hosts."
     },
     {
       "line": 1414,
       "title": "scopes cached websockets to the authenticated account",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_scopes_cached_websockets_by_account",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior. The differential driver asserts accounts-after counters {requests:3, connectionsCreated:2, connectionsReused:1, fullContextRequests:3} and the server-observed account sequence acct-fixture, acct-fixture-two, acct-fixture."
     },
     {
       "line": 1514,
       "title": "closes one-shot websockets when cacheRetention is none",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_closes_one_shot_websockets_when_cache_is_disabled",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior. The differential driver makes two cacheRetention=none calls, asserts no-cache-after is undefined, and observes exactly two WebSocket requests with no prompt_cache_key."
     },
     {
       "line": 1608,
       "title": "falls back to SSE when websocket connect does not open before the connect timeout",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_connect_times_out",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior. The differential server accepts TCP but delays the upgrade; both hosts assert connect-timeout-after counters {requests:0, websocketFailures:1, sseFallbacks:1, websocketFallbackActive:true}, lastWebSocketError exactly WebSocket connect timeout after 100ms, and POST-only activity after fallback."
     },
     {
       "line": 1695,
@@ -149,9 +149,9 @@
     {
       "line": 1753,
       "title": "falls back to SSE when a websocket is idle before the first event",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_is_idle_before_first_event",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior. The differential server upgrades and sends no event; both hosts assert idle-before-after counters {requests:1, websocketFailures:1, sseFallbacks:1, websocketFallbackActive:true}, lastWebSocketError exactly WebSocket idle timeout after 150ms, and WS-then-POST server activity."
     },
     {
       "line": 1855,
@@ -165,14 +165,14 @@
       "title": "opens a fresh cached websocket before the backend connection age limit",
       "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior with its test clock. The public extension SDK has no clock override, and waiting for the 55-minute backend age limit is not practical, so the public accessor comparison remains untested end to end."
     },
     {
       "line": 2044,
       "title": "sends only response input deltas in websocket-cached mode",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_only_input_deltas_on_cached_websocket_continuations",
-      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
+      "reason": "The Rust loopback test covers the wire behavior. The differential driver asserts delta-after-second counters {requests:2, connectionsCreated:1, connectionsReused:1, cachedContextRequests:2, fullContextRequests:1, deltaRequests:1, lastInputItems:2, lastDeltaInputItems:2}, requires the second native WebSocket request to carry a previous_response_id and 2 input items, and checks lastPreviousResponseId on both hosts."
     },
     {
       "line": 2547,

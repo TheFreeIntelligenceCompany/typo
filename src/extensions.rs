@@ -480,6 +480,12 @@ impl ModelHooks {
         self.signal
     }
 
+    /// Send a fire-and-forget frame to the extension host. Debug counters use
+    /// this to keep the public accessors synchronous without a round trip.
+    pub(crate) fn notify(&self, message: &Value) {
+        let _ = self.host.send(message);
+    }
+
     fn invoke(
         &self,
         hook: &str,
@@ -966,6 +972,27 @@ eval(source.toString('utf8'));"#,
                 }
                 if frame["virtualModels"].is_object() {
                     provider_updates.replace_virtual_models(frame["virtualModels"].clone());
+                    continue;
+                }
+                if frame["codexWebSocketDebug"].is_object() {
+                    // The public debug accessors are synchronous in JavaScript,
+                    // so the host mirrors the last snapshot and forwards the two
+                    // stateful operations that must reach the native transport.
+                    let request = &frame["codexWebSocketDebug"];
+                    let session = request["session"].as_str().filter(|id| !id.is_empty());
+                    match request["op"].as_str() {
+                        Some("reset") => {
+                            crate::codex_responses::stats::reset(session);
+                            crate::codex_responses::websocket::clear_fallback(session);
+                        }
+                        Some("close") => match session {
+                            Some(session) => {
+                                crate::codex_responses::websocket::close_session(session)
+                            }
+                            None => crate::codex_responses::websocket::close_all(),
+                        },
+                        _ => {}
+                    }
                     continue;
                 }
                 if frame["mcpRegistrationError"]["type"] == "extension_error" {

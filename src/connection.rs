@@ -525,7 +525,8 @@ pub struct Connection {
     registration: Value,
     extension: bool,
     supplied_key: bool,
-    sdk_call: bool,
+    pub(crate) sdk_call: bool,
+    pub(crate) operation_transport: Option<String>,
     pub(crate) sdk_has_chatgpt_token: Option<bool>,
     pub(crate) fallback_template: Option<String>,
     copilot_oauth: bool,
@@ -826,6 +827,7 @@ impl Connection {
             extension,
             supplied_key: key.is_some(),
             sdk_call: sdk_options.is_some(),
+            operation_transport: None,
             sdk_has_chatgpt_token: sdk_options.map(|options| {
                 options["apiKey"].as_str().is_some_and(|key| !key.starts_with("sk-"))
             }),
@@ -1123,6 +1125,7 @@ impl Connection {
         self.operation_service_tier = options
             .has_key("serviceTier")
             .then(|| options["serviceTier"].clone());
+        self.operation_transport = options["transport"].as_str().map(str::to_owned);
         self.provider_retries.apply(options);
         if let Some(timeout) = options["websocketConnectTimeoutMs"].as_u64() {
             self.websocket_connect_timeout_ms = Some(timeout);
@@ -1303,6 +1306,7 @@ impl Connection {
             extension: false,
             supplied_key: true,
             sdk_call: false,
+            operation_transport: None,
             sdk_has_chatgpt_token: None,
             fallback_template: None,
             copilot_oauth: false,

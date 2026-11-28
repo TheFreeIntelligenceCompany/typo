@@ -1,5 +1,6 @@
 //! Connection reuse and request continuation for Codex Responses.
 use super::socket::Socket;
+use super::stats;
 use crate::{
     Error, events::Events, extensions::ProviderObserver, provider::Cancellation,
     responses::Response,
@@ -77,6 +78,7 @@ struct Lease {
     cache: Option<SharedCache>,
     entry: Option<Entry>,
     keep: bool,
+    reused: bool,
     account: String,
     session: Option<String>,
 }
@@ -114,6 +116,7 @@ impl Lease {
             cache: None,
             entry: None,
             keep: false,
+            reused: false,
             account: options.account.into(),
             session: options
                 .session
@@ -131,6 +134,7 @@ impl Lease {
                 if lease.entry.as_mut().is_some_and(|entry| !entry.reusable()) {
                     lease.entry = None;
                 }
+                lease.reused = lease.entry.is_some();
             }
         }
         if lease.entry.is_none() {
@@ -169,6 +173,7 @@ impl Lease {
 pub(crate) struct Options<'a> {
     pub cache: SharedCache,
     pub transport: &'a str,
+    pub cache_context: bool,
     pub session: Option<&'a str>,
     pub account: &'a str,
     pub url: String,
@@ -234,6 +239,15 @@ impl<'a> Options<'a> {
         Ok(Self {
             cache: shared_cache(session),
             transport: &connection.transport,
+            // Upstream gates continuation reuse on the transport the caller asked
+            // for, not on the effective default: SDK callers that omit it get a
+            // full-context request. Non-SDK calls have no caller options, so they
+            // keep the configured transport's behavior.
+            cache_context: match connection.operation_transport.as_deref() {
+                Some(transport) => matches!(transport, "auto" | "websocket-cached"),
+                None if connection.sdk_call => false,
+                None => matches!(connection.transport.as_str(), "auto" | "websocket-cached"),
+            },
             session,
             account,
             url,
@@ -425,6 +439,36 @@ fn fallback_sessions() -> &'static Mutex<HashSet<String>> {
     FALLBACKS.get_or_init(Mutex::default)
 }
 
+/// Close every cached socket for every session, like upstream
+/// `closeOpenAICodexWebSocketSessions()` with no argument. Fallback policy is
+/// untouched.
+pub(crate) fn close_all() {
+    let Some(caches) = CACHES.get() else {
+        return;
+    };
+    let caches = std::mem::take(&mut *caches.lock().unwrap());
+    let mut entries = Vec::new();
+    for (_, cache) in caches {
+        let mut state = cache.lock().unwrap();
+        state.closed = true;
+        state.busy.clear();
+        entries.extend(std::mem::take(&mut state.entries).into_values());
+    }
+    drop(entries);
+}
+
+/// Forget the permanent SSE fallback for one session, or for every session
+/// when `session` is `None`. Upstream's reset accessor does exactly this.
+pub(crate) fn clear_fallback(session: Option<&str>) {
+    let mut fallbacks = fallback_sessions().lock().unwrap();
+    match session.filter(|session| !session.is_empty()) {
+        Some(session) => {
+            fallbacks.remove(session);
+        }
+        None => fallbacks.clear(),
+    }
+}
+
 fn is_fallback_session(session: Option<&str>) -> bool {
     session
         .filter(|session| !session.is_empty())
@@ -458,7 +502,7 @@ pub(crate) fn cached_entry_count_for_test(session: &str) -> usize {
 
 #[cfg(test)]
 pub(crate) fn clear_fallback_for_test(session: &str) {
-    fallback_sessions().lock().unwrap().remove(session);
+    clear_fallback(Some(session));
 }
 
 #[cfg(test)]
@@ -481,6 +525,21 @@ enum Failure {
 }
 type Completion = (Value, String);
 
+/// Push the session's current counters to the extension host, which answers the
+/// public synchronous accessors from this snapshot.
+fn publish_stats(hooks: Option<&crate::extensions::ModelHooks>, session: Option<&str>) {
+    let (Some(hooks), Some(session)) = (hooks, session) else {
+        return;
+    };
+    if let Some(snapshot) = stats::snapshot(session) {
+        hooks.notify(&object! {
+            op:"codex_websocket_stats",
+            session:session,
+            stats:snapshot,
+        });
+    }
+}
+
 pub(crate) fn complete(
     options: Options<'_>,
     body: &Value,
@@ -491,8 +550,11 @@ pub(crate) fn complete(
     sdk_hook: Option<&crate::extensions::ModelHooks>,
     start: Option<&crate::provider::MessageStart>,
 ) -> Result<Option<Completion>, Error> {
+    let stats_session = options.session.filter(|session| !session.is_empty());
     if is_fallback_session(options.session) {
-        if let Some(session) = options.session.filter(|session| !session.is_empty()) {
+        if let Some(session) = stats_session {
+            stats::record_sse_fallback(session);
+            publish_stats(sdk_hook, Some(session));
             remove_cache_if_empty(session, &options.cache);
         }
         return Ok(None);
@@ -503,8 +565,7 @@ pub(crate) fn complete(
         let mut started = false;
         let attempt = (|| {
             let mut lease = Lease::acquire(&options, &sink.cancel).map_err(Failure::Transport)?;
-            let cache_context =
-                lease.cache.is_some() && matches!(options.transport, "auto" | "websocket-cached");
+            let cache_context = lease.cache.is_some() && options.cache_context;
             let entry = lease.entry.as_mut().unwrap();
             let mut frame = if cache_context {
                 entry.previous.as_ref().and_then(|c| c.request(body))
@@ -513,6 +574,10 @@ pub(crate) fn complete(
             }
             .unwrap_or_else(|| body.clone());
             frame["type"] = "response.create".into();
+            if let Some(session) = stats_session {
+                stats::record_request(session, lease.reused, options.cache_context, &frame);
+                publish_stats(sdk_hook, Some(session));
+            }
             entry
                 .socket
                 .send_text(&frame.dump(), &sink.cancel)
@@ -625,6 +690,13 @@ pub(crate) fn complete(
                     started,
                     body.dump().len(),
                 );
+                if let Some(session) = stats_session {
+                    stats::record_failure(session, &e.to_string());
+                    if !started {
+                        stats::record_sse_fallback(session);
+                    }
+                    publish_stats(sdk_hook, Some(session));
+                }
                 record_fallback(options.session);
                 if started {
                     return Err(e);
@@ -699,6 +771,7 @@ mod tests {
         Options {
             cache: cache.clone(),
             transport: "auto",
+            cache_context: true,
             session: Some("s"),
             account: "acct",
             url: "ws://127.0.0.1:0".into(),

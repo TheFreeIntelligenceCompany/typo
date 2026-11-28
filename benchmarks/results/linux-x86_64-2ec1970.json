@@ -1,0 +1,532 @@
+{
+  "schema": 1,
+  "host": {
+    "platform": "linux",
+    "machine": "x86_64",
+    "python": "3.12.3"
+  },
+  "artifacts": {
+    "reference": {
+      "path": "/data/home/pi-r94/official/pi/pi",
+      "size_bytes": 106870912,
+      "sha256": "f090eebe28e30027a4b4eb66b0770af3ae26d6bdde220b1c71155a0dc0806fef",
+      "format": "ELF",
+      "arch": "x86_64",
+      "version": "1.0.0"
+    },
+    "candidate": {
+      "path": "/data/home/pi-r94/installed/pi-port-0.1.0-x86_64-unknown-linux-gnu/bin/pi-port",
+      "size_bytes": 34532376,
+      "sha256": "229a89d9dddd7b2009c369625ed2cb78ba719a780297bbd9e8f6fb703ae20be3",
+      "format": "ELF",
+      "arch": "x86_64",
+      "version": "0.1.0"
+    }
+  },
+  "provenance": {
+    "head": "2ec1970c4ba9c032a00712357cdd76234224152b",
+    "candidate_revision": "2ec1970c4ba9c032a00712357cdd76234224152b",
+    "working_tree_dirty": false,
+    "github": {
+      "checked": true,
+      "found": false,
+      "repo": "dennisonbertram/pi-port",
+      "detail": "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token."
+    }
+  },
+  "workloads": [
+    {
+      "name": "version",
+      "repetitions": 11,
+      "reference": {
+        "wall_ms": {
+          "n": 11,
+          "raw": [
+            322.81,
+            325.36,
+            301.18,
+            362.95,
+            309.67,
+            310.7,
+            320.83,
+            321.2,
+            334.82,
+            298.96,
+            310.09
+          ],
+          "median": 320.83,
+          "mean": 319.87,
+          "stdev": 17.86,
+          "min": 298.96,
+          "max": 362.95,
+          "p95": 362.95,
+          "cv_pct": 5.59
+        },
+        "peak_rss_mib": {
+          "n": 11,
+          "raw": [
+            130.1,
+            130.32,
+            130.11,
+            131.04,
+            130.14,
+            129.51,
+            130.42,
+            129.89,
+            130.01,
+            129.84,
+            126.28
+          ],
+          "median": 130.1,
+          "mean": 129.79,
+          "stdev": 1.22,
+          "min": 126.28,
+          "max": 131.04,
+          "p95": 131.04,
+          "cv_pct": 0.94
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "n": 11,
+          "raw": [
+            1.88,
+            1.68,
+            1.22,
+            2.13,
+            1.74,
+            1.74,
+            1.27,
+            2.12,
+            1.57,
+            1.94,
+            2.26
+          ],
+          "median": 1.74,
+          "mean": 1.78,
+          "stdev": 0.34,
+          "min": 1.22,
+          "max": 2.26,
+          "p95": 2.26,
+          "cv_pct": 19.07
+        },
+        "peak_rss_mib": {
+          "n": 11,
+          "raw": [
+            5.81,
+            5.8,
+            5.85,
+            5.68,
+            5.84,
+            5.88,
+            5.91,
+            5.89,
+            5.9,
+            5.73,
+            5.73
+          ],
+          "median": 5.84,
+          "mean": 5.82,
+          "stdev": 0.08,
+          "min": 5.68,
+          "max": 5.91,
+          "p95": 5.91,
+          "cv_pct": 1.34
+        }
+      },
+      "wall_ms_assessment": {
+        "ratio_ref_over_candidate": 184.39,
+        "regressions": []
+      },
+      "peak_rss_mib_assessment": {
+        "ratio_ref_over_candidate": 22.28,
+        "regressions": []
+      }
+    },
+    {
+      "name": "html-export",
+      "repetitions": 11,
+      "reference": {
+        "wall_ms": {
+          "n": 11,
+          "raw": [
+            345.47,
+            345.96,
+            341.76,
+            333.03,
+            322.88,
+            314.63,
+            310.11,
+            314.54,
+            303.91,
+            321.27,
+            304.49
+          ],
+          "median": 321.27,
+          "mean": 323.46,
+          "stdev": 15.81,
+          "min": 303.91,
+          "max": 345.96,
+          "p95": 345.96,
+          "cv_pct": 4.89
+        },
+        "peak_rss_mib": {
+          "n": 11,
+          "raw": [
+            137.11,
+            137.07,
+            137.75,
+            137.38,
+            137.74,
+            137.7,
+            137.6,
+            137.74,
+            137.48,
+            134.6,
+            136.52
+          ],
+          "median": 137.48,
+          "mean": 137.15,
+          "stdev": 0.93,
+          "min": 134.6,
+          "max": 137.75,
+          "p95": 137.75,
+          "cv_pct": 0.68
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "n": 11,
+          "raw": [
+            5.74,
+            7.17,
+            6.84,
+            6.27,
+            5.97,
+            6.42,
+            5.97,
+            6.1,
+            5.96,
+            5.29,
+            5.32
+          ],
+          "median": 5.97,
+          "mean": 6.1,
+          "stdev": 0.57,
+          "min": 5.29,
+          "max": 7.17,
+          "p95": 7.17,
+          "cv_pct": 9.4
+        },
+        "peak_rss_mib": {
+          "n": 11,
+          "raw": [
+            10.63,
+            10.89,
+            11.1,
+            11.2,
+            11.43,
+            11.45,
+            11.3,
+            11.35,
+            10.89,
+            11.07,
+            11.1
+          ],
+          "median": 11.1,
+          "mean": 11.13,
+          "stdev": 0.26,
+          "min": 10.63,
+          "max": 11.45,
+          "p95": 11.45,
+          "cv_pct": 2.29
+        }
+      },
+      "wall_ms_assessment": {
+        "ratio_ref_over_candidate": 53.81,
+        "regressions": []
+      },
+      "peak_rss_mib_assessment": {
+        "ratio_ref_over_candidate": 12.39,
+        "regressions": []
+      }
+    },
+    {
+      "name": "rpc-startup",
+      "repetitions": 11,
+      "reference": {
+        "wall_ms": {
+          "n": 11,
+          "raw": [
+            382.59,
+            387.47,
+            366.4,
+            379.23,
+            370.46,
+            374.75,
+            385.05,
+            422.18,
+            371.83,
+            372.31,
+            381.55
+          ],
+          "median": 379.23,
+          "mean": 381.26,
+          "stdev": 15.11,
+          "min": 366.4,
+          "max": 422.18,
+          "p95": 422.18,
+          "cv_pct": 3.96
+        },
+        "peak_rss_mib": {
+          "n": 11,
+          "raw": [
+            134.39,
+            134.39,
+            134.79,
+            134.46,
+            134.43,
+            134.64,
+            135.52,
+            134.08,
+            135.04,
+            135.05,
+            132.35
+          ],
+          "median": 134.46,
+          "mean": 134.47,
+          "stdev": 0.81,
+          "min": 132.35,
+          "max": 135.52,
+          "p95": 135.52,
+          "cv_pct": 0.6
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "n": 11,
+          "raw": [
+            6.54,
+            5.85,
+            6.01,
+            6.27,
+            5.96,
+            6.83,
+            7.01,
+            6.61,
+            6.2,
+            7.06,
+            6.33
+          ],
+          "median": 6.33,
+          "mean": 6.42,
+          "stdev": 0.42,
+          "min": 5.85,
+          "max": 7.06,
+          "p95": 7.06,
+          "cv_pct": 6.51
+        },
+        "peak_rss_mib": {
+          "n": 11,
+          "raw": [
+            14.27,
+            14.29,
+            14.33,
+            14.75,
+            14.2,
+            14.34,
+            14.39,
+            14.31,
+            14.28,
+            14.36,
+            14.26
+          ],
+          "median": 14.31,
+          "mean": 14.34,
+          "stdev": 0.14,
+          "min": 14.2,
+          "max": 14.75,
+          "p95": 14.75,
+          "cv_pct": 1.01
+        }
+      },
+      "wall_ms_assessment": {
+        "ratio_ref_over_candidate": 59.91,
+        "regressions": []
+      },
+      "peak_rss_mib_assessment": {
+        "ratio_ref_over_candidate": 9.4,
+        "regressions": []
+      }
+    },
+    {
+      "name": "large-resume",
+      "repetitions": 5,
+      "reference": {
+        "wall_ms": {
+          "n": 5,
+          "raw": [
+            440.26,
+            431.72,
+            422.8,
+            435.61,
+            443.51
+          ],
+          "median": 435.61,
+          "mean": 434.78,
+          "stdev": 8.06,
+          "min": 422.8,
+          "max": 443.51,
+          "p95": 443.51,
+          "cv_pct": 1.85
+        },
+        "peak_rss_mib": {
+          "n": 5,
+          "raw": [
+            174.98,
+            175.21,
+            176.34,
+            175.79,
+            175.1
+          ],
+          "median": 175.21,
+          "mean": 175.48,
+          "stdev": 0.57,
+          "min": 174.98,
+          "max": 176.34,
+          "p95": 176.34,
+          "cv_pct": 0.32
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "n": 5,
+          "raw": [
+            128.47,
+            124.49,
+            129.31,
+            123.62,
+            121.92
+          ],
+          "median": 124.49,
+          "mean": 125.56,
+          "stdev": 3.19,
+          "min": 121.92,
+          "max": 129.31,
+          "p95": 129.31,
+          "cv_pct": 2.54
+        },
+        "peak_rss_mib": {
+          "n": 5,
+          "raw": [
+            99.27,
+            99.54,
+            99.66,
+            99.36,
+            99.64
+          ],
+          "median": 99.54,
+          "mean": 99.49,
+          "stdev": 0.17,
+          "min": 99.27,
+          "max": 99.66,
+          "p95": 99.66,
+          "cv_pct": 0.17
+        }
+      },
+      "wall_ms_assessment": {
+        "ratio_ref_over_candidate": 3.5,
+        "regressions": []
+      },
+      "peak_rss_mib_assessment": {
+        "ratio_ref_over_candidate": 1.76,
+        "regressions": []
+      }
+    },
+    {
+      "name": "loopback-tool-turn",
+      "repetitions": 5,
+      "reference": {
+        "wall_ms": {
+          "n": 5,
+          "raw": [
+            400.94,
+            407.92,
+            398.05,
+            383.94,
+            439.23
+          ],
+          "median": 400.94,
+          "mean": 406.02,
+          "stdev": 20.51,
+          "min": 383.94,
+          "max": 439.23,
+          "p95": 439.23,
+          "cv_pct": 5.05
+        },
+        "peak_rss_mib": {
+          "n": 5,
+          "raw": [
+            140.91,
+            141.66,
+            140.95,
+            141.32,
+            141.02
+          ],
+          "median": 141.02,
+          "mean": 141.17,
+          "stdev": 0.32,
+          "min": 140.91,
+          "max": 141.66,
+          "p95": 141.66,
+          "cv_pct": 0.23
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "n": 5,
+          "raw": [
+            17.83,
+            15.35,
+            15.56,
+            16.34,
+            20.94
+          ],
+          "median": 16.34,
+          "mean": 17.2,
+          "stdev": 2.3,
+          "min": 15.35,
+          "max": 20.94,
+          "p95": 20.94,
+          "cv_pct": 13.38
+        },
+        "peak_rss_mib": {
+          "n": 5,
+          "raw": [
+            13.02,
+            13.08,
+            12.7,
+            12.88,
+            12.79
+          ],
+          "median": 12.88,
+          "mean": 12.9,
+          "stdev": 0.16,
+          "min": 12.7,
+          "max": 13.08,
+          "p95": 13.08,
+          "cv_pct": 1.21
+        }
+      },
+      "wall_ms_assessment": {
+        "ratio_ref_over_candidate": 24.54,
+        "regressions": []
+      },
+      "peak_rss_mib_assessment": {
+        "ratio_ref_over_candidate": 10.95,
+        "regressions": []
+      }
+    }
+  ],
+  "failures": []
+}

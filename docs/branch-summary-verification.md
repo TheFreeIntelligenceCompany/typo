@@ -1,7 +1,8 @@
 # Branch summaries: verification against Pi 1.0.0
 
 Assignment: [branch-summary-agent-handoff.md](branch-summary-agent-handoff.md).
-Base `37f60d1`, upstream pin `a13d35a`, macOS arm64.
+Observations were first taken on `37f60d1`, then the branches were rebased onto
+`5c43d6f` and rerun. Upstream pin `a13d35a`, macOS arm64.
 
 | Binary | sha256 |
 | --- | --- |
@@ -45,11 +46,26 @@ All observed on the original Rust binary and matched by official Pi after the fi
 Both navigation paths now build the saved entry in one function, which keeps
 only the summary, details and usage from an extension's object.
 
+## Compaction (follow-on, branch `verify/compaction-summary-failures`)
+
+Compaction uses the same summarizer and had the same gaps. Checked with RPC
+`compact` against official Pi.
+
+| Behaviour | Before | Pi, and Rust now |
+| --- | --- | --- |
+| Transient 503 | `compact` fails | retried, with `summarization_retry_*` events (`source: compaction`) |
+| Provider rejection | `400: {...}` | `Summarization failed: 400: {...}` |
+| Successful reply with no text | `Empty compaction summary` | compaction saved |
+| Length stop, tool call | rejected | unchanged, matches |
+
+A failing turn-prefix summary is now labelled `Turn prefix summarization`, as in
+Pi's source. No case drives that failure.
+
 ## Commands
 
 ```sh
 cargo build --release --locked
-for group in summarization extensions related; do
+for group in summarization extensions related compaction; do
   python3 tests/reference/branch-summaries.py /tmp/pi-v100-darwin-reference/pi/pi \
     target/release/pi-port "$group"
 done
@@ -67,6 +83,3 @@ coordinator.
 - The text interactive mode shows while a summary retry is waiting.
 - A summary started by `ctx.navigateTree` runs on the command thread, so RPC
   commands sent during it wait until it ends. Not compared with Pi.
-- Compaction summaries share `summarize_labeled` but keep their old behaviour
-  (no retry there, `Empty compaction summary` on an empty reply). Pi's source
-  retries and accepts empty text for compaction too; this was not run.

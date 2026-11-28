@@ -1533,6 +1533,7 @@ impl Agent {
             router,
             crate::compaction::SummaryRetry {
                 policy: &self.settings.retry,
+                source: object! {source:"branchSummary"},
                 notify: &mut |event| {
                     // A closed event stream surfaces on the navigation's next event.
                     let _ = sink.emit(event);
@@ -1915,6 +1916,14 @@ impl Agent {
                 instructions.unwrap_or(""),
                 cancel,
                 crate::compaction::Hooks {
+                    retry: Some(crate::compaction::SummaryRetry {
+                        policy: &self.settings.retry,
+                        source: object! {source:"compaction",reason:reason},
+                        notify: &mut |event| {
+                            // A closed event stream surfaces on compaction's next event.
+                            let _ = sink.emit(event);
+                        },
+                    }),
                     on_start,
                     before,
                     route: |selected: &Connection, messages: &Value| {

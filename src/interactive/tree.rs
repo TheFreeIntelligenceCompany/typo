@@ -557,6 +557,7 @@ fn navigate(
                         router,
                         crate::compaction::SummaryRetry {
                             policy: &policy,
+                            source: json::object! {source:"branchSummary"},
                             notify: &mut |event| {
                                 // The receiver outlives the worker's scope.
                                 let _ = retries.send(event);

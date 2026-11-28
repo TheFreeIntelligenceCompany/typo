@@ -5,7 +5,7 @@ Both binaries open the same on-disk session, talk to the same loopback
 provider and are driven through /tree (tmux) or RPC. Each upstream assertion is
 checked against the captured request and the saved session.
 
-    branch-summaries.py PI RUST {summarization,extensions,related} [--json OUT]
+    branch-summaries.py PI RUST {summarization,extensions,related,compaction} [--json OUT]
 
 Needs tmux. Exits non-zero when any Rust or Pi assertion fails; `related`
 holds observations outside the five upstream cases.
@@ -474,6 +474,47 @@ def command_provider_error(root, binary, provider, api):
     return {"notes": notes}
 
 
+# --- compaction shares the summarizer ----------------------------------------
+
+def compaction(reply, expect_error=None, requests=None, events=()):
+    """RPC `compact` with one provider behaviour."""
+    def run(root, binary, provider, api):
+        box = Box(root, binary, provider, api)
+        (box.agent / "settings.json").write_text(json.dumps({
+            "defaultProvider": "fixture", "defaultModel": "summary-model",
+            "compaction": {"keepRecentTokens": 1}}))
+        provider.reply = reply
+        responses, seen = box.rpc([{"type": "compact"}])
+        response = responses[0]
+        retries = [e for e in seen if str(e.get("type")).startswith("summarization_retry")]
+        saved = [e for e in box.entries() if e.get("type") == "compaction"]
+        if expect_error:
+            check(not response["success"] and expect_error in response.get("error", ""), f"response {response}")
+            check(not saved, f"saved {saved}")
+        else:
+            check(response["success"] and len(saved) == 1, f"response {response}")
+        if requests:
+            check(len(provider.requests) == requests, f"{len(provider.requests)} requests")
+        check([e["type"] for e in retries] == list(events), f"retry events {retries}")
+        for event in retries:
+            if event["type"] == "summarization_retry_attempt_start":
+                check(event.get("source") == "compaction" and event.get("reason") == "manual", f"{event}")
+        return {"error": response.get("error"), "requests": len(provider.requests), "saved": len(saved)}
+    return run
+
+
+RETRY_EVENTS = ("summarization_retry_scheduled", "summarization_retry_attempt_start",
+                "summarization_retry_finished")
+COMPACTION = {
+    "compaction retries a transient failure": compaction("flaky", requests=3, events=RETRY_EVENTS),
+    "compaction labels a provider rejection": compaction("error", "Summarization failed: 400", requests=1),
+    "compaction accepts an empty reply": compaction("empty", requests=2),
+    "compaction rejects a length stop": compaction(
+        "length", "Summarization failed: generation hit the token cap and the summary is incomplete", requests=1),
+    "compaction rejects a tool call": compaction("tool", "Summarization attempted to call a tool", requests=1),
+}
+
+
 RELATED = {
     "navigateTree uses the default summarizer": command_default_summarizer,
     "navigateTree without summarize saves no summary": command_without_summary,
@@ -491,7 +532,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pi", type=Path)
     parser.add_argument("rust", type=Path)
-    parser.add_argument("group", choices=["summarization", "extensions", "related"])
+    parser.add_argument("group", choices=["summarization", "extensions", "related", "compaction"])
     parser.add_argument("--json", type=Path, help="write observations here")
     args = parser.parse_args()
     binaries = {"pi": args.pi.resolve(strict=True), "rust": args.rust.resolve(strict=True)}
@@ -506,7 +547,7 @@ def main():
             for surface, run in surfaces.items():
                 plan.append((line, title, surface, run))
     else:
-        for title, run in RELATED.items():
+        for title, run in (COMPACTION if args.group == "compaction" else RELATED).items():
             plan.append((0, title, "openai-completions", run))
     results, failed = [], 0
     with tempfile.TemporaryDirectory() as tmp:

@@ -2625,6 +2625,14 @@ impl Extensions {
                 .into();
         }
         let all = host.request(request, &Cancellation::default(), |_| Ok(()))?;
+        // Factory registrations are queued until the runtime is bound, as in
+        // Pi's ExtensionRunner.bindCore(). Invalid providers become extension
+        // errors at this point instead of failing discovery/loading.
+        host.request(
+            object! {op:"bind_core"},
+            &Cancellation::default(),
+            |_| Ok(()),
+        )?;
         Ok((Some(host), all))
     }
 
@@ -2662,7 +2670,12 @@ impl Extensions {
                 &Cancellation::default(),
                 |_| Ok(()),
             )?;
-        let trusted = decision["trusted"].as_bool();
+        let trusted = match &decision["trusted"] {
+            Value::Boolean(value) => Some(*value),
+            Value::String(value) if value == "yes" => Some(true),
+            Value::String(value) if value == "no" => Some(false),
+            _ => None,
+        };
         if let Some(value) = trusted
             && decision["remember"] == true
         {

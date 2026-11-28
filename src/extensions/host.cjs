@@ -648,7 +648,7 @@ async function transformContext(event,data,ctx,update) {
     if (event.head) messages.unshift(event.head);
     if (event.patch) messages.push(event.patch);
     for (const type of ["context","context_with_system"]) {
-        for (const {path,handler} of hooks.get(type) ?? []) {
+        for (const {path,handler} of [...(hooks.get(type) ?? [])]) {
             try {
                 if (type === "context") {
                     const visible = messages.filter(message => message.role !== "system");
@@ -1605,6 +1605,10 @@ function reportUnhandledMcpServers(ctx, update) {
     }
 }
 const providers = new Map();
+// Registrations made by extension factories stay queued until the host is
+// bound, matching Pi runtime.pendingProviderRegistrations. Invalid queued
+// registrations are reported at bind rather than failing extension loading.
+const pendingProviderRegistrations = [];
 // The native object follows the same registration, rollback and reload as its
 // serializable config. Symbols are omitted from provider metadata sent to Rust.
 const nativeProviderObject = Symbol("nativeProviderObject");
@@ -2368,6 +2372,29 @@ function publishProviders() {
     });
     write(JSON.stringify({providers:Object.fromEntries(metadata)}) + "\n");
 }
+function bindPendingProviders() {
+    const errors = [];
+    for (const {name,path,config:queued,replace} of pendingProviderRegistrations) {
+        const config = replace ? queued : {...providers.get(name),...queued};
+        try {
+            validateNamedProvider(name,config);
+            providers.set(name,config);
+            if (config.refreshModels) pendingProviderRefreshes.add(name);
+        } catch (err) {
+            // Leave any earlier valid registration for this provider intact:
+            // Pi validates each queued entry independently at bind time.
+            const message = err instanceof Error ? err.message : String(err);
+            rememberExtensionError(path,message);
+            errors.push({extensionPath:path,event:"register_provider",error:message});
+        }
+    }
+    pendingProviderRegistrations.length = 0;
+    publishProviders();
+    return {errors};
+}
+function providerState() {
+    return {pending:pendingProviderRegistrations.map(entry => entry.name),active:[...providers.keys()]};
+}
 function invalidateProviderRefresh(name) {
     providerRefreshes.get(name)?.abort();
     providerRefreshes.delete(name);
@@ -2559,8 +2586,17 @@ function providerApi(path, changes) {
         if (typeof name !== "string") throw Error("Expected a provider name");
         invalidateProviderRefresh(name);
         invalidateProviderFacade(name);
-        if (config === undefined) providers.delete(name);
-        else providers.set(name,config);
+        if (!(loadingExtensions && path !== null)) {
+            if (config === undefined) providers.delete(name);
+            else providers.set(name,config);
+        } else if (config === undefined) {
+            changes.registrations = (changes.registrations ?? []).filter(entry => entry.name !== name);
+            for (let i=pendingProviderRegistrations.length-1;i>=0;i--) {
+                if (pendingProviderRegistrations[i].name === name) pendingProviderRegistrations.splice(i,1);
+            }
+        } else {
+            (changes.registrations ??= []).push({name,path,config,replace});
+        }
         const previous = changes.get(name);
         changes.set(name, config === undefined ? {replace:true} : {
             replace:replace || previous?.replace === true,
@@ -2579,7 +2615,7 @@ function providerApi(path, changes) {
                 if (!config) throw Error("Provider config is required when registering by name");
                 if (typeof config !== "object") throw Error("Expected registerProvider(name, config) with a native provider API");
                 if (config.refreshModels !== undefined && typeof config.refreshModels !== "function") throw Error("Provider refreshModels must be a function");
-                validateNamedProvider(providerOrName, config);
+                if (!loadingExtensions) validateNamedProvider(providerOrName, config);
                 const id = providerOrName;
                 const hadNative = Boolean(registeredNativeProvider(id));
                 invalidateProviderFacade(id);
@@ -2787,6 +2823,7 @@ async function initialize(request) {
         scheduleWidgets();
     });
     loadingExtensions = true;
+    pendingProviderRegistrations.length = 0;
     virtualModels.clear();
     if (request.physicalModelIds) {
         physicalModelIds = new Map(Object.entries(request.physicalModelIds).map(([provider,ids]) => [provider,new Set(ids)]));
@@ -2964,6 +3001,13 @@ async function initialize(request) {
                     };
                     const registration = [name, registeredHandler];
                     listeners.push(registration);
+                    // During load, initialize() copies each extension's listeners
+                    // into the shared hooks. Handlers registered later (from a
+                    // command or a dispatch) must enter the shared hooks now.
+                    if (!loadingExtensions) {
+                        if (!hooks.has(name)) hooks.set(name, []);
+                        hooks.get(name).push({handler:registeredHandler, path});
+                    }
                     return () => {
                         const index = listeners.indexOf(registration);
                         if (index < 0) return;
@@ -3000,19 +3044,31 @@ async function initialize(request) {
         if (registration.markdownTransformer) markdownTransformers.push(registration.markdownTransformer);
         const {localCommands, localShortcuts, registered, localFlags, pendingDefaults, listeners} = registration;
         for (const [name,server] of registration.localServers) mcpServers.set(name,server);
-        for (const [name,{replace,config}] of registration.providerChanges) {
-            if (config === undefined) providers.delete(name);
-            else providers.set(name, replace ? config : {...providers.get(name),...config});
+        if (loadingExtensions) {
+            pendingProviderRegistrations.push(...(registration.providerChanges.registrations ?? []));
+        } else {
+            for (const [name,change] of registration.providerChanges) {
+                if (change.config === undefined) providers.delete(name);
+                else providers.set(name, change.replace ? change.config : {...providers.get(name),...change.config});
+            }
         }
-        flags.push(...localFlags.values());
-        for (const [name,value] of pendingDefaults) flagValues.set(name,value);
+        for (const flag of localFlags.values()) {
+            if (!flags.some(existing => existing.name === flag.name)) flags.push(flag);
+        }
+        for (const [name,value] of pendingDefaults) {
+            if (!flagValues.has(name)) flagValues.set(name,value);
+        }
         registeredCommands.push(...localCommands.values());
         for (const [key, shortcut] of localShortcuts) shortcuts.set(key, shortcut);
         for (const [name, handler] of listeners) {
             if (!hooks.has(name)) hooks.set(name, []);
             hooks.get(name).push({handler, path});
         }
-        for (const [name, tool] of registered) { tools.set(name,tool); toolSources.set(name,sourceInfo); }
+        for (const [name, tool] of registered) {
+            if (tools.has(name)) continue;
+            tools.set(name,tool);
+            toolSources.set(name,sourceInfo);
+        }
     }
     const functions = [...tools.values()].map(({name,description,parameters,outputSchema,constrainedSampling,exposure,
         defaultActive,promptSnippet,promptGuidelines,prepareLoadout,executionMode}) => ({
@@ -3077,7 +3133,7 @@ async function initialize(request) {
     hasMcpConnector = (request.builtinMcp && !mcpReplacement) || hooks.has("mcp_servers_change");
     const subscribedEvents = new Set(hooks.keys());
     if (!hasMcpConnector) subscribedEvents.add("session_start");
-    return {transformsMarkdown:markdownTransformers.length > 0, messageRenderers:[...messageRenderers.keys()], entryRenderers:[...entryRenderers.keys()], loadedExtensions:reportExtensions,mcpServers:[...mcpServers.values()], mcpReplacement, llamaCommand, renderers, functions, commands:listed, shortcuts:[...shortcuts].map(([key,s]) => ({key, description:s.description ?? s.path})), events:[...subscribedEvents], flags, errors};
+    return {transformsMarkdown:markdownTransformers.length > 0, messageRenderers:[...messageRenderers.keys()], entryRenderers:[...entryRenderers.keys()], loadedExtensions:reportExtensions,mcpServers:[...mcpServers.values()], mcpReplacement, llamaCommand, renderers, functions, commands:listed, shortcuts:[...shortcuts].map(([key,s]) => ({key, description:s.description ?? s.path, path:s.path})), events:[...subscribedEvents], flags, errors};
 }
 
 function promptSkillList(skills, selected) {
@@ -3116,7 +3172,10 @@ async function emit(event, ctx) {
         if (!Object.hasOwn(options, "contextFiles")) options.contextFiles = [];
         if (!Object.hasOwn(options, "skills")) options.skills = [];
     }
-    const listeners = hooks.get(event.type) ?? [];
+    // Pi snapshots the listener list for each dispatch: handlers removed by an
+    // earlier listener still run, and handlers registered mid-dispatch wait
+    // until the next event. This also makes nested dispatches independent.
+    const listeners = [...(hooks.get(event.type) ?? [])];
     if (event.type === "tool_call") {
         for (const {handler} of listeners) {
             const decision = await handler(event, ctx);
@@ -3131,7 +3190,7 @@ async function emit(event, ctx) {
             if (!patch) continue;
             if (patch.content !== undefined && patch.structuredContent === undefined) {
                 delete event.structuredContent;
-                changes.structuredContent = null;
+                delete changes.structuredContent;
             }
             for (const key of ["content","details","structuredContent","isError","usage"]) {
                 if (patch[key] !== undefined) changes[key] = event[key] = patch[key];
@@ -3905,6 +3964,10 @@ async function handle(request) {
             controllers.set(requestId,active);
             try { send({result:await initialize(request)}); }
             finally { controllers.delete(requestId); }
+        } else if (request.op === "bind_core") {
+            send({result:bindPendingProviders()});
+        } else if (request.op === "provider_state") {
+            send({result:providerState()});
         } else if (request.op === "report_extensions") {
             const extensions = request.registrations ? reportExtensions.map(({path}) => {
                 const registration = loadedFactories.get(path);
@@ -4145,7 +4208,7 @@ async function handle(request) {
                     try {
                         const result = await handler({type:"project_trust",cwd},ctx);
                         if (result.trusted === "undecided") continue;
-                        decision = {trusted:result.trusted === "yes",remember:result.remember === true};
+                        decision = result;
                         break;
                     } catch (err) {
                         console.error('Extension "' + path + '" project_trust error: ' + (err?.message ?? err));
@@ -4300,7 +4363,7 @@ async function handle(request) {
                     const render = () => systemPromptOptions.forceSystemPrompt ?? Object.values(renderSections()).join("\n\n");
                     ctx.getSystemPrompt = render;
                     const messages = [];
-                    for (const {path,handler} of hooks.get(event.type) ?? []) {
+                    for (const {path,handler} of [...(hooks.get(event.type) ?? [])]) {
                         try {
                             const result = await handler({
                                 type:event.type, prompt:event.prompt, images:event.images, systemPromptOptions,
@@ -4338,7 +4401,7 @@ async function handle(request) {
                     return;
                 }
                 let replacement;
-                for (const {path,handler} of hooks.get(event.type) ?? []) {
+                for (const {path,handler} of [...(hooks.get(event.type) ?? [])]) {
                     try {
                         const result = await handler({...event},ctx);
                         if ((event.type === "session_before_switch" || event.type === "session_before_fork" || event.type === "session_before_tree" || event.type === "session_before_compact") && result) {

@@ -4034,6 +4034,12 @@ impl Agent {
     }
 
     fn apply_result_hook(mut result: Value, patch: &Value) -> Value {
+        // Pi treats a content replacement without structuredContent as a
+        // request to remove the original structured value. The host omits the
+        // key rather than sending a null sentinel.
+        if patch.has_key("content") && !patch.has_key("structuredContent") {
+            result.remove("structuredContent");
+        }
         for (key, value) in patch.entries() {
             if key == "structuredContent" && value.is_null() {
                 result.remove(key);
@@ -7052,5 +7058,40 @@ impl Agent {
                 self.append_turn_input(input, sink, &mut new_messages)?;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod result_hook_tests {
+    use super::*;
+
+    #[test]
+    fn content_replacement_without_structured_content_removes_it() {
+        let result = json::object! {
+            content: [{"type":"text","text":"base"}],
+            details: {"initial":true},
+            structuredContent: {"keep":false},
+            isError: false,
+        };
+        let patch = json::object! {
+            content: [{"type":"text","text":"first"}],
+            details: {"source":"ext1"},
+            isError: true,
+        };
+        let chained = Agent::apply_result_hook(result, &patch);
+        assert!(!chained.has_key("structuredContent"));
+        assert_eq!(chained["details"]["source"], "ext1");
+        assert_eq!(chained["isError"], true);
+    }
+
+    #[test]
+    fn partial_patch_preserves_structured_content() {
+        let result = json::object! {
+            content: [{"type":"text","text":"base"}],
+            structuredContent: {"keep":true},
+        };
+        let patch = json::object! {isError: true};
+        let chained = Agent::apply_result_hook(result, &patch);
+        assert_eq!(chained["structuredContent"]["keep"], true);
     }
 }

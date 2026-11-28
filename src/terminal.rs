@@ -802,7 +802,11 @@ impl Terminal {
         hint
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
-        self.bindings.set_shortcuts(shortcuts);
+        if self.bindings.set_shortcuts(shortcuts) {
+            for warning in self.bindings.shortcut_warnings() {
+                eprintln!("{warning}");
+            }
+        }
     }
     pub fn print_hotkeys(&self) {
         self.bindings.print_hotkeys();

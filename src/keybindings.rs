@@ -129,6 +129,20 @@ fn configured<'a>(config: &'a json::JsonValue, name: &str) -> &'a json::JsonValu
     }
 }
 
+fn binding_keys(config: &json::JsonValue, action: &str, defaults: &[&str]) -> Vec<String> {
+    let setting = configured(config, action);
+    if let Some(key) = setting.as_str() {
+        vec![key.to_owned()]
+    } else if setting.is_array() && setting.members().all(|value| value.is_string()) {
+        setting
+            .members()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    } else {
+        defaults.iter().map(|key| (*key).to_owned()).collect()
+    }
+}
+
 const RESERVED: &[(&str, &[&str])] = &[
     ("app.interrupt", &["escape"]),
     ("app.clear", &["ctrl+c"]),
@@ -151,6 +165,104 @@ const RESERVED: &[(&str, &[&str])] = &[
     ("tui.editor.deleteToLineEnd", &["ctrl+k"]),
 ];
 
+// Built-in bindings that Pi warns about but still allows an extension to
+// override. Keep this aligned with the TUI and app keybinding defaults in the
+// pinned Pi checkout. RESERVED is layered on top so its keys always win.
+const NON_RESERVED: &[(&str, &[&str])] = &[
+    ("tui.editor.cursorUp", &["up"]),
+    ("tui.editor.cursorDown", &["down"]),
+    ("tui.editor.historyPrevious", &[]),
+    ("tui.editor.historyNext", &[]),
+    ("tui.editor.cursorLeft", &["left", "ctrl+b"]),
+    ("tui.editor.cursorRight", &["right", "ctrl+f"]),
+    (
+        "tui.editor.cursorWordLeft",
+        &["alt+left", "ctrl+left", "alt+b"],
+    ),
+    (
+        "tui.editor.cursorWordRight",
+        &["alt+right", "ctrl+right", "alt+f"],
+    ),
+    (
+        "tui.editor.cursorLineStart",
+        &["home", "ctrl+home", "ctrl+a"],
+    ),
+    ("tui.editor.cursorLineEnd", &["end", "ctrl+end", "ctrl+e"]),
+    ("tui.editor.jumpForward", &["ctrl+]"]),
+    ("tui.editor.jumpBackward", &["ctrl+alt+]"]),
+    ("tui.editor.pageUp", &["pageUp", "ctrl+pageUp"]),
+    ("tui.editor.pageDown", &["pageDown", "ctrl+pageDown"]),
+    ("tui.editor.deleteCharBackward", &["backspace"]),
+    ("tui.editor.deleteCharForward", &["delete", "ctrl+d"]),
+    (
+        "tui.editor.deleteWordBackward",
+        &["ctrl+w", "alt+backspace"],
+    ),
+    ("tui.editor.deleteWordForward", &["alt+d", "alt+delete"]),
+    ("tui.editor.deleteToLineStart", &["ctrl+u"]),
+    ("tui.editor.yank", &["ctrl+y"]),
+    ("tui.editor.yankPop", &["alt+y"]),
+    ("tui.editor.undo", &["ctrl+-"]),
+    ("tui.input.newLine", &["shift+enter", "ctrl+j"]),
+    ("tui.input.tab", &["tab"]),
+    ("tui.select.up", &["up"]),
+    ("tui.select.down", &["down"]),
+    ("tui.select.pageUp", &["pageUp"]),
+    ("tui.select.pageDown", &["pageDown"]),
+    ("tui.altScreen.pageUp", &["pageUp"]),
+    ("tui.altScreen.pageDown", &["pageDown"]),
+    ("tui.altScreen.halfPageUp", &[]),
+    ("tui.altScreen.halfPageDown", &[]),
+    ("tui.altScreen.lineUp", &[]),
+    ("tui.altScreen.lineDown", &[]),
+    (
+        "tui.altScreen.previousPrompt",
+        &["ctrl+shift+up", "ctrl+up"],
+    ),
+    (
+        "tui.altScreen.nextPrompt",
+        &["ctrl+shift+down", "ctrl+down"],
+    ),
+    ("tui.altScreen.search", &["ctrl+shift+f"]),
+    ("tui.altScreen.searchNext", &["enter", "ctrl+g"]),
+    (
+        "tui.altScreen.searchPrevious",
+        &["shift+enter", "ctrl+shift+g"],
+    ),
+    ("tui.altScreen.searchClose", &["escape"]),
+    ("tui.altScreen.top", &["home"]),
+    ("tui.altScreen.bottom", &["end"]),
+    ("app.thinking.save", &["ctrl+s"]),
+    ("app.session.toggleNamedFilter", &["ctrl+n"]),
+    ("app.clipboard.pasteImage", &["ctrl+v"]),
+    ("app.session.new", &[]),
+    ("app.session.tree", &[]),
+    ("app.session.fork", &[]),
+    ("app.session.resume", &[]),
+    ("app.tree.foldOrUp", &["alt+left", "ctrl+left"]),
+    ("app.tree.unfoldOrDown", &["alt+right", "ctrl+right"]),
+    ("app.tree.editLabel", &["shift+l"]),
+    ("app.tree.toggleLabelTimestamp", &["shift+t"]),
+    ("app.session.togglePath", &["ctrl+p"]),
+    ("app.session.toggleSort", &["ctrl+s"]),
+    ("app.session.rename", &["ctrl+r"]),
+    ("app.session.delete", &["ctrl+d"]),
+    ("app.session.deleteNoninvasive", &["ctrl+backspace"]),
+    ("app.models.save", &["ctrl+s"]),
+    ("app.models.enableAll", &["ctrl+a"]),
+    ("app.models.clearAll", &["ctrl+x"]),
+    ("app.models.toggleProvider", &["ctrl+p"]),
+    ("app.models.reorderUp", &["alt+up"]),
+    ("app.models.reorderDown", &["alt+down"]),
+    ("app.tree.filter.default", &["ctrl+d"]),
+    ("app.tree.filter.noTools", &["ctrl+t"]),
+    ("app.tree.filter.userOnly", &["ctrl+u"]),
+    ("app.tree.filter.labeledOnly", &["ctrl+l"]),
+    ("app.tree.filter.all", &["ctrl+a"]),
+    ("app.tree.filter.cycleForward", &["ctrl+o"]),
+    ("app.tree.filter.cycleBackward", &["shift+ctrl+o"]),
+];
+
 pub struct Bindings {
     actions: Vec<(&'static str, Key)>,
     labels: HashMap<usize, String>,
@@ -161,6 +273,7 @@ pub struct Bindings {
     shortcuts: Vec<json::JsonValue>,
     shortcut_keys: HashMap<Vec<u8>, usize>,
     shortcut_labels: Vec<(String, String)>,
+    shortcut_warnings: Vec<String>,
 }
 
 impl Bindings {
@@ -305,6 +418,7 @@ impl Bindings {
             shortcuts: Vec::new(),
             shortcut_keys: HashMap::new(),
             shortcut_labels: Vec::new(),
+            shortcut_warnings: Vec::new(),
         };
         for (index, &(name, _)) in bindings.actions.iter().enumerate() {
             let value = configured(&bindings.config, name);
@@ -342,34 +456,70 @@ impl Bindings {
         bindings
     }
 
-    pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
+    pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) -> bool {
         if shortcuts == self.shortcuts {
-            return;
+            return false;
         }
         self.shortcuts = shortcuts.to_owned();
         self.shortcut_keys.clear();
         self.shortcut_labels.clear();
-        let mut reserved = HashSet::new();
-        for &(action, defaults) in RESERVED {
-            let setting = configured(&self.config, action);
-            let keys = if let Some(key) = setting.as_str() {
-                vec![key]
-            } else if setting.is_array() && setting.members().all(|v| v.is_string()) {
-                setting.members().filter_map(|k| k.as_str()).collect()
-            } else {
-                defaults.to_vec()
-            };
-            reserved.extend(keys.into_iter().flat_map(encodings));
+        self.shortcut_warnings.clear();
+
+        // Resolve the effective built-in key map. Reserved actions win over a
+        // non-reserved action that shares the same key, while a later entry
+        // with the same restriction level replaces an earlier one.
+        let mut builtin: HashMap<String, (String, bool)> = HashMap::new();
+        let mut add_builtin = |action: &str, defaults: &[&str], restricted: bool| {
+            for key in binding_keys(&self.config, action, defaults) {
+                let normalized = key.to_lowercase();
+                let replace = builtin
+                    .get(&normalized)
+                    .is_none_or(|(_, existing)| !*existing || restricted);
+                if replace {
+                    builtin.insert(normalized, (action.to_owned(), restricted));
+                }
+            }
+        };
+        for &(action, defaults) in NON_RESERVED {
+            add_builtin(action, defaults, false);
         }
+        for &(action, defaults) in RESERVED {
+            add_builtin(action, defaults, true);
+        }
+        drop(add_builtin);
+
+        let mut accepted: HashMap<String, String> = HashMap::new();
         for (i, shortcut) in shortcuts.iter().enumerate() {
             let Some(key) = shortcut["key"].as_str() else {
                 continue;
             };
+            let path = shortcut["path"]
+                .as_str()
+                .or_else(|| shortcut["extensionPath"].as_str())
+                .unwrap_or("<unknown extension>");
+            let normalized = key.to_lowercase();
+            if let Some((action, restricted)) = builtin.get(&normalized) {
+                if *restricted {
+                    self.shortcut_warnings.push(format!(
+                        "Extension shortcut '{key}' from {path} conflicts with built-in shortcut. Skipping."
+                    ));
+                    continue;
+                }
+                self.shortcut_warnings.push(format!(
+                    "Extension shortcut conflict: '{key}' is built-in shortcut for {action} and {path}. Using {path}."
+                ));
+            }
+            if let Some(previous) = accepted.get(&normalized) {
+                self.shortcut_warnings.push(format!(
+                    "Extension shortcut conflict: '{key}' registered by both {previous} and {path}. Using {path}."
+                ));
+            }
+            accepted.insert(normalized, path.to_owned());
             if key.chars().any(char::is_control) {
                 continue;
             }
             let codes = encodings(key);
-            if codes.is_empty() || codes.iter().any(|code| reserved.contains(code)) {
+            if codes.is_empty() {
                 continue;
             }
             self.shortcut_keys
@@ -380,8 +530,13 @@ impl Bindings {
                 .chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
                 .collect();
-            self.shortcut_labels.push((format_keys(key, true), description));
+            self.shortcut_labels
+                .push((format_keys(key, true), description));
         }
+        true
+    }
+    pub fn shortcut_warnings(&self) -> &[String] {
+        &self.shortcut_warnings
     }
     pub fn active(&self) -> bool {
         !self.replaced.is_empty() || !self.shortcut_keys.is_empty()
@@ -737,4 +892,124 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
     }
     result.push(format!("\x1b[27;{};{code}~", mods + 1).into_bytes());
     result
+}
+
+#[cfg(test)]
+mod extension_shortcut_tests {
+    use super::*;
+
+    fn bindings(config: json::JsonValue) -> Bindings {
+        Bindings {
+            actions: Vec::new(),
+            labels: HashMap::new(),
+            custom: HashMap::new(),
+            menu_keys: HashMap::new(),
+            replaced: HashSet::new(),
+            config,
+            shortcuts: Vec::new(),
+            shortcut_keys: HashMap::new(),
+            shortcut_labels: Vec::new(),
+            shortcut_warnings: Vec::new(),
+        }
+    }
+
+    fn shortcut_from(key: &str, path: &str) -> json::JsonValue {
+        json::object! {key: key, description: format!("Shortcut {key}"), path: path}
+    }
+
+    fn shortcut(key: &str) -> json::JsonValue {
+        shortcut_from(key, "/tmp/extension.ts")
+    }
+
+    fn registered(bindings: &Bindings, key: &str) -> bool {
+        encodings(key)
+            .into_iter()
+            .all(|code| bindings.shortcut_keys.contains_key(&code))
+    }
+
+    fn warned(bindings: &Bindings, text: &str) -> bool {
+        bindings
+            .shortcut_warnings
+            .iter()
+            .any(|warning| warning.contains(text))
+    }
+
+    #[test]
+    fn extension_shortcuts_cannot_override_reserved_defaults() {
+        let mut keys = bindings(json::JsonValue::Null);
+        keys.set_shortcuts(&[shortcut("ctrl+c"), shortcut("ctrl+p")]);
+        assert!(!registered(&keys, "ctrl+c"));
+        assert!(!registered(&keys, "ctrl+p"));
+        assert_eq!(keys.shortcut_warnings().len(), 2);
+        assert!(warned(&keys, "conflicts with built-in"));
+    }
+
+    #[test]
+    fn extension_shortcuts_allow_freed_reserved_key() {
+        let mut keys = bindings(json::object! {"app.model.cycleForward": "ctrl+n"});
+        keys.set_shortcuts(&[shortcut("ctrl+p")]);
+        assert!(registered(&keys, "ctrl+p"));
+        assert!(!warned(&keys, "conflicts with built-in"));
+    }
+
+    #[test]
+    fn extension_shortcuts_allow_non_reserved_builtin() {
+        let mut keys = bindings(json::JsonValue::Null);
+        keys.set_shortcuts(&[shortcut("ctrl+v")]);
+        assert!(registered(&keys, "ctrl+v"));
+        assert!(warned(
+            &keys,
+            "built-in shortcut for app.clipboard.pasteImage"
+        ));
+    }
+
+    #[test]
+    fn extension_shortcuts_block_rebound_reserved_action() {
+        let mut keys = bindings(json::object! {"app.interrupt": "ctrl+x"});
+        keys.set_shortcuts(&[shortcut("ctrl+x")]);
+        assert!(!registered(&keys, "ctrl+x"));
+        assert!(warned(&keys, "conflicts with built-in"));
+    }
+
+    #[test]
+    fn extension_shortcuts_block_shared_reserved_key() {
+        let mut keys = bindings(json::JsonValue::Null);
+        keys.set_shortcuts(&[shortcut("ctrl+p")]);
+        assert!(!registered(&keys, "ctrl+p"));
+        assert!(warned(&keys, "conflicts with built-in"));
+    }
+
+    #[test]
+    fn extension_shortcuts_block_multi_key_reserved_action() {
+        let mut keys = bindings(json::object! {"app.clear": ["ctrl+x", "ctrl+y"]});
+        keys.set_shortcuts(&[shortcut("ctrl+y")]);
+        assert!(!registered(&keys, "ctrl+y"));
+        assert!(warned(&keys, "conflicts with built-in"));
+    }
+
+    #[test]
+    fn extension_shortcuts_allow_multi_key_non_reserved_action() {
+        let mut keys = bindings(json::object! {"app.clipboard.pasteImage": ["ctrl+x", "ctrl+y"]});
+        keys.set_shortcuts(&[shortcut("ctrl+y")]);
+        assert!(registered(&keys, "ctrl+y"));
+        assert!(warned(
+            &keys,
+            "built-in shortcut for app.clipboard.pasteImage"
+        ));
+    }
+
+    #[test]
+    fn duplicate_extension_shortcuts_last_registration_wins() {
+        let mut keys = bindings(json::JsonValue::Null);
+        keys.set_shortcuts(&[
+            shortcut_from("ctrl+shift+x", "/tmp/first.ts"),
+            shortcut_from("ctrl+shift+x", "/tmp/second.ts"),
+        ]);
+        let code = encodings("ctrl+shift+x").remove(0);
+        assert_eq!(keys.shortcut_keys.get(&code), Some(&1));
+        assert_eq!(keys.shortcut_labels.len(), 2);
+        assert!(warned(&keys, "shortcut conflict"));
+        assert!(warned(&keys, "/tmp/first.ts"));
+        assert!(warned(&keys, "/tmp/second.ts"));
+    }
 }

@@ -1968,13 +1968,6 @@ packages/ai/test/openai-codex-oauth.test.ts:367 :: treats OpenAI Codex device au
 packages/ai/test/openai-codex-oauth.test.ts:429 :: includes the response body in OpenAI Codex device auth poll failures
 packages/ai/test/openai-codex-oauth.test.ts:457 :: does not write token refresh failures to stderr
 packages/ai/test/openai-codex-oauth.test.ts:488 :: falls back to the pasted redirect URL when the fixed callback port is taken
-packages/ai/test/openai-codex-stream.test.ts:1283 :: forwards auto transport and raw provider events from streamSimple
-packages/ai/test/openai-codex-stream.test.ts:1414 :: scopes cached websockets to the authenticated account
-packages/ai/test/openai-codex-stream.test.ts:1514 :: closes one-shot websockets when cacheRetention is none
-packages/ai/test/openai-codex-stream.test.ts:1608 :: falls back to SSE when websocket connect does not open before the connect timeout
-packages/ai/test/openai-codex-stream.test.ts:1753 :: falls back to SSE when a websocket is idle before the first event
-packages/ai/test/openai-codex-stream.test.ts:1940 :: opens a fresh cached websocket before the backend connection age limit
-packages/ai/test/openai-codex-stream.test.ts:2044 :: sends only response input deltas in websocket-cached mode
 packages/ai/test/openai-completions-cache-control-format.test.ts:130 :: applies Anthropic-style cache markers when model compat enables them
 packages/ai/test/openai-completions-cache-control-format.test.ts:156 :: preserves Anthropic-style cache markers for OpenRouter Anthropic batch aliases
 packages/ai/test/openai-completions-cache-control-format.test.ts:162 :: moves the conversation cache marker to a tool result

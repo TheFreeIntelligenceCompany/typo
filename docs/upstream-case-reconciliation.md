@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1453 normalized keys
+- Rust tests indexed: 1457 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4667,7 +4667,7 @@ Cases in `packages/ai/test/openai-codex-oauth.test.ts`:
 - L457 `does not write token refresh failures to stderr` → **UNVERIFIED** —
 - L488 `falls back to the pasted redirect URL when the fixed callback port is taken` → **UNVERIFIED** —
 
-| `openai-codex-stream.test.ts` | 25 | PARTIAL | 18/0/0/0/7 |
+| `openai-codex-stream.test.ts` | 25 | PARTIAL | 25/0/0/0/0 |
 
 Cases in `packages/ai/test/openai-codex-stream.test.ts`:
 
@@ -4685,15 +4685,15 @@ Cases in `packages/ai/test/openai-codex-stream.test.ts`:
 - L861 `forwards required tool choice` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_required_tool_choice
 - L916 `sets Codex strict mode explicitly and honors constrained sampling` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_strict_tools_and_constrained_sampling
 - L1184 `does not set session-id/x-client-request-id headers when sessionId is not provided` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_omits_session_headers_when_session_is_absent
-- L1283 `forwards auto transport and raw provider events from streamSimple` → **UNVERIFIED** —
-- L1414 `scopes cached websockets to the authenticated account` → **UNVERIFIED** —
-- L1514 `closes one-shot websockets when cacheRetention is none` → **UNVERIFIED** —
-- L1608 `falls back to SSE when websocket connect does not open before the connect timeout` → **UNVERIFIED** —
+- L1283 `forwards auto transport and raw provider events from streamSimple` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_auto_websocket_events_and_end_turn
+- L1414 `scopes cached websockets to the authenticated account` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_scopes_cached_websockets_by_account
+- L1514 `closes one-shot websockets when cacheRetention is none` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_closes_one_shot_websockets_when_cache_is_disabled
+- L1608 `falls back to SSE when websocket connect does not open before the connect timeout` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_connect_times_out
 - L1695 `reconnects once when the websocket connection limit is reached before output starts` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_reconnects_once_when_websocket_hits_the_connection_limit
-- L1753 `falls back to SSE when a websocket is idle before the first event` → **UNVERIFIED** —
+- L1753 `falls back to SSE when a websocket is idle before the first event` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_is_idle_before_first_event
 - L1855 `errors when a websocket is idle after the stream started` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_reports_websocket_idle_timeout_after_stream_starts
-- L1940 `opens a fresh cached websocket before the backend connection age limit` → **UNVERIFIED** —
-- L2044 `sends only response input deltas in websocket-cached mode` → **UNVERIFIED** —
+- L1940 `opens a fresh cached websocket before the backend connection age limit` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit
+- L2044 `sends only response input deltas in websocket-cached mode` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_only_input_deltas_on_cached_websocket_continuations
 - L2547 `zstd-compresses SSE request bodies` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_compresses_sse_request_bodies_with_zstd
 - L2620 `uses exponential backoff across repeated SSE retries without retry headers` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_uses_exponential_backoff_without_retry_after
 
@@ -6698,10 +6698,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2563
+- REVIEWED: 2570
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2251
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2481 entries)
+- UNVERIFIED: 2244
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2474 entries)
 

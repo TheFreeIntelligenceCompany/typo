@@ -68,6 +68,11 @@ fn hyperlinks() -> bool {
 }
 
 impl Markdown {
+    #[cfg(test)]
+    pub(super) fn with_styles(styled: bool) -> Self {
+        Self { styled, ..Self::default() }
+    }
+
     fn palette(css: &str) -> Self {
         let mut colors = HashMap::new();
         for line in css.lines() {

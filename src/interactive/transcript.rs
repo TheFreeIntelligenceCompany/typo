@@ -727,38 +727,34 @@ mod tests {
             hidden_label: Some("Working notes".into()),
             ..Default::default()
         };
-        for (hidden, expected) in [
-            (true, " Working notes\n\n answer\n Working notes"),
-            (
-                false,
-                " first thought\n\n second thought\n\n answer\n third thought",
-            ),
-        ] {
-            assert_eq!(
-                saved(
-                    &message,
-                    hidden,
-                    &display,
-                    &JsonValue::Null,
-                    &Default::default()
-                )
-                .unwrap()
-                .1,
-                expected
-            );
-            for streamed in [0, 1, content.len()] {
-                let mut live = Live::default();
-                let mut output = Vec::new();
-                for (index, (kind, delta)) in content.iter().enumerate().take(streamed) {
-                    let event = object! {"type":"message_update",assistantMessageEvent:{
-                    "type":format!("{kind}_delta"),contentIndex:index,delta:*delta}};
-                    live.render(&event, true, hidden, &display, &mut output)
+        let sgr = regex_lite::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+        for styled in [false, true] {
+            let markdown = super::super::markdown::Markdown::with_styles(styled);
+            for (hidden, expected) in [
+                (true, " Working notes\n\n answer\n Working notes"),
+                (
+                    false,
+                    " first thought\n\n second thought\n\n answer\n third thought",
+                ),
+            ] {
+                let replay = saved(&message, hidden, &display, &JsonValue::Null, &markdown)
+                    .unwrap().1;
+                assert_eq!(sgr.replace_all(&replay, ""), expected);
+                assert_eq!(sgr.is_match(&replay), styled && !hidden);
+                for streamed in [0, 1, content.len()] {
+                    let mut live = Live { markdown: markdown.clone(), ..Default::default() };
+                    let mut output = Vec::new();
+                    for (index, (kind, delta)) in content.iter().enumerate().take(streamed) {
+                        let event = object! {"type":"message_update",assistantMessageEvent:{
+                        "type":format!("{kind}_delta"),contentIndex:index,delta:*delta}};
+                        live.render(&event, true, hidden, &display, &mut output)
+                            .unwrap();
+                    }
+                    let end = object! {"type":"message_end",message:message.clone()};
+                    live.render(&end, true, hidden, &display, &mut output)
                         .unwrap();
+                    assert_eq!(String::from_utf8(output).unwrap(), format!("{replay}\n"));
                 }
-                let end = object! {"type":"message_end",message:message.clone()};
-                live.render(&end, true, hidden, &display, &mut output)
-                    .unwrap();
-                assert_eq!(String::from_utf8(output).unwrap(), format!("{expected}\n"));
             }
         }
     }

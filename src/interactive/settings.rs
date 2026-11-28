@@ -1,8 +1,7 @@
 //! Settings whose runtime behavior is implemented by the native harness.
 //!
 //! Labels, order, values, and defaults follow Pi 1.0.0's settings selector.
-//! Controls for features the native harness does not implement (Mermaid,
-//! changelog collapsing, install telemetry) still require native implementations.
+//! The install telemetry preference is stored locally.
 mod theme;
 
 use super::{Agent, Error, Events};
@@ -200,12 +199,28 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "collapse-changelog",
+        path: &["collapseChangelog"],
+        label: "Collapse changelog",
+        description: "Show condensed changelog after updates",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "quiet-startup",
         path: &["quietStartup"],
         label: "Quiet startup",
         description: "Disable verbose printing at startup (header: keep only the startup header)",
         choices: Choices::Static(&["true", "header", "false"]),
         kind: Kind::Quiet,
+    },
+    Setting {
+        id: "install-telemetry",
+        path: &["enableInstallTelemetry"],
+        label: "Install telemetry",
+        description: "Send an anonymous version/update ping after changelog-detected updates (no-op in pi-port)",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
     },
     Setting {
         id: "default-project-trust",
@@ -318,7 +333,9 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "http-idle-timeout" => crate::provider::http_idle::label(settings.http_timeouts.idle),
         "cache-warming-mode" => settings.cache_warming_mode.into(),
         "hide-thinking" => settings.hide_thinking.to_string(),
+        "collapse-changelog" => settings.collapse_changelog.to_string(),
         "quiet-startup" => settings.quiet_startup.clone(),
+        "install-telemetry" => settings.install_telemetry.to_string(),
         "default-project-trust" => match settings.default_project_trust.as_str() {
             "always" => TRUST_LABELS[1],
             "never" => TRUST_LABELS[2],
@@ -529,11 +546,13 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 agent.settings.set_cache_miss_notices_global(next == "true");
                 sink.set_cache_miss_notices(agent.settings.show_cache_miss_notices);
             }
+        "collapse-changelog" => agent.settings.collapse_changelog = next == "true",
         "quiet-startup" => {
             agent.settings.quiet_startup = next.into();
             agent.settings.show_startup_details = agent.settings.verbose || next == "false";
             agent.settings.show_startup_header = agent.settings.verbose || next != "true";
         }
+        "install-telemetry" => agent.settings.install_telemetry = next == "true",
         "default-project-trust" => {
             agent.settings.default_project_trust = match next {
                 "Always trust" => "always",

@@ -261,6 +261,12 @@ pub struct AgentSettings {
     pub image_width_cells: usize,
     pub image_protocol: Option<crate::terminal_image::ImageProtocol>,
     pub quiet_startup: String,
+    pub collapse_changelog: bool,
+    pub install_telemetry: bool,
+    pub last_changelog_version: Option<String>,
+    /// Release notes already rendered into the initial transcript. This is
+    /// transient; the version marker above is the persisted bookkeeping.
+    pub(crate) startup_changelog: Option<String>,
     pub default_project_trust: String,
     pub double_escape_action: String,
     pub tree_filter_mode: String,
@@ -330,6 +336,14 @@ impl AgentSettings {
             show_startup_details: args.verbose || quiet_startup == "false",
             show_startup_header: args.verbose || quiet_startup != "true",
             quiet_startup,
+            collapse_changelog: resources.setting("collapseChangelog") == true,
+            install_telemetry: resources.setting("enableInstallTelemetry") != false,
+            last_changelog_version: resources
+                .setting("lastChangelogVersion")
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            startup_changelog: None,
             default_project_trust,
             double_escape_action,
             tree_filter_mode,

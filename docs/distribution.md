@@ -11,6 +11,13 @@ as the bundled docs. A standalone binary without release notes displays
 “No changelog entries found.” The archive ships the Rust project's own
 release notes as `CHANGELOG.pi-port.md`.
 
+On interactive startup the compatibility marker in `lastChangelogVersion`
+tracks the pinned Pi release (1.0.0). The Rust binary and archive retain
+their own version. Fresh installs record the marker silently. Upgrades show
+new release notes in regular and fullscreen layouts. Resumed sessions and
+noninteractive commands leave the marker alone. Read-only settings allow the
+editor to open. The install telemetry preference is stored locally.
+
 ## Supported matrix and artifacts
 
 | Target | Runner (native) | Archive |

@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -235,7 +236,12 @@ sys.exit(int(text == "retain"))
                 assert b"\r\nCDEFGHIJklm\x1b[7mn\x1b[0m " in resized, resized
                 assert b"\r\no " in resized, resized
                 os.write(master, b"\x1b[A!\r")
-                next_answer(b"fixture\r\n answer")
+                # Fullscreen can write wrapped rows by absolute cursor position.
+                output = next_answer(b"answer")
+                suffix = f"answer{answer_count:03}".encode()
+                if b"fixture\r\n " + suffix not in output:
+                    positions = re.search(rb"\x1b\[(\d+);1H fixture\x1b\[(\d+);1H " + suffix, output)
+                    assert positions and int(positions[2]) == int(positions[1]) + 1, output
                 line = (root / "request").read_text().splitlines()[-1]
                 messages = json.loads(json.loads(line.removeprefix("data-binary = ")))["messages"]
                 assert messages[-1]["content"][0]["text"] == "1234567890A!BCDEFGHIJklmno"

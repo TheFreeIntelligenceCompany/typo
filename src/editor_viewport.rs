@@ -176,6 +176,37 @@ impl Viewport {
         self.push(false, text);
     }
 
+    /// Remove earlier rows belonging to a multiline partial tool result.
+    pub fn rewind_output(&mut self, mut count: usize) {
+        let mut changed = self.messages.len();
+        while count > 0 {
+            let index = self.messages.len().saturating_sub(1);
+            let Some((false, last)) = self.messages.last_mut() else {
+                break;
+            };
+            changed = index;
+            if let Some(at) = last.rfind('\n') {
+                last.truncate(at);
+            } else {
+                self.messages.pop();
+            }
+            count -= 1;
+        }
+        self.rows
+            .truncate(self.rows.partition_point(|row| row.message < changed));
+        if let Some((_, text)) = self.messages.get(changed) {
+            self.rows.extend(
+                display_rows(text, self.layout_width.max(1))
+                    .into_iter()
+                    .map(|content| Row {
+                        message: changed,
+                        content,
+                    }),
+            );
+        }
+        self.dirty = true;
+    }
+
     /// Like `append`, for a prompt that prompt-to-prompt scrolling stops at.
     pub fn append_prompt(&mut self, text: &str) {
         self.push(true, text);

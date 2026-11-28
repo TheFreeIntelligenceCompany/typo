@@ -12,6 +12,9 @@ import tempfile
 import termios
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
+from pty_cells import Screen
+
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     path=root/"transcripts/session.jsonl"
@@ -95,6 +98,7 @@ with tempfile.TemporaryDirectory() as tmp:
             update({content:[{type:"text",text:"interim snapshot one"}]});
             while(!fs.existsSync("continue-tool"))await new Promise(r=>setTimeout(r,10));
             update({content:[{type:"text",text:"interim snapshot two"}]});
+            while(!fs.existsSync("finish-tool"))await new Promise(r=>setTimeout(r,10));
             return {content:[{type:"text",text:["persisted tool output",...Array.from({length:12},(_,i)=>"tool-line-"+i)].join("\\n")}]};
         }
     });};""")
@@ -134,6 +138,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
     for hide in (False,True):
         proc,master=start(hide)
         pending=bytearray()
+        screen=Screen(90, 60 if custom else 40)
         def until(marker):
             end=time.monotonic()+30
             while marker not in pending:
@@ -141,7 +146,10 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 pending.extend(os.read(master,32768))
             cut=pending.index(marker)+len(marker)
             output=bytes(pending[:cut]);del pending[:cut]
+            screen.feed(output)
             return output
+        def visible():
+            return "\n".join(row["text"] for row in screen.snapshot())
         try:
             restored=until(b"Response was truncated before completion.")
             assert b"Operation aborted" in restored and b"Error: saved failure" in restored
@@ -156,13 +164,15 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert b"\x1b[39mPlugin call call1\x1b[39m" in first, first
                     until(b"Timer refresh: Plugin progress reused interim snapshot one")
                 (root/"continue-tool").touch()
+                second=until(b"interim snapshot two")
+                assert "interim snapshot two" in visible() and "interim snapshot one" not in visible(), visible()
+                (root/"finish-tool").touch()
                 update=until(b"persisted tool output")
                 if custom:
-                    assert b"Plugin progress reused interim snapshot two" in update and b"Plugin complete reused persisted tool output" in update,update
+                    assert b"Plugin progress reused interim snapshot two" in second and b"Plugin complete reused persisted tool output" in update,update
                     assert b"Plugin call" not in path.read_bytes()
-                else:
-                    assert b"\r\x1b[2Kinterim snapshot two" in update and update.count(b"\r\x1b[2K")==2,update
                 until(b"transformed final visible answer" if custom else b"final visible answer")
+                assert "persisted tool output" in visible() and "interim snapshot" not in visible(), visible()
                 if custom:
                     notices=until(b"renderer failed: entry issue")
                     assert b"Notice 1 false" in notices and b"Audit 2 false" in notices and b"secret hidden content" not in notices,notices
@@ -170,7 +180,8 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"force error\r")
                 error=until(b"Error: live failure")
-                assert b"live failure" not in until(b"\x1b[7m \x1b[0m")
+                until(b"\x1b[7m \x1b[0m")
+                assert visible().count("Error: live failure") == 1, visible()
                 (root/"abort-next").touch()
                 os.write(master,b"abort this provider request\r")
                 until(b"Operation aborted")

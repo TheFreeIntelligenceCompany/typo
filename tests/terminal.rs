@@ -167,8 +167,7 @@ fn fullscreen_scrolls_the_session_transcript_and_preserves_the_draft() {
 fn renders_streaming_and_saved_tool_and_assistant_messages() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/transcript.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/transcript.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()
@@ -221,8 +220,7 @@ fn concurrent_extension_tools_render_updates_in_fullscreen() {
 fn extension_tool_renderers_update_live_and_replay_at_both_detail_levels() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/transcript.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/transcript.py"),
             env!("CARGO_BIN_EXE_pi-port"),
             "--custom",
         ])

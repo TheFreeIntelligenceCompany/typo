@@ -146,29 +146,31 @@ impl Hooks {
     }
     /// Streamed bytes that can be written above the frame without splitting a
     /// line, merged from the indicator's queue.
-    pub(crate) fn take_output(&self) -> Vec<u8> {
+    pub(crate) fn take_output(&self, viewport: bool, finish: bool) -> (usize, Vec<u8>) {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
-        let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') else {
-            return Vec::new();
+        let rewind = if viewport {
+            apply_progress_rewrites(&mut stream)
+        } else {
+            0
         };
-        stream.drain(..=end).collect()
+        if finish {
+            if !stream.is_empty() && !stream.ends_with(b"\n") {
+                stream.push(b'\n');
+            }
+            return (rewind, std::mem::take(&mut *stream));
+        }
+        let mut output = Vec::new();
+        if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
+            output.extend(stream.drain(..=end));
+        }
+        (rewind, output)
     }
     pub(crate) fn needs_flush(&self) -> bool {
         if crate::working_indicator::pending_output() {
             return true;
         }
         self.stream().contains(&b'\n')
-    }
-    /// Take whatever is left, terminating a partial line so the idle editor
-    /// does not draw over it.
-    pub(crate) fn take_tail(&self) -> Vec<u8> {
-        let mut stream = self.stream();
-        stream.extend(crate::working_indicator::take_output());
-        if !stream.is_empty() && !stream.ends_with(b"\n") {
-            stream.push(b'\n');
-        }
-        std::mem::take(&mut *stream)
     }
     /// Publish the live cursor and collect extension draft edits.
     pub(crate) fn sync_draft(&self, before: String, after: String) -> Vec<EditorChange> {
@@ -211,6 +213,57 @@ pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
     } else {
         format!("{queued}\n\n{current}")
     }
+}
+
+/// Live::render overwrites a partial tool result using a carriage return and
+/// erase-line, or cursor-up and erase-display. Apply those edits to the view's
+/// text and return how many previously published lines the replacement spans.
+fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
+    if !stream.contains(&b'\r') {
+        return 0;
+    }
+    let bytes = std::mem::take(stream);
+    let mut rest = bytes.as_slice();
+    let mut rewind = 0usize;
+    while let Some(at) = rest.iter().position(|&b| b == b'\r') {
+        stream.extend_from_slice(&rest[..at]);
+        rest = &rest[at + 1..];
+        let rows = if let Some(next) = rest.strip_prefix(b"\x1b[2K") {
+            rest = next;
+            0
+        } else if let Some(csi) = rest.strip_prefix(b"\x1b[")
+            && let Some(n) = csi.iter().position(|b| !b.is_ascii_digit())
+            && let Some(next) = csi[n..].strip_prefix(b"A\x1b[J")
+            && let Some(rows) = std::str::from_utf8(&csi[..n])
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+        {
+            rest = next;
+            rows
+        } else {
+            stream.push(b'\r');
+            continue;
+        };
+        let line_start = stream
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        stream.truncate(line_start);
+        for remaining in (1..=rows).rev() {
+            if stream.is_empty() {
+                rewind = rewind.saturating_add(remaining);
+                break;
+            }
+            stream.pop();
+            let start = stream
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |i| i + 1);
+            stream.truncate(start);
+        }
+    }
+    stream.extend_from_slice(rest);
+    rewind
 }
 
 fn one_line(text: &str) -> String {
@@ -307,7 +360,7 @@ pub(crate) fn run(
     hooks.finish();
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
-    editor.write_turn_output(&hooks.take_tail())?;
+    editor.finish_turn_output(&hooks)?;
     sink.frame_terminal_progress(false)?;
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
@@ -418,4 +471,24 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str) -> Vec<String> {
         }
     }
     commands
+}
+
+#[cfg(test)]
+mod progress_rewrite_tests {
+    use super::apply_progress_rewrites;
+
+    #[test]
+    fn replaces_progress_within_and_across_published_chunks() {
+        let mut single = b"first\r\x1b[2Ksecond\r\x1b[2Kdone\n".to_vec();
+        assert_eq!(apply_progress_rewrites(&mut single), 0);
+        assert_eq!(single, b"done\n");
+
+        let mut same_chunk = b"untouched\na\nb\nc\r\x1b[2A\x1b[Jfinal\n".to_vec();
+        assert_eq!(apply_progress_rewrites(&mut same_chunk), 0);
+        assert_eq!(same_chunk, b"untouched\nfinal\n");
+
+        let mut split = b"c\r\x1b[2A\x1b[J\x1b[39mfinal\n".to_vec();
+        assert_eq!(apply_progress_rewrites(&mut split), 2);
+        assert_eq!(split, b"\x1b[39mfinal\n");
+    }
 }

@@ -496,6 +496,39 @@ impl Editor {
         Ok(())
     }
 
+    /// Publish the last transcript update before the terminal progress indicator
+    /// clears. The editor will lay out the idle prompt on its next read.
+    pub(crate) fn finish_turn_output(
+        &mut self,
+        turn: &crate::turn_input::Hooks,
+    ) -> std::io::Result<()> {
+        self.apply_turn_output(turn, true)?;
+        if let Some(viewport) = &mut self.viewport {
+            viewport.draw(
+                self.term.width,
+                viewport.height(),
+                None,
+                &mut self.term.output,
+            )?;
+            self.term.output.flush()?;
+        }
+        Ok(())
+    }
+
+    fn apply_turn_output(
+        &mut self,
+        turn: &crate::turn_input::Hooks,
+        finish: bool,
+    ) -> std::io::Result<()> {
+        let (rewind, output) = turn.take_output(self.viewport.is_some(), finish);
+        if rewind > 0
+            && let Some(viewport) = &mut self.viewport
+        {
+            viewport.rewind_output(rewind);
+        }
+        self.write_turn_output(&output)
+    }
+
     /// The echo printed on submit lies outside the transcript view, so give the
     /// view its own copy of the prompt that starts a turn.
     pub(crate) fn show_turn_prompt(&mut self, source: &str) {
@@ -537,8 +570,7 @@ impl Editor {
         if !viewing {
             frame.clear(&mut self.term.output)?;
         }
-        let bytes = turn.take_output();
-        self.write_turn_output(&bytes)?;
+        self.apply_turn_output(&turn, false)?;
         if !viewing {
             *frame = crate::editor_layout::Frame::default();
         }

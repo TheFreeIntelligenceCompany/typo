@@ -868,22 +868,6 @@ packages/coding-agent/test/session-id-readonly.test.ts:183 :: reopens an exact I
 packages/coding-agent/test/session-id-readonly.test.ts:203 :: filters exact IDs by cwd in a custom session directory
 packages/coding-agent/test/session-id-readonly.test.ts:217 :: rejects an existing fork target in process
 packages/coding-agent/test/session-info-modified-timestamp.test.ts:49 :: uses last user/assistant message timestamp instead of file mtime
-packages/coding-agent/test/session-manager/build-context.test.ts:71 :: empty entries returns empty context
-packages/coding-agent/test/session-manager/build-context.test.ts:78 :: single user message
-packages/coding-agent/test/session-manager/build-context.test.ts:85 :: simple conversation
-packages/coding-agent/test/session-manager/build-context.test.ts:97 :: tracks thinking level changes
-packages/coding-agent/test/session-manager/build-context.test.ts:108 :: tracks model from assistant message
-packages/coding-agent/test/session-manager/build-context.test.ts:114 :: tracks model from model change entry
-packages/coding-agent/test/session-manager/build-context.test.ts:127 :: includes summary before kept messages
-packages/coding-agent/test/session-manager/build-context.test.ts:148 :: handles compaction keeping from first message
-packages/coding-agent/test/session-manager/build-context.test.ts:162 :: multiple compactions uses latest
-packages/coding-agent/test/session-manager/build-context.test.ts:179 :: buildContextEntries returns compaction-aware entries including custom entries
-packages/coding-agent/test/session-manager/build-context.test.ts:196 :: keeps settings from the full path after compaction
-packages/coding-agent/test/session-manager/build-context.test.ts:212 :: follows path to specified leaf
-packages/coding-agent/test/session-manager/build-context.test.ts:232 :: includes branch summary in path
-packages/coding-agent/test/session-manager/build-context.test.ts:247 :: complex tree with multiple branches and compaction
-packages/coding-agent/test/session-manager/build-context.test.ts:289 :: uses last entry when leafId not found
-packages/coding-agent/test/session-manager/build-context.test.ts:295 :: handles orphaned entries gracefully
 packages/coding-agent/test/session-manager/custom-session-id.test.ts:10 :: uses the provided id instead of generating one
 packages/coding-agent/test/session-manager/custom-session-id.test.ts:16 :: uses the provided id when creating an in-memory session
 packages/coding-agent/test/session-manager/custom-session-id.test.ts:23 :: allows alphanumeric session ids with interior punctuation

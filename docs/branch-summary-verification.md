@@ -83,3 +83,17 @@ coordinator.
 - The text interactive mode shows while a summary retry is waiting.
 - A summary started by `ctx.navigateTree` runs on the command thread, so RPC
   commands sent during it wait until it ends. Not compared with Pi.
+
+## RPC abort and retry countdown
+
+On macOS arm64, the previously reported 46 branch-summary comparisons and 13 interactive history checks passed again at `7b781fa`. The RPC server could still block on a summary started by an extension. With the provider held open, the Rust process accepted the abort only after saving the summary. Official Pi accepted the abort during the request.
+
+At `06df554`, the RPC server handles navigation on its agent worker and continues reading commands. The comparison waits for both binaries to receive a provider request, sends an identified state inspection and abort before releasing that request, then inspects the persisted session. Both binaries report compaction in progress, cancel the extension operation, preserve the session bytes and original four messages, and accept a new navigation request in the same process. The successful control checks the resulting branch and its summary. The retry countdown fix from `9949128` is included.
+
+Run the comparisons from the repository root with the official Pi 1.0.0 executable and a separately built Rust executable.
+
+```sh
+python3 tests/reference/branch-summaries.py "$PI" "$RUST" rpc
+python3 tests/reference/branch-summaries.py "$PI" "$RUST" related
+python3 tests/reference/interactive-turn-history.py "$RUST"
+```

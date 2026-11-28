@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1346 normalized keys
+- Rust tests indexed: 1347 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -2116,7 +2116,27 @@ Cases in `packages/coding-agent/test/session-info-modified-timestamp.test.ts`:
 
 - L49 `uses last user/assistant message timestamp instead of file mtime` → **UNVERIFIED** —
 
-| `session-manager/build-context.test.ts` | 16 | RUST | 0/0/0/0/16 |
+| `session-manager/build-context.test.ts` | 16 | RUST | 16/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/session-manager/build-context.test.ts`:
+
+- L71 `empty entries returns empty context` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L78 `single user message` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L85 `simple conversation` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L97 `tracks thinking level changes` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L108 `tracks model from assistant message` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L114 `tracks model from model change entry` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L127 `includes summary before kept messages` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L148 `handles compaction keeping from first message` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L162 `multiple compactions uses latest` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L179 `buildContextEntries returns compaction-aware entries including custom entries` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L196 `keeps settings from the full path after compaction` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L212 `follows path to specified leaf` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L232 `includes branch summary in path` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L247 `complex tree with multiple branches and compaction` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L289 `uses last entry when leafId not found` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+- L295 `handles orphaned entries gracefully` → **REVIEWED** src/session_message.rs::tests::upstream_context_adapter
+
 | `session-manager/custom-session-id.test.ts` | 12 | RUST | 0/0/0/0/12 |
 
 Cases in `packages/coding-agent/test/session-manager/custom-session-id.test.ts`:
@@ -6386,10 +6406,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2259
+- REVIEWED: 2275
 - RUST: 2
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2556
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2785 entries)
+- UNVERIFIED: 2540
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2769 entries)
 

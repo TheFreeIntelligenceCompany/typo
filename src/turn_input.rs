@@ -251,7 +251,7 @@ impl LiveTurn {
         let active = self.active.lock().unwrap();
         let session = active.journal.writer.lock().unwrap();
         let window = active.context_window(&session);
-        let leaf = session.leaf_id().as_str();
+        let leaf = Some(session.leaf_id());
         let mut context = json::object! {
             mode:self.mode.as_str(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:crate::session_message::extension_projection(&session.transcript,leaf,window),

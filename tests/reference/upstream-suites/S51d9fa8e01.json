@@ -1,0 +1,128 @@
+{
+  "suite": "packages/coding-agent/test/session-manager/build-context.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/vitest-json-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--module",
+    "../../src/core/session-manager.ts",
+    "--exports",
+    "buildContextEntries,buildSessionContext",
+    "--rust-tests",
+    "{rust_tests}",
+    "--test",
+    "session_message::tests::upstream_context_adapter",
+    "--rust",
+    "{rust}",
+    "--sdk-module",
+    "@earendil-works/pi-coding-agent",
+    "--check",
+    "tests/reference/upstream-suites/S51d9fa8e01.json"
+  ],
+  "cases": [
+    {
+      "line": 71,
+      "title": "empty entries returns empty context",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 78,
+      "title": "single user message",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 85,
+      "title": "simple conversation",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 97,
+      "title": "tracks thinking level changes",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 108,
+      "title": "tracks model from assistant message",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 114,
+      "title": "tracks model from model change entry",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 127,
+      "title": "includes summary before kept messages",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 148,
+      "title": "handles compaction keeping from first message",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 162,
+      "title": "multiple compactions uses latest",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 179,
+      "title": "buildContextEntries returns compaction-aware entries including custom entries",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 196,
+      "title": "keeps settings from the full path after compaction",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 212,
+      "title": "follows path to specified leaf",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 232,
+      "title": "includes branch summary in path",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 247,
+      "title": "complex tree with multiple branches and compaction",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 289,
+      "title": "uses last entry when leafId not found",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    },
+    {
+      "line": 295,
+      "title": "handles orphaned entries gracefully",
+      "status": "verified",
+      "evidence": "src/session_message.rs::tests::upstream_context_adapter"
+    }
+  ],
+  "generated_cases": [],
+  "notes": [
+    "The unchanged Pi suite runs against the pinned implementation, the native Rust session projection, and the coding-agent module imported by an extension in the Rust CLI. Each backend answers all 19 recorded calls."
+  ]
+}

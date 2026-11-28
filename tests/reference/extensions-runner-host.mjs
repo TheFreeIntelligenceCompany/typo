@@ -19,25 +19,7 @@ const {values: args} = parseArgs({options: {
 const repo = path.resolve(args.repo);
 const read = file => readFileSync(path.join(repo, file), "utf8");
 
-const moduleFiles = {
-    themeApi: ["src/extensions/theme-api.mjs"],
-    coreApi: ["src/extensions/core-api.mjs"],
-    customUi: ["src/extensions/custom-ui.mjs"],
-    renderComponents: [
-        "vendor/pi-tui/text.mjs",
-        "src/extensions/render-components.mjs",
-        "vendor/pi-tui/keys.mjs",
-        "src/extensions/terminal-image.mjs",
-    ],
-    transcriptHelpers: ["vendor/pi-ai/transcript.mjs"],
-    modelUtils: ["vendor/pi-ai/model-utils.mjs"],
-    toolValidation: ["vendor/typebox/validation.mjs"],
-    agentCore: ["src/extensions/agent-core.mjs"],
-    modelStream: ["src/extensions/model-stream.mjs"],
-    packageManager: ["src/extensions/package-manager.mjs"],
-    resourceLoader: ["src/extensions/resource-loader.mjs"],
-    typebox: ["vendor/typebox/index.mjs"],
-};
+const moduleFiles = JSON.parse(read("src/extensions/modules.json"));
 function bundle() {
     const sources = {};
     for (const [name, files] of Object.entries(moduleFiles)) {

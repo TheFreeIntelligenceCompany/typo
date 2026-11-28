@@ -28,7 +28,7 @@ SHIM = HERE / "vitest-json-shim.mjs"
 
 
 SDK_PROBE = """
-import * as sdk from "@earendil-works/pi-ai/compat";
+import * as sdk from SDK_MODULE;
 import {readFileSync, writeFileSync} from "node:fs";
 export default pi => pi.on("session_start", () => {
     const calls = JSON.parse(readFileSync(process.env.PI_UPSTREAM_INPUTS, "utf8"));
@@ -131,12 +131,23 @@ def main():
     parser.add_argument("--rust-tests", required=True, type=Path, help="{rust_tests} test binary")
     parser.add_argument("--test", required=True, help="fully qualified Rust adapter test")
     parser.add_argument("--rust", type=Path, required=True, help="Rust CLI to replay via a loaded SDK extension")
+    parser.add_argument("--sdk-module", default="@earendil-works/pi-ai/compat", help="public extension module for the replay")
+    parser.add_argument("--check", type=Path, help="check the replay against a reviewed all-passing suite report")
     parser.add_argument("--output", type=Path, help="optional JSON summary of every replayed case")
     args = parser.parse_args()
 
     results = {}
     for backend in ("native", "extension"):
         results[backend] = replay(parser, args, backend)
+    if args.check:
+        recorded = json.loads(args.check.read_text())
+        expected = [row["title"] for row in recorded["cases"]]
+        if any(row["status"] != "verified" for row in recorded["cases"]):
+            raise ValueError("--check requires an all-passing report")
+        for backend, result in results.items():
+            if (recorded["pin"] != result["pin"] or recorded["suite"] != result["suite"]
+                    or [row["title"] for row in result["cases"]] != expected):
+                raise ValueError(f"{backend} replay differs from {args.check}")
     if args.output:
         args.output.write_text(json.dumps(results, indent=2) + "\n")
 
@@ -218,7 +229,7 @@ def replay(parser, args, backend):
                 )
             else:
                 extension = work / "sdk-probe.mjs"
-                extension.write_text(SDK_PROBE)
+                extension.write_text(SDK_PROBE.replace("SDK_MODULE", json.dumps(args.sdk_module)))
                 result = subprocess.run(
                     [str(args.rust), "--offline", "--no-session", "--mode", "rpc", "-e", str(extension)],
                     cwd=work, env=dict(PATH=os.environ["PATH"], HOME=directory, PI_CODING_AGENT_DIR=directory,

@@ -1468,6 +1468,8 @@ export default exports_value;
                 createAllTools, createAllToolDefinitions, createToolForName,
                 createLocalBashOperations, createLocalPowerShellOperations,
                 wrapToolDefinition, wrapToolDefinitions, createToolDefinitionFromAgentTool,
+                getLatestCompactionEntry, sessionEntryToContextMessages,
+                buildContextEntries, buildSessionProjection, buildSessionContext,
                 SettingsManager,
             }=coreApi;
             export const createTool=(name,cwd,options)=>coreApi.createToolForName(name,cwd,options);

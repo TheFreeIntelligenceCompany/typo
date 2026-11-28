@@ -1602,7 +1602,7 @@ impl Server {
             .map(Session::leaf_id)
             .or_else(|| self.entries.last().map(|entry| &entry["id"]));
         object! {mode:"rpc",header:self.header.clone(),entries:self.entries.clone(),leafId:leaf.cloned(),
-        projection:crate::session_message::extension_projection(&self.entries,leaf.and_then(Value::as_str),self.context_window()),labels:crate::session::resolved_labels(&self.entries),
+        projection:crate::session_message::extension_projection(&self.entries,leaf,self.context_window()),labels:crate::session::resolved_labels(&self.entries),
         file:self.state["sessionFile"].clone(),sessionName:self.state["sessionName"].clone(),
         model:self.state["model"].clone(),thinkingLevel:self.state["thinkingLevel"].clone(),systemPrompt:self.system_prompt.clone(),busy:self.state["isStreaming"] == true || self.state["isCompacting"] == true,pending:self.state()["pendingMessageCount"].as_usize().unwrap_or(0)>0,trusted:self.prompt_resources.trusted,
         systemPromptOptions:self.agent.as_ref().map(|agent| agent.system_prompt_options_public()).unwrap_or_else(|| object!{cwd:self.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),selectedTools:Value::new_array(),toolSnippets:Value::new_object(),toolGuidelines:Value::new_object(),promptGuidelines:Value::new_array()})}

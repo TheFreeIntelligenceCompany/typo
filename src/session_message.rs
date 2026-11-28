@@ -346,11 +346,31 @@ pub fn context_entries(path: Vec<&Value>) -> Vec<&Value> {
     path
 }
 
-/// Compact snapshot for the extension session manager. Source IDs refer to the
-/// transcript already sent to the host, including entries that yield no messages.
-pub fn extension_projection(entries: &[Value], leaf: Option<&str>, window: Option<u64>) -> Value {
-    let mut path: Vec<_> = crate::session::branch_entries(entries, leaf).collect();
+fn projection_path<'a>(entries: &'a [Value], leaf: Option<&Value>) -> Vec<&'a Value> {
+    if leaf.is_some_and(Value::is_null) {
+        return Vec::new();
+    }
+    let mut branch = crate::session::branch_entries_value(entries, leaf.cloned());
+    let mut path: Vec<_> = if let Some(current) = branch.next() {
+        std::iter::once(current).chain(branch).collect()
+    } else if let Some(last) = entries.last() {
+        let mut path = vec![last];
+        path.extend(
+            crate::session::branch_entries_value(entries, Some(last["parentId"].clone()))
+                .take_while(|entry| !std::ptr::eq(*entry, last)),
+        );
+        path
+    } else {
+        Vec::new()
+    };
     path.reverse();
+    path
+}
+
+/// Compact snapshot for the extension session manager. An omitted leaf selects
+/// the final entry. An explicit null selects the empty root.
+pub fn extension_projection(entries: &[Value], leaf: Option<&Value>, window: Option<u64>) -> Value {
+    let path = projection_path(entries, leaf);
     let mut thinking = Value::from("off");
     let mut model = Value::Null;
     for entry in &path {
@@ -535,6 +555,48 @@ pub fn price_usage(usage: &mut Value, cost: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_null_leaf_keeps_the_context_empty() {
+        let entries = [object! {type:"message", id:"first", message:{role:"user",content:"hello"}}];
+        let rooted = extension_projection(&entries, Some(&Value::Null), None);
+        assert_eq!(rooted["ids"].len(), 0);
+        assert_eq!(
+            extension_projection(&entries, None, None)["ids"][0],
+            "first"
+        );
+        assert_eq!(
+            extension_projection(&entries, Some(&Value::from("missing")), None)["ids"][0],
+            "first"
+        );
+    }
+
+    #[test]
+    #[ignore = "run by the pinned build-context Vitest suite"]
+    fn upstream_context_adapter() {
+        let input = std::env::var_os("PI_UPSTREAM_INPUTS").unwrap();
+        let output = std::env::var_os("PI_UPSTREAM_OUTPUTS").unwrap();
+        let calls = json::parse(&std::fs::read_to_string(input).unwrap()).unwrap();
+        let results: Vec<Value> = calls.members().map(|call| {
+            let args = &call["args"];
+            let entries = args[0].members().cloned().collect::<Vec<_>>();
+            let leaf = args.members().nth(1);
+            match call["op"].as_str().unwrap() {
+                "buildContextEntries" => Value::Array(
+                    context_entries(projection_path(&entries, leaf)).into_iter().cloned().collect()
+                ),
+                "buildSessionContext" => {
+                    let projection = extension_projection(&entries, leaf, None);
+                    let messages = projection["ids"].members()
+                        .flat_map(|id| projection["messages"][id.as_str().unwrap()].members().cloned())
+                        .collect::<Vec<_>>();
+                    object! {messages:messages, thinkingLevel:projection["thinkingLevel"].clone(), model:projection["model"].clone()}
+                }
+                op => panic!("unexpected projection operation {op}"),
+            }
+        }).collect();
+        std::fs::write(output, Value::Array(results).dump()).unwrap();
+    }
 
     #[test]
     fn replay_preserves_user_text_blocks_and_legacy_strings() {

@@ -87,32 +87,15 @@ fn pack_builtin_catalog(out: &Path) -> PathBuf {
 
 // The Node worker receives its embedded modules together in its first request.
 fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
-    let modules: &[(&str, &[&str])] = &[
-        ("themeApi", &["src/extensions/theme-api.mjs"]),
-        ("coreApi", &["src/extensions/core-api.mjs"]),
-        ("customUi", &["src/extensions/custom-ui.mjs"]),
-        (
-            "renderComponents",
-            &[
-                "vendor/pi-tui/text.mjs",
-                "src/extensions/render-components.mjs",
-                "vendor/pi-tui/keys.mjs",
-                "src/extensions/terminal-image.mjs",
-            ],
-        ),
-        ("transcriptHelpers", &["vendor/pi-ai/transcript.mjs"]),
-        ("modelUtils", &["vendor/pi-ai/model-utils.mjs"]),
-        ("toolValidation", &["vendor/typebox/validation.mjs"]),
-        ("agentCore", &["src/extensions/agent-core.mjs"]),
-        ("modelStream", &["src/extensions/model-stream.mjs"]),
-        ("packageManager", &["src/extensions/package-manager.mjs"]),
-        ("resourceLoader", &["src/extensions/resource-loader.mjs"]),
-        ("typebox", &["vendor/typebox/index.mjs"]),
-    ];
+    const MANIFEST: &str = "src/extensions/modules.json";
+    println!("cargo:rerun-if-changed={MANIFEST}");
+    let modules = json::parse(include_str!("src/extensions/modules.json"))
+        .expect("extension module manifest");
     let mut sources = json::JsonValue::new_object();
-    for &(name, files) in modules {
+    for (name, files) in modules.entries() {
         let mut source = String::new();
-        for file in files {
+        for file in files.members() {
+            let file = file.as_str().expect("extension module filename");
             println!("cargo:rerun-if-changed={file}");
             source.push_str(&fs::read_to_string(file).expect("read extension module"));
             source.push('\n');

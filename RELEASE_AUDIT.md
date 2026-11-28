@@ -144,7 +144,7 @@ in this worktree — the platform matrix is owned by the platforms worktree.
   MIT-licensed `@earendil-works/pi-ai` 1.0.0 catalog data. Upstream MIT
   notices are present at `tests/reference/LICENSE`,
   `assets/compaction/LICENSE`, `assets/themes/LICENSE`,
-  `vendor/pi-ai/LICENSE`, `vendor/pi-tui/LICENSE`, `src/edit/JSDIFF-LICENSE`
+  `vendor/pi-ai/LICENSE`, `vendor/pi-tui/LICENSE`, `vendor/pi-coding-agent/LICENSE`, `src/edit/JSDIFF-LICENSE`
   (BSD 3-Clause, jsdiff), and `assets/export/vendor/{marked,highlight}.LICENSE`;
   each `vendor/*` crate carries its upstream license files.
 - Gap: `Cargo.toml` has no `repository`/`homepage` field, so crates.io-style

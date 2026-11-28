@@ -4831,7 +4831,7 @@ impl Agent {
         let session = self.session.as_ref().ok_or("Missing session")?;
         let context = object! {
             mode:sink.mode(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
-            projection:session_message::extension_projection(&session.transcript,session.leaf_id().as_str(),self.context_window()),labels:session::resolved_labels(&session.transcript),
+            projection:session_message::extension_projection(&session.transcript,Some(session.leaf_id()),self.context_window()),labels:session::resolved_labels(&session.transcript),
             file:session.path.to_str().filter(|p|!p.is_empty()),sessionName:session.name(),thinkingLevel:self.thinking(),
             model:self.model_description(),systemPrompt:self.messages[0]["content"].clone(),busy:false,pending:false,trusted:self.prompt_resources.trusted,
             systemPromptOptions:self.system_prompt_options()

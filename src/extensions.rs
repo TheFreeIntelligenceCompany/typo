@@ -2670,12 +2670,9 @@ impl Extensions {
                 &Cancellation::default(),
                 |_| Ok(()),
             )?;
-        let trusted = match &decision["trusted"] {
-            Value::Boolean(value) => Some(*value),
-            Value::String(value) if value == "yes" => Some(true),
-            Value::String(value) if value == "no" => Some(false),
-            _ => None,
-        };
+        // Pi falls through when the hook returned no decision. A returned
+        // decision grants trust only for the literal "yes".
+        let trusted = oauth::js_truthy(&decision).then(|| decision["trusted"] == "yes");
         if let Some(value) = trusted
             && decision["remember"] == true
         {

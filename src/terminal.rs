@@ -962,8 +962,8 @@ impl Terminal {
 fn decode_meta_key(byte: u8, mode: Mode) -> Key {
     match byte {
         29 => Key::Edit(EditKey::JumpBackward),
-        b'b' => Key::Edit(EditKey::WordLeft),
-        b'f' => Key::Edit(EditKey::WordRight),
+        b'b' | b'B' => Key::Edit(EditKey::WordLeft),
+        b'f' | b'F' => Key::Edit(EditKey::WordRight),
         b'd' => Key::Edit(EditKey::KillWordForward),
         b'y' => Key::Edit(EditKey::YankPop),
         8 | 127 => Key::WordErase,
@@ -1000,6 +1000,19 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
     // (`ESC [ M` + 3 bytes); the decoder's `M` arm only needs the marker.
     if csi && sequence.first() == Some(&b'M') {
         sequence = &sequence[..1];
+    }
+    // `\x1b[[A`..`\x1b[[E` are f1..f5 and `\x1b[[5~`/`\x1b[[6~` are the
+    // rxvt page keys; strip the second bracket and reuse the regular
+    // encodings so the trailing bytes are consumed.
+    if csi && sequence.first() == Some(&b'[') {
+        sequence = match &sequence[1..] {
+            b"A" => b"11~",
+            b"B" => b"12~",
+            b"C" => b"13~",
+            b"D" => b"14~",
+            b"E" => b"15~",
+            rest => rest,
+        };
     }
     let sequence = match (csi, sequence) {
         (false, b"d") => b"1;5D",
@@ -1178,7 +1191,7 @@ impl KittyKey {
         let value = std::str::from_utf8(sequence).ok()?.strip_suffix('u')?;
         let (keys, flags) = value.split_once(';').unwrap_or((value, "1"));
         let (flags, event) = flags.split_once(':').unwrap_or((flags, "1"));
-        if !matches!(event, "1" | "2") {
+        if !matches!(event, "1" | "2" | "3") {
             return None;
         }
         let mut codes = keys.split(':');

@@ -89,6 +89,32 @@ fn terminal_modes_editing_and_exit_output() {
 }
 
 #[test]
+fn rxvt_key_sequences_are_consumed_instead_of_typed() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/key_sequences.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn modify_other_keys_printable_decoding_reaches_the_prompt() {
+    let status = Command::new("python3")
+        .args([
+            "-c",
+            include_str!("fixtures/key_decoding.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn fork_selects_a_message_and_opens_an_editable_draft() {
     let status = Command::new("python3")
         .args([

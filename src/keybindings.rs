@@ -709,7 +709,9 @@ impl Bindings {
             .copied()
     }
     pub fn resolve(&self, bytes: &[u8], fallback: Key) -> Key {
-        if matches!(fallback, Key::Paste | Key::Resize | Key::Eof) {
+        // Release events report a key to `matchesKey`-style probes but never
+        // trigger a binding in the editor.
+        if matches!(fallback, Key::Paste | Key::Resize | Key::Eof | Key::Release) {
             return fallback;
         }
         let normalized = bytes
@@ -746,6 +748,23 @@ impl Bindings {
     }
 }
 
+#[cfg(test)]
+impl Bindings {
+    /// Configured action slots in load order; the upstream case matrix binds
+    /// slot `i` to a distinct key name and then compares `resolve` with slot
+    /// `i`'s key to tell which name fired.
+    pub(crate) fn action_slots(&self) -> &[(&'static str, Key)] {
+        &self.actions
+    }
+}
+
+/// Key names a single configured key can produce; exposed to the upstream case
+/// matrix so it can prove the generated bindings do not shadow each other.
+#[cfg(test)]
+pub(crate) fn encodings_for(key: &str) -> Vec<Vec<u8>> {
+    encodings(key)
+}
+
 pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
     value
         .split('/')
@@ -771,16 +790,22 @@ pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
 }
 
 fn encodings(key: &str) -> Vec<Vec<u8>> {
-    let (prefix, name) = key.rsplit_once('+').unwrap_or(("", key));
+    // Peel leading modifier segments so the literal `+` key keeps its name.
     let mut mods = 0;
-    for modifier in prefix.split('+').filter(|s| !s.is_empty()) {
-        mods |= match modifier {
+    let mut name = key;
+    while let Some((prefix, rest)) = name
+        .split_once('+')
+        .filter(|(prefix, _)| !prefix.is_empty())
+    {
+        let modifier = match prefix {
             "shift" => 1,
             "alt" => 2,
             "ctrl" => 4,
             "super" => 8,
-            _ => return vec![],
+            _ => break,
         };
+        mods |= modifier;
+        name = rest;
     }
     let mut result = Vec::new();
     if name == "tab" && mods == 1 {
@@ -790,21 +815,74 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
         result.push(b"\x1bOM".to_vec());
     }
     match (name, mods) {
-        ("f1", 0) => result.push(b"\x1b[11~".to_vec()),
-        ("f2", 0) => result.push(b"\x1b[12~".to_vec()),
-        ("f3", 0) => result.push(b"\x1b[13~".to_vec()),
-        ("f4", 0) => result.push(b"\x1b[14~".to_vec()),
+        // Rxvt / SCO console sequences, including the double-bracket forms.
+        ("f1", 0) => {
+            result.push(b"\x1b[11~".to_vec());
+            result.push(b"\x1b[[A".to_vec());
+        }
+        ("f2", 0) => {
+            result.push(b"\x1b[12~".to_vec());
+            result.push(b"\x1b[[B".to_vec());
+        }
+        ("f3", 0) => {
+            result.push(b"\x1b[13~".to_vec());
+            result.push(b"\x1b[[C".to_vec());
+        }
+        ("f4", 0) => {
+            result.push(b"\x1b[14~".to_vec());
+            result.push(b"\x1b[[D".to_vec());
+        }
+        ("f5", 0) => result.push(b"\x1b[[E".to_vec()),
+        ("pageUp" | "pageup", 0) => result.push(b"\x1b[[5~".to_vec()),
+        ("pageDown" | "pagedown", 0) => result.push(b"\x1b[[6~".to_vec()),
         ("home", 4) => result.push(b"\x1b[7^".to_vec()),
         ("end", 4) => result.push(b"\x1b[8^".to_vec()),
         ("pageUp" | "pageup", 4) => result.push(b"\x1b[5^".to_vec()),
         ("pageDown" | "pagedown", 4) => result.push(b"\x1b[6^".to_vec()),
+        ("insert", 1) => result.push(b"\x1b[2$".to_vec()),
+        ("delete", 1) => result.push(b"\x1b[3$".to_vec()),
+        ("pageUp" | "pageup", 1) => result.push(b"\x1b[5$".to_vec()),
+        ("pageDown" | "pagedown", 1) => result.push(b"\x1b[6$".to_vec()),
+        ("home", 1) => result.push(b"\x1b[7$".to_vec()),
+        ("end", 1) => result.push(b"\x1b[8$".to_vec()),
+        ("insert", 4) => result.push(b"\x1b[2^".to_vec()),
+        ("delete", 4) => result.push(b"\x1b[3^".to_vec()),
+        ("up", 1) => result.push(b"\x1b[a".to_vec()),
+        ("down", 1) => result.push(b"\x1b[b".to_vec()),
+        ("right", 1) => result.push(b"\x1b[c".to_vec()),
+        ("left", 1) => result.push(b"\x1b[d".to_vec()),
         ("up", 4) => result.push(b"\x1bOa".to_vec()),
         ("down", 4) => result.push(b"\x1bOb".to_vec()),
         ("left", 4) => result.push(b"\x1bOd".to_vec()),
         ("right", 4) => result.push(b"\x1bOc".to_vec()),
-        ("backspace", 2) => result.push(b"\x1b\x08".to_vec()),
+        // Alt+arrow forms a terminal can send without the Kitty protocol.
+        ("up", 2) => result.push(b"\x1bp".to_vec()),
+        ("down", 2) => result.push(b"\x1bn".to_vec()),
+        ("left", 2) => {
+            result.push(b"\x1bb".to_vec());
+            result.push(b"\x1bB".to_vec());
+        }
+        ("right", 2) => {
+            result.push(b"\x1bf".to_vec());
+            result.push(b"\x1bF".to_vec());
+        }
+        ("clear", 0) => {
+            result.push(b"\x1b[E".to_vec());
+            result.push(b"\x1bOE".to_vec());
+        }
+        ("clear", 1) => result.push(b"\x1b[e".to_vec()),
+        ("clear", 4) => result.push(b"\x1bOe".to_vec()),
+        ("backspace", 2) => {
+            result.push(b"\x1b\x7f".to_vec());
+            result.push(b"\x1b\x08".to_vec());
+        }
         ("backspace", 4) if crate::terminal::is_windows_terminal_session() => result.push(vec![8]),
-        ("backspace", 0) if !crate::terminal::is_windows_terminal_session() => result.push(vec![8]),
+        ("backspace", 0) => {
+            result.push(vec![127]);
+            if !crate::terminal::is_windows_terminal_session() {
+                result.push(vec![8]);
+            }
+        }
         _ => {}
     }
     let special = match name {
@@ -865,7 +943,8 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
                 "backspace" => 127,
                 "space" => 32,
                 s if s.chars().count() == 1 => s.chars().next().unwrap() as u32,
-                _ => return vec![],
+                // Legacy-only names (e.g. "clear") have no Kitty codepoint.
+                _ => return result,
             };
             let raw = match (mods & !2, code) {
                 (0, n) => char::from_u32(n).map(|c| c.to_string().into_bytes()),
@@ -1011,5 +1090,54 @@ mod extension_shortcut_tests {
         assert!(warned(&keys, "shortcut conflict"));
         assert!(warned(&keys, "/tmp/first.ts"));
         assert!(warned(&keys, "/tmp/second.ts"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encodings;
+
+    #[test]
+    fn legacy_and_rxvt_encodings_cover_the_key_names_pi_parses() {
+        let has = |key: &str, bytes: &[u8]| {
+            encodings(key)
+                .iter()
+                .any(|candidate| candidate.as_slice() == bytes)
+        };
+        // Rxvt/SCO double-bracket navigation and function keys.
+        for (key, bytes) in [
+            ("f1", b"\x1b[[A".as_slice()),
+            ("f2", b"\x1b[[B"),
+            ("f3", b"\x1b[[C"),
+            ("f4", b"\x1b[[D"),
+            ("f5", b"\x1b[[E"),
+            ("pageUp", b"\x1b[[5~"),
+            ("pageDown", b"\x1b[[6~"),
+            ("shift+up", b"\x1b[a"),
+            ("shift+down", b"\x1b[b"),
+            ("shift+right", b"\x1b[c"),
+            ("shift+left", b"\x1b[d"),
+            ("shift+insert", b"\x1b[2$"),
+            ("shift+delete", b"\x1b[3$"),
+            ("shift+pageUp", b"\x1b[5$"),
+            ("shift+pageDown", b"\x1b[6$"),
+            ("shift+home", b"\x1b[7$"),
+            ("shift+end", b"\x1b[8$"),
+            ("ctrl+insert", b"\x1b[2^"),
+            ("ctrl+delete", b"\x1b[3^"),
+            ("clear", b"\x1b[E"),
+            ("alt+up", b"\x1bp"),
+            ("alt+down", b"\x1bn"),
+            ("alt+left", b"\x1bb"),
+            ("alt+right", b"\x1bf"),
+            // The literal `+` key keeps its name after the modifier strip.
+            ("+", b"\x1b[43;1u"),
+            ("+", b"+"),
+            ("alt++", b"\x1b[43;3u"),
+        ] {
+            assert!(has(key, bytes), "{key:?} should encode as {bytes:?}");
+        }
+        // Unknown names stay unbound instead of inheriting a legacy sequence.
+        assert!(encodings("nonsense").is_empty());
     }
 }

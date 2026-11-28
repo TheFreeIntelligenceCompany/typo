@@ -12,7 +12,18 @@ git worktree add -b verify/branch-summaries ../pi-branch-summaries 37f60d1
 cd ../pi-branch-summaries
 ```
 
-On the coordinator's Mac, the official executable is `/tmp/pi-v100-darwin-reference/pi/pi`, the pinned source is `/tmp/pi-v100-tag-current`, and the Rust baseline is `/Users/dennison/develop/pi-port/target/dogfood/37f60d1/pi-port`. On another host, build the Rust checkout with `cargo build --locked` and use the official [Pi v1.0.0 release and source](https://github.com/earendil-works/pi/releases/tag/v1.0.0). Use a temporary agent directory and a local fixture provider. These cases need no account or API key.
+On the coordinator's Mac, these are the full paths:
+
+| File | Absolute path |
+| --- | --- |
+| This assignment | `/Users/dennison/develop/pi-port/docs/branch-summary-agent-handoff.md` |
+| Upstream summary-generation tests | `/tmp/pi-v100-tag-current/packages/coding-agent/test/branch-summarization.test.ts` |
+| Upstream extension-summary test | `/tmp/pi-v100-tag-current/packages/coding-agent/test/branch-summary-extensions.test.ts` |
+| Existing Rust terminal fixture | `/Users/dennison/develop/pi-port/tests/fixtures/tree_summary_errors.py` |
+| Official Pi 1.0.0 executable | `/tmp/pi-v100-darwin-reference/pi/pi` |
+| Tested Rust executable | `/Users/dennison/develop/pi-port/target/dogfood/37f60d1/pi-port` |
+
+On another host, build the Rust checkout with `cargo build --locked` and use the official [Pi v1.0.0 release and source](https://github.com/earendil-works/pi/releases/tag/v1.0.0). Use a temporary agent directory and a local fixture provider. These cases need no account or API key.
 
 ## What to prove
 

@@ -196,14 +196,14 @@ impl Hooks {
     }
     /// Upstream `restoreQueuedMessagesToEditor`: queued text first, then the
     /// draft that was already in the editor.
-    fn restore(&self, current: &str) -> Option<(String, usize)> {
+    fn restore(&self, current: &str) -> Option<(EditorChange, usize)> {
         let restored = self.queue.lock().unwrap().restore();
         if restored.is_empty() {
             return None;
         }
         let text = restored_editor_text(restored.join("\n\n"), current);
         let cursor = text.len();
-        Some((text, cursor))
+        Some((EditorChange::Restore { text, cursor }, restored.len()))
     }
 }
 
@@ -403,20 +403,12 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str) -> Vec<String> {
                     }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
-                    restored
-                        .map(|(text, cursor)| vec![EditorChange::Restore { text, cursor }])
-                        .unwrap_or_default()
+                    restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {
-                    let combined = format!("{before}{after}");
-                    match hooks.restore(&combined) {
-                        Some((text, cursor)) => vec![EditorChange::Restore { text, cursor }],
-                        None => {
-                            // A closed terminal surfaces on the next draw.
-                            let _ = editor.write_turn_output(b"No queued messages to restore\n");
-                            Vec::new()
-                        }
-                    }
+                    let restored = hooks.restore(&format!("{before}{after}"));
+                    editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
+                    restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Debug => {
                     commands.push("/debug".to_owned());

@@ -557,6 +557,14 @@ impl Editor {
         }
     }
 
+    pub(crate) fn show_dequeue_status(&mut self, count: usize) {
+        match count {
+            0 => self.show_status("No queued messages to restore"),
+            1 => self.show_status("Restored 1 queued message to editor"),
+            _ => self.show_status(&format!("Restored {count} queued messages to editor")),
+        }
+    }
+
     /// Append a status line to the transcript, like upstream `showStatus`, so a
     /// repaint cannot erase it. Inline mode prints it, where terminal scrollback
     /// already keeps it above the next prompt.

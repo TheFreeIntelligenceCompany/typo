@@ -1580,10 +1580,8 @@ pub fn run(
                                     eprintln!("{}", printable(&error.to_string()));
                                 }
                             }
-                            // No turn is running, so there is nothing to abort;
-                            // queued messages only exist inside a live turn.
-                            crate::terminal::EditorEvent::AbortTurn
-                            | crate::terminal::EditorEvent::Dequeue => {}
+                            crate::terminal::EditorEvent::Dequeue => editor.show_dequeue_status(0),
+                            crate::terminal::EditorEvent::AbortTurn => {}
                         }
                         #[cfg(any(unix, windows))]
                         editor.set_footer(crate::footer::Footer::from_agent(&agent));

@@ -155,6 +155,7 @@ def check_queue(exe, mode, restore):
             assert wait(term, lambda: visible("UNSENT"))
             os.write(term.master, b"\x1b[1;3A")
             assert wait(term, lambda: visible("STEER_MESSAGE") and not visible("Steering:"))
+            assert wait(term, lambda: visible("Restored 2 queued messages to editor")), "missing two-message status"
             os.write(term.master, b"!")
             assert wait(term, lambda: visible("UNSENT!")), "dequeue lost the edit position"
             os.write(term.master, b"\x1b")
@@ -166,6 +167,27 @@ def check_queue(exe, mode, restore):
             server.release.set()
             assert wait(term, lambda: server.requests == 3), server.prompts
         return server.prompts
+
+
+def check_dequeue_status(exe, mode):
+    with held_turn(exe, mode) as (term, server, stops):
+        def shows(text):
+            return any(text in row["text"] for row in term.screen.snapshot())
+
+        dequeue = b"\x1b[1;3A"
+        os.write(term.master, dequeue)
+        assert wait(term, lambda: shows("No queued messages to restore")), "missing empty-queue status"
+        os.write(term.master, b"QUEUED_ONCE\r")
+        assert wait(term, lambda: shows("Steering: QUEUED_ONCE"))
+        os.write(term.master, dequeue)
+        assert wait(term, lambda: shows("Restored 1 queued message to editor")), "missing single-message status"
+        assert server.prompts == ["initial"]
+        server.release.set()
+        assert wait(term, stops.exists)
+        # Wait for a fresh status write after the idle editor takes over.
+        offset = len(term.raw)
+        os.write(term.master, dequeue)
+        assert wait(term, lambda: b"No queued messages to restore" in term.raw[offset:] and shows("No queued messages to restore")), "missing idle dequeue status"
 
 
 def check_streaming_cancel(exe, mode):
@@ -208,6 +230,8 @@ if __name__ == "__main__":
             print(f"{mode} {'dequeue' if restore else 'delivery'}: {observed}", flush=True)
             if observed != expected:
                 failures.append(f"{mode} queue: observed {observed}, expected {expected}")
+        check_dequeue_status(exe, mode)
+        print(f"{mode} dequeue status while busy and idle", flush=True)
         check_streaming_cancel(exe, mode)
         print(f"{mode} Esc during continuous output", flush=True)
         check_debug(exe, mode)

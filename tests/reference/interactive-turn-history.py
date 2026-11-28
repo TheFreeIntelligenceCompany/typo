@@ -74,7 +74,7 @@ def session_file(root, project):
 
 
 def run(binary, url, mode, resumed, scenario=None):
-    with tempfile.TemporaryDirectory(prefix="pi-turn-history-") as directory:
+    with tempfile.TemporaryDirectory(prefix="pi-turn-history-", dir="/tmp") as directory:
         root = Path(directory).resolve()
         project, agent = root / "project", root / "agent"
         project.mkdir()
@@ -92,7 +92,7 @@ def run(binary, url, mode, resumed, scenario=None):
         args += ["--session", str(session_file(root, project))] if resumed else ["--no-session"]
         command = "env -i " + " ".join(shlex.quote(f"{k}={v}") for k, v in env.items())
         command += " " + shlex.join(args) + "; sleep 60"
-        tmux = ["tmux", "-L", f"history-{os.getpid()}-{time.monotonic_ns()}", "-f", "/dev/null"]
+        tmux = ["tmux", "-S", str(root / "tmux.sock"), "-f", "/dev/null"]
 
         def screen():
             return subprocess.run([*tmux, "capture-pane", "-p", "-t", "p"],

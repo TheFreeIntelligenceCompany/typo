@@ -566,9 +566,33 @@ fn navigate(
                     )
                     .map_err(|e| e.to_string())
                 });
+                // A scheduled retry replaces the status with Pi's countdown.
+                let mut retry: Option<(u64, u64, std::time::Instant)> = None;
+                let mut shown = None;
                 while !worker.is_finished() {
                     for event in retry_events.try_iter() {
+                        if event["type"] == "summarization_retry_scheduled" {
+                            let delay = event["delayMs"].as_u64().unwrap_or(0);
+                            retry = Some((
+                                event["attempt"].as_u64().unwrap_or(0),
+                                event["maxAttempts"].as_u64().unwrap_or(0),
+                                std::time::Instant::now() + std::time::Duration::from_millis(delay),
+                            ));
+                            shown = None;
+                        } else if retry.take().is_some() {
+                            terminal.summary_status(Terminal::SUMMARIZING)?;
+                        }
                         sink.emit(event)?;
+                    }
+                    if let Some((attempt, max, due)) = retry {
+                        let left = due.saturating_duration_since(std::time::Instant::now());
+                        let seconds = left.as_millis().div_ceil(1000);
+                        if shown != Some(seconds) {
+                            shown = Some(seconds);
+                            terminal.summary_status(&format!(
+                                "Retrying ({attempt}/{max}) in {seconds}s... (escape to cancel)"
+                            ))?;
+                        }
                     }
                     match terminal.summary_cancelled() {
                         Ok(false) if !sink.cancel.aborted() => {}

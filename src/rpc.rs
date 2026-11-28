@@ -60,6 +60,11 @@ pub enum Input {
         Result<Value, crate::compaction::Failure>,
         Option<Value>,
     ),
+    TreeNavigated(
+        Box<Agent>,
+        Result<Value, String>,
+        mpsc::Sender<Result<Value, String>>,
+    ),
     BashUpdate(u64, Value),
     BashDone(u64, Value, Result<Value, String>),
     WaitForIdle(u64, Value),
@@ -959,12 +964,7 @@ impl Server {
                 return Ok(Value::Null);
             }
             crate::extensions::SessionAction::NavigateTree { target_id, options } => {
-                if self.state["isStreaming"] == true {
-                    return Err("Wait for the current response to finish before navigating the session tree.".into());
-                }
-                if self.state["isCompacting"] == true {
-                    return Err("Wait for the current compaction or tree navigation to finish before navigating the session tree.".into());
-                }
+                self.check_tree_navigation()?;
                 let mut sink = Events::new(true);
                 sink.channel = Some(self.sender.clone());
                 sink.cancel = self.cancel.clone();
@@ -1415,6 +1415,43 @@ impl Server {
             .map(user_bash::Execution::into_result)
             .map_err(|e| e.to_string());
             let _ = tx.send(Input::BashDone(seq, cmd, result));
+        });
+        Ok(())
+    }
+    fn check_tree_navigation(&self) -> Result<(), Error> {
+        if self.state["isStreaming"] == true {
+            return Err(
+                "Wait for the current response to finish before navigating the session tree."
+                    .into(),
+            );
+        }
+        if self.state["isCompacting"] == true {
+            return Err("Wait for the current compaction or tree navigation to finish before navigating the session tree.".into());
+        }
+        Ok(())
+    }
+
+    fn start_tree_navigation(
+        &mut self,
+        target: String,
+        options: Value,
+        reply: mpsc::Sender<Result<Value, String>>,
+    ) -> Result<(), Error> {
+        self.check_tree_navigation()?;
+        let mut agent = self.agent.take().ok_or("Agent is busy")?;
+        self.active = Some(crate::agent::ActiveRun::begin(&mut agent));
+        self.state["isCompacting"] = true.into();
+        self.cancel = Default::default();
+        let mut sink = Events::new(true);
+        sink.channel = Some(self.sender.clone());
+        sink.cancel = self.cancel.clone();
+        sink.queue = Some(self.queue.clone());
+        let tx = self.sender.clone();
+        thread::spawn(move || {
+            let result = agent
+                .extension_navigate_tree(&target, &options, &sink)
+                .map_err(|error| error.to_string());
+            let _ = tx.send(Input::TreeNavigated(agent, result, reply));
         });
         Ok(())
     }
@@ -2297,6 +2334,14 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     .is_some_and(|cancel| !cancel.aborted());
                 if !active {
                     let _ = reply.send(Err("Extension command cancelled".into()));
+                } else if let crate::extensions::SessionAction::NavigateTree {
+                    target_id,
+                    options,
+                } = request
+                {
+                    if let Err(error) = s.start_tree_navigation(target_id, options, reply.clone()) {
+                        let _ = reply.send(Err(error.to_string()));
+                    }
                 } else if let crate::extensions::SessionAction::Compact {
                     options,
                     operation_id,
@@ -2321,6 +2366,31 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             }
             Input::BashDone(seq, cmd, result) => {
                 s.finish_bash(seq, cmd, result)?;
+            }
+            Input::TreeNavigated(mut agent, result, reply) => {
+                agent.finish_rpc_run();
+                s.active = None;
+                s.agent = Some(agent);
+                s.state["isCompacting"] = false.into();
+                let result = (|| -> Result<Value, Error> {
+                    let agent = s.agent.as_mut().unwrap();
+                    if std::mem::take(&mut s.idle_history_recorded) {
+                        agent.rebuild_session_history()?;
+                    }
+                    let session = agent.session.as_ref().ok_or("Missing session")?;
+                    s.entries = session.transcript.clone();
+                    s.messages = session.projected_messages()?;
+                    let mut result = result?;
+                    result["__piSessionContext"] = s.command_context();
+                    Ok(result)
+                })();
+                let _ = reply.send(result.map_err(|error| error.to_string()));
+                s.flush_pending_bash();
+                if let Some(pending) = s.pending_compact.take()
+                    && !eof
+                {
+                    s.start_compaction(pending)?;
+                }
             }
             Input::Compacted(mut agent, cmd, result, operation_id) => {
                 s.sync_entries();

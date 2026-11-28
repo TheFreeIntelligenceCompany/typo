@@ -1,0 +1,79 @@
+{
+  "suite": "packages/ai/test/mistral-http-transport.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "mistral-http-transport"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite mistral-http-transport",
+  "cases": [
+    {
+      "line": 40,
+      "title": "serializes SDK-style payloads to the Mistral wire format",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 161,
+      "title": "serializes assistant thinking, tool calls, and tool results for replay",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 238,
+      "title": "parses native thinking, text, fragmented tool calls, and cached-token usage",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 327,
+      "title": "ignores empty content deltas",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 367,
+      "title": "forwards each parsed SSE payload before normalizing it",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 402,
+      "title": "parses SSE and UTF-8 sequences split across transport chunks",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 421,
+      "title": "honors case-insensitive header overrides and explicit affinity suppression",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 447,
+      "title": "aborts while waiting for an SSE chunk",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 472,
+      "title": "applies the request timeout while waiting for an SSE chunk",
+      "status": "divergent",
+      "reason": "The original assertion passes in pinned Vitest and Rust. The pinned standalone Pi aborts the stream but its Bun timeout message is 'The operation timed out.'."
+    },
+    {
+      "line": 495,
+      "title": "preserves HTTP status and response bodies in errors",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

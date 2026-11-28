@@ -431,6 +431,7 @@ pub(crate) struct ModelHooks {
     host: Arc<Host>,
     operation_id: u64,
     fetch: bool,
+    fetch_is_global: bool,
     payload: bool,
     response: bool,
     stream_event: bool,
@@ -443,6 +444,7 @@ impl ModelHooks {
             host,
             operation_id,
             fetch: flags["fetch"] == true,
+            fetch_is_global: flags["fetchIsGlobal"] == true,
             payload: flags["onPayload"] == true,
             response: flags["onResponse"] == true,
             stream_event: flags["onProviderStreamEvent"] == true,
@@ -460,6 +462,10 @@ impl ModelHooks {
 
     pub(crate) fn has_response(&self) -> bool {
         self.response
+    }
+
+    pub(crate) fn has_custom_fetch(&self) -> bool {
+        self.fetch && !self.fetch_is_global
     }
 
     pub(crate) fn has_fetch(&self) -> bool {
@@ -626,15 +632,14 @@ impl ModelHooks {
         payload: &Value,
         model: &Value,
         cancel: &Cancellation,
-    ) -> Result<Option<Value>, HookError> {
-        let reply = self.invoke(
+    ) -> Result<Value, HookError> {
+        self.invoke(
             "onPayload",
             object! {payload:payload.clone(),model:model.clone()},
             cancel,
             None,
             false,
-        )?;
-        Ok((reply["defined"] == true).then(|| reply["value"].clone()))
+        )
     }
 
     pub(crate) fn on_response(

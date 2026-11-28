@@ -496,6 +496,7 @@ pub struct Connection {
     extension: bool,
     supplied_key: bool,
     sdk_call: bool,
+    pub(crate) sdk_has_chatgpt_token: Option<bool>,
     pub(crate) fallback_template: Option<String>,
     copilot_oauth: bool,
     copilot_enterprise: Option<String>,
@@ -790,6 +791,9 @@ impl Connection {
             extension,
             supplied_key: key.is_some(),
             sdk_call: sdk_options.is_some(),
+            sdk_has_chatgpt_token: sdk_options.map(|options| {
+                options["apiKey"].as_str().is_some_and(|key| !key.starts_with("sk-"))
+            }),
             fallback_template: fallback_template.map(str::to_owned),
             copilot_oauth: provider == "github-copilot"
                 && key.is_none()
@@ -1136,7 +1140,7 @@ impl Connection {
         }
         if self.descriptor["api"] == "mistral-conversations" {
             headers.push("Accept: text/event-stream".into());
-            headers.push(concat!("User-Agent: pi-port/", env!("CARGO_PKG_VERSION")).into());
+            headers.push(format!("User-Agent: {}", crate::mistral::user_agent()));
             if let Some(id) = session.filter(|s| !s.is_empty()) {
                 headers.push(format!("x-affinity: {id}"));
             }
@@ -1262,6 +1266,7 @@ impl Connection {
             extension: false,
             supplied_key: true,
             sdk_call: false,
+            sdk_has_chatgpt_token: None,
             fallback_template: None,
             copilot_oauth: false,
             copilot_enterprise: None,

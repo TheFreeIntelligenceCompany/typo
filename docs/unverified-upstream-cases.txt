@@ -1889,10 +1889,6 @@ packages/ai/test/cache-retention.test.ts:355 :: should omit prompt_cache_key and
 packages/ai/test/cache-retention.test.ts:382 :: should omit prompt_cache_options for models that reject it
 packages/ai/test/cache-retention.test.ts:457 :: should set prompt_cache_retention for non-api.openai.com baseUrl by default
 packages/ai/test/cache-retention.test.ts:482 :: should omit prompt_cache_retention when supportsLongCacheRetention is false
-packages/ai/test/classifier-models.test.ts:53 :: keeps chat and classifier entries with the same provider and id separate
-packages/ai/test/classifier-models.test.ts:94 :: rejects chat models at the classifier entry point at runtime
-packages/ai/test/classifier-models.test.ts:114 :: exposes Jev only through classifier catalog accessors
-packages/ai/test/classifier-models.test.ts:165 :: routes OpenRouter classifier models through the System One API
 packages/ai/test/cloudflare-ai-binding.test.ts:26 :: passes requests to the binding untouched
 packages/ai/test/cloudflare-ai-binding.test.ts:64 :: rejects a binding with no fetch() at construction, not on first request
 packages/ai/test/cloudflare-ai-binding.test.ts:70 :: keeps SDK placeholder auth off the wire when paired with null auth headers
@@ -1959,12 +1955,6 @@ packages/ai/test/error-body.test.ts:186 :: surfaces status and body without a pr
 packages/ai/test/error-body.test.ts:201 :: applies a provider prefix with status and body
 packages/ai/test/error-body.test.ts:214 :: preserves the message (with prefix + status) when it already carries the body
 packages/ai/test/error-body.test.ts:221 :: returns the bare message for a non-Error value
-packages/ai/test/fetch-option.test.ts:63 :: passes fetch through streamSimple to the Anthropic SDK
-packages/ai/test/fetch-option.test.ts:73 :: passes fetch through streamSimple to OpenAI SDK adapters
-packages/ai/test/fetch-option.test.ts:103 :: uses fetch for Mistral, Codex SSE, and pi-messages HTTP requests
-packages/ai/test/fetch-option.test.ts:124 :: rejects custom fetch for Google adapters instead of silently bypassing it
-packages/ai/test/fetch-option.test.ts:142 :: allows Google adapters to receive globalThis.fetch explicitly
-packages/ai/test/fetch-option.test.ts:161 :: uses fetch for image generation
 packages/ai/test/fireworks-model-generation.test.ts:68 :: combines upstream effort and toggle metadata with narrow corrections
 packages/ai/test/fireworks-model-generation.test.ts:108 :: automatically sends native effort for newly cataloged Messages models
 packages/ai/test/fireworks-model-generation.test.ts:129 :: does not infer adaptive thinking from toggle, budget, or missing metadata
@@ -2136,19 +2126,7 @@ packages/ai/test/meta-oauth.test.ts:39 :: logs in with the device flow and mints
 packages/ai/test/meta-oauth.test.ts:105 :: re-mints the API key from the stored identity token on refresh
 packages/ai/test/meta-oauth.test.ts:131 :: reports the setup URL when Meta issues no key
 packages/ai/test/meta-oauth.test.ts:144 :: uses the minted key as the request api key
-packages/ai/test/mistral-http-transport.test.ts:40 :: serializes SDK-style payloads to the Mistral wire format
-packages/ai/test/mistral-http-transport.test.ts:161 :: serializes assistant thinking, tool calls, and tool results for replay
-packages/ai/test/mistral-http-transport.test.ts:238 :: parses native thinking, text, fragmented tool calls, and cached-token usage
-packages/ai/test/mistral-http-transport.test.ts:327 :: ignores empty content deltas
-packages/ai/test/mistral-http-transport.test.ts:367 :: forwards each parsed SSE payload before normalizing it
-packages/ai/test/mistral-http-transport.test.ts:402 :: parses SSE and UTF-8 sequences split across transport chunks
-packages/ai/test/mistral-http-transport.test.ts:421 :: honors case-insensitive header overrides and explicit affinity suppression
-packages/ai/test/mistral-http-transport.test.ts:447 :: aborts while waiting for an SSE chunk
 packages/ai/test/mistral-http-transport.test.ts:472 :: applies the request timeout while waiting for an SSE chunk
-packages/ai/test/mistral-http-transport.test.ts:495 :: preserves HTTP status and response bodies in errors
-packages/ai/test/mistral-raw-stop-reason.test.ts:35 :: preserves raw Mistral finish reasons for successful stops
-packages/ai/test/mistral-raw-stop-reason.test.ts:46 :: preserves raw Mistral finish reasons for provider error stops
-packages/ai/test/mistral-raw-stop-reason.test.ts:57 :: treats unknown Mistral finish reasons as provider error stops
 packages/ai/test/mistral-reasoning-mode.test.ts:74 :: uses prompt_mode for reasoning models without a thinking level map (Magistral)
 packages/ai/test/mistral-reasoning-mode.test.ts:81 :: omits reasoning controls for Magistral when thinking is off
 packages/ai/test/mistral-reasoning-mode.test.ts:92 :: uses reasoning_effort when thinking is enabled
@@ -2292,8 +2270,6 @@ packages/ai/test/openai-completions-tool-result-images.test.ts:147 :: uses '(no 
 packages/ai/test/openai-completions-vllm-priority.test.ts:80 :: sends compat.vllmPriority as the top-level priority request field
 packages/ai/test/openai-completions-vllm-priority.test.ts:88 :: omits priority when vllmPriority is not set
 packages/ai/test/openai-responses-cache-affinity-e2e.test.ts:6 :: handles direct OpenAI Responses requests with aligned cache-affinity identifiers
-packages/ai/test/openai-responses-chatgpt-sign-in.test.ts:45 :: omits request fields that token sharing rejects
-packages/ai/test/openai-responses-chatgpt-sign-in.test.ts:53 :: omits prompt_cache_options on models with explicit prompt cache mode
 packages/ai/test/openai-responses-compat.test.ts:75 :: omits reasoning when no reasoning is requested
 packages/ai/test/openai-responses-compat.test.ts:110 :: forwards required tool choice
 packages/ai/test/openai-responses-compat.test.ts:157 :: sets strict mode explicitly for Cloudflare OpenAI Responses tools
@@ -2334,8 +2310,6 @@ packages/ai/test/openai-responses-terminal-event.test.ts:427 :: preserves unknow
 packages/ai/test/openai-responses-terminal-event.test.ts:439 :: rejects failed terminal events with the provider error
 packages/ai/test/openai-responses-tool-result-images.test.ts:150 :: should send tool result images in function_call_output
 packages/ai/test/openai-responses-tool-result-images.test.ts:160 :: should send tool result images in function_call_output
-packages/ai/test/openai-responses-usage-limit.test.ts:40 :: links to ChatGPT usage when the request is rejected
-packages/ai/test/openai-responses-usage-limit.test.ts:52 :: links to ChatGPT usage when the stream fails
 packages/ai/test/opencode-provider-headers.test.ts:78 :: does not fabricate a session header when sessionId is absent
 packages/ai/test/openrouter-cache-write-repro.test.ts:14 :: regression: preserves cache_write_tokens on openai-completions stream path
 packages/ai/test/openrouter-images.test.ts:67 :: returns text plus images in final output
@@ -2420,11 +2394,6 @@ packages/ai/test/retry.test.ts:205 :: reports an aborted retried call as unsucce
 packages/ai/test/retry.test.ts:220 :: does not retry when policy is disabled
 packages/ai/test/retry.test.ts:231 :: emits onRetryAttemptStart after backoff before each retried call
 packages/ai/test/retry.test.ts:262 :: aborts backoff sleep via signal, returns an aborted message, and emits onRetryFinished(false)
-packages/ai/test/sampling-options.test.ts:69 :: merges request sampling params into the request body
-packages/ai/test/sampling-options.test.ts:79 :: omits sampling params when neither options nor model set them
-packages/ai/test/sampling-options.test.ts:99 :: passes request sampling params through streamSimple
-packages/ai/test/sampling-options.test.ts:112 :: overrides named request fields
-packages/ai/test/sampling-options.test.ts:121 :: is ignored by non-OpenAI-compatible APIs
 packages/ai/test/stream.test.ts:374 :: should handle image input
 packages/ai/test/stream.test.ts:444 :: should handle image input
 packages/ai/test/stream.test.ts:496 :: should handle image input

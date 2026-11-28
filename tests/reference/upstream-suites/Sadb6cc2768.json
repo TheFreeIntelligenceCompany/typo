@@ -1,0 +1,37 @@
+{
+  "suite": "packages/ai/test/mistral-raw-stop-reason.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "mistral-raw-stop-reason"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite mistral-raw-stop-reason",
+  "cases": [
+    {
+      "line": 35,
+      "title": "preserves raw Mistral finish reasons for successful stops",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 46,
+      "title": "preserves raw Mistral finish reasons for provider error stops",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 57,
+      "title": "treats unknown Mistral finish reasons as provider error stops",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

@@ -7,7 +7,7 @@
  "generated_by": "tests/reference/upstream-suites/keys-suite.py",
  "adapter": "src/upstream_keys_cases.rs::upstream_keys_cases",
  "public_adapter": "tests/reference/tui-text-sdk.py",
- "pty_evidence": "tests/fixtures/key_decoding.py; tests/fixtures/kitty_negotiation.py",
+ "pty_evidence": "tests/fixtures/key_decoding.py",
  "platform_notes": [
   "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; no Windows Terminal or Windows ConPTY process was exercised.",
   "Real-PTY decode and Kitty-negotiation evidence was collected on macOS arm64 only.",
@@ -55,7 +55,7 @@
   "pass": 60,
   "fail": 0,
   "skipped": 0,
-  "duration_ms": 517.5
+  "duration_ms": 749.3
  },
  "rust_runs": {
   "base": {
@@ -63,7 +63,7 @@
    "wt_session": false,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 331.1,
+   "duration_ms": 2708.3,
    "binary": "pinned test binary"
   },
   "wt": {
@@ -71,7 +71,7 @@
    "wt_session": true,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 605.9,
+   "duration_ms": 206.0,
    "binary": "pinned test binary"
   },
   "wt_ssh": {
@@ -79,17 +79,16 @@
    "wt_session": true,
    "ssh": true,
    "batches": 3,
-   "duration_ms": 373.9,
+   "duration_ms": 238.7,
    "binary": "pinned test binary"
   }
  },
  "timing_ms": {
-  "oracle": 517.5,
-  "export": 244.3,
-  "public": 6774.4,
-  "rust": 1310.9,
-  "pty": 1377.8,
-  "pty_negotiation": 1536.0
+  "oracle": 749.3,
+  "export": 519.2,
+  "public": 12870.4,
+  "rust": 3153.0,
+  "pty_negotiation": 8426.8
  },
  "public_replay": {
   "evidence": "tests/reference/tui-text-sdk.py",
@@ -160,8 +159,12 @@
   "fragments_absent": true
  },
  "pty_negotiation": {
-  "evidence": "tests/fixtures/kitty_negotiation.py",
+  "evidence": "tests/fixtures/key_decoding.py",
   "ok": true,
+  "hosts": [
+   "Pi",
+   "Rust"
+  ],
   "query": "\u001b[>7u\u001b[?u\u001b[c",
   "cases": {
    "kitty": {
@@ -172,6 +175,10 @@
     "reply_fragmented": true,
     "modify_other_keys_enabled": false,
     "observed_prompt": "a\nb",
+    "extension_kitty_active": [
+     true,
+     true
+    ],
     "cleanup": {
      "kitty_disable": "\u001b[<u",
      "modify_other_keys_disable": null
@@ -185,7 +192,11 @@
     "reply": "\u001b[?1;2c",
     "reply_fragmented": false,
     "modify_other_keys_enabled": true,
-    "observed_prompt": "a\nb",
+    "observed_prompt": "xEy\u00c4y y\nyz",
+    "extension_kitty_active": [
+     false,
+     false
+    ],
     "cleanup": {
      "kitty_disable": "\u001b[<u",
      "modify_other_keys_disable": "\u001b[>4;0m"
@@ -406,7 +417,7 @@
    "matchesKey assertions now require the exact public helper boolean on both hosts in addition to the native binding result.",
    "parseKey assertions were previously credited when a binding with the expected name fired.  They now assert the exact public parseKey return on both hosts; the binding is retained only as integration evidence.",
    "The parseKey-undefined assertion in 'should ignore Kitty CSI-u with unsupported modifiers' was previously credited because no matrix name fired.  It now asserts the public helper's exact undefined return.",
-   "Both undefined decodePrintableKey assertions are now verified from the native test-only helper return, corroborated by the PTY showing no draft text.  The helper stays unexported, matching upstream."
+   "Both undefined decodePrintableKey assertions are now verified from the production terminal decoder return, corroborated by the PTY showing no draft text.  The helper stays unexported, matching upstream."
   ],
   "remaining": []
  },
@@ -4881,8 +4892,7 @@
     "src/keyboard_protocol.rs",
     "src/terminal.rs",
     "src/upstream_keys_cases.rs",
-    "tests/fixtures/key_decoding.py",
-    "tests/fixtures/kitty_negotiation.py"
+    "tests/fixtures/key_decoding.py"
    ],
    "reason": "shift+return is handled by the separate editor Newline path, not by decodePrintableKey",
    "assertions": [
@@ -5827,5 +5837,5 @@
    ]
   }
  ],
- "fingerprint": "226b97e3dd4b89ace093acf8dbe89aa5d72f5ad6252ebebcdc7b39de6711402d"
+ "fingerprint": "cdf702c7cc9853b817dd70f4440f12214e232fda4ecbbd2127f139d0545c483d"
 }

@@ -468,3 +468,13 @@ Official Pi and Rust on macOS arm64 emitted the same keyboard query, handled a f
 On combined revision `4d65113`, the five reviewed keyboard, session context, extension runner, and SessionManager suites passed with 168 verified literals. The full macOS arm64 suite at the intermediate keyboard revision `ea38be0` passed 1,353 tests and ignored 16. The combined ledger is 2,350 of 5,044, with 2,694 remaining.
 
 Managed self-update is still in coordinator review. Candidate `f460cfe` supports a loopback Rust release but defaults to upstream Pi's release service. Check the independent project's manifest and asset URLs, concurrent activation, archive handling, and real Windows activation before accepting the change.
+
+## Editor and navigation verification at `9b7dbe5`
+
+The reviewed ledger contains **2,550 of 5,044** distinct pinned cases (50.6%). This revision adds 192 editor cases and eight session-tree cases. The full macOS arm64 Rust suite passed 1,357 tests and ignored 16. All 164 RPC integration tests passed. Selecting a historical branch now controls what RPC clones and exports. Cloning from an empty branch returns Pi's error. [Case ledger](upstream-case-reconciliation.md)
+
+Both extension hosts passed the original editor assertions and five additional probes. Both keep the wrapping helper private. Direct tests of that helper use the pinned source on Pi and a test-only export of the actual bundled code on Rust. [Editor comparison](../tests/reference/tui-editor-sdk.py)
+
+All 30 public tree-navigation comparisons passed. The unmodified Vitest suite passed eight of ten cases with a local Anthropic transport. Lines 29 and 78 select the first node in a fresh Pi tree, which is a system message. Both expect that node to return the first user's text. The two cases remain open. The public checks exercise explicitly selected user entries. [Navigation evidence](../tests/reference/upstream-suites/Sd7b8bb35fe.json)
+
+All 35 context-overflow scenarios matched on a loopback provider. The original suite skips these 35 registrations without credentials or local models. Those comparisons contribute zero to the reviewed total. [Overflow evidence](context-overflow-parity.md)

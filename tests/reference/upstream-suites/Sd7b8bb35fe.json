@@ -108,7 +108,41 @@
       ]
     }
   ],
-  "generated_cases": [
+  "generated_cases": [],
+  "skips": [],
+  "conditional_skips": [],
+  "argv": [
+    "{python}",
+    "tests/reference/branch-summaries.py",
+    "{pi}",
+    "{rust}",
+    "navigation",
+    "--upstream",
+    "{upstream}"
+  ],
+  "notes": [
+    "The pinned suite is gated by describe.skipIf(!API_KEY) and sends live Anthropic prompts. No API key or live provider was used; both binaries talk to the loopback fixture provider in tests/reference/branch-summaries.py, which stands in for the model and returns deterministic summary text.",
+    "Public navigation surfaces exercised: extension ctx.navigateTree over RPC (cancelled result, get_tree/get_entries leafId and entries, get_messages, saved branch_summary), and the interactive /tree selector followed by typing into the restored editor (editor text proven by the next provider request).",
+    "RPC strips editorText and extension ctx.navigateTree returns only {cancelled}. The pinned editorText assertions are therefore compared through the resulting interactive editor content instead of the discarded return field; undefined editorText is compared as an empty editor that sends the probe text unchanged.",
+    "The aborted:true return field is likewise not exposed by extension ctx.navigateTree; L175 is compared through cancelled:true, unchanged leaf/entries/session bytes and a cleared isCompacting state, matching the observable behaviour Pi exposes.",
+    "L257 proves that custom instructions reach the summarizer request (fixture echoes 'Additional focus: <instructions>' into the saved summary). It does not claim that a real model obeys the instruction.",
+    "Upstream L108 creates three user entries; the fixture uses u1/a1/u2/a2, which preserves the nested-user shape and the asserted parent/child relation. Upstream L292 also builds its branch from a1; the fixture appends u3/a3 from a1.",
+    "Rust regression coverage: tests/rpc.rs::extension_tree_navigation_updates_rpc_leaf switches to a fixture session, navigates through an extension to a1, the root and a2, verifies the no-op, then summarizes and checks the tree leaf, summary parent/fromId and projected branchSummary.",
+    "The RPC leaf fix is src/rpc.rs: Server now tracks leafId explicitly instead of using the last transcript entry, because settings entries and abandoned branches make the last entry an invalid leaf after navigation.",
+    "The unmodified upstream Vitest suite runs with an isolated Anthropic loopback. Eight cases pass. Lines 29 and 78 select the actual first root message (system) and fail on an undefined editorText. The public CLI checks separately exercise an explicit user target. Those two original assertions remain open."
+  ],
+  "summary": {
+    "literal_cases": 10,
+    "literal_statuses": {
+      "verified": 8,
+      "blocked": 2
+    },
+    "generated_cases": 0,
+    "scope": "Eight of the ten original Vitest assertions pass on a loopback transport. All 30 public CLI runs passed, exercising ten navigation cases and five additional Anthropic transport variants across the two executables. The two original system-root assertion failures stay open.",
+    "additional_transport_variants": 5
+  },
+  "command": "{python} tests/reference/branch-summaries.py {pi} {rust} navigation --upstream {upstream}",
+  "additional_comparisons": [
     {
       "line": 78,
       "title": "should create branch summary when navigating with summarize=true",
@@ -144,36 +178,5 @@
       "status": "verified",
       "reason": "Local provider-API variant: the same public navigation assertion is replayed against the Anthropic messages wire format; the pinned suite has no it.each and runs only against a live Anthropic model."
     }
-  ],
-  "skips": [],
-  "conditional_skips": [],
-  "argv": [
-    "{python}",
-    "tests/reference/branch-summaries.py",
-    "{pi}",
-    "{rust}",
-    "navigation",
-    "--upstream",
-    "{upstream}"
-  ],
-  "notes": [
-    "The pinned suite is gated by describe.skipIf(!API_KEY) and sends live Anthropic prompts. No API key or live provider was used; both binaries talk to the loopback fixture provider in tests/reference/branch-summaries.py, which stands in for the model and returns deterministic summary text.",
-    "Public navigation surfaces exercised: extension ctx.navigateTree over RPC (cancelled result, get_tree/get_entries leafId and entries, get_messages, saved branch_summary), and the interactive /tree selector followed by typing into the restored editor (editor text proven by the next provider request).",
-    "RPC strips editorText and extension ctx.navigateTree returns only {cancelled}. The pinned editorText assertions are therefore compared through the resulting interactive editor content instead of the discarded return field; undefined editorText is compared as an empty editor that sends the probe text unchanged.",
-    "The aborted:true return field is likewise not exposed by extension ctx.navigateTree; L175 is compared through cancelled:true, unchanged leaf/entries/session bytes and a cleared isCompacting state, matching the observable behaviour Pi exposes.",
-    "L257 proves that custom instructions reach the summarizer request (fixture echoes 'Additional focus: <instructions>' into the saved summary). It does not claim that a real model obeys the instruction.",
-    "Upstream L108 creates three user entries; the fixture uses u1/a1/u2/a2, which preserves the nested-user shape and the asserted parent/child relation. Upstream L292 also builds its branch from a1; the fixture appends u3/a3 from a1.",
-    "Rust regression coverage: tests/rpc.rs::extension_tree_navigation_updates_rpc_leaf switches to a fixture session, navigates through an extension to a1, the root and a2, verifies the no-op, then summarizes and checks the tree leaf, summary parent/fromId and projected branchSummary.",
-    "The RPC leaf fix is src/rpc.rs: Server now tracks leafId explicitly instead of using the last transcript entry, because settings entries and abandoned branches make the last entry an invalid leaf after navigation.",
-    "The unmodified upstream Vitest suite runs with an isolated Anthropic loopback. Eight cases pass. Lines 29 and 78 select the actual first root message (system) and fail on an undefined editorText. The public CLI checks separately exercise an explicit user target. Those two original assertions remain open."
-  ],
-  "summary": {
-    "literal_cases": 10,
-    "literal_statuses": {
-      "verified": 10
-    },
-    "generated_cases": 5,
-    "scope": "All 10 pinned cases replayed against official Pi 1.0.0 and the Rust CLI on macOS arm64 through a loopback provider; 30 differential runs (10 cases, 5 extra anthropic-messages variants), terminal /tree editor probes and RPC leaf/entries/messages comparisons. No live model calls."
-  },
-  "command": "{python} tests/reference/branch-summaries.py {pi} {rust} navigation --upstream {upstream}"
+  ]
 }

@@ -348,7 +348,7 @@ impl BashInput {
             pending: Vec::new(),
         }))
     }
-    pub fn poll(&mut self, cancel: &crate::provider::Cancellation) -> Result<(), Error> {
+    pub fn poll(&mut self, cancel: &crate::provider::Cancellation) -> Result<bool, Error> {
         // Limit each pass so a large paste never starves process output.
         for _ in 0..256 {
             self.terminal.key_bytes = Some(Vec::new());
@@ -357,7 +357,7 @@ impl BashInput {
             let Some(key) = key else { break };
             if key == Key::Eof || self.terminal.bindings.resolve(&bytes, key) == Key::Cancel {
                 cancel.abort();
-                break;
+                return Ok(true);
             }
             self.pending.extend_from_slice(&bytes);
             if key == Key::Paste {
@@ -369,7 +369,7 @@ impl BashInput {
                 self.pending.extend_from_slice(b"\x1b[201~");
             }
         }
-        Ok(())
+        Ok(false)
     }
     pub fn replay(&mut self) {
         self.terminal.replay_component_input(std::mem::take(&mut self.pending));

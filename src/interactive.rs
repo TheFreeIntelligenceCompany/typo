@@ -1172,6 +1172,9 @@ pub fn run(
         agent.settings.fullscreen_scrollbar,
         theme_markdown.scrollbar_styles(),
     );
+    editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
+    editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
+    editor.set_wheel_scroll_lines(agent.settings.fullscreen_wheel_scroll_lines);
     if !migrated_credentials.is_empty() {
         println!(
             "Migrated credentials to auth.json: {}",
@@ -1290,6 +1293,9 @@ pub fn run(
                         markdown.scrollbar_styles(),
                     );
                     editor.set_padding_x(agent.settings.editor_padding_x);
+                    editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
+                    editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
+                    editor.set_wheel_scroll_lines(agent.settings.fullscreen_wheel_scroll_lines);
                     editor.markdown = Some(markdown);
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);

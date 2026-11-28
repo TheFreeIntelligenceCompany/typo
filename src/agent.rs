@@ -236,6 +236,10 @@ pub struct AgentSettings {
     pub external_editor: String,
     pub fullscreen: bool,
     pub fullscreen_scrollbar: crate::editor_viewport::Scrollbar,
+    pub fullscreen_copy_on_select: bool,
+    pub fullscreen_wheel_scroll_lines: crate::wheel_scroll::WheelScrollLines,
+    pub show_hardware_cursor: bool,
+    pub clear_on_shrink: bool,
     pub show_startup_header: bool,
     pub show_startup_details: bool,
     pub verbose: bool,
@@ -272,6 +276,12 @@ pub struct AgentSettings {
     compaction: crate::compaction::Settings,
     pub resize_images: bool,
     pub block_images: bool,
+}
+
+/// Upstream reads these two booleans from `"1"` in the environment when the
+/// settings file has no value of its own.
+fn env_flag(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| value == "1")
 }
 impl AgentSettings {
     fn load(resources: &resources::Resources, args: &Args) -> Result<Self, Error> {
@@ -362,6 +372,19 @@ impl AgentSettings {
                     .as_str()
                     .unwrap_or("auto"),
             ),
+            fullscreen_copy_on_select: resources.setting("fullscreenCopyOnSelect") != false,
+            fullscreen_wheel_scroll_lines: crate::wheel_scroll::WheelScrollLines::from_setting(
+                resources.setting("fullscreenWheelScrollLines"),
+            ),
+            // Upstream falls back to the environment only when the settings file
+            // does not mention the key at all.
+            show_hardware_cursor: resources
+                .setting("showHardwareCursor")
+                .as_bool()
+                .unwrap_or_else(|| env_flag("PI_HARDWARE_CURSOR")),
+            clear_on_shrink: resources.setting("terminal")["clearOnShrink"]
+                .as_bool()
+                .unwrap_or_else(|| env_flag("PI_CLEAR_ON_SHRINK")),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,

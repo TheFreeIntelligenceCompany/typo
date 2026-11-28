@@ -3,10 +3,7 @@
 //! Labels, order, values, and defaults follow Pi 1.0.0's settings selector.
 //! Controls for features the native harness does not implement (Mermaid,
 //! cache-miss notices, changelog collapsing, install telemetry, warning
-//! toggles, hardware cursor, clear-on-shrink,
-//! fullscreen drag-selection/copy-on-select, and mouse-wheel line scaling) are
-//! intentionally absent: exposing a value that cannot affect behavior would
-//! make the selector lie.
+//! toggles) still require native implementations.
 mod theme;
 
 use super::{Agent, Error, Events};
@@ -38,6 +35,7 @@ enum Kind {
     HttpIdle,
     Quiet,
     Trust,
+    Wheel,
 }
 
 struct Setting {
@@ -99,6 +97,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "show-hardware-cursor",
+        path: &["showHardwareCursor"],
+        label: "Show hardware cursor",
+        description: "Show the terminal cursor while still positioning it for IME support",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "editor-padding",
         path: &["editorPaddingX"],
         label: "Editor padding",
@@ -121,6 +127,14 @@ const SETTINGS: &[Setting] = &[
         description: "Max visible items in autocomplete dropdown (3-20)",
         choices: Choices::Static(AUTOCOMPLETE),
         kind: Kind::Int,
+    },
+    Setting {
+        id: "clear-on-shrink",
+        path: &["terminal", "clearOnShrink"],
+        label: "Clear on shrink",
+        description: "Clear empty rows when content shrinks (may cause flicker)",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
     },
     Setting {
         id: "terminal-progress",
@@ -243,6 +257,22 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Text,
     },
     Setting {
+        id: "fullscreen-copy-on-select",
+        path: &["fullscreenCopyOnSelect"],
+        label: "Fullscreen copy on select",
+        description: "Automatically copy selected text in fullscreen mode; disable to copy selections with Ctrl+X",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "fullscreen-wheel-scroll-lines",
+        path: &["fullscreenWheelScrollLines"],
+        label: "Fullscreen wheel scrolling",
+        description: "Lines per mouse-wheel event in fullscreen mode; 'auto' speeds up fast wheel spins where the terminal does not",
+        choices: Choices::Dynamic(wheel_choices),
+        kind: Kind::Wheel,
+    },
+    Setting {
         id: "theme",
         path: &["theme"],
         label: "Theme",
@@ -261,9 +291,11 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "auto-resize-images" => settings.resize_images.to_string(),
         "block-images" => settings.block_images.to_string(),
         "skill-commands" => settings.skill_commands.to_string(),
+        "show-hardware-cursor" => settings.show_hardware_cursor.to_string(),
         "editor-padding" => settings.editor_padding_x.to_string(),
         "output-padding" => settings.output_pad.to_string(),
         "autocomplete-max-visible" => settings.autocomplete_max_visible.to_string(),
+        "clear-on-shrink" => settings.clear_on_shrink.to_string(),
         "terminal-progress" => settings.show_terminal_progress.to_string(),
         "steering-mode" => QUEUE[usize::from(settings.queue_modes.all_steer)].into(),
         "follow-up-mode" => QUEUE[usize::from(settings.queue_modes.all_follow)].into(),
@@ -299,6 +331,8 @@ fn value(agent: &Agent, setting: &Setting) -> String {
             crate::editor_viewport::Scrollbar::Auto => "auto",
         }
         .into(),
+        "fullscreen-copy-on-select" => settings.fullscreen_copy_on_select.to_string(),
+        "fullscreen-wheel-scroll-lines" => settings.fullscreen_wheel_scroll_lines.label(),
         "theme" => agent
             .extension_commands()
             .active_theme()
@@ -306,6 +340,10 @@ fn value(agent: &Agent, setting: &Setting) -> String {
             .unwrap_or_else(|| "system".into()),
         _ => unreachable!(),
     }
+}
+
+fn wheel_choices(current: &str) -> Vec<String> {
+    crate::wheel_scroll::WheelScrollLines::parse_label(current).choices()
 }
 
 struct Handler<'a> {
@@ -355,6 +393,7 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 _ => "ask".into(),
             },
             Kind::Text => next.into(),
+            Kind::Wheel => crate::wheel_scroll::WheelScrollLines::parse_label(next).json(),
         };
         crate::resources::update_global_settings(|settings| {
             let mut field = settings;
@@ -380,6 +419,12 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
         "auto-resize-images" => agent.settings.resize_images = next == "true",
         "block-images" => agent.settings.block_images = next == "true",
         "skill-commands" => agent.settings.skill_commands = next == "true",
+        "show-hardware-cursor" => agent.settings.show_hardware_cursor = next == "true",
+        "clear-on-shrink" => agent.settings.clear_on_shrink = next == "true",
+        "fullscreen-copy-on-select" => agent.settings.fullscreen_copy_on_select = next == "true",
+        "fullscreen-wheel-scroll-lines" => {
+            agent.settings.fullscreen_wheel_scroll_lines = crate::wheel_scroll::WheelScrollLines::parse_label(next);
+        }
         "editor-padding" => {
             agent.settings.editor_padding_x = next.parse().unwrap_or(0);
         }

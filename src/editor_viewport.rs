@@ -6,6 +6,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// Upstream `ScrollView` hides a transient auto scrollbar after one second.
 const SCROLLBAR_HIDE_DELAY: Duration = Duration::from_secs(1);
+/// Upstream `AltScreenFlashContainer.DEFAULT_DURATION_MS`.
+pub const FLASH_DURATION: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scrollbar {
@@ -57,6 +59,35 @@ struct Row {
     content: DisplayRow,
 }
 
+/// A text selection inside the transcript, in content-row and cell columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: (usize, usize),
+    pub focus: (usize, usize),
+}
+
+impl Selection {
+    /// Upstream `getSelectionBounds`: the anchor and focus in reading order,
+    /// and no selection while both ends are the same cell.
+    fn bounds(self) -> Option<(usize, usize, usize, usize)> {
+        let Selection { anchor, focus } = self;
+        if anchor == focus {
+            return None;
+        }
+        Some(if anchor <= focus {
+            (anchor.0, anchor.1, focus.0, focus.1)
+        } else {
+            (focus.0, focus.1, anchor.0, anchor.1)
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Flash {
+    message: String,
+    expires: Instant,
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
     rows: Vec<Row>,
@@ -72,6 +103,9 @@ pub struct Viewport {
     styles: ScrollbarStyles,
     transient_scrollbar: bool,
     scrollbar_hide_at: Option<Instant>,
+    selection: Option<Selection>,
+    selection_press_active: bool,
+    flashes: Vec<Flash>,
     dirty: bool,
 }
 
@@ -94,6 +128,9 @@ impl Viewport {
             styles,
             transient_scrollbar: false,
             scrollbar_hide_at: None,
+            selection: None,
+            selection_press_active: false,
+            flashes: Vec::new(),
             dirty: true,
         }
     }
@@ -128,6 +165,8 @@ impl Viewport {
             self.transient_scrollbar = false;
             self.scrollbar_hide_at = None;
         }
+        self.selection = None;
+        self.selection_press_active = false;
         self.dirty = true;
     }
 
@@ -193,6 +232,150 @@ impl Viewport {
         }
         self.transient_scrollbar = true;
         self.scrollbar_hide_at = Some(Instant::now() + SCROLLBAR_HIDE_DELAY);
+    }
+
+    /// Visible height in terminal rows; zero before the first draw.
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// Scroll by `delta` rows (negative scrolls up), like upstream `scrollBy`.
+    pub fn scroll_lines(&mut self, delta: i64) {
+        let bottom = self.rows.len().saturating_sub(self.height);
+        let next = (self.top as i64)
+            .saturating_add(delta)
+            .clamp(0, bottom as i64) as usize;
+        if next != self.top {
+            self.top = next;
+            self.mark_scrollbar_activity();
+        }
+        self.follow = next == bottom;
+        self.dirty = true;
+    }
+
+    /// Content row under `screen_row` (zero-based terminal row), clamped to the
+    /// transcript like upstream `getScrollSelectionPoint`.
+    fn content_row(&self, screen_row: usize) -> usize {
+        let row = self
+            .top
+            .saturating_add(screen_row.min(self.height.saturating_sub(1)));
+        row.min(self.rows.len().saturating_sub(1))
+    }
+
+    pub fn start_selection(&mut self, screen_row: usize, column: usize) {
+        self.selection_press_active = true;
+        let point = (self.content_row(screen_row), column);
+        self.selection = Some(Selection {
+            anchor: point,
+            focus: point,
+        });
+        self.dirty = true;
+    }
+
+    pub fn extend_selection(&mut self, screen_row: usize, column: usize) {
+        let point = (self.content_row(screen_row), column);
+        let Some(selection) = &mut self.selection else {
+            self.selection = Some(Selection {
+                anchor: point,
+                focus: point,
+            });
+            self.dirty = true;
+            return;
+        };
+        if selection.focus != point {
+            selection.focus = point;
+            self.dirty = true;
+        }
+    }
+
+    /// A press is in progress, even before the drag makes the selection
+    /// non-empty. Upstream tracks this as `selectionPressActive`.
+    pub fn selecting(&self) -> bool {
+        self.selection_press_active
+    }
+
+    pub fn release_selection(&mut self, row: usize, column: usize) {
+        self.extend_selection(row, column);
+        self.selection_press_active = false;
+    }
+
+    pub fn copy_selection(&mut self) -> bool {
+        let Some(text) = self.selection_text() else { return false; };
+        match crate::clipboard::copy(&text) {
+            Ok(()) => self.flash("Copied!", FLASH_DURATION),
+            Err(error) => self.flash(error.to_string(), std::time::Duration::from_secs(5)),
+        }
+        true
+    }
+
+    /// Selected transcript text, mirroring upstream `getActiveSelectionText`:
+    /// terminal sequences stripped, each line trimmed at the end, joined by
+    /// newlines, `None` when nothing is selected.
+    pub fn selection_text(&self) -> Option<String> {
+        let (start_row, start_col, end_row, end_col) = self.selection?.bounds()?;
+        let mut lines = Vec::new();
+        for row in start_row..=end_row {
+            let text = self.row_text(row);
+            let cells = cell_spans(text);
+            let line_width = cells.last().map_or(0, |cell| cell.end);
+            let start = if row == start_row {
+                grapheme_start(&cells, start_col).unwrap_or(start_col.min(line_width))
+            } else {
+                0
+            };
+            let end = if row == end_row {
+                grapheme_end(&cells, end_col).unwrap_or(end_col.saturating_add(1).min(line_width))
+            } else {
+                line_width
+            };
+            lines.push(
+                crate::display_rows::display_controls()
+                    .replace_all(&slice_cells(text, start, end.max(start)), "")
+                    .trim_end()
+                    .to_owned(),
+            );
+        }
+        let text = lines.join("\n");
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Show a transient message at the top right, like upstream's flash
+    /// container. The editor repaints when it expires.
+    pub fn flash(&mut self, message: impl Into<String>, for_duration: Duration) {
+        let message = message.into();
+        if message.is_empty() {
+            return;
+        }
+        self.flashes.push(Flash {
+            message,
+            expires: Instant::now() + for_duration,
+        });
+        self.dirty = true;
+    }
+
+    pub fn pending_flash_hide(&self) -> Option<Duration> {
+        self.flashes
+            .iter()
+            .map(|flash| flash.expires.saturating_duration_since(Instant::now()))
+            .min()
+    }
+
+    pub fn expire_flashes_if_due(&mut self, now: Instant) -> bool {
+        let before = self.flashes.len();
+        self.flashes.retain(|flash| now < flash.expires);
+        if self.flashes.len() != before {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn row_text(&self, row: usize) -> &str {
+        match self.rows.get(row) {
+            Some(row) => row.content.text(&self.messages[row.message].1),
+            None => "",
+        }
     }
 
     pub fn show_initial(
@@ -279,12 +462,15 @@ impl Viewport {
         self.follow = self.top == bottom;
 
         write!(out, "\x1b[H\x1b[2J")?;
+        let selection = self.selection.and_then(Selection::bounds);
         for (index, row) in self.rows.iter().skip(self.top).take(height).enumerate() {
+            let content_row = self.top + index;
+            let text = row.content.text(&self.messages[row.message].1);
             write!(
                 out,
                 "\x1b[{};1H{}",
                 index + 1,
-                row.content.text(&self.messages[row.message].1)
+                highlight_selection(text, content_row, selection, layout_width)
             )?;
         }
         if !self.follow && self.rows.len() > height {
@@ -293,9 +479,42 @@ impl Viewport {
         if self.scrollbar_visible() {
             self.paint_scrollbar(width, height, out)?;
         }
+        self.paint_flashes(width, out)?;
         self.dirty = false;
         write!(out, "\x1b[{};1H", height + 1)?;
         Ok(true)
+    }
+
+    /// Upstream composites flashes top-right, one row each, reverse video with
+    /// a leading and trailing space.
+    fn paint_flashes(&self, width: usize, out: &mut impl Write) -> io::Result<()> {
+        for (row, flash) in self.flashes.iter().enumerate() {
+            let message = format!(" {} ", flash.message);
+            let mut cells = 0;
+            let text: String = message
+                .graphemes(true)
+                .take_while(|grapheme| {
+                    let grapheme_width = crate::width::grapheme_width(grapheme);
+                    if cells + grapheme_width > width {
+                        false
+                    } else {
+                        cells += grapheme_width;
+                        true
+                    }
+                })
+                .collect();
+            if text.is_empty() {
+                continue;
+            }
+            write!(
+                out,
+                "\x1b[{};{}H\x1b[7m{}\x1b[27m",
+                row + 1,
+                width.saturating_sub(cells) + 1,
+                text
+            )?;
+        }
+        Ok(())
     }
 
     fn paint_indicator(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
@@ -431,6 +650,191 @@ fn background_at(text: &str, target: usize) -> Option<String> {
     None
 }
 
+/// One printable cell run of a styled row: terminal columns `start..end` and
+/// the byte range that produced them.
+struct CellSpan {
+    start: usize,
+    end: usize,
+}
+
+/// Byte length of the escape sequence starting at `text[0]` (which is ESC).
+fn control_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    if bytes.len() > 1 && bytes[1] == b'[' {
+        let mut index = 2;
+        while index < bytes.len() {
+            if (0x40..=0x7e).contains(&bytes[index]) {
+                return index + 1;
+            }
+            index += 1;
+        }
+        return bytes.len();
+    }
+    if bytes.len() > 1 && matches!(bytes[1], b']' | b'_' | b'P') {
+        let rest = &bytes[2..];
+        for (index, byte) in rest.iter().enumerate() {
+            if *byte == 0x07 {
+                return 2 + index + 1;
+            }
+            if *byte == 0x1b && rest.get(index + 1) == Some(&b'\\') {
+                return 2 + index + 2;
+            }
+        }
+        return bytes.len();
+    }
+    1
+}
+
+/// Printable cells of a styled row, in cell order.
+fn cell_spans(text: &str) -> Vec<CellSpan> {
+    let mut spans = Vec::new();
+    let mut column = 0;
+    let mut index = 0;
+    while index < text.len() {
+        if text.as_bytes()[index] == 0x1b {
+            index += control_len(&text[index..]).max(1);
+            continue;
+        }
+        let grapheme = text[index..].graphemes(true).next().unwrap_or("");
+        if grapheme.is_empty() {
+            break;
+        }
+        let width = crate::width::grapheme_width(grapheme);
+        if width > 0 {
+            spans.push(CellSpan {
+                start: column,
+                end: column + width,
+            });
+            column += width;
+        }
+        index += grapheme.len();
+    }
+    spans
+}
+
+fn grapheme_start(spans: &[CellSpan], column: usize) -> Option<usize> {
+    spans
+        .iter()
+        .find(|span| column >= span.start && column < span.end)
+        .map(|span| span.start)
+}
+
+fn grapheme_end(spans: &[CellSpan], column: usize) -> Option<usize> {
+    spans
+        .iter()
+        .find(|span| column >= span.start && column < span.end)
+        .map(|span| span.end)
+}
+
+/// Styled substring covering terminal columns `start..end`, keeping the SGR
+/// state that leads into it, like upstream `sliceByColumn`.
+fn slice_cells(text: &str, start: usize, end: usize) -> String {
+    if start >= end {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut column = 0;
+    let mut index = 0;
+    while index < text.len() {
+        if text.as_bytes()[index] == 0x1b {
+            let length = control_len(&text[index..]).max(1);
+            if column >= start {
+                out.push_str(&text[index..index + length]);
+            }
+            index += length;
+            continue;
+        }
+        let grapheme = text[index..].graphemes(true).next().unwrap_or("");
+        if grapheme.is_empty() {
+            break;
+        }
+        let width = crate::width::grapheme_width(grapheme);
+        let selected = if width == 0 {
+            column >= start && column <= end
+        } else {
+            column < end && column + width > start
+        };
+        if selected {
+            out.push_str(grapheme);
+        }
+        column += width;
+        index += grapheme.len();
+        if column >= end {
+            break;
+        }
+    }
+    out
+}
+
+/// Upstream `applySelectionHighlight`: reverse video with the attribute
+/// re-applied after every SGR sequence inside the selection.
+fn highlight(text: &str) -> String {
+    let mut out = String::from("\x1b[7m");
+    let mut index = 0;
+    while index < text.len() {
+        if text.as_bytes()[index] == 0x1b {
+            let length = control_len(&text[index..]).max(1);
+            let sequence = &text[index..index + length];
+            out.push_str(sequence);
+            if sequence.ends_with('m') {
+                out.push_str("\x1b[7m");
+            }
+            index += length;
+            continue;
+        }
+        let grapheme = text[index..].graphemes(true).next().unwrap_or("");
+        if grapheme.is_empty() {
+            break;
+        }
+        out.push_str(grapheme);
+        index += grapheme.len();
+    }
+    out.push_str("\x1b[27m");
+    out
+}
+
+/// The row text with the selected cells painted in reverse video.
+fn highlight_selection(
+    text: &str,
+    row: usize,
+    selection: Option<(usize, usize, usize, usize)>,
+    max_column: usize,
+) -> String {
+    let Some((start_row, start_column, end_row, end_column)) = selection else {
+        return text.to_owned();
+    };
+    if row < start_row || row > end_row {
+        return text.to_owned();
+    }
+    let spans = cell_spans(text);
+    let line_width = spans.last().map_or(0, |span| span.end);
+    let start = if row == start_row {
+        grapheme_start(&spans, start_column).unwrap_or(start_column.min(line_width))
+    } else {
+        0
+    };
+    let end = if row == end_row {
+        grapheme_end(&spans, end_column).unwrap_or(end_column.saturating_add(1).min(line_width))
+    } else {
+        line_width
+    };
+    if end <= start {
+        return text.to_owned();
+    }
+    let mut selected = slice_cells(text, start, end);
+    if row != end_row && line_width < max_column {
+        // Upstream pads every row that does not hold the focus to the right
+        // edge of the transcript, so the highlight reads as one block.
+        selected.push_str(&" ".repeat(max_column - line_width));
+    }
+    format!(
+        "{}{}{}",
+        slice_cells(text, 0, start),
+        highlight(&selected),
+        slice_cells(text, end, usize::MAX)
+    )
+}
+
 fn background_sequence(params: &str) -> Option<Option<String>> {
     let tokens: Vec<_> = params.split(';').collect();
     let mut index = 0;
@@ -543,6 +947,82 @@ mod tests {
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains('┃'));
         assert!(!text.contains('│'));
+    }
+
+    #[test]
+    fn selection_across_rows_joins_trimmed_lines() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(4), Scrollbar::Always)
+            .show_initial(20, 4, &mut output)
+            .unwrap();
+        assert_eq!(viewport.row_text(0), "line-00");
+        viewport.start_selection(0, 2);
+        // A press alone selects nothing until the pointer moves, like upstream.
+        assert!(!viewport.selection_text().is_some());
+        assert_eq!(viewport.selection_text(), None);
+        viewport.extend_selection(1, 3);
+        assert!(viewport.selection_text().is_some());
+        assert_eq!(viewport.selection_text().as_deref(), Some("ne-00\nline"));
+
+        output.clear();
+        viewport.draw(20, 4, None, &mut output).unwrap();
+        let text = String::from_utf8(output.clone()).unwrap();
+        assert!(text.contains("\x1b[7m"), "{text:?}");
+        assert!(text.contains("\x1b[27m"), "{text:?}");
+
+        // Dragging upwards copies the same range in reading order.
+        viewport.start_selection(1, 3);
+        viewport.extend_selection(0, 2);
+        assert_eq!(viewport.selection_text().as_deref(), Some("ne-00\nline"));
+    }
+
+    #[test]
+    fn wheel_scrolling_moves_rows_and_keeps_following_at_the_bottom() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Auto)
+            .show_initial(20, 10, &mut output)
+            .unwrap();
+        assert!(viewport.follow);
+        assert_eq!(viewport.top, 20);
+        viewport.scroll_lines(-3);
+        assert!(!viewport.follow);
+        assert_eq!(viewport.top, 17);
+        assert_eq!(viewport.row_text(viewport.top), "line-17");
+        viewport.scroll_lines(-1000);
+        assert_eq!(viewport.top, 0);
+        viewport.scroll_lines(1000);
+        assert_eq!(viewport.top, 20);
+        assert!(viewport.follow);
+        // A short transcript cannot scroll at all.
+        let mut short_output = Vec::new();
+        let mut short = Viewport::new(messages(2), Scrollbar::Hidden, styles())
+            .show_initial(20, 10, &mut short_output)
+            .unwrap();
+        short.scroll_lines(-5);
+        assert_eq!(short.top, 0);
+        assert!(short.follow);
+    }
+
+    #[test]
+    fn flashes_paint_top_right_and_expire() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(8), Scrollbar::Hidden)
+            .show_initial(20, 10, &mut output)
+            .unwrap();
+        output.clear();
+        viewport.flash("Copied!", FLASH_DURATION);
+        assert!(viewport.pending_flash_hide().is_some());
+        viewport.draw(20, 10, None, &mut output).unwrap();
+        let text = String::from_utf8(output.clone()).unwrap();
+        assert!(text.contains("\x1b[7m Copied! \x1b[27m"), "{text:?}");
+
+        assert!(!viewport.expire_flashes_if_due(Instant::now()));
+        let due = Instant::now() + FLASH_DURATION + Duration::from_millis(1);
+        assert!(viewport.expire_flashes_if_due(due));
+        assert!(viewport.pending_flash_hide().is_none());
+        output.clear();
+        viewport.draw(20, 10, None, &mut output).unwrap();
+        assert!(!String::from_utf8(output).unwrap().contains("Copied!"));
     }
 
     #[test]

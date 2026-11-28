@@ -470,6 +470,7 @@ pub fn select_thinking(
 #[derive(Clone, Copy)]
 pub(crate) enum SettingChoices {
     Static(&'static [&'static str]),
+    Dynamic(fn(&str) -> Vec<String>),
     Submenu,
 }
 
@@ -498,6 +499,11 @@ pub fn settings_menu(
     rows: &mut [SettingRow<'_>],
     handler: &mut impl SettingsHandler,
 ) -> Result<(), Error> {
+    let choices: Vec<Vec<String>> = rows.iter().map(|row| match row.choices {
+        SettingChoices::Static(values) => values.iter().map(|&value| value.to_owned()).collect(),
+        SettingChoices::Dynamic(choices) => choices(&row.current),
+        SettingChoices::Submenu => Vec::new(),
+    }).collect();
     let mut query = String::new();
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let mut selected = 0usize;
@@ -552,12 +558,13 @@ pub fn settings_menu(
                                 row.current = current;
                             }
                         }
-                        SettingChoices::Static(values) => {
+                        SettingChoices::Static(_) | SettingChoices::Dynamic(_) => {
+                            let values = &choices[i];
                             let next = values
                                 .iter()
-                                .position(|&v| v == row.current)
+                                .position(|v| v == &row.current)
                                 .map_or(0, |n| (n + 1) % values.len());
-                            row.current = handler.change(i, values[next])?;
+                            row.current = handler.change(i, &values[next])?;
                         }
                     }
                 }
@@ -975,6 +982,7 @@ pub fn select(
             | Key::TreeFold(_)
             | Key::TreeCycle(_)
             | Key::Release
+            | Key::Mouse(_)
             | Key::Ignore
             | Key::Edit(_)
             | Key::Paste

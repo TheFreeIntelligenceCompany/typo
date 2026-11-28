@@ -1,0 +1,153 @@
+{
+  "revision": "1bc189c93746f41d34ec23bed1528ed565b7361c",
+  "target": "x86_64-unknown-linux-gnu",
+  "summary": {
+    "rustCases": 13,
+    "rustPassed": 13,
+    "officialManagedCases": 0,
+    "officialManagedPassed": 0
+  },
+  "notes": [
+    "Zip extraction not exercised: tar is not bsdtar.",
+    "Official upstream leg skipped (--upstream not supplied)."
+  ],
+  "distributionCase": {
+    "title": "Rust: genuine distribution package from scripts/package_distribution.py",
+    "status": "passed",
+    "checks": [
+      {
+        "check": "distribution update exits successfully",
+        "ok": true
+      },
+      {
+        "check": "distribution update reports the version pair",
+        "ok": true
+      },
+      {
+        "check": "distribution update has no error output",
+        "ok": true
+      },
+      {
+        "check": "distribution update activates the released version",
+        "ok": true
+      },
+      {
+        "check": "the GitHub v-tag lookup happens first",
+        "ok": true
+      },
+      {
+        "check": "the matching per-target manifest is served",
+        "ok": true
+      },
+      {
+        "check": "the matching target archive is served",
+        "ok": true
+      },
+      {
+        "check": "the manifest is fetched before its archive",
+        "ok": true
+      },
+      {
+        "check": "the release holds exactly the manifest's files",
+        "ok": true
+      },
+      {
+        "check": "every installed file matches its manifest sha256",
+        "ok": true
+      },
+      {
+        "check": "every installed file matches its manifest size",
+        "ok": true
+      },
+      {
+        "check": "the installed executable is a real file",
+        "ok": true
+      },
+      {
+        "check": "the installed executable reports the released version",
+        "ok": true
+      },
+      {
+        "check": "the previous executable is unchanged",
+        "ok": true
+      },
+      {
+        "check": "the previous release stays in place",
+        "ok": true
+      },
+      {
+        "check": "activation adds exactly one release",
+        "ok": true
+      },
+      {
+        "check": "distribution staging is empty",
+        "ok": true
+      },
+      {
+        "check": "distribution update releases its lock",
+        "ok": true
+      },
+      {
+        "check": "second launch of the activated executable exits successfully",
+        "ok": true
+      },
+      {
+        "check": "second launch reports the activated version as current",
+        "ok": true
+      },
+      {
+        "check": "second launch leaves current-version unchanged",
+        "ok": true
+      },
+      {
+        "check": "second launch fetches only the version pointer",
+        "ok": true
+      },
+      {
+        "check": "second launch installs nothing",
+        "ok": true
+      }
+    ],
+    "distribution": {
+      "manifest": "{distributionManifest}",
+      "version": "0.1.1",
+      "target": "x86_64-unknown-linux-gnu",
+      "archive": "pi-port-0.1.1-x86_64-unknown-linux-gnu.tar.gz",
+      "archiveSha256": "f7d50bfab09efd5c4f002ad108b8088aca01566312e0f2d5384fe1174be2e99f",
+      "files": 198,
+      "previousExecutableSha256": "2cdbd19c899e23b3a1b035e3e15092944fa85355caca5882bae99070a687024b",
+      "sourceRevision": "0ba976b"
+    },
+    "firstLaunch": {
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 0,
+      "stdout": "Updated pi-port from 0.1.0 to 0.1.1\n",
+      "stderr": "",
+      "seconds": 0.824
+    },
+    "firstRequests": [
+      "/latest-version",
+      "/releases/0.1.1/manifest.json",
+      "/releases/0.1.1/pi-port-0.1.1-x86_64-unknown-linux-gnu.manifest.json",
+      "/releases/0.1.1/pi-port-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+    ],
+    "secondLaunch": {
+      "argv": [
+        "{work}/managed/releases/0.1.1/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 0,
+      "stdout": "pi-port is already up to date (v0.1.1)\n",
+      "stderr": "",
+      "seconds": 0.014
+    },
+    "secondRequests": [
+      "/latest-version"
+    ]
+  }
+}

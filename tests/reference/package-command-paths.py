@@ -201,13 +201,12 @@ def project_trust_extension_comparison(pi: Path, rust: Path, work: Path, env: di
 
 def rust_reason(title: str, failure: str) -> str:
 	if "version check" in title:
-		return ("Pi 1.0.0 passes; the Rust port has no pi.dev update-version request to intercept "
-		        f"and uses Cargo-based self-update. Rust result: {failure}")
-	if "npm" in title or "package name" in title or "pnpm" in title:
-		return ("Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm "
-		        f"package self-update. Rust result: {failure}")
-	return ("Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update "
-	        f"lock file. Rust result: {failure}")
+		context = "The upstream fixture intercepts the JavaScript process's version lookup. The standalone Rust updater uses its own release endpoint."
+	elif "npm" in title or "package name" in title or "pnpm" in title:
+		context = "The upstream fixture invokes the npm or pnpm installer. The Rust distribution uses Cargo or its managed release installer."
+	else:
+		context = "The upstream fixture constructs a JavaScript-managed install. The Rust installer requires its executable under the Rust managed release root. The equivalent staged update is exercised by managed-self-update.py."
+	return f"{context} Observed Rust result: {failure}"
 
 
 def main() -> int:

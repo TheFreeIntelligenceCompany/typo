@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1426 normalized keys
+- Rust tests indexed: 1427 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -2154,7 +2154,7 @@ Cases in `packages/coding-agent/test/session-manager/custom-session-id.test.ts`:
 - L99 `generates a UUIDv7 id when forking from another session file` → **UNVERIFIED** —
 - L146 `uses the provided id when forking from another session file` → **UNVERIFIED** —
 
-| `session-manager/file-operations.test.ts` | 30 | RUST | 11/0/0/0/19 |
+| `session-manager/file-operations.test.ts` | 30 | RUST | 20/0/0/0/10 |
 
 Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 
@@ -2167,8 +2167,8 @@ Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 - L95 `adds a newline after an unterminated valid record` → **UNVERIFIED** —
 - L106 `adds a newline after an unterminated malformed final fragment` → **UNVERIFIED** —
 - L116 `does not modify an unterminated non-session file` → **UNVERIFIED** —
-- L139 `opens compatible sessions beyond the discovery scan limit` → **UNVERIFIED** —
-- L162 `opens session files larger than Node's max string length` → **UNVERIFIED** —
+- L139 `opens compatible sessions beyond the discovery scan limit` → **REVIEWED** tests/reference/session-manager-sdk.py::opens compatible sessions beyond the discovery scan limit
+- L162 `opens session files larger than Node's max string length` → **REVIEWED** tests/reference/session-manager-sdk.py::opens session files larger than Node's max string length
 - L204 `returns null for empty directory` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
 - L208 `returns null for non-existent directory` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
 - L212 `ignores non-jsonl files` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
@@ -2178,16 +2178,16 @@ Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 - L241 `skips invalid files and returns valid one` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
 - L252 `skips oversized corrupt files and returns a valid session` → **UNVERIFIED** —
 - L261 `filters most recent session by cwd` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
-- L326 `scopes current-folder APIs by cwd while listing all flat sessions` → **UNVERIFIED** —
-- L341 `rejects a cancelled session listing` → **UNVERIFIED** —
-- L370 `truncates and rewrites empty file with valid header` → **UNVERIFIED** —
-- L390 `throws and preserves non-empty file without valid header` → **REVIEWED** tests/sessions.rs::invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes
-- L402 `throws and preserves non-session JSONL files` → **REVIEWED** tests/sessions.rs::invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes
-- L413 `preserves explicit session file path when recovering from corrupted file` → **UNVERIFIED** —
-- L423 `subsequent loads of initialized empty file work correctly` → **UNVERIFIED** —
-- L447 `does not create a file for a session with only setup entries` → **REVIEWED** src/session.rs::setup_entries_wait_for_the_first_user_message_before_creating_a_file
-- L456 `creates the file when the first user message is appended` → **UNVERIFIED** —
-- L466 `appends later entries to the file without rewriting earlier ones` → **UNVERIFIED** —
+- L326 `scopes current-folder APIs by cwd while listing all flat sessions` → **REVIEWED** tests/reference/session-manager-sdk.py::scopes current-folder APIs by cwd while listing all flat sessions
+- L341 `rejects a cancelled session listing` → **REVIEWED** tests/reference/session-manager-sdk.py::rejects a cancelled session listing
+- L370 `truncates and rewrites empty file with valid header` → **REVIEWED** tests/reference/session-manager-sdk.py::truncates and rewrites empty file with valid header
+- L390 `throws and preserves non-empty file without valid header` → **REVIEWED** tests/reference/session-manager-sdk.py::throws and preserves non-empty file without valid header
+- L402 `throws and preserves non-session JSONL files` → **REVIEWED** tests/reference/session-manager-sdk.py::throws and preserves non-session JSONL files
+- L413 `preserves explicit session file path when recovering from corrupted file` → **REVIEWED** tests/reference/session-manager-sdk.py::preserves explicit session file path when recovering from corrupted file
+- L423 `subsequent loads of initialized empty file work correctly` → **REVIEWED** tests/reference/session-manager-sdk.py::subsequent loads of initialized empty file work correctly
+- L447 `does not create a file for a session with only setup entries` → **REVIEWED** tests/reference/session-manager-sdk.py::does not create a file for a session with only setup entries
+- L456 `creates the file when the first user message is appended` → **REVIEWED** tests/reference/session-manager-sdk.py::creates the file when the first user message is appended
+- L466 `appends later entries to the file without rewriting earlier ones` → **REVIEWED** tests/reference/session-manager-sdk.py::appends later entries to the file without rewriting earlier ones
 
 | `session-manager/labels.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
@@ -2217,41 +2217,41 @@ Cases in `packages/coding-agent/test/session-manager/save-entry.test.ts`:
 
 - L5 `saves custom entries and includes them in tree traversal` → **REVIEWED** src/session.rs::custom_entry_between_messages_retains_identity_and_stays_out_of_model_context
 
-| `session-manager/tree-traversal.test.ts` | 31 | RUST | 14/0/0/0/17 |
+| `session-manager/tree-traversal.test.ts` | 31 | RUST | 31/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/session-manager/tree-traversal.test.ts`:
 
-- L10 `appendMessage creates entry with correct parentId chain` → **UNVERIFIED** —
-- L31 `appendThinkingLevelChange integrates into tree` → **UNVERIFIED** —
-- L49 `appendModelChange integrates into tree` → **UNVERIFIED** —
-- L69 `appendCompaction integrates into tree` → **UNVERIFIED** —
-- L100 `appendCustomEntry integrates into tree` → **UNVERIFIED** —
-- L118 `leaf pointer advances after each append` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L135 `returns empty array for empty session` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L140 `returns single entry path` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
-- L149 `returns full path from root to leaf` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
-- L162 `returns path from specified entry to root` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
-- L177 `returns empty array for empty session` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L182 `returns single root for linear session` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L201 `returns tree with branches after branch` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L228 `handles multiple branches at same point` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L255 `handles deep branching` → **UNVERIFIED** —
-- L288 `moves leaf pointer to specified entry` → **UNVERIFIED** —
-- L301 `throws for non-existent entry` → **UNVERIFIED** —
-- L308 `new appends become children of branch point` → **REVIEWED** src/session.rs::tree_appends_navigation_and_effective_branch_match_pi
-- L324 `inserts branch summary with the source and destination and advances leaf` → **UNVERIFIED** —
-- L354 `throws for non-existent entry` → **UNVERIFIED** —
-- L363 `returns undefined for empty session` → **UNVERIFIED** —
-- L368 `returns current leaf entry` → **UNVERIFIED** —
-- L381 `returns undefined for non-existent id` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
-- L386 `returns entry by id` → **REVIEWED** tests/reference/session-storage.py::case_extension_branch
-- L408 `returns messages from current branch only` → **UNVERIFIED** —
-- L431 `throws for non-existent entry` → **UNVERIFIED** —
-- L438 `creates new session with path to specified leaf (in-memory)` → **UNVERIFIED** —
-- L462 `extracts correct path from branched tree` → **UNVERIFIED** —
-- L483 `does not duplicate entries when forking from before the first user message` → **UNVERIFIED** —
-- L515 `preserves tool and summary usage across a file-backed reload` → **REVIEWED** src/session.rs::file_backed_load_preserves_tool_and_summary_usage
-- L561 `writes file immediately when forking at a user message` → **REVIEWED** src/session.rs::forking_at_a_user_message_writes_only_that_branch_immediately
+- L10 `appendMessage creates entry with correct parentId chain` → **REVIEWED** tests/reference/session-manager-sdk.py::appendMessage creates entry with correct parentId chain
+- L31 `appendThinkingLevelChange integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendThinkingLevelChange integrates into tree
+- L49 `appendModelChange integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendModelChange integrates into tree
+- L69 `appendCompaction integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendCompaction integrates into tree
+- L100 `appendCustomEntry integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendCustomEntry integrates into tree
+- L118 `leaf pointer advances after each append` → **REVIEWED** tests/reference/session-manager-sdk.py::leaf pointer advances after each append
+- L135 `returns empty array for empty session` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getPath returns empty array for empty session
+- L140 `returns single entry path` → **REVIEWED** tests/reference/session-manager-sdk.py::returns single entry path
+- L149 `returns full path from root to leaf` → **REVIEWED** tests/reference/session-manager-sdk.py::returns full path from root to leaf
+- L162 `returns path from specified entry to root` → **REVIEWED** tests/reference/session-manager-sdk.py::returns path from specified entry to root
+- L177 `returns empty array for empty session` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getTree returns empty array for empty session
+- L182 `returns single root for linear session` → **REVIEWED** tests/reference/session-manager-sdk.py::returns single root for linear session
+- L201 `returns tree with branches after branch` → **REVIEWED** tests/reference/session-manager-sdk.py::returns tree with branches after branch
+- L228 `handles multiple branches at same point` → **REVIEWED** tests/reference/session-manager-sdk.py::handles multiple branches at same point
+- L255 `handles deep branching` → **REVIEWED** tests/reference/session-manager-sdk.py::handles deep branching
+- L288 `moves leaf pointer to specified entry` → **REVIEWED** tests/reference/session-manager-sdk.py::moves leaf pointer to specified entry
+- L301 `throws for non-existent entry` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branch throws for non-existent entry
+- L308 `new appends become children of branch point` → **REVIEWED** tests/reference/session-manager-sdk.py::new appends become children of branch point
+- L324 `inserts branch summary with the source and destination and advances leaf` → **REVIEWED** tests/reference/session-manager-sdk.py::inserts branch summary with the source and destination and advances leaf
+- L354 `throws for non-existent entry` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branchWithSummary throws for non-existent entry
+- L363 `returns undefined for empty session` → **REVIEWED** tests/reference/session-manager-sdk.py::returns undefined for empty session
+- L368 `returns current leaf entry` → **REVIEWED** tests/reference/session-manager-sdk.py::returns current leaf entry
+- L381 `returns undefined for non-existent id` → **REVIEWED** tests/reference/session-manager-sdk.py::returns undefined for non-existent id
+- L386 `returns entry by id` → **REVIEWED** tests/reference/session-manager-sdk.py::returns entry by id
+- L408 `returns messages from current branch only` → **REVIEWED** tests/reference/session-manager-sdk.py::returns messages from current branch only
+- L431 `throws for non-existent entry` → **REVIEWED** tests/reference/session-manager-sdk.py::createBranchedSession throws for non-existent entry
+- L438 `creates new session with path to specified leaf (in-memory)` → **REVIEWED** tests/reference/session-manager-sdk.py::creates new session with path to specified leaf (in-memory)
+- L462 `extracts correct path from branched tree` → **REVIEWED** tests/reference/session-manager-sdk.py::extracts correct path from branched tree
+- L483 `does not duplicate entries when forking from before the first user message` → **REVIEWED** tests/reference/session-manager-sdk.py::does not duplicate entries when forking from before the first user message
+- L515 `preserves tool and summary usage across a file-backed reload` → **REVIEWED** tests/reference/session-manager-sdk.py::preserves tool and summary usage across a file-backed reload
+- L561 `writes file immediately when forking at a user message` → **REVIEWED** tests/reference/session-manager-sdk.py::writes file immediately when forking at a user message
 
 | `session-selector-path-delete.test.ts` | 8 | RUST | 0/0/0/0/8 |
 
@@ -6459,10 +6459,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2319
+- REVIEWED: 2345
 - RUST: 2
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2496
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2725 entries)
+- UNVERIFIED: 2470
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2699 entries)
 

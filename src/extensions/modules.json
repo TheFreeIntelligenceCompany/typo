@@ -4,7 +4,8 @@
   ],
   "coreApi": [
     "src/extensions/core-api.mjs",
-    "vendor/pi-coding-agent/session-projection.mjs"
+    "vendor/pi-coding-agent/session-projection.mjs",
+    "src/extensions/session-manager.mjs"
   ],
   "customUi": [
     "src/extensions/custom-ui.mjs"

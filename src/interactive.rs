@@ -379,6 +379,7 @@ fn select_model(
         } else {
             println!("Model: {}", printable(&agent.selected()?.model));
         }
+        agent.warn_anthropic_extra_usage(sink)?;
     }
     Ok(())
 }
@@ -798,23 +799,8 @@ fn command(
                 )
             );
             let cost = stats["cost"].as_f64().unwrap_or(0.);
-            let config = agent
-                .prompt_resources
-                .providers
-                .disk_config(&crate::resources::agent_dir()?);
-            let report = crate::usage::Report::from_entries(&session.transcript, |m| {
-                let (Some(p), Some(id)) = (m["provider"].as_str(), m["model"].as_str()) else {
-                    return 0.;
-                };
-                let cfg = &config["providers"][p];
-                if !crate::catalog::provider(p).is_some_and(|models| models.contains_key(id))
-                    && !cfg["models"].members().any(|entry| entry["id"] == id)
-                {
-                    return 0.;
-                }
-                crate::catalog::resolve(p, id, cfg)["cost"]["cacheRead"]
-                    .as_f64()
-                    .unwrap_or(0.)
+            let report = crate::usage::Report::from_entries(&session.transcript, |provider, model| {
+                agent.model_cache_read_price(provider, model)
             });
             if cost > 0. || report.misses > 0 {
                 println!("\nCost\nTotal: ${cost:.3}");
@@ -947,7 +933,24 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     let display = agent.settings.transcript_display.lock().unwrap().clone();
     let markdown = markdown::Markdown::for_agent(agent);
     let images = transcript::Images::for_agent(agent);
-    entries.into_iter().filter_map(move |entry| {
+    let misses = if agent.settings.show_cache_miss_notices {
+        agent.collect_cache_misses()
+    } else {
+        Default::default()
+    };
+    let warning = agent
+        .anthropic_warning
+        .as_ref()
+        .map(|warning| notice_text(&markdown, &format!("Warning: {warning}")));
+    let entry_count = entries.len();
+    let warning_at = agent.anthropic_warning_at.unwrap_or(entry_count).min(entry_count);
+    let mut output = Vec::new();
+    for (index, entry) in entries.into_iter().enumerate() {
+        if index == warning_at
+            && let Some(warning) = &warning
+        {
+            output.push((false, warning.clone()));
+        }
         if let Some(text) = transcript::custom_entry(
             entry,
             renderers,
@@ -955,13 +958,19 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             agent.settings.output_pad,
             &markdown,
         ) {
-            return (!text.is_empty()).then_some((false, text));
+            if !text.is_empty() {
+                output.push((false, text));
+            }
+            continue;
         }
         if let Some(text) = crate::cache_warmer::entry_text(entry) {
-            return Some((false, text));
+            if agent.settings.show_cache_miss_notices {
+                output.push((false, text));
+            }
+            continue;
         }
         let message = &entry["message"];
-        transcript::saved(
+        if let Some(item) = transcript::saved(
             message,
             agent.settings.hide_thinking,
             &display,
@@ -969,8 +978,34 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             &markdown,
             &images,
             fullscreen,
-        )
-    })
+        ) {
+            output.push(item);
+            if message["role"] == "assistant"
+                && !matches!(message["stopReason"].as_str(), Some("aborted" | "error"))
+                && let Some(miss) = entry["id"]
+                    .as_str()
+                    .and_then(|id| misses.get(id))
+                && let Some(text) = crate::cache_stats::notice(miss)
+            {
+                output.push((false, notice_text(&markdown, &text)));
+            }
+        }
+    }
+    if warning_at >= entry_count
+        && let Some(warning) = warning
+    {
+        output.push((false, warning));
+    }
+    output.into_iter()
+}
+
+pub(crate) fn notice_text(markdown: &markdown::Markdown, text: &str) -> String {
+    let width = terminal_width().saturating_sub(2).max(1);
+    crate::wrap::wrap_text_with_ansi(text, width)
+        .into_iter()
+        .map(|line| format!(" {}", markdown.paint("warning", &line)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn show_model_config_error() -> Result<(), Error> {
@@ -1135,6 +1170,7 @@ fn cycle_model(
             String::new()
         };
         println!("Switched to {}{thinking}", printable(name));
+        agent.warn_anthropic_extra_usage(sink)?;
     } else if agent.scope.is_empty() {
         println!("Only one model available");
     } else {
@@ -1184,6 +1220,7 @@ pub fn run(
         );
     }
     show_model_config_error()?;
+    agent.maybe_warn_anthropic_subscription_auth();
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
             .scope
@@ -1232,7 +1269,11 @@ pub fn run(
     // editor accepts input. Without this, search silently depends on the
     // user's PATH even though Pi provisions its own copies.
     crate::tools_manager::ensure_interactive();
-    let mut sink = Events::terminal(fullscreen, agent.settings.hide_thinking);
+    let mut sink = Events::terminal(
+        fullscreen,
+        agent.settings.hide_thinking,
+        agent.settings.show_cache_miss_notices,
+    );
     // SIGTERM/SIGHUP: upstream disposes the session (session_shutdown) before
     // restoring the terminal and exits 0. Keep the handle alive until the
     // editor has been dropped below; the cell tracks cancel replacement.

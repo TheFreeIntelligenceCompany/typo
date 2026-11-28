@@ -531,6 +531,7 @@ pub(crate) struct Live {
     pub(crate) output_pad: usize,
     pub(crate) markdown: super::markdown::Markdown,
     pub(crate) images: Images,
+    pub(crate) show_cache_miss_notices: bool,
     stream: StreamText,
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
@@ -550,6 +551,12 @@ impl Live {
         let expanded = display.expanded;
         let kind = event["type"].as_str().unwrap_or("");
         let id = event["toolCallId"].as_str().unwrap_or("");
+        if kind == "entry_appended"
+            && crate::cache_warmer::entry_text(&event["entry"]).is_some()
+            && !self.show_cache_miss_notices
+        {
+            return Ok(());
+        }
         if (matches!(
             kind,
             "tool_execution_start" | "tool_execution_end" | "entry_appended"

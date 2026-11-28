@@ -791,6 +791,13 @@ impl Bindings {
         if matches!(fallback, Key::Paste | Key::Resize | Key::Eof | Key::Release) {
             return fallback;
         }
+        // After negotiation Pi accepts the encoded Ctrl+Space and Ctrl+Alt
+        // shortcuts, but no binding matches these legacy control bytes.
+        if crate::keyboard_protocol::is_kitty_protocol_active()
+            && matches!(bytes, [0] | [0x1b, 27..=31])
+        {
+            return Key::Ignore;
+        }
         // Pinned `parseKey` renames a bare LF according to the negotiated
         // protocol: `enter` before a Kitty handshake and `shift+enter` after.
         // The editor still turns a lone LF into a newline in both states.

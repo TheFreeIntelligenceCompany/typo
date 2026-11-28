@@ -714,8 +714,11 @@ def evaluate(
                     binding_actual = (
                         expected_name if expected_name in candidates else (candidates or None)
                     )
-                    binding_pass = binding_actual == expected
-                    check = f"public parseKey + native binding name {expected_name!r}"
+                    # Some parseable names, such as "+" or raw Ctrl+Alt symbols,
+                    # are rejected as bindings by Pi itself in this protocol state.
+                    expected_match = oracle_rows[(key, kitty, data, expected_name)]
+                    binding_pass = (expected_name in candidates) == expected_match
+                    check = f"public parseKey + native binding compared with matchesKey({expected_name!r})"
                 pi_inactive = pi_active = None
             elif function == "decodeKittyPrintable":
                 expected = expected_text(call["result"], call["defined"])
@@ -778,8 +781,10 @@ def evaluate(
                     bool(pub_pi_alias.get("assertions", [])[index].get("pass"))
                     and recorded_value(pub_pi_alias["assertions"][index]["observed"]) == expected
                 )
+                public_pass = public_pass and alias_ok
+                pi_pass = pi_pass and pi_alias_ok
                 public_checked += 1
-                public_passed += bool(public_pass and pi_pass and alias_ok and pi_alias_ok)
+                public_passed += bool(public_pass and pi_pass)
                 actual = public_actual
                 if function in {"matchesKey", "parseKey"}:
                     binding_checked += 1

@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1347 normalized keys
+- Rust tests indexed: 1377 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -389,21 +389,21 @@ Cases in `packages/coding-agent/test/clipboard-command.test.ts`:
 Cases in `packages/coding-agent/test/clipboard-image-bmp-conversion.test.ts`:
 
 
-| `clipboard-image-native-errors.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `clipboard-image-native-errors.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/clipboard-image-native-errors.test.ts`:
 
-- L22 `native image errors abort paste without reading text or changing the editor` → **UNVERIFIED** —
+- L22 `native image errors abort paste without reading text or changing the editor` → **REVIEWED** src/clipboard_image/upstream_tests.rs::native_image_errors_abort_paste_without_reading_text_or_changing_the_editor
 
-| `clipboard-image.test.ts` | 5 | PARTIAL | 0/0/0/0/5 |
+| `clipboard-image.test.ts` | 5 | PARTIAL | 5/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/clipboard-image.test.ts`:
 
-- L47 `X11 does not probe image types when TARGETS fails` → **UNVERIFIED** —
-- L62 `X11 does not probe unadvertised image types` → **UNVERIFIED** —
-- L97 `WSL: tries PowerShell before a broken native X11 bridge` → **UNVERIFIED** —
-- L134 `returns null without a native helper` → **UNVERIFIED** —
-- L156 `Termux does not read image clipboards` → **UNVERIFIED** —
+- L47 `X11 does not probe image types when TARGETS fails` → **REVIEWED** src/clipboard_image/upstream_tests.rs::x11_does_not_probe_image_types_when_targets_fails
+- L62 `X11 does not probe unadvertised image types` → **REVIEWED** src/clipboard_image/upstream_tests.rs::x11_does_not_probe_unadvertised_image_types
+- L97 `WSL: tries PowerShell before a broken native X11 bridge` → **REVIEWED** src/clipboard_image/upstream_tests.rs::wsl_tries_powershell_before_a_broken_native_x11_bridge
+- L134 `returns null without a native helper` → **REVIEWED** src/clipboard_image/upstream_tests.rs::returns_null_without_a_native_helper
+- L156 `Termux does not read image clipboards` → **REVIEWED** src/clipboard_image/upstream_tests.rs::termux_does_not_read_image_clipboards
 
 | `clipboard-paste-file-paths.test.ts` | 4 | RUST | 0/0/0/0/4 |
 
@@ -6406,10 +6406,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2275
+- REVIEWED: 2281
 - RUST: 2
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2540
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2769 entries)
+- UNVERIFIED: 2534
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2763 entries)
 

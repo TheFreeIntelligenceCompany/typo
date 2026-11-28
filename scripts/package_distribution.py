@@ -58,6 +58,8 @@ def notice_text(version, target):
         "The README.md, CHANGELOG.md, docs/, and examples/ in this archive are from\n"
         "Pi 1.0.0 (MIT, Mario Zechner and the Pi contributors, LICENSE.pi):\n"
         "https://github.com/earendil-works/pi/tree/v1.0.0\n"
+        "Embedded extension helpers include Pi code (LICENSE.pi), TypeBox (LICENSE.typebox),\n"
+        "and partial-json (LICENSE.partial-json).\n"
         "Project README is shipped as README.pi-port.md so the prompt-advertised\n"
         "README.md resolves to the Pi documentation the model is told to read.\n")
 
@@ -77,6 +79,8 @@ def stage(binary, name, target, coding_agent, pinned_root, root, out_dir):
         shutil.copy2(coding_agent / name, stage_dir / name)
     shutil.copy2(root / "LICENSE", stage_dir / "LICENSE")
     shutil.copy2(root / "vendor/pi-tui/get-east-asian-width.LICENSE", stage_dir / "LICENSE.get-east-asian-width")
+    shutil.copy2(root / "vendor/pi-ai/LICENSE.partial-json", stage_dir / "LICENSE.partial-json")
+    shutil.copy2(root / "vendor/typebox/LICENSE", stage_dir / "LICENSE.typebox")
     upstream_license = (pinned_root / "LICENSE") if pinned_root else (coding_agent / "../../LICENSE")
     shutil.copy2(upstream_license, stage_dir / "LICENSE.pi")
     shutil.copy2(root / "README.md", stage_dir / "README.pi-port.md")

@@ -71,7 +71,8 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
         pty.send(b"\x16")
         wait_for(lambda: b"Failed to paste from clipboard: Native clipboard operation failed" in pty.raw,
                  "native error")
-        assert "draft clipboard text" in screen() and not (root / "text-read").exists()
+        wait_for(lambda: "draft clipboard text" in screen(), "draft restored after error repaint")
+        assert not (root / "text-read").exists(), "text fallback ran after an image error"
         (root / "fail").unlink()
 
         (root / "input.png").write_bytes(PNG)
@@ -100,7 +101,7 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
         appkit(r"pb.clearContents; pb.writeObjects($.NSArray.arrayWithObject($.NSURL.fileURLWithPath('/tmp/bad\nname')))")
         pty.send(b"\x16")
         wait_for(lambda: b"Clipboard file path contains control characters" in pty.raw, "embedded newline")
-        assert "!echo '/tmp/My File.png'" in screen()
+        wait_for(lambda: "!echo '/tmp/My File.png'" in screen(), "draft restored after invalid path")
     finally:
         pty.close()
         appkit("pb.releaseGlobally")

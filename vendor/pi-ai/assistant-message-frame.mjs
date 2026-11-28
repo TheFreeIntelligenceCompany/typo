@@ -56,9 +56,9 @@ var __PI_ASSISTANT_MESSAGE_FRAMES__ = (() => {
   ));
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // ../../../../../private/tmp/pi-v100-tag-current/node_modules/partial-json/dist/options.js
+  // node_modules/partial-json/dist/options.js
   var require_options = __commonJS({
-    "../../../../../private/tmp/pi-v100-tag-current/node_modules/partial-json/dist/options.js"(exports) {
+    "node_modules/partial-json/dist/options.js"(exports) {
       "use strict";
       Object.defineProperty(exports, "__esModule", { value: true });
       exports.Allow = exports.ALL = exports.COLLECTION = exports.ATOM = exports.SPECIAL = exports.INF = exports._INFINITY = exports.INFINITY = exports.NAN = exports.BOOL = exports.NULL = exports.OBJ = exports.ARR = exports.NUM = exports.STR = void 0;
@@ -81,9 +81,9 @@ var __PI_ASSISTANT_MESSAGE_FRAMES__ = (() => {
     }
   });
 
-  // ../../../../../private/tmp/pi-v100-tag-current/node_modules/partial-json/dist/index.js
+  // node_modules/partial-json/dist/index.js
   var require_dist = __commonJS({
-    "../../../../../private/tmp/pi-v100-tag-current/node_modules/partial-json/dist/index.js"(exports) {
+    "node_modules/partial-json/dist/index.js"(exports) {
       "use strict";
       var __createBinding = exports && exports.__createBinding || (Object.create ? (function(o, m, k, k2) {
         if (k2 === void 0) k2 = k;
@@ -292,14 +292,14 @@ var __PI_ASSISTANT_MESSAGE_FRAMES__ = (() => {
     }
   });
 
-  // ../../../../../private/tmp/pi-v100-tag-current/packages/ai/src/utils/assistant-message-frame.ts
+  // packages/ai/src/utils/assistant-message-frame.ts
   var assistant_message_frame_exports = {};
   __export(assistant_message_frame_exports, {
     AssistantMessageFrameEncoder: () => AssistantMessageFrameEncoder,
     reduceAssistantMessageFrames: () => reduceAssistantMessageFrames
   });
 
-  // ../../../../../private/tmp/pi-v100-tag-current/packages/ai/src/utils/json-parse.ts
+  // packages/ai/src/utils/json-parse.ts
   var import_partial_json = __toESM(require_dist(), 1);
   var VALID_JSON_ESCAPES = /* @__PURE__ */ new Set(['"', "\\", "/", "b", "f", "n", "r", "t", "u"]);
   function isControlCharacter(char) {
@@ -397,7 +397,7 @@ var __PI_ASSISTANT_MESSAGE_FRAMES__ = (() => {
     }
   }
 
-  // ../../../../../private/tmp/pi-v100-tag-current/packages/ai/src/utils/assistant-message-frame.ts
+  // packages/ai/src/utils/assistant-message-frame.ts
   function cloneTextContent(content) {
     return {
       type: "text",

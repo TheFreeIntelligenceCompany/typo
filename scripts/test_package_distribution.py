@@ -11,6 +11,10 @@ class PackageTest(unittest.TestCase):
         root = Path(tmp)
         (root / "Cargo.toml").write_text('[package]\nname="pi-port"\nversion="0.1.0"\n')
         (root / "LICENSE").write_text("MIT License\nCopyright (c) 2026 dennisonbertram\n")
+        for library, filename in [("pi-ai", "LICENSE.partial-json"), ("typebox", "LICENSE")]:
+            directory = root / "vendor" / library
+            directory.mkdir(parents=True)
+            (directory / filename).write_text(f"{library} license")
         (root / "vendor/pi-tui").mkdir(parents=True)
         (root / "vendor/pi-tui/get-east-asian-width.LICENSE").write_text("width table license")
         (root / "README.md").write_text("# pi-port\n")
@@ -37,6 +41,8 @@ class PackageTest(unittest.TestCase):
             self.assertEqual((staged / "CHANGELOG.md").read_bytes(), (ca / "CHANGELOG.md").read_bytes())
             self.assertEqual((staged / "CHANGELOG.pi-port.md").read_bytes(), (root / "CHANGELOG.md").read_bytes())
             self.assertEqual((staged / "LICENSE.get-east-asian-width").read_text(), "width table license")
+            self.assertEqual((staged / "LICENSE.partial-json").read_text(), "pi-ai license")
+            self.assertEqual((staged / "LICENSE.typebox").read_text(), "typebox license")
             self.assertTrue((staged / "NOTICE").read_text().count("dennisonbertram"))
             a1 = pkg.write_archive(staged, staged.name, "x86_64-unknown-linux-gnu", out)
             h1 = pkg.sha256_file(a1); a1.rename(root / "a1.tgz")

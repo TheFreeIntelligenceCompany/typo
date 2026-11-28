@@ -28,7 +28,7 @@ struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-    delay: Duration,
+    withhold_headers: bool,
     split: Option<usize>,
     hold: Duration,
 }
@@ -39,7 +39,7 @@ impl Reply {
             status: 200,
             headers: vec![("content-type".into(), "text/event-stream".into())],
             body: body.into().into_bytes(),
-            delay: Duration::ZERO,
+            withhold_headers: false,
             split: None,
             hold: Duration::ZERO,
         }
@@ -49,7 +49,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), "application/json".into())],
             body: body.into().into_bytes(),
-            delay: Duration::ZERO,
+            withhold_headers: false,
             split: None,
             hold: Duration::ZERO,
         }
@@ -58,8 +58,8 @@ impl Reply {
         self.headers.push((name.into(), value.into()));
         self
     }
-    fn delayed(mut self, delay: Duration) -> Self {
-        self.delay = delay;
+    fn without_headers(mut self) -> Self {
+        self.withhold_headers = true;
         self
     }
     fn split(mut self, at: usize, hold: Duration) -> Self {
@@ -230,7 +230,11 @@ fn serve_http(
         .or_else(|| replies.last())
         .cloned()
         .unwrap_or_else(|| Reply::status(500, "{}"));
-    thread::sleep(reply.delay);
+    if reply.withhold_headers {
+        // Keep the connection open until the client cancels its header read.
+        let _ = stream.read(&mut [0]);
+        return;
+    }
     let reason = match reply.status {
         200 => "OK",
         201 => "Created",
@@ -719,16 +723,16 @@ fn upstream_codex_maps_response_incomplete_to_length() {
 fn upstream_codex_times_out_while_waiting_for_response_headers() {
     let server = HttpServer::new(vec![
         Reply::sse(completion_sse("Hello", None, default_usage()))
-            .delayed(Duration::from_millis(500)),
+            .without_headers(),
     ]);
     let (result, _) = execute(
         &server,
         &model("gpt-5.1-codex"),
         "Say hello",
-        &Run::default().timeout(100),
+        &Run::default().timeout(1000),
     );
     let error = result.unwrap_err().to_string();
-    assert_eq!(error, "Codex SSE response headers timed out after 100ms");
+    assert_eq!(error, "Codex SSE response headers timed out after 1000ms");
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -1576,10 +1580,8 @@ fn upstream_codex_reconnects_once_when_websocket_hits_the_connection_limit() {
 fn upstream_codex_falls_back_to_sse_when_websocket_is_idle_before_first_event() {
     let http: Arc<dyn Fn(Request) -> Reply + Send + Sync> =
         Arc::new(|_| Reply::sse(completion_sse("Hello", None, default_usage())));
-    let ws: Arc<WsHandler> = Arc::new(|_, socket, _| {
-        thread::sleep(Duration::from_millis(600));
-        ws_send_completion(socket, "late", "resp_late");
-    });
+    // Accept the upgrade and deliberately send no events.
+    let ws: Arc<WsHandler> = Arc::new(|_, _, _| {});
     let server = CombinedServer::new(http, ws);
     let model = model("gpt-5.1-codex");
     let (result, _) = execute_combined(
@@ -1589,7 +1591,7 @@ fn upstream_codex_falls_back_to_sse_when_websocket_is_idle_before_first_event() 
         &Run::default()
             .transport("auto")
             .session("idle-before")
-            .timeout(200),
+            .timeout(1000),
     );
     let (message, stop) = result.unwrap();
     assert_eq!(stop, "stop");
@@ -1604,8 +1606,7 @@ fn upstream_codex_reports_websocket_idle_timeout_after_stream_starts() {
             socket,
             &object! {type:"response.output_item.added", output_index:0, item:{type:"message", id:"msg_1", role:"assistant", content:[]}},
         );
-        thread::sleep(Duration::from_millis(300));
-        ws_send_completion(socket, "late", "resp_late");
+        // Leave the started stream open, just like the pinned mock WebSocket.
     });
     let server = CombinedServer::new(Arc::new(no_http), ws);
     let model = model("gpt-5.1-codex");
@@ -1614,16 +1615,12 @@ fn upstream_codex_reports_websocket_idle_timeout_after_stream_starts() {
         &model,
         "Say hello",
         &Run::default()
-            .transport("websocket")
+            .transport("auto")
             .session("idle-after")
-            .timeout(30),
+            .timeout(1000),
     );
     let error = result.unwrap_err().to_string();
-    assert!(
-        error.contains("WebSocket idle timeout after 30ms")
-            || error.contains("WebSocket operation timed out"),
-        "{error}"
-    );
+    assert_eq!(error, "WebSocket idle timeout after 1000ms");
     assert_eq!(server.http_requests().len(), 0);
 }
 

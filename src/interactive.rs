@@ -993,7 +993,9 @@ fn viewport_messages(agent: &Agent) -> Vec<(bool, String)> {
     agent
         .extension_commands()
         .terminal_header()
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            agent.settings.show_startup_header.then(|| builtin_header(agent)).into_iter().collect()
+        })
         .into_iter()
         .map(|line| (false, line))
         .chain(startup::details(agent))
@@ -1015,10 +1017,7 @@ fn write_debug_log(
     let mut rows = if let Some(scrolled) = editor.scrolled_transcript() {
         scrolled
     } else {
-        let mut sections = viewport_messages(agent);
-        if !fullscreen && agent.settings.show_startup_header {
-            sections.insert(0, (false, builtin_header(agent)));
-        }
+        let sections = viewport_messages(agent);
         let mut rows = Vec::new();
         for (_, section) in sections {
             rows.extend(
@@ -1205,7 +1204,7 @@ pub fn run(
         };
         println!("Model scope: {}{hint}", printable(&models));
     }
-    if agent.settings.show_startup_header {
+    if !fullscreen && agent.settings.show_startup_header {
         println!("{}", builtin_header(&agent));
     }
     if !fullscreen {
@@ -1425,13 +1424,7 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::RefreshHeader => {
-                                let mut document = viewport_messages(&agent);
-                                if agent.settings.show_startup_header
-                                    && agent.extension_commands().terminal_header().is_none()
-                                {
-                                    document.insert(0, (false, builtin_header(&agent)));
-                                }
-                                if let Err(e) = editor.update_header(document) {
+                                if let Err(e) = editor.update_header(viewport_messages(&agent)) {
                                     eprintln!("{}", printable(&e.to_string()));
                                 }
                             }

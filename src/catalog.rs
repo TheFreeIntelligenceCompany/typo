@@ -866,20 +866,7 @@ pub(crate) fn extension_registry_snapshot(
             if key.starts_with('!') {
                 status = object! {configured:true,source:"models_json_command"};
             } else {
-                static ENV_REFERENCE: std::sync::LazyLock<regex_lite::Regex> =
-                    std::sync::LazyLock::new(|| {
-                        regex_lite::Regex::new(
-                            r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}|\$([A-Za-z_][A-Za-z_0-9]*)",
-                        )
-                        .unwrap()
-                    });
-                let mut names = Vec::new();
-                for cap in ENV_REFERENCE.captures_iter(key) {
-                    let name = cap.get(1).or_else(|| cap.get(2)).unwrap().as_str();
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
-                }
+                let names = crate::connection::config_env_names(key);
                 if names.is_empty() {
                     status = object! {configured:true,source:if registrations[id]["apiKey"].is_string() {"fallback"} else {"models_json_key"}};
                 } else if crate::connection::configured(key, &Value::Null) {
@@ -903,6 +890,12 @@ pub(crate) fn extension_registry_snapshot(
             }
         });
         providers[id] = object! {name:name, configured:configured, oauth:oauth, builtin:builtin, status:status};
+        if let Some(spec) = cfg["apiKey"].as_str().filter(|spec| !spec.starts_with('!')) {
+            let names = crate::connection::config_env_names(spec);
+            if !names.is_empty() {
+                providers[id]["configEnvNames"] = names.into();
+            }
+        }
         if copilot_models(id, stored, registry.api_key(id).is_some()).is_some() {
             providers[id]["availableModelIds"] = stored["availableModelIds"].clone();
         }
@@ -1275,7 +1268,7 @@ fn refresh_network_credential(
         )
         .map(Some);
     }
-    let Some(result) = provider_auth_result(provider, registry, cancel)? else {
+    let Some(result) = provider_auth_result(provider, registry, cancel, &Value::Null)? else {
         return Ok(None);
     };
     let mut credential = object! {type:"api_key"};

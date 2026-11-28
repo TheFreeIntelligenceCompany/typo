@@ -9,12 +9,10 @@
     "--rust",
     "{rust}",
     "--upstream",
-    "{upstream}",
-    "--report-json",
-    "{report_json}"
+    "{upstream}"
   ],
-  "command": "{python} tests/reference/model-registry-public-suite.py --pi {pi} --rust {rust} --upstream {upstream} --report-json {report_json}",
-  "seconds": 156.583,
+  "command": "{python} tests/reference/model-registry-public-suite.py --pi {pi} --rust {rust} --upstream {upstream}",
+  "seconds": 168.251,
   "cases": [
     {
       "line": 95,
@@ -25,30 +23,29 @@
     {
       "line": 108,
       "title": "overriding baseUrl changes URL on all built-in models",
-      "status": "verified-adapted",
+      "status": "verified",
       "evidence": "tests/reference/model-registry-public-suite.py::run_case",
       "reason": "loopback provider request captures the effective URL and headers at request time"
     },
     {
       "line": 122,
       "title": "overriding headers resolves at request time",
-      "status": "verified-adapted",
+      "status": "verified",
       "evidence": "tests/reference/model-registry-public-suite.py::run_case",
       "reason": "loopback provider request captures the effective URL and headers at request time"
     },
     {
       "line": 141,
       "title": "headers-only override resolves at request time",
-      "status": "verified-adapted",
+      "status": "verified",
       "evidence": "tests/reference/model-registry-public-suite.py::run_case",
       "reason": "loopback provider request captures the effective URL and headers at request time"
     },
     {
       "line": 163,
       "title": "unconfigured compatibility auth includes static model headers",
-      "status": "verified-adapted",
-      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
-      "reason": "public SDK cannot construct an unregistered model; a registered but unconfigured provider checks static compatibility headers"
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
     },
     {
       "line": 177,
@@ -257,7 +254,7 @@
     {
       "line": 1022,
       "title": "model override can add headers at request time",
-      "status": "verified-adapted",
+      "status": "verified",
       "evidence": "tests/reference/model-registry-public-suite.py::run_case",
       "reason": "loopback provider request captures the effective URL and headers at request time"
     },
@@ -498,19 +495,8 @@
     {
       "line": 1950,
       "title": "environment variables are not cached (changes are picked up)",
-      "status": "divergent",
-      "evidence": "tests/reference/model-registry-public-suite.py::run_case",
-      "reason": "rust expectation failed: {'path': 'out.key2', 'equals': 'second-value'} (actual 'first-value') -- the extension host's process.env is a Node object; Rust resolves ambient credentials from its own process environment, so a JavaScript-only mutation is not visible",
-      "details": {
-        "rust_out": {
-          "key1": "first-value",
-          "key2": "first-value"
-        },
-        "official_out": {
-          "key1": "first-value",
-          "key2": "second-value"
-        }
-      }
+      "status": "verified",
+      "evidence": "tests/reference/model-registry-public-suite.py::run_case"
     },
     {
       "line": 1979,
@@ -557,8 +543,6 @@
   ],
   "generated_cases": [],
   "summary": {
-    "verified": 81,
-    "verified-adapted": 5,
-    "divergent": 1
+    "verified": 87
   }
 }

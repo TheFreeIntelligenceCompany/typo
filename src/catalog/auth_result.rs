@@ -78,6 +78,7 @@ pub(crate) fn provider_auth_result(
     id: &str,
     registry: &ProviderRegistrations,
     cancel: &Cancellation,
+    host_env: &Value,
 ) -> Result<Option<Value>, Error> {
     if cancel.aborted() {
         return Err("Request was aborted".into());
@@ -141,7 +142,21 @@ pub(crate) fn provider_auth_result(
         let key = match (runtime, stored, configured) {
             (Some(key), _, _) => Some(key.to_owned()),
             (_, Some(key), _) => Some(key),
-            (_, _, Some(spec)) => Some(if registered {
+            (_, _, Some(spec)) => Some(if host_env.is_object() && !spec.starts_with('!') {
+                let lookup = |name: &str| {
+                    host_env[name].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
+                };
+                if registered {
+                    let missing: Vec<_> = crate::connection::config_env_names(spec)
+                        .into_iter().filter(|name| lookup(name).is_none()).collect();
+                    if !missing.is_empty() {
+                        return Err(crate::connection::missing_environment(
+                            &format!("API key for provider \"{id}\""), &missing,
+                        ));
+                    }
+                }
+                crate::connection::expand_environment_by(spec, lookup)?
+            } else if registered {
                 crate::connection::resolve_described(
                     spec,
                     &Value::Null,

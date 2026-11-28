@@ -2119,6 +2119,12 @@ async function resolveNativeAuth(name) {
     } catch {}
     return undefined;
 }
+function providerAuthOperation(provider) {
+    const names = registryProviders[provider]?.configEnvNames;
+    const values = names?.length ? Object.fromEntries(names.map(name => [name, process.env[name] ?? null])) : undefined;
+    return registryOperation("models.getProviderAuth",provider,values);
+}
+
 function modelRegistry() {
     const ofType = (type,provider,available = false) => {
         const result = [];
@@ -2195,14 +2201,14 @@ function modelRegistry() {
             const native = await resolveNativeAuth(provider);
             if (native !== undefined) return native;
             if (registeredNativeProvider(provider)) return undefined;
-            return (await registryOperation("models.getProviderAuth",provider)) ?? undefined;
+            return (await providerAuthOperation(provider)) ?? undefined;
         },
         async getApiKeyForProvider(provider) {
             const native = await resolveNativeAuth(provider);
             if (native !== undefined) return native.auth?.apiKey;
             if (registeredNativeProvider(provider)) return undefined;
             try {
-                return (await registryOperation("models.getProviderAuth",provider))?.auth.apiKey;
+                return (await providerAuthOperation(provider))?.auth.apiKey;
             } catch {
                 return undefined;
             }

@@ -98,7 +98,7 @@ pub fn configured(spec: &str, vars: &Value) -> bool {
     spec.starts_with('!') || expand_environment(spec, vars).is_ok()
 }
 
-fn config_env_names(spec: &str) -> Vec<String> {
+pub(crate) fn config_env_names(spec: &str) -> Vec<String> {
     let identifier_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
     let identifier_char = |b: u8| identifier_start(b) || b.is_ascii_digit();
     let bytes = spec.as_bytes();
@@ -173,23 +173,17 @@ pub(crate) fn resolve_described(
                 .into());
             }
             let missing = missing_env_names(spec, vars);
-            if missing.len() == 1 {
-                return Err(format!(
-                    "Failed to resolve {description} from environment variable: {}",
-                    missing[0]
-                )
-                .into());
-            }
-            if missing.len() > 1 {
-                return Err(format!(
-                    "Failed to resolve {description} from environment variables: {}",
-                    missing.join(", ")
-                )
-                .into());
+            if !missing.is_empty() {
+                return Err(missing_environment(description, &missing));
             }
             Err(error)
         }
     }
+}
+
+pub(crate) fn missing_environment(description: &str, names: &[String]) -> Error {
+    let source = if names.len() == 1 { "variable" } else { "variables" };
+    format!("Failed to resolve {description} from environment {source}: {}", names.join(", ")).into()
 }
 
 /// `env?.[name] || process.env[name]`, including JavaScript string coercion
@@ -203,6 +197,13 @@ fn environment_value(vars: &Value, name: &str) -> Option<String> {
 }
 
 fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
+    expand_environment_by(spec, |name| environment_value(vars, name))
+}
+
+pub(crate) fn expand_environment_by(
+    spec: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, Error> {
     let identifier_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
     let identifier_char = |b: u8| identifier_start(b) || b.is_ascii_digit();
     let mut value = String::with_capacity(spec.len());
@@ -239,7 +240,7 @@ fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
                 continue;
             }
         };
-        let resolved = environment_value(vars, name)
+        let resolved = lookup(name)
             .ok_or_else(|| format!("Missing environment variable {name}"))?;
         value.push_str(&resolved);
     }

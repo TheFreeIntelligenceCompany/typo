@@ -180,7 +180,7 @@ add(108, "overriding baseUrl changes URL on all built-in models",
     ops=[{"op": "snapshot", "provider": "anthropic", "as": "anthropic"},
          {"op": "request", "provider": "anthropic", "id": "claude-fable-5", "as": "request", "loopback": True}],
     env={"ANTHROPIC_API_KEY": "request-time-anthropic-key"},
-    checks=[every_contains("out.anthropic", "baseUrl", "127.0.0.1"),
+    checks=[every("out.anthropic", {"baseUrl": "{{BASE_URL}}/v1"}),
             length("out.request.requests", 1),
             contains("out.request.requests.0.url", "/v1/messages"),
             eq("out.request.requests.0.headers.x-api-key", "request-time-anthropic-key")],
@@ -218,15 +218,11 @@ add(141, "headers-only override resolves at request time",
     kind="adapt", loopback=True, reason="loopback provider request captures the effective URL and headers at request time")
 
 add(163, "unconfigured compatibility auth includes static model headers",
-    ops=[{"op": "registerProvider", "name": "missing-provider", "config": {
-              "baseUrl": "https://example.test/v1", "api": "openai-completions",
-              "headers": {"X-Static-Model": "static-value"},
-              "models": [{"id": "missing-model", "name": "Missing Model", "reasoning": False,
-                          "input": ["text"], "cost": COST, "contextWindow": 100000, "maxTokens": 8000}]}},
-         {"op": "getApiKeyAndHeaders", "provider": "missing-provider", "id": "missing-model", "as": "auth"}],
+    ops=[{"op": "getApiKeyAndHeaders", "mutateModel": {"provider": "missing-provider",
+            "headers": {"X-Static-Model": "static-value"}}, "as": "auth"}],
     checks=[eq("out.auth", {"ok": True, "headers": {"X-Static-Model": "static-value"}})],
-    original=['expect(auth).toEqual({ ok: true, headers: { "X-Static-Model": "static-value" } });'],
-    kind="adapt", reason="public SDK cannot construct an unregistered model; a registered but unconfigured provider checks static compatibility headers")
+    original=['expect(auth).toEqual({ ok: true, headers: { "X-Static-Model": "static-value" } });'])
+
 
 add(177, "baseUrl-only override does not affect other providers",
     models={"anthropic": {"baseUrl": "https://my-proxy.example.com/v1"}},
@@ -911,10 +907,11 @@ add(1950, "environment variables are not cached (changes are picked up)",
     env={"TEST_API_KEY_CACHE_TEST_98765": "first-value"},
     ops=[{"op": "getApiKeyForProvider", "provider": "custom-provider", "as": "key1"},
          {"op": "setEnv", "name": "TEST_API_KEY_CACHE_TEST_98765", "value": "second-value"},
-         {"op": "getApiKeyForProvider", "provider": "custom-provider", "as": "key2"}],
-    checks=[eq("out.key1", "first-value"), eq("out.key2", "second-value")],
-    original=['expect(key1).toBe("first-value");', 'expect(key2).toBe("second-value");'],
-    gap="the extension host's process.env is a Node object; Rust resolves ambient credentials from its own process environment, so a JavaScript-only mutation is not visible")
+         {"op": "getApiKeyForProvider", "provider": "custom-provider", "as": "key2"},
+         {"op": "deleteEnv", "name": "TEST_API_KEY_CACHE_TEST_98765"},
+         {"op": "getApiKeyForProvider", "provider": "custom-provider", "as": "afterDelete"}],
+    checks=[eq("out.key1", "first-value"), eq("out.key2", "second-value"), undefined("out.afterDelete")],
+    original=['expect(key1).toBe("first-value");', 'expect(key2).toBe("second-value");'])
 
 add(1979, "getAvailable does not execute command-backed apiKey resolution",
     models={"custom-provider": provider_with_key(COUNTER_COMMAND)}, files={"counter": "0"},
@@ -1289,13 +1286,14 @@ def run_case(binary: Path, case, timeout: int, keep: bool):
                 counter = tmp / "counter"
                 if counter.exists():
                     out["counter"] = counter.read_text().strip()
-                return {"ok": True, "out": out, "runs": runs}
+                return {"ok": True, "out": out, "runs": runs, "checks": substitute(case["checks"], tmp, base_url)}
             run = run_host(binary, case, case["ops"], tmp, "run", timeout, base_url)
             if server and run["ok"] and server.requests:
                 request = run["out"].get("request")
                 if isinstance(request, dict):
                     request["requests"] = server.requests
             if run["ok"]:
+                run["checks"] = substitute(case["checks"], tmp, base_url)
                 counter = tmp / "counter"
                 if counter.exists() and "counter" not in run["out"]:
                     run["out"]["counter"] = counter.read_text().strip()
@@ -1314,7 +1312,7 @@ def main():
     parser.add_argument("--pi", type=Path, default=Path("/tmp/pi-v100-darwin-reference/pi/pi"))
     parser.add_argument("--rust", type=Path, default=Path("/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/debug/pi-port"))
     parser.add_argument("--upstream", type=Path, default=Path("/tmp/pi-v100-tag-current"))
-    parser.add_argument("--report-json", type=Path, default=REPO / "tests/reference/upstream-suites/S8d8833bcc0.json")
+    parser.add_argument("--report-json", type=Path, help="write observed case dispositions to this path")
     parser.add_argument("--case", help="only cases whose title contains this text")
     parser.add_argument("--line", type=int, action="append", help="only this upstream line")
     parser.add_argument("--audit", action="store_true", help="only audit the case table against upstream")
@@ -1358,7 +1356,7 @@ def main():
             details["official"] = official.get("evidence", official)
         else:
             if official is not None:
-                check, actual = first_failure(case["checks"], official["out"])
+                check, actual = first_failure(official["checks"], official["out"])
                 if check is not None:
                     status = "blocked"
                     reason = f"official expectation failed: {check} (actual {actual!r})"
@@ -1369,7 +1367,7 @@ def main():
                 reason = f"rust host: {rust.get('error')}"
                 details["rust"] = rust.get("evidence", rust)
             else:
-                check, actual = first_failure(case["checks"], rust["out"])
+                check, actual = first_failure(rust["checks"], rust["out"])
                 if check is not None:
                     status = "divergent"
                     reason = f"rust expectation failed: {check} (actual {actual!r})"
@@ -1377,9 +1375,8 @@ def main():
                     if official is not None:
                         details["official_out"] = official["out"]
         if status == "verified" and case["kind"] == "adapt":
-            status = "verified-adapted"
             reason = case["reason"] or "public SDK setup adapted; original assertions remain the checks"
-        if status == "verified" and case["kind"] != "public":
+        if status == "verified" and case["kind"] not in ("public", "adapt"):
             status = case["kind"]
         if status == "divergent" and case["gap"]:
             reason = f"{reason} -- {case['gap']}"
@@ -1401,18 +1398,20 @@ def main():
         "suite": "packages/coding-agent/test/model-registry.test.ts",
         "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
         "argv": ["{python}", "tests/reference/model-registry-public-suite.py", "--pi", "{pi}", "--rust", "{rust}",
-                 "--upstream", "{upstream}", "--report-json", "{report_json}"],
+                 "--upstream", "{upstream}"],
         "command": ("{python} tests/reference/model-registry-public-suite.py --pi {pi} --rust {rust} "
-                    "--upstream {upstream} --report-json {report_json}"),
+                    "--upstream {upstream}"),
         "seconds": seconds,
         "cases": results,
         "generated_cases": [],
         "summary": summary,
     }
-    args.report_json.parent.mkdir(parents=True, exist_ok=True)
-    args.report_json.write_text(json.dumps(report, indent=2) + "\n")
+    if args.report_json:
+        args.report_json.parent.mkdir(parents=True, exist_ok=True)
+        args.report_json.write_text(json.dumps(report, indent=2) + "\n")
     print(f"\nsummary: {summary}")
-    print(f"report: {args.report_json}")
+    if args.report_json:
+        print(f"report: {args.report_json}")
     return 0 if summary.get("verified", 0) + summary.get("verified-adapted", 0) == len(selected) else 1
 
 

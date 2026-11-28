@@ -1005,7 +1005,7 @@ eval(source.toString('utf8'));"#,
                 }
                 if operation["name"] == "models.getProviderAuth" {
                     let provider = operation["args"][0].as_str().unwrap_or_default();
-                    match crate::catalog::provider_auth_result(provider, &providers, &cancel) {
+                    match crate::catalog::provider_auth_result(provider, &providers, &cancel, &operation["args"][1]) {
                         Ok(result) => reply["result"] = result.into(),
                         Err(error) => {
                             reply["error"] =
@@ -1023,6 +1023,11 @@ eval(source.toString('utf8'));"#,
                     let result = host
                         .sync_registry_snapshot(false, None, Some(&cancel))
                         .and_then(|()| {
+                            // A caller may supply a model with static headers even when
+                            // its provider has no entry in the registry.
+                            if reference["api"].is_string() && reference["provider"].is_string() && reference["id"].is_string() {
+                                return Ok(reference.clone());
+                            }
                             let snapshot = host.registry_snapshot.lock().unwrap();
                             snapshot
                                 .as_ref()

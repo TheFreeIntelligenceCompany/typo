@@ -185,6 +185,31 @@ class Rpc:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+def check_project_trust(binary: Path):
+    with tempfile.TemporaryDirectory(prefix="pi-project-trust-") as tmp:
+        root = Path(tmp).resolve()
+        cwd, agent = root / "project", root / "agent"
+        extensions = cwd / ".pi" / "extensions"
+        extensions.mkdir(parents=True)
+        agent.mkdir()
+        (extensions / "flag.ts").write_text(
+            'export default pi => pi.registerFlag("project-probe", {type:"boolean"});'
+        )
+        policy = root / "policy.mjs"
+        env = {"PATH": os.environ["PATH"], "HOME": str(root), "PI_CODING_AGENT_DIR": str(agent)}
+        for decision, saved, visible in [("yes", False, True), ("no", True, False),
+                                          ("undecided", True, True), ("undecided", False, False),
+                                          (True, True, False)]:
+            store = agent / "trust.json"
+            store.write_text(json.dumps({str(cwd): saved}))
+            policy.write_text('export default pi => pi.on("project_trust", () => (' +
+                              json.dumps({"trusted": decision}) + '));')
+            run = subprocess.run([binary, "--offline", "--help", "-e", policy], cwd=cwd, env=env,
+                                 capture_output=True, text=True, timeout=30, check=True)
+            assert ("--project-probe" in run.stdout) == visible, (binary, decision, saved, run.stderr)
+            assert json.loads(store.read_text()) == {str(cwd): saved}
+
+
 def observations(path: Path) -> list[dict]:
     if not path.exists():
         return []
@@ -436,7 +461,9 @@ def main() -> int:
             if match:
                 shortcut_checks[match.group(1)] = "ok"
 
+    check_project_trust(args.rust)
     if args.pi:
+        check_project_trust(args.pi)
         rpc_boundary(args.pi)
         rpc_fork(args.pi)
     boundary = rpc_boundary(args.rust)

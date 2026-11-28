@@ -40,7 +40,7 @@ function invoke(request) {
         const env = { ...process.env, PI_CODING_AGENT_DIR: request.agent, HOME: request.agent,
             PI_OFFLINE: "1", PI_EXTENSIONS_DISCOVERY_REQUEST: requestPath };
         delete env.NODE_TEST_CONTEXT;
-        const child = spawnSync(rustTests, ["--exact", "extensions::upstream_suite_adapter::run", "--nocapture"], {
+        const child = spawnSync(rustTests, ["--ignored", "--exact", "extensions::upstream_suite_adapter::run", "--nocapture"], {
             env, stdio: "pipe", encoding: "utf8", timeout: 60000,
         });
         if (child.error) throw child.error;

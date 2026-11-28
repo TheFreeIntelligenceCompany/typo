@@ -2925,10 +2925,9 @@ mod upstream_suite_adapter {
     }
 
     #[test]
+    #[ignore = "invoked with fixture input by extensions-discovery-suite.py"]
     fn run() {
-        let Ok(request_path) = std::env::var("PI_EXTENSIONS_DISCOVERY_REQUEST") else {
-            return;
-        };
+        let request_path = std::env::var("PI_EXTENSIONS_DISCOVERY_REQUEST").unwrap();
         let request = json::parse(&fs::read_to_string(&request_path).unwrap()).unwrap();
         let output = request["output"].as_str().unwrap();
         let result = run_request(&request).unwrap();

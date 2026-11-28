@@ -1,0 +1,199 @@
+{
+  "suite": "packages/ai/test/providers.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "seconds": 11.494,
+  "argv": [
+    "{python}",
+    "tests/reference/providers-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "line": 56,
+      "title": "builtinModels registers every builtin provider with models",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 79,
+      "title": "returns empty results for unknown provider ids",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 94,
+      "title": "stores native constrained-sampling capabilities in model metadata",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 105,
+      "title": "keeps the conservative resize profile on every vision model",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 115,
+      "title": "records known direct-provider image request limits",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 134,
+      "title": "does not infer image limits from gateway API compatibility",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 139,
+      "title": "uses models.dev effort levels for Google thinking models",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 162,
+      "title": "enables mid-conversation system messages only for verified models",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 221,
+      "title": "routes proxied tool changes through verified transports only",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 263,
+      "title": "uses official Kimi K3 pricing for Moonshot providers",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 275,
+      "title": "uses API-equivalent implied pricing for Kimi Coding subscription models",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 287,
+      "title": "resolves Anthropic bearer auth from env with auth token precedence",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 303,
+      "title": "preserves Anthropic OAuth token precedence over the API key",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 314,
+      "title": "runs provider-owned Bedrock bearer token and AWS profile login flows",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 349,
+      "title": "reports bedrock as configured from ambient AWS credentials without an api key",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 363,
+      "title": "requires Cloudflare Workers AI account config and returns scoped env",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 378,
+      "title": "requires Cloudflare AI Gateway account and gateway config and returns scoped env headers",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 408,
+      "title": "runs provider-owned Vertex API key and ADC login flows",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 452,
+      "title": "resolves vertex via ADC file plus project and location",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 477,
+      "title": "prefers the stored credential key and falls back through env vars in order",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 495,
+      "title": "login prompts for a secret and returns an api-key credential",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 538,
+      "title": "lazily exposes only declared deferred capabilities",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 563,
+      "title": "dispatches on model.api for mixed-API providers",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 579,
+      "title": "merges provider-resolved env into stream options",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 620,
+      "title": "applies resolved request options to deferred fetch and cancellation",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 695,
+      "title": "produces a stream error for a model whose api has no implementation",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 707,
+      "title": "lets a newer dynamic refresh bypass and supersede older network work",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 755,
+      "title": "streams queued responses through a Models collection",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 768,
+      "title": "submits, polls, and redeems deferred responses",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    },
+    {
+      "line": 801,
+      "title": "records cancellation and returns deferred fetch failures in-band",
+      "status": "verified",
+      "evidence": "tests/reference/providers-suite.py::main"
+    }
+  ],
+  "generated_cases": [],
+  "command": "{python} tests/reference/providers-suite.py --upstream {upstream} --pi {pi} --rust {rust}"
+}

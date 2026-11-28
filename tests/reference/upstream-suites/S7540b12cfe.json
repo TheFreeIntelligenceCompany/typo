@@ -12,7 +12,7 @@
     "{rust}"
   ],
   "command": "{python} tests/reference/tui-editor-sdk.py --upstream {upstream} --pi {pi} --rust {rust}",
-  "seconds": 9.1,
+  "seconds": 5.4,
   "surface": "public new Editor() from @earendil-works/pi-tui",
   "production_path": "vendor/pi-tui/editor.mjs (Pi 1.0.0 components/editor.ts + autocomplete.ts + components/select-list.ts) with vendor/pi-tui/text.mjs, vendor/pi-tui/keys.mjs and the host shared keybinding manager",
   "oracle": {
@@ -3121,7 +3121,7 @@
       "evidence": "tests/reference/tui-editor-sdk.py::public surface probe"
     },
     {
-      "title": "extra: public wordWrapLine splits on the pinned boundaries",
+      "title": "extra: wordWrapLine is private and splits on the pinned boundaries",
       "dependencies": [
         "wrap"
       ],
@@ -3150,12 +3150,11 @@
     "The oracle is the unmodified pinned suite: node --test --test-reporter=tap reports 192 literal cases, all passing with no skips or todo entries.",
     "All 192 cases are replayed unchanged except for import specifiers; new Editor() is the public class exported by the host's @earendil-works/pi-tui module.",
     "The component is the Pi 1.0.0 editor, autocomplete provider and select list with TypeScript types stripped. KillRing, UndoStack, word navigation and fuzzy matching are the existing private helpers in the host bundle; width and key helpers reuse vendor/pi-tui/text.mjs and vendor/pi-tui/keys.mjs.",
-    "Pi's @earendil-works/pi-tui does not export wordWrapLine, so the Pi run resolves it from the pinned source file as an oracle. Rust exports the real public wordWrapLine port.",
+    "Both public packages hide wordWrapLine. Its direct internal tests import the pinned source on Pi and the checked-in Rust extension bundle with a test-only export on Rust.",
     "test-themes.ts uses chalk only for presentation. All assertions strip ANSI codes or supply their own borderColor, so the harness uses identity styling; it does not change any assertion.",
     "The test TUI is a two-method shim because Editor only touches tui.requestRender() and tui.terminal.rows. No production TUI class is reimplemented for this receipt.",
     "setTimeout/clearTimeout debounce is driven by a deterministic tick queue matching the two t.mock.timers calls in the upstream autocomplete cases.",
-    "This receipt is separate from S7c1a0a9c6f.json, which records the native Rust editor replay for the same suite. CustomEditor still delegates ordinary editing keys to the native editor; a plain public Editor runs the JavaScript component.",
-    "No edits to main; the vendored module, manifest order and this evidence live only on the assignment branch."
+    "This receipt is separate from S7c1a0a9c6f.json, which records the native Rust editor replay for the same suite. CustomEditor still delegates ordinary editing keys to the native editor; a plain public Editor runs the JavaScript component."
   ],
   "generated_cases": []
 }

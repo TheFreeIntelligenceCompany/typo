@@ -78,6 +78,7 @@ editor = editor.slice(editor.indexOf("const graphemeSegmenter"));
 editor = editor
     .replace(/^const graphemeSegmenter = [^\n]*\n/m, "")
     .replace(/^const wordSegmenter = [^\n]*\n/m, "");
+editor = editor.replace("export function wordWrapLine(", "function wordWrapLine(");
 editor = editor.replace(/\bSelectList\b/g, "EditorSelectList");
 
 const header = `// Pi 1.0.0 packages/tui/src/components/editor.ts, packages/tui/src/autocomplete.ts
@@ -90,5 +91,6 @@ const header = `// Pi 1.0.0 packages/tui/src/components/editor.ts, packages/tui/
 
 `;
 
-writeFileSync(out, header + nodeImports + "\n\n" + selectList + "\n" + autocomplete + "\n" + editor);
+const bundle = header + nodeImports + "\n\n" + selectList + "\n" + autocomplete + "\n" + editor;
+writeFileSync(out, bundle.replace(/[ \t]+$/gm, ""));
 console.log(`wrote ${out}`);

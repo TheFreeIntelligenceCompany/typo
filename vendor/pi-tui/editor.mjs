@@ -11,7 +11,7 @@ import * as __piNodeFs from "node:fs";
 import * as __piNodeOs from "node:os";
 import * as __piNodePath from "node:path";
 
-                                                                               
+
 
 const DEFAULT_PRIMARY_COLUMN_WIDTH = 32;
 const PRIMARY_COLUMN_GAP = 2;
@@ -20,33 +20,33 @@ const MIN_DESCRIPTION_WIDTH = 10;
 const normalizeToSingleLine = (text        )         => text.replace(/[\r\n]+/g, " ").trim();
 const clamp = (value        , min        , max        )         => Math.max(min, Math.min(value, max));
 
-                             
-	              
-	              
-	                     
- 
 
-                                  
-	                                         
-	                                       
-	                                      
-	                                     
-	                                  
- 
 
-                                                   
-	             
-	                 
-	                    
-	                 
-	                    
- 
 
-                                          
-	                               
-	                               
-	                                                                        
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 class EditorSelectList                      {
 	        items               = [];
@@ -525,58 +525,58 @@ async function walkDirectoryWithFd(
 	});
 }
 
-                                   
-	              
-	              
-	                     
- 
 
-                                   
 
-                               
-	             
-	                     
-	                      
-	                                                        
-	                                                      
-	                                                                                      
- 
 
-                                          
-	                          
-	                                                                    
- 
 
-                                       
-	                                                                                  
-	                             
 
-	                                                                
-	                                           
-	               
-		                
-		                   
-		                  
-		                                                  
-	                                           
 
-	                          
-	                                           
-	                
-		                
-		                   
-		                  
-		                       
-		               
-	    
-		                
-		                   
-		                  
-	  
 
-	                                                                      
-	                                                                                              
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // Combined provider that handles both slash commands and file paths
 export class CombinedAutocompleteProvider                                 {
@@ -1216,11 +1216,11 @@ function segmentWithMarkers(
  * Represents a chunk of text for word-wrap layout.
  * Tracks both the text content and its position in the original line.
  */
-                            
-	             
-	                   
-	                 
- 
+
+
+
+
+
 
 /**
  * Split a line into word-wrapped chunks.
@@ -1233,7 +1233,7 @@ function segmentWithMarkers(
  *                       When omitted the default Intl.Segmenter is used.
  * @returns Array of chunks with text and position information
  */
-export function wordWrapLine(line        , maxWidth        , preSegmented                     )              {
+function wordWrapLine(line        , maxWidth        , preSegmented                     )              {
 	if (!line || maxWidth <= 0) {
 		return [{ text: "", startIndex: 0, endIndex: 0 }];
 	}
@@ -1328,34 +1328,34 @@ export function wordWrapLine(line        , maxWidth        , preSegmented       
 }
 
 // Kitty CSI-u sequences for printable keys, including optional shifted/base codepoints.
-                       
-	                
-	                   
-	                  
- 
+
+
+
+
+
 
 /** Undo snapshot: editor text state plus the paste registry. */
-                          
-	                   
-	                            
-	                     
- 
 
-                      
-	             
-	                   
-	                   
- 
 
-                              
-	                                     
-	                            
- 
 
-                                
-	                  
-	                                
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const SLASH_COMMAND_SELECT_LIST_LAYOUT                          = {
 	minPrimaryColumnWidth: 12,

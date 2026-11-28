@@ -26,6 +26,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import tempfile
 import time
 
 from reconcile_upstream_cases import extract_cases, PI_REVISION
@@ -39,11 +40,8 @@ REGISTER = r"""
 import * as tui from "@earendil-works/pi-tui";
 const {Editor, CombinedAutocompleteProvider, visibleWidth, getKeybindings} = tui;
 
-// Pi's bundled @earendil-works/pi-tui does not expose wordWrapLine.  Use the
-// pinned source as the oracle there; Rust exposes its public port and this
-// import never runs.
-const wordWrapLine = tui.wordWrapLine
-    ?? (await import(UPSTREAM_EDITOR_URL)).wordWrapLine;
+// The upstream test imports this helper from a private module.
+const {wordWrapLine} = await import(PRIVATE_HELPER_URL);
 
 class VirtualTerminal {
     constructor(columns, rows) {
@@ -162,7 +160,10 @@ for (const {title, body} of cases) {
     } finally {
         timers.restore();
         for (const cleanup of cleanups.reverse()) {
-            try { cleanup(); } catch (error) { results.at(-1).reason ??= String(error && error.stack || error); }
+            try { await cleanup(); } catch (error) {
+                results.at(-1).status = "divergent";
+                results.at(-1).reason ??= String(error && error.stack || error);
+            }
         }
     }
 }
@@ -195,7 +196,8 @@ addExtra("public Editor uses the shared keybinding table", () => {
     assert.deepStrictEqual(getKeybindings().getKeys("tui.editor.deleteWordBackward"), ["ctrl+w", "alt+backspace"]);
 }, ["component", "key-decoding", "keybindings", "kill-ring"]);
 
-addExtra("public wordWrapLine splits on the pinned boundaries", () => {
+addExtra("wordWrapLine is private and splits on the pinned boundaries", () => {
+    assert.strictEqual("wordWrapLine" in tui, false);
     assert.deepStrictEqual(wordWrapLine("hello world", 7).map(chunk => chunk.text), ["hello ", "world"]);
 });
 
@@ -270,7 +272,7 @@ def case_dependencies(title):
 def extra_dependencies(title):
     if title.startswith("extra: public Editor uses"):
         return ["component", "key-decoding", "keybindings", "kill-ring"]
-    if title.startswith("extra: public wordWrapLine"):
+    if title.startswith("extra: wordWrapLine"):
         return ["wrap"]
     if title.startswith("extra: public CombinedAutocompleteProvider"):
         return ["autocomplete", "select-list"]
@@ -283,15 +285,14 @@ IMPORT_RE = re.compile(r'(?m)^import\s[^\n]*from\s"(?:node:test|\.\.?/)[^"]*";\s
 TYPE_ONLY_RE = re.compile(r"(?m)^\s*import type\s[^\n]*$")
 
 
-def host_source(suite, upstream):
+def host_source(suite, helper):
     body = sdk["strip_types"](suite.read_text())
     body = IMPORT_RE.sub("", body)
     body = TYPE_ONLY_RE.sub("", body)
     if 'from "../' in body or 'from "./' in body:
         raise ValueError("unexpected internal import in pinned suite")
     register = REGISTER.replace(
-        "UPSTREAM_EDITOR_URL",
-        json.dumps((upstream / "packages/tui/src/components/editor.ts").as_uri()),
+        "PRIVATE_HELPER_URL", json.dumps(helper.as_uri()),
     )
     return register + "\n" + body + "\n" + RUN + "\n" + CUSTOM
 
@@ -318,17 +319,24 @@ def main():
     if f"# pass {len(cases)}\n" not in oracle:
         raise ValueError(f"pinned Node runner did not pass all {len(cases)} cases:\n{oracle}")
 
-    text = host_source(suite, upstream)
     results = {}
-    for name, binary in (("Pi", args.pi), ("Rust", args.rust)):
-        rows, _ = sdk["execute"](binary, text, args.timeout)
-        titles = [row["title"] for row in rows]
-        expected = [title for title, _ in cases]
-        if titles[:len(expected)] != expected:
-            raise ValueError(f"{name} registrations differ from the pinned suite")
-        if len(rows) <= len(expected):
-            raise ValueError(f"{name} did not run the extended probes")
-        results[name] = rows
+    repo = HERE.parents[1]
+    modules = json.loads((repo / "src/extensions/modules.json").read_text())
+    with tempfile.TemporaryDirectory() as directory:
+        private_module = Path(directory).resolve() / "editor-helper.mjs"
+        sources = [(repo / path).read_text() for path in modules["renderComponents"]]
+        private_module.write_text("\n".join([*sources, "export {wordWrapLine};"]))
+        for name, binary in (("Pi", args.pi), ("Rust", args.rust)):
+            helper = upstream / "packages/tui/src/components/editor.ts" if name == "Pi" else private_module
+            text = host_source(suite, helper)
+            rows, _ = sdk["execute"](binary, text, args.timeout)
+            titles = [row["title"] for row in rows]
+            expected = [title for title, _ in cases]
+            if titles[:len(expected)] != expected:
+                raise ValueError(f"{name} registrations differ from the pinned suite")
+            if len(rows) <= len(expected):
+                raise ValueError(f"{name} did not run the extended probes")
+            results[name] = rows
 
     report_cases = []
     failed = False
@@ -388,12 +396,11 @@ def main():
                 "The oracle is the unmodified pinned suite: node --test --test-reporter=tap reports 192 literal cases, all passing with no skips or todo entries.",
                 "All 192 cases are replayed unchanged except for import specifiers; new Editor() is the public class exported by the host's @earendil-works/pi-tui module.",
                 "The component is the Pi 1.0.0 editor, autocomplete provider and select list with TypeScript types stripped. KillRing, UndoStack, word navigation and fuzzy matching are the existing private helpers in the host bundle; width and key helpers reuse vendor/pi-tui/text.mjs and vendor/pi-tui/keys.mjs.",
-                "Pi's @earendil-works/pi-tui does not export wordWrapLine, so the Pi run resolves it from the pinned source file as an oracle. Rust exports the real public wordWrapLine port.",
+                "Both public packages hide wordWrapLine. Its direct internal tests import the pinned source on Pi and the checked-in Rust extension bundle with a test-only export on Rust.",
                 "test-themes.ts uses chalk only for presentation. All assertions strip ANSI codes or supply their own borderColor, so the harness uses identity styling; it does not change any assertion.",
                 "The test TUI is a two-method shim because Editor only touches tui.requestRender() and tui.terminal.rows. No production TUI class is reimplemented for this receipt.",
                 "setTimeout/clearTimeout debounce is driven by a deterministic tick queue matching the two t.mock.timers calls in the upstream autocomplete cases.",
                 "This receipt is separate from S7c1a0a9c6f.json, which records the native Rust editor replay for the same suite. CustomEditor still delegates ordinary editing keys to the native editor; a plain public Editor runs the JavaScript component.",
-                "No edits to main; the vendored module, manifest order and this evidence live only on the assignment branch.",
             ],
             "generated_cases": [],
         }

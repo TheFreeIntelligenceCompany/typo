@@ -83,9 +83,9 @@ host: [vendor/pi-tui/editor.mjs](../vendor/pi-tui/editor.mjs) concatenates
 with types stripped, and reuses `vendor/pi-tui/text.mjs`,
 `vendor/pi-tui/keys.mjs` and the host keybinding table.
 [tui-editor-sdk.py](../tests/reference/tui-editor-sdk.py) replays all 192
-literal upstream cases through that public import on official Pi and on the
-Rust extension host; both report 192 verified plus five public-surface probes
-(candidate receipt
+literal upstream cases on both extension hosts. Tests that directly import the
+private wrapping helper use the pinned module on Pi and a test-only export
+of the bundled helper on Rust. Five supplemental probes also run. (See
 [S7540b12cfe.json](../tests/reference/upstream-suites/S7540b12cfe.json)).
 [tests/fixtures/extension_public_editor.py](../tests/fixtures/extension_public_editor.py)
 drives the real Rust CLI with a subclass of the public `Editor`, proving the

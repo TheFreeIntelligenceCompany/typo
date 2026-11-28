@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Rerun coordinator-reviewed Pi suites in parallel against one shared Rust build."""
+"""Rerun coordinator-reviewed Pi suites in parallel against one shared Rust build.
+
+A report may declare the host platform its evidence needs (for example a real X11
+display). Such a suite is skipped with exit 0 and zero counted literals on any
+other host instead of being run without its evidence.
+"""
 import argparse
 import concurrent.futures
 import json
@@ -56,6 +61,14 @@ def main():
         parser.error("unreviewed suite ID: use --candidate in the worker checkout")
     count_key = "candidate_literals" if args.candidate else "verified_literals"
     reports = {label: json.loads((report_dir / f"{label}.json").read_text()) for label in ids}
+
+    def platform_mismatch(report):
+        # A report may declare the host platform its evidence needs (for example a
+        # real X11 display). Counting it anywhere else would fabricate evidence, so
+        # the suite is skipped here and contributes zero literals.
+        required = report.get("platform")
+        return required if required and required != sys.platform else None
+
     upstream = args.upstream.resolve(strict=True)
     revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
     if any(r["pin"] != revision for r in reports.values()):
@@ -67,7 +80,8 @@ def main():
         parser.error("upstream suite files differ from their pinned sources")
     args.output.mkdir(exist_ok=True, parents=True)
     values = {"upstream": str(upstream), "pi": str(args.pi.resolve(strict=True)), "python": sys.executable}
-    commands = [arg for r in reports.values() for arg in (r["argv"] + (r.get("live_argv", []) if args.live else []))]
+    commands = [arg for r in reports.values() if not platform_mismatch(r)
+                for arg in (r["argv"] + (r.get("live_argv", []) if args.live else []))]
     for name, command in [("rust", ["build"]), ("rust_tests", ["test", "--no-run"])]:
         if "{" + name + "}" in commands:
             values[name] = cargo_binary(command, repo)
@@ -75,6 +89,15 @@ def main():
 
     def run(label):
         report = reports[label]
+        required = platform_mismatch(report)
+        if required:
+            log = args.output / f"{label}.log"
+            log.write_text(
+                f"skipped: {report['suite']} requires {required}; this host is "
+                f"{sys.platform}. Zero literals are counted for this suite here.\n"
+            )
+            return {"id": label, "suite": report["suite"], "exit": 0, count_key: 0,
+                    "seconds": 0.0, "log": log.name, "skipped_platform": required}
         command = [part.format(**values, suite=str(upstream / report["suite"])) for part in report["argv"]]
         log = args.output / f"{label}.log"
         began = time.monotonic()

@@ -214,6 +214,7 @@ pub struct Agent {
     pub connection: Option<Connection>,
     pub scope: Vec<crate::model_scope::ScopedModel>,
     pub(crate) footer_provider_count: usize,
+    pub(crate) model_fallback_message: Option<String>,
     pub(crate) anthropic_warning: Option<String>,
     pub(crate) anthropic_warning_at: Option<usize>,
     pub settings: AgentSettings,
@@ -814,7 +815,7 @@ impl Agent {
                 args.provider.as_deref(),
                 model,
                 args.thinking.as_deref(),
-            )?;
+            ).map_err(|error| format!("Error: {error}"))?;
             if selected.fallback_template.is_some() {
                 eprintln!(
                     "Warning: Model \"{}\" not found for provider \"{}\". Using custom model id.",
@@ -841,6 +842,7 @@ impl Agent {
             .as_ref()
             .filter(|_| existing)
             .and_then(session::Session::thinking);
+        let mut model_fallback_message = None;
         let selected = if let Some(m) = cli.as_ref() {
             Some((m.provider.clone(), m.id.clone()))
         } else if let Some(m) = initial {
@@ -871,7 +873,7 @@ impl Agent {
                     .as_ref()
                     .map(|(p, id)| format!(". Using {p}/{id}"))
                     .unwrap_or_default();
-                eprintln!("Warning: Could not restore model {p}/{id}{fallback}");
+                model_fallback_message = Some(format!("Could not restore model {p}/{id}{fallback}"));
             }
             chosen
         };
@@ -911,12 +913,16 @@ impl Agent {
             })
             .transpose()?;
         let effective_level = connection.as_ref().map_or("off", |c| c.thinking);
-        let record_thinking = saved != Some(effective_level);
+        let saved_level_missing = saved.is_none();
+        let cli_thinking = args.thinking.is_some() || cli.as_ref().is_some_and(|model| model.level.is_some());
+        let record_override = cli_thinking && connection.is_some() && saved != Some(effective_level);
         if let Some(s) = session.as_mut() {
             if !existing && let Some(conn) = &connection {
                 s.select_model(&conn.provider, &conn.model)?;
             }
-            if record_thinking {
+            if !existing || record_override
+                || (saved_level_missing && !s.branch_entries().any(|e| e["type"] == "thinking_level_change"))
+            {
                 s.record_thinking(effective_level)?;
             }
         }
@@ -967,6 +973,7 @@ impl Agent {
             connection,
             scope,
             footer_provider_count: 0,
+            model_fallback_message,
             anthropic_warning: None,
             anthropic_warning_at: None,
             cache_warmer: Default::default(),

@@ -272,5 +272,8 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
         }
         rows.push((false, lines.join("\n")));
     }
+    if let Some(message) = &agent.model_fallback_message {
+        rows.push((false, format!("Warning: {}", printable(message))));
+    }
     rows
 }

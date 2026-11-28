@@ -984,7 +984,7 @@ impl Registry {
         let mut auto = None;
         if builtin_enabled && replacement.is_none() {
             auto = list::load_scopes(
-                &resources.agent, &resources.cwd, resources.trusted, &mut servers, &mut errors,
+                &resources.agent, &resources.cwd, resources.trusted, &mut servers, &mut registry.status_errors,
             );
             let configured = servers
                 .iter()
@@ -1044,7 +1044,7 @@ impl Registry {
                 .push(search::definition())
                 .expect("tool definitions array");
         }
-        registry.status_errors.clone_from(&errors);
+        registry.status_errors.extend(errors.iter().cloned());
         registry.connect_servers(
             servers.into_iter().enumerate().collect(),
             definitions,

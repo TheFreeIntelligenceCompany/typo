@@ -112,6 +112,226 @@ impl Drop for ProgressIndicator {
     }
 }
 
+/// Lifetime of the inference a print session's original prompt is awaiting.
+/// A competing hook that completes while this is active is rejected instead
+/// of starting another turn, even when the provider transport is blocked.
+///
+/// The lifetime and the competing hook's outcome share one lock: a watcher
+/// publishes its result and decides collision in the same critical section, so
+/// the reader can never observe the result before the decision. Each competing
+/// print invocation claims a new epoch, and the invocation guard disarms it on
+/// drop, so a hook that outlives its run cannot reject a later prompt.
+#[derive(Default)]
+pub(crate) struct PrintRun {
+    state: Mutex<PrintRunState>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RequestPhase {
+    /// No provider request has begun for the winning inference.
+    #[default]
+    Idle,
+    /// Request headers and payload are being assembled; the pre-send hook has
+    /// not started yet. A rejection here still lets the selected winner send.
+    BeforeHook,
+    /// The `before_provider_request` hook is held before dispatch.
+    InHook,
+    /// The pre-send hook has returned; the transport is dispatching.
+    Ready,
+}
+
+#[derive(Default)]
+struct PrintRunState {
+    epoch: u64,
+    armed: bool,
+    active: bool,
+    rejected: bool,
+    /// A rejection observed before the request started still lets the already
+    /// selected winner dispatch; the run is discarded after the response.
+    allow_send: bool,
+    request: RequestPhase,
+    late: Option<Result<Value, String>>,
+}
+
+/// What a competing hook's completion means for the invocation it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrintCompletion {
+    /// The hook completed while the winning inference still owned the agent.
+    Rejected,
+    /// The hook completed after the winning inference finished; it runs next.
+    Deferred,
+    /// The invocation already ended, so this completion must not affect it.
+    Stale,
+}
+
+impl PrintRun {
+    /// Claim a fresh print invocation. Watchers from earlier invocations are
+    /// stale from this point on and cannot publish or abort anything. The
+    /// guard disarms the invocation on every return path, including early
+    /// errors, so a hook that outlives its run cannot reject a later prompt.
+    pub(crate) fn begin(run: &Arc<PrintRun>) -> PrintRunGuard {
+        let epoch = begin_run(run);
+        PrintRunGuard {
+            run: run.clone(),
+            epoch,
+        }
+    }
+    /// Mark the winning inference's lifetime. Unarmed runs (JSON without a
+    /// competing hook, RPC and interactive) keep no lifetime state at all.
+    pub(crate) fn start(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.armed {
+            state.active = true;
+        }
+    }
+    pub(crate) fn finish(&self) {
+        self.state.lock().unwrap().active = false;
+    }
+    pub(crate) fn rejected(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.armed && state.rejected
+    }
+    /// Publish a hook outcome and atomically decide whether it collides with
+    /// the winning run. The reader takes the same outcome only after this.
+    #[cfg(test)]
+    pub(crate) fn complete(&self, epoch: u64, outcome: Result<Value, String>) -> PrintCompletion {
+        self.decide(epoch, outcome).0
+    }
+
+    /// Publish a hook outcome and decide, in the same critical section, whether
+    /// the winner may still dispatch and whether its transport must be aborted.
+    pub(crate) fn decide(
+        &self,
+        epoch: u64,
+        outcome: Result<Value, String>,
+    ) -> (PrintCompletion, bool) {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || state.epoch != epoch {
+            return (PrintCompletion::Stale, false);
+        }
+        state.late = Some(outcome);
+        if !state.active {
+            return (PrintCompletion::Deferred, false);
+        }
+        state.rejected = true;
+        match state.request {
+            // The original hook completed before the winner reached its
+            // provider request. Pi still lets the selected winner dispatch;
+            // its turn is discarded when the rejected run unwinds.
+            RequestPhase::Idle | RequestPhase::BeforeHook => {
+                state.allow_send = true;
+                (PrintCompletion::Rejected, false)
+            }
+            // The rejection landed while the pre-send hook held the request or
+            // after it returned. Dispose the winner before it sends.
+            RequestPhase::InHook | RequestPhase::Ready => (PrintCompletion::Rejected, true),
+        }
+    }
+
+    /// Mark the winning inference as preparing its first provider request.
+    /// Returns false when a competing hook already rejected the run.
+    pub(crate) fn begin_request(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || !state.active {
+            return true;
+        }
+        if state.rejected && !state.allow_send {
+            return false;
+        }
+        state.request = RequestPhase::BeforeHook;
+        true
+    }
+
+    /// Enter the pre-send hook. A rejection that landed while the payload was
+    /// being assembled already allowed this winner to send; one that arrives
+    /// while the hook runs cancels the request.
+    pub(crate) fn enter_request_hook(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || !state.active {
+            return true;
+        }
+        if state.rejected && !state.allow_send {
+            return false;
+        }
+        state.request = RequestPhase::InHook;
+        true
+    }
+
+    /// Mark the pre-send hooks as complete. A rejection that arrived while the
+    /// request was held before dispatch cancels it here; an earlier rejection
+    /// already allowed this winner to send.
+    pub(crate) fn request_ready(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || !state.active {
+            return true;
+        }
+        if state.rejected && !state.allow_send {
+            return false;
+        }
+        state.request = RequestPhase::Ready;
+        true
+    }
+    /// The provider request finished, so a later rejection belongs to the next
+    /// request boundary rather than to the transport that just completed.
+    pub(crate) fn end_request(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.armed && state.active {
+            state.request = RequestPhase::Idle;
+        }
+    }
+    pub(crate) fn take_late(&self) -> Option<Result<Value, String>> {
+        self.state.lock().unwrap().late.take()
+    }
+    /// Whether `epoch` is still the armed invocation. A watcher uses this to
+    /// stop waiting for a hook once its run has been disposed or replaced.
+    pub(crate) fn current(&self, epoch: u64) -> bool {
+        let state = self.state.lock().unwrap();
+        state.armed && state.epoch == epoch
+    }
+    fn end(&self, epoch: u64) {
+        let mut state = self.state.lock().unwrap();
+        if state.epoch != epoch {
+            return;
+        }
+        state.armed = false;
+        state.active = false;
+        state.rejected = false;
+        state.allow_send = false;
+        state.request = RequestPhase::Idle;
+        state.late = None;
+    }
+}
+
+fn begin_run(run: &PrintRun) -> u64 {
+    let mut state = run.state.lock().unwrap();
+    state.epoch += 1;
+    state.armed = true;
+    state.active = false;
+    state.rejected = false;
+    state.allow_send = false;
+    state.request = RequestPhase::Idle;
+    state.late = None;
+    state.epoch
+}
+
+/// Disarms a print invocation on every return path, including early errors.
+pub(crate) struct PrintRunGuard {
+    run: Arc<PrintRun>,
+    epoch: u64,
+}
+
+impl PrintRunGuard {
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+}
+
+impl Drop for PrintRunGuard {
+    fn drop(&mut self) {
+        self.run.end(self.epoch);
+    }
+}
+
 pub struct Events {
     enabled: bool,
     terminal: bool,
@@ -132,6 +352,7 @@ pub struct Events {
     pub(crate) preflight_turns: Option<crate::rpc::PreflightTurns>,
     pub(crate) preflight_turn: bool,
     pub(crate) print_preflight_collisions: usize,
+    pub(crate) print_run: std::sync::Arc<PrintRun>,
     pub(crate) preflight_request: Option<Value>,
     pub queue: Option<crate::rpc::SharedQueue>,
     pub cancel: crate::provider::Cancellation,
@@ -158,6 +379,7 @@ impl Events {
             preflight_turns: None,
             preflight_turn: false,
             print_preflight_collisions: 0,
+            print_run: Default::default(),
             preflight_request: None,
             queue: Some(Default::default()),
             cancel: Default::default(),
@@ -659,5 +881,147 @@ impl Events {
 
     pub fn turn_end(&self, msg: &Value, results: Value) -> Result<(), Error> {
         self.emit(object! {"type":"turn_end",message:msg.clone(),toolResults:results})
+    }
+}
+
+#[cfg(test)]
+mod print_run_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn outcome(text: &str) -> Result<Value, String> {
+        Ok(Value::String(text.to_owned()))
+    }
+
+    #[test]
+    fn print_run_decision_is_atomic_with_the_active_lifetime() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert_eq!(
+            run.complete(epoch, outcome("during")),
+            PrintCompletion::Rejected
+        );
+        assert!(run.rejected());
+        // The same critical section that rejected the hook also published the
+        // outcome the main thread reads when it reports the hook's error.
+        assert!(matches!(run.take_late(), Some(Ok(value)) if value.as_str() == Some("during")));
+        run.finish();
+        assert!(run.rejected());
+    }
+
+    #[test]
+    fn print_run_defers_only_after_the_winner_finished() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        run.finish();
+        assert_eq!(
+            run.complete(epoch, outcome("after")),
+            PrintCompletion::Deferred
+        );
+        assert!(!run.rejected());
+        assert!(matches!(run.take_late(), Some(Ok(value)) if value.as_str() == Some("after")));
+    }
+
+    #[test]
+    fn stale_print_completion_cannot_reject_a_later_invocation() {
+        let run = Arc::new(PrintRun::default());
+        let first = PrintRun::begin(&run);
+        let stale_epoch = first.epoch();
+        let second = PrintRun::begin(&run);
+        let current_epoch = second.epoch();
+        assert_ne!(stale_epoch, current_epoch);
+        // The old guard's drop must not disarm the invocation that replaced it.
+        drop(first);
+        assert!(!run.current(stale_epoch));
+        assert!(run.current(current_epoch));
+        run.start();
+        assert_eq!(
+            run.complete(stale_epoch, outcome("stale")),
+            PrintCompletion::Stale
+        );
+        assert!(!run.rejected());
+        assert!(run.take_late().is_none());
+        assert_eq!(
+            run.complete(current_epoch, outcome("current")),
+            PrintCompletion::Rejected
+        );
+        assert!(run.rejected());
+    }
+
+    #[test]
+    fn rejection_before_the_pre_send_hook_still_allows_the_winner_to_send() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        let (completion, abort) = run.decide(epoch, outcome("idle"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(!abort);
+        assert!(run.rejected());
+        assert!(run.begin_request());
+        assert!(run.enter_request_hook());
+        assert!(run.request_ready());
+    }
+
+    #[test]
+    fn rejection_while_the_pre_send_hook_holds_the_request_cancels_it() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert!(run.begin_request());
+        assert!(run.enter_request_hook());
+        let (completion, abort) = run.decide(epoch, outcome("held"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(abort);
+        assert!(!run.enter_request_hook());
+        assert!(!run.request_ready());
+    }
+
+    #[test]
+    fn rejection_after_a_completed_request_lets_the_winner_start_the_next_one() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert!(run.begin_request());
+        assert!(run.request_ready());
+        run.end_request();
+        let (completion, abort) = run.decide(epoch, outcome("between requests"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(!abort);
+        assert!(run.begin_request());
+        assert!(run.enter_request_hook());
+        assert!(run.request_ready());
+    }
+
+    #[test]
+    fn rejection_after_the_request_was_ready_aborts_the_transport() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert!(run.begin_request());
+        assert!(run.request_ready());
+        let (completion, abort) = run.decide(epoch, outcome("in-flight"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(abort);
+    }
+
+    #[test]
+    fn unarmed_print_run_keeps_no_lifetime_state() {
+        let run = Arc::new(PrintRun::default());
+        run.start();
+        run.finish();
+        assert_eq!(
+            run.complete(0, outcome("unarmed")),
+            PrintCompletion::Stale
+        );
+        assert!(!run.rejected());
+        assert!(run.take_late().is_none());
     }
 }

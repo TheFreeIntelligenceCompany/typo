@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Agent-loop parity probes: multiple compaction follow-ups, input
-interception, hook errors, and cancellation before/during inference.
+interception, hook errors (including original-prompt failures before, during
+and after the winning turn), and cancellation before/during inference.
 
 Usage: python3 tests/reference/agent-loop-followups.py /path/to/pi target/debug/pi-port
 
@@ -11,7 +12,7 @@ settlement. Barriers are files released on observable process state
 including the winning turn's end and settlement. Delayed-hook cases cover
 both possible winners (original-first and follow-up-first).
 """
-import argparse, http.server, json, os, queue, subprocess, tempfile, threading
+import argparse, http.server, json, os, queue, subprocess, tempfile, threading, time
 from pathlib import Path
 
 SEED, ORIGINAL = "seed fixture history", "original RPC prompt"
@@ -31,11 +32,18 @@ export default function(pi) {
     if (INPUT_MODE === "handled") pi.on("input", e => e.text.includes("followup") ? { action: "handled" } : undefined);
     pi.on("before_agent_start", async event => {
         appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
-        if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         const barrier = event.prompt === DELAYED ? "release-hook" :
             DELAYED === "both" && ["followup one", "followup two"].includes(event.prompt) ? "release-" + event.prompt : undefined;
         if (barrier) while (!existsSync(barrier)) await new Promise(r => setTimeout(r, 10));
+        if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
+    });
+    if (HOLD_REQUEST) pi.on("before_provider_request", async event => {
+        const text = JSON.stringify(event.payload);
+        if (text.includes("followup one") || text.includes("followup two")) {
+            appendFileSync("request-held.jsonl", "held\n");
+            while (!existsSync("release-request")) await new Promise(r => setTimeout(r, 10));
+        }
     });
 }
 '''
@@ -75,10 +83,11 @@ def serve(requests, turn_received, release_turn, hold_for_abort):
         def log_message(self, *_a): pass
     return P
 
-def setup(root, server, multi, delayed, input_mode, throw_for):
+def setup(root, server, multi, delayed, input_mode, throw_for, hold_request=False):
     agent = root / "agent"; agent.mkdir()
     ext = EXT.replace("MULTI", "true" if multi else "false").replace("DELAYED", json.dumps(delayed)) \
-             .replace("INPUT_MODE", json.dumps(input_mode)).replace("THROW_FOR", json.dumps(throw_for))
+             .replace("INPUT_MODE", json.dumps(input_mode)).replace("THROW_FOR", json.dumps(throw_for)) \
+             .replace("HOLD_REQUEST", "true" if hold_request else "false")
     (root / "followup.mjs").write_text(ext)
     (agent / "models.json").write_text(json.dumps({"providers": {"local": {
         "api": "openai-completions", "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
@@ -91,6 +100,44 @@ def setup(root, server, multi, delayed, input_mode, throw_for):
 def hooks(root):
     p = root / "hook-prompts.jsonl"
     return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+def transcript(root):
+    path = root / "session.jsonl"
+    if not path.exists():
+        return []
+    messages = []
+    for line in path.read_text().splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        message = entry.get("message") if entry.get("type") == "message" else None
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content
+        else:
+            text = "".join(block.get("text", "") for block in content or []
+                           if isinstance(block, dict) and block.get("type") == "text")
+        messages.append({"role": role, "text": text, "stopReason": message.get("stopReason")})
+    return messages
+
+def read_stderr(stream):
+    lines, lock = [], threading.Lock()
+    def read():
+        try:
+            for line in stream:
+                with lock:
+                    lines.append(line)
+        except OSError:
+            pass
+    reader = threading.Thread(target=read)
+    reader.start()
+    return lines, lock, reader
 
 def read_frames(stream):
     frames = queue.Queue()
@@ -111,12 +158,156 @@ def read_frames(stream):
         return frame
     return receive, reader
 
+def wait_file(path, timeout=15):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if path.exists():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"timed out waiting for {path}")
+
+def run_gate(binary, mode, scenario):
+    before_send = scenario == "gate-before-send"
+    requests = []
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        turn_received, release_turn = threading.Event(), threading.Event()
+        if not before_send:
+            release_turn.clear()
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, not before_send)) as server:
+            t = threading.Thread(target=server.serve_forever); t.start()
+            try:
+                env, st, sp = setup(root, server, True, ORIGINAL, "none", "", hold_request=before_send)
+                cmd = [str(Path(binary).resolve()), "--mode", mode, "--provider", "local", "--model", "small",
+                       "--session", str(root / "session.jsonl"), "--extension", str(root / "followup.mjs")]
+                if mode == "json":
+                    seed = subprocess.run([*cmd, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                          capture_output=True, text=True, timeout=20)
+                    assert seed.returncode == 0, seed.stderr
+                    st["compaction"]["enabled"] = True; sp.write_text(json.dumps(st))
+                    turn_received.clear()
+                    if before_send:
+                        release_turn.set()
+                    proc = subprocess.Popen([*cmd, ORIGINAL], env=env, cwd=root, text=True, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    receive, reader = read_frames(proc.stdout)
+                    errors, error_lock, error_reader = read_stderr(proc.stderr)
+                    events = []
+                    try:
+                        if before_send:
+                            wait_file(root / "request-held.jsonl")
+                            assert not turn_received.is_set() and not any(r[0] == "turn" and r[1] == (F1,) for r in requests), requests
+                        else:
+                            assert turn_received.wait(15), (requests, hooks(root))
+                            assert any(r[0] == "turn" and r[1] == (F1,) for r in requests), requests
+                        with error_lock:
+                            baseline = len(errors)
+                        (root / "release-hook").touch()
+                        end = time.monotonic() + 15
+                        while time.monotonic() < end:
+                            with error_lock:
+                                if any(ERR in line for line in errors[baseline:]) or proc.poll() is not None:
+                                    break
+                            time.sleep(0.01)
+                        else:
+                            raise AssertionError(("no print-mode rejection", requests, events, hooks(root)))
+                        if before_send:
+                            assert not turn_received.is_set(), ("request reached provider before hook release", requests)
+                            (root / "release-request").touch()
+                        release_turn.set()
+                        while (frame := receive()) is not None:
+                            if frame["type"] in BOUND:
+                                events.append(frame["type"])
+                        rc = proc.wait(timeout=10)
+                        with error_lock:
+                            err = "".join(errors)
+                    finally:
+                        (root / "release-hook").touch(); (root / "release-request").touch(); release_turn.set()
+                        if proc.poll() is None: proc.kill()
+                        reader.join(timeout=5); error_reader.join(timeout=5)
+                    turns = [r[1] for r in requests if r[0] == "turn"]
+                    if before_send:
+                        assert turns == [], (requests, events)
+                    else:
+                        assert turns == [(F1,)], (requests, events)
+                    assert events == ["compaction_start", "compaction_end", "agent_start", "agent_settled", "agent_settled"], events
+                    assert hooks(root) == [SEED, F1, F2, ORIGINAL], hooks(root)
+                    assert rc == 1 and ERR in err, (rc, err)
+                    return requests, events, hooks(root), rc, ERR in err, transcript(root)
+
+                with subprocess.Popen(cmd, env=env, cwd=root, text=True, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rpc:
+                    receive, th = read_frames(rpc.stdout)
+                    errors, error_lock, error_reader = read_stderr(rpc.stderr)
+                    def send(k, i, **f):
+                        rpc.stdin.write(json.dumps({"type": k, "id": i, **f}) + "\n"); rpc.stdin.flush()
+                    def recv():
+                        frame = receive(); assert frame is not None; return frame
+                    def until(pred):
+                        while True:
+                            frame = recv()
+                            if pred(frame): return frame
+                    try:
+                        send("prompt", "seed", message=SEED); until(lambda f: f["type"] == "agent_settled")
+                        send("set_auto_compaction", "enable", enabled=True)
+                        until(lambda f: f.get("id") == "enable" and f["success"])
+                        turn_received.clear()
+                        if before_send:
+                            release_turn.set()
+                        send("prompt", "original", message=ORIGINAL)
+                        events, acked = [], False
+                        end = time.monotonic() + 20
+                        while time.monotonic() < end:
+                            barrier = (root / "request-held.jsonl").exists() if before_send else turn_received.is_set()
+                            if not acked and barrier:
+                                if before_send:
+                                    assert not turn_received.is_set(), ("request reached provider before hook release", requests)
+                                else:
+                                    assert any(r[0] == "turn" and r[1] == (F1,) for r in requests), requests
+                                (root / "release-hook").touch()
+                            try:
+                                frame = receive(timeout=0.5)
+                            except queue.Empty:
+                                continue
+                            if frame is None:
+                                break
+                            kind = frame["type"]
+                            if kind == "response" and frame.get("id") == "original":
+                                events.append(("ack", frame["success"], frame.get("data", {}).get("disposition")))
+                                acked = True
+                                (root / "release-request").touch(); release_turn.set()
+                            elif kind in BOUND:
+                                events.append(kind)
+                            if acked and events.count("agent_settled") >= 3:
+                                break
+                        else:
+                            raise AssertionError(("timed out in RPC gate", requests, events, hooks(root)))
+                        assert any(r[0] == "turn" and r[1] == (F1,) for r in requests), requests
+                        assert events == ["compaction_start", "compaction_end", "agent_start", "agent_settled",
+                                          "extension_error", ("ack", True, "started"), "agent_settled",
+                                          "agent_end", "agent_settled"], events
+                        assert hooks(root) == [SEED, F1, F2, ORIGINAL], hooks(root)
+                        assert len([r for r in requests if r[0] == "turn" and r[1] == (F1,)]) == 1, requests
+                        rpc.stdin.close(); rc = rpc.wait(timeout=10)
+                        with error_lock:
+                            err = "".join(errors)
+                    finally:
+                        (root / "release-hook").touch(); (root / "release-request").touch(); release_turn.set()
+                        if rpc.poll() is None: rpc.kill()
+                        th.join(timeout=5); error_reader.join(timeout=5)
+                    return requests, events, hooks(root), rc, err, transcript(root)
+            finally:
+                release_turn.set()
+                server.shutdown(); t.join()
+
 def run(binary, scenario, mode="rpc"):
-    multi = scenario.startswith("multi"); delayed = ORIGINAL if scenario.endswith("delay-original") else F1 if scenario.endswith("delay-followup") else "none"
+    if scenario.startswith("gate-"):
+        return run_gate(binary, mode, scenario)
+    multi = scenario.startswith("multi"); delayed = ORIGINAL if "delay-original" in scenario else F1 if "delay-followup" in scenario else "none"
     if scenario in ("multi-original-wins", "multi-original-held"):
         delayed = "both"
     input_mode = "transform" if scenario == "input-transform" else "handled" if scenario == "input-handled" else "pass" if scenario == "input-pass" else "none"
-    throw_for = F1 if scenario == "hook-error" else ""
+    throw_for = F1 if scenario == "hook-error" else ORIGINAL if "original-error" in scenario else ""
     requests = []
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
@@ -125,7 +316,7 @@ def run(binary, scenario, mode="rpc"):
         required_settlements = 3 if multi else 1 if input_mode == "handled" else 2
         hold_for_abort = scenario == "abort-inference"
         hold_for_multi = scenario in ("multi-held-delay-followup", "multi-original-held") and mode == "rpc"
-        hold_json = mode == "json" and scenario == "multi-held-delay-original"
+        hold_json = mode == "json" and scenario in ("multi-held-delay-original", "multi-held-delay-original-error")
         if not (hold_for_abort or hold_for_multi or hold_json):
             release_turn.set()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort or hold_json)) as server:
@@ -263,11 +454,22 @@ def run(binary, scenario, mode="rpc"):
                 release_turn.set()
                 server.shutdown(); t.join()
 
+# Uncontrolled delayed-hook scenarios release at a settlement event and race the
+# winner's provider transport on both implementations. Keep them available through
+# --scenario, but use the deterministic barrier scenarios in the default run.
+RACY = {("multi-delay-original", "rpc"), ("multi-delay-original", "json"),
+        ("multi-delay-followup", "rpc"), ("multi-delay-followup", "json"),
+        ("abort-hook", "rpc")}
+
 SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
              ("multi-original-held", "rpc"), ("multi-original-wins", "rpc"), ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
              ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-settled-delay-original", "json"), ("multi-held-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
-             ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]
+             ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc"),
+             ("multi-original-error", "json"), ("multi-held-delay-original-error", "json"),
+             ("multi-settled-delay-original-error", "json"),
+             ("gate-before-send", "rpc"), ("gate-after-receipt", "rpc"),
+             ("gate-before-send", "json"), ("gate-after-receipt", "json")]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -277,7 +479,8 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=("rpc", "json"))
     args = parser.parse_args()
     selected = [(s, m) for s, m in SCENARIOS
-                if args.scenario in (None, s) and args.mode in (None, m)]
+                if args.scenario in (None, s) and args.mode in (None, m)
+                and (args.scenario is not None or (s, m) not in RACY)]
     if not selected:
         parser.error("The selected scenario does not exercise this mode")
     failures = 0

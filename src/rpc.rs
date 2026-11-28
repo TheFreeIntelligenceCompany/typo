@@ -319,6 +319,10 @@ struct Server {
     preflight_inference: bool,
     preflight_streamed: bool,
     preflight_agent_started: bool,
+    /// A final `agent_end` arrived for the preflight turn. A prompt that finishes
+    /// its hook after this point gets a turn of its own; one that finishes while
+    /// the winner is still active is absorbed by that turn.
+    preflight_ended: bool,
     armed_discards: VecDeque<PreflightCompletion>,
     interrupted_settlements: usize,
     settled_prompts: VecDeque<SettledPrompt>,
@@ -1791,8 +1795,20 @@ impl Server {
         &mut self,
         completion: PreflightCompletion,
         acknowledged: bool,
+        armed_before_start: bool,
     ) -> Result<bool, Error> {
         if completion.suppressed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        // The primary RPC prompt reached its hook while a follow-up already owned
+        // inference. If the winner has already ended, let this prompt start its
+        // own turn. Otherwise the active turn absorbs it: acknowledge it once and
+        // discard it, exactly as Pi does while a request is held or in flight.
+        if !armed_before_start
+            && !completion.nested
+            && self.preflight_inference
+            && self.preflight_ended
+        {
             return Ok(false);
         }
         if completion.arbitrated && !self.preflight_inference {
@@ -2028,6 +2044,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         preflight_inference: false,
         preflight_streamed: false,
         preflight_agent_started: false,
+        preflight_ended: false,
         armed_discards: VecDeque::new(),
         interrupted_settlements: 0,
         settled_prompts: VecDeque::new(),
@@ -2174,6 +2191,12 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if e["type"] == "agent_end" && !e.has_key("willRetry") {
                     e["willRetry"] = false.into();
                 }
+                if e["type"] == "agent_end"
+                    && s.preflight_inference
+                    && !e["willRetry"].as_bool().unwrap_or(false)
+                {
+                    s.preflight_ended = true;
+                }
                 let is_agent_start = e["type"] == "agent_start";
                 // An intercepted extension prompt yields to input handlers before
                 // inference. When the original RPC preflight has already finished,
@@ -2195,7 +2218,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     let mut collisions = 0;
                     while let Some(completion) = s.armed_discards.pop_front() {
                         let acknowledged = acknowledged_original && !completion.nested;
-                        collisions += usize::from(s.interrupt_preflight(completion, acknowledged)?);
+                        collisions += usize::from(s.interrupt_preflight(completion, acknowledged, true)?);
                     }
                     // Rejection handlers run after the ready prompts settle.
                     for _ in 0..collisions {
@@ -2328,6 +2351,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if s.preflight_inference {
                     s.preflight_streamed = true;
                     s.preflight_agent_started = false;
+                    s.preflight_ended = false;
                 } else {
                     s.preflight_streamed = false;
                     // This prompt started on its own, so a held arbitrated
@@ -2354,7 +2378,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 {
                     // Settle each losing prompt after the winning agent_start is visible.
                     s.armed_discards.push_back(completion);
-                } else if s.interrupt_preflight(completion, false)? {
+                } else if s.interrupt_preflight(completion, false, false)? {
                     Server::write_preflight_collision()?;
                 }
             }
@@ -2472,6 +2496,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.arbitrate_original = false;
                 s.preflight_inference = false;
                 s.preflight_streamed = false;
+                s.preflight_ended = false;
                 s.armed_discards.clear();
                 if std::mem::take(&mut s.idle_history_recorded) {
                     agent.rebuild_session_history()?;
@@ -2485,7 +2510,11 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if let Some(error) = error {
                     if let Some(cmd) = s.pending_prompt.take() {
                         write(response(&cmd, Err(error.into())))?;
-                    } else {
+                    } else if error != "Request aborted" {
+                        // An aborted preflight that was already acknowledged has
+                        // no prompt response left to deliver. Its cancellation is
+                        // observable through the settlement/abort response, not a
+                        // stray stderr line.
                         eprintln!("{error}");
                     }
                 }

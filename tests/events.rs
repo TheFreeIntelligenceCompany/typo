@@ -9362,6 +9362,311 @@ export default function(pi) {
 }
 
 #[test]
+fn json_multiple_compaction_followups_reject_original_while_turn_is_held() {
+    // The original prompt's hook finishes while the winning follow-up owns a
+    // provider request that the server deliberately holds open. Pi rejects the
+    // original as soon as its hook returns; the disposed run must not emit an
+    // agent_end or persist the aborted assistant attempt.
+    let f = Fixture::new("probe-multi-held", r#"#!/bin/sh
+set -eu
+cat > request
+if grep -q 'context summarization assistant' request; then
+    echo SUMMARY >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture checkpoint summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+elif grep -q 'original RPC prompt' request || grep -q 'followup' request; then
+    o=0; a=0; b=0; s=0
+    grep -q 'original RPC prompt' request && o=1
+    grep -q 'followup one' request && a=1
+    grep -q 'followup two' request && b=1
+    grep -q 'fixture checkpoint summary' request && s=1
+    printf 'TURN o=%s a=%s b=%s s=%s\n' "$o" "$a" "$b" "$s" >> reqlog
+    : > turn-held
+    while [ ! -f release-turn ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"turn answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+else
+    echo SEED >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"seed answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19994,"completion_tokens":1,"total_tokens":19995}}'
+fi
+"#);
+    f.enable_node();
+    fs::write(f.0.join("followup.mjs"), r#"
+import { appendFileSync, existsSync } from "node:fs";
+export default function(pi) {
+    pi.on("session_compact", () => {
+        pi.sendUserMessage("followup one", { deliverAs: "followUp" });
+        pi.sendUserMessage("followup two", { deliverAs: "followUp" });
+    });
+    pi.on("before_agent_start", async event => {
+        appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
+        if (event.prompt === "original RPC prompt") {
+            while (!existsSync("release-hook")) await new Promise(r => setTimeout(r, 10));
+        }
+        appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
+    });
+}
+"#).unwrap();
+    fs::write(f.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
+    fs::create_dir(f.0.join("work")).unwrap();
+    let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_pi-port")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output().unwrap();
+    fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let seed = run("seed fixture history");
+    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    for path in ["reqlog", "turn-held", "release-turn", "release-hook"] {
+        let _ = fs::remove_file(f.0.join(path));
+    }
+    fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", "original RPC prompt"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut boundaries = Vec::new();
+    let mut released_hook = false;
+    let mut released_turn = false;
+    for line in BufReader::new(stdout).lines() {
+        let event = json::parse(&line.unwrap()).unwrap();
+        if let Some(kind @ ("compaction_start" | "compaction_end" | "agent_start" | "agent_end" | "agent_settled")) = event["type"].as_str() {
+            boundaries.push(kind.to_owned());
+        }
+        match event["type"].as_str() {
+            Some("agent_settled") if !released_hook => {
+                for _ in 0..1000 {
+                    if f.0.join("turn-held").exists() { break; }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert!(f.0.join("turn-held").exists(), "winner never reached the provider");
+                fs::write(f.0.join("release-hook"), "").unwrap();
+                released_hook = true;
+            }
+            Some("agent_settled") if !released_turn => {
+                fs::write(f.0.join("release-turn"), "").unwrap();
+                released_turn = true;
+            }
+            _ => {}
+        }
+    }
+    let _ = fs::write(f.0.join("release-turn"), "");
+    let _ = fs::write(f.0.join("release-hook"), "");
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success(), "original prompt should be rejected");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Agent is already processing a prompt."), "{stderr}");
+    assert_eq!(
+        boundaries,
+        ["compaction_start", "compaction_end", "agent_start", "agent_settled", "agent_settled"]
+    );
+    assert_eq!(
+        fs::read_to_string(f.0.join("reqlog")).unwrap(),
+        "SUMMARY\nTURN o=0 a=1 b=0 s=1\n"
+    );
+    let hooks: Vec<String> = fs::read_to_string(f.0.join("hook-prompts.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
+    assert_eq!(hooks, ["seed fixture history", "followup one", "followup two", "original RPC prompt"]);
+    let completions: Vec<String> = fs::read_to_string(f.0.join("hook-completions.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
+    assert_eq!(completions, ["seed fixture history", "followup one", "followup two", "original RPC prompt"]);
+    let session = fs::read_to_string(f.0.join("work/session.jsonl")).unwrap();
+    let users: Vec<String> = session
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+        .map(|entry| entry["message"]["content"][0]["text"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(users, ["seed fixture history", "followup one"], "{session}");
+}
+
+fn json_original_hook_failure(
+    timing: &str,
+    label: &str,
+) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>, Vec<String>, bool, String) {
+    // The original prompt's before_agent_start hook fails before, while, or
+    // after the winning follow-up owns the provider turn. The run lifetime
+    // must decide each case without deadlocking the hook service or aborting
+    // work the original no longer owns.
+    let f = Fixture::new(label, r#"#!/bin/sh
+set -eu
+cat > request
+if grep -q 'context summarization assistant' request; then
+    echo SUMMARY >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture checkpoint summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+elif grep -q 'original RPC prompt' request || grep -q 'followup' request; then
+    o=0; a=0; b=0; s=0
+    grep -q 'original RPC prompt' request && o=1
+    grep -q 'followup one' request && a=1
+    grep -q 'followup two' request && b=1
+    grep -q 'fixture checkpoint summary' request && s=1
+    printf 'TURN o=%s a=%s b=%s s=%s\n' "$o" "$a" "$b" "$s" >> reqlog
+    if [ -f hold-turn ]; then
+        : > turn-held
+        while [ ! -f release-turn ]; do sleep 0.01; done
+    fi
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"turn answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+else
+    echo SEED >> reqlog
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"seed answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19994,"completion_tokens":1,"total_tokens":19995}}'
+fi
+"#);
+    f.enable_node();
+    fs::write(
+        f.0.join("followup.mjs"),
+        format!(
+            r#"
+import {{ appendFileSync, existsSync }} from "node:fs";
+export default function(pi) {{
+    pi.on("session_compact", () => {{
+        pi.sendUserMessage("followup one", {{ deliverAs: "followUp" }});
+        pi.sendUserMessage("followup two", {{ deliverAs: "followUp" }});
+    }});
+    pi.on("before_agent_start", async event => {{
+        appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
+        if (event.prompt === "original RPC prompt") {{
+            if ({timing:?} !== "before") {{
+                while (!existsSync("release-hook")) await new Promise(r => setTimeout(r, 10));
+            }}
+            throw new Error("fixture hook failure");
+        }}
+        appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
+    }});
+}}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(f.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
+    fs::create_dir(f.0.join("work")).unwrap();
+    let run = |msg: &str| {
+        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+            .env_clear()
+            .env("HOME", &f.0)
+            .env("PI_CODING_AGENT_DIR", &f.0)
+            .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+            .env("PI_OFFLINE", "1")
+            .env("PI_SKIP_VERSION_CHECK", "1")
+            .current_dir(&f.0)
+            .args(["--mode", "json", "--provider", "local", "--model", "small"])
+            .arg("--session")
+            .arg(f.0.join("work/session.jsonl"))
+            .args(["-e", "./followup.mjs", msg])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    };
+    fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let seed = run("seed fixture history");
+    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    for path in ["reqlog", "turn-held", "release-turn", "release-hook", "hold-turn"] {
+        let _ = fs::remove_file(f.0.join(path));
+    }
+    if timing == "during-held" {
+        fs::write(f.0.join("hold-turn"), "").unwrap();
+    }
+    fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .env("PI_OFFLINE", "1")
+        .env("PI_SKIP_VERSION_CHECK", "1")
+        .current_dir(&f.0)
+        .args(["--mode", "json", "--provider", "local", "--model", "small"])
+        .arg("--session")
+        .arg(f.0.join("work/session.jsonl"))
+        .args(["-e", "./followup.mjs", "original RPC prompt"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut boundaries = Vec::new();
+    let mut released_hook = false;
+    let mut settlements = 0;
+    for line in BufReader::new(stdout).lines() {
+        let event = json::parse(&line.unwrap()).unwrap();
+        if let Some(kind @ ("compaction_start" | "compaction_end" | "agent_start" | "agent_end" | "agent_settled")) = event["type"].as_str() {
+            boundaries.push(kind.to_owned());
+        }
+        match event["type"].as_str() {
+            Some("agent_end") if timing == "after" && !released_hook => {
+                fs::write(f.0.join("release-hook"), "").unwrap();
+                released_hook = true;
+            }
+            Some("agent_settled") => {
+                settlements += 1;
+                if timing == "during-held" && settlements == 1 {
+                    for _ in 0..1000 {
+                        if f.0.join("turn-held").exists() { break; }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    assert!(f.0.join("turn-held").exists(), "winner never reached the held provider request");
+                    fs::write(f.0.join("release-hook"), "").unwrap();
+                    released_hook = true;
+                }
+                if timing == "during-held" && settlements == 2 {
+                    fs::write(f.0.join("release-turn"), "").unwrap();
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = fs::write(f.0.join("release-hook"), "");
+    let _ = fs::write(f.0.join("release-turn"), "");
+    let output = child.wait_with_output().unwrap();
+    let requests: Vec<String> = fs::read_to_string(f.0.join("reqlog")).unwrap_or_default().lines().map(str::to_owned).collect();
+    let hooks: Vec<String> = fs::read_to_string(f.0.join("hook-prompts.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
+    let completions: Vec<String> = fs::read_to_string(f.0.join("hook-completions.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
+    let session = fs::read_to_string(f.0.join("work/session.jsonl")).unwrap();
+    let users: Vec<String> = session.lines().map(|line| json::parse(line).unwrap())
+        .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+        .map(|entry| entry["message"]["content"][0]["text"].as_str().unwrap_or("").to_owned())
+        .collect();
+    (requests, boundaries, hooks, completions, users, output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+#[test]
+fn json_original_hook_failure_before_the_winner_rejects_without_starting_a_turn() {
+    let (requests, boundaries, hooks, completions, users, success, stderr) =
+        json_original_hook_failure("before", "original-error-before");
+    assert!(!success);
+    assert_eq!(requests, ["SUMMARY"]);
+    assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled", "agent_settled"]);
+    assert_eq!(hooks, ["seed fixture history", "followup one", "followup two", "original RPC prompt"]);
+    assert_eq!(completions, ["seed fixture history", "followup one", "followup two"]);
+    assert_eq!(users, ["seed fixture history"]);
+    assert!(stderr.contains("fixture hook failure"), "{stderr}");
+    assert!(stderr.contains("Agent is already processing a prompt."), "{stderr}");
+}
+
+#[test]
+fn json_original_hook_failure_during_a_held_winner_disposes_the_run() {
+    let (requests, boundaries, hooks, completions, users, success, stderr) =
+        json_original_hook_failure("during-held", "original-error-during-held");
+    assert!(!success);
+    assert_eq!(requests, ["SUMMARY", "TURN o=0 a=1 b=0 s=1"]);
+    assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled", "agent_settled"]);
+    assert_eq!(hooks, ["seed fixture history", "followup one", "followup two", "original RPC prompt"]);
+    assert_eq!(completions, ["seed fixture history", "followup one", "followup two"]);
+    assert_eq!(users, ["seed fixture history", "followup one"]);
+    assert!(stderr.contains("fixture hook failure"), "{stderr}");
+    assert!(stderr.contains("Agent is already processing a prompt."), "{stderr}");
+}
+
+#[test]
+fn json_original_hook_failure_after_the_winner_keeps_both_turns() {
+    let (requests, boundaries, hooks, completions, users, success, stderr) =
+        json_original_hook_failure("after", "original-error-after");
+    assert!(success, "{stderr}");
+    assert_eq!(requests, ["SUMMARY", "TURN o=0 a=1 b=0 s=1", "TURN o=1 a=1 b=0 s=1"]);
+    assert_eq!(boundaries, [
+        "compaction_start", "compaction_end", "agent_start", "agent_settled",
+        "agent_end", "agent_settled", "agent_start", "agent_end", "agent_settled",
+    ]);
+    assert_eq!(hooks, ["seed fixture history", "followup one", "followup two", "original RPC prompt"]);
+    assert_eq!(completions, ["seed fixture history", "followup one", "followup two"]);
+    assert_eq!(users, ["seed fixture history", "followup one", "original RPC prompt"]);
+    assert!(stderr.contains("fixture hook failure"), "{stderr}");
+    assert!(stderr.contains("Agent is already processing a prompt."), "{stderr}");
+}
+
+#[test]
 fn chat_completions_ignores_null_and_nonobject_stream_chunks() {
     // Upstream: openai-completions-tool-choice.test.ts "ignores null stream
     // chunks from openai-compatible providers" — non-object chunks are skipped.

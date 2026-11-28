@@ -5178,6 +5178,9 @@ impl Agent {
         event["willRetry"] = will_retry.into();
         self.nested.clear();
         sink.emit(event)?;
+        if !will_retry {
+            sink.print_run.finish();
+        }
         Ok(will_retry)
     }
     fn start_turn(&mut self, index: &mut usize, sink: &Events) -> Result<(), Error> {
@@ -5486,6 +5489,11 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         use std::sync::mpsc;
+        // Claim this competing print invocation. The guard disarms it on every
+        // return path; watchers capture its epoch so a hook that outlives the
+        // run cannot publish into or abort a later invocation.
+        let invocation = crate::events::PrintRun::begin(&sink.print_run);
+        let epoch = invocation.epoch();
         let original_index = candidates.len();
         candidates.push(original);
         let commands = self.extension_commands().clone();
@@ -5535,7 +5543,40 @@ impl Agent {
             collisions += 1;
             original_collided |= index == original_index;
         }
-        let late_original = hooks[original_index].take();
+        let late_original = hooks[original_index].take().map(|hook| {
+            let (input, outcome, service) = (hook.input, hook.outcome, hook.service);
+            let state = sink.print_run.clone();
+            let cancel = sink.cancel.clone();
+            let watch = std::thread::spawn(move || {
+                let result = loop {
+                    match outcome.recv_timeout(std::time::Duration::from_millis(50)) {
+                        Ok(result) => break result,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            break Err("Extension hook exited".to_owned());
+                        }
+                        // The invocation was disposed or replaced. Drop the
+                        // receiver rather than retaining this run's state for a
+                        // hook that may never complete.
+                        Err(mpsc::RecvTimeoutError::Timeout) if !state.current(epoch) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                };
+                // Publishing the outcome and deciding whether it collides with
+                // the winner's lifetime happen in one critical section. The
+                // reader therefore observes a result only after this decision,
+                // and a stale invocation never aborts an unrelated run.
+                if state.decide(epoch, result).1 {
+                    cancel.abort();
+                }
+            });
+            (input, service, watch)
+        });
+        // From the moment a winner owns the turn, the original prompt can no
+        // longer acquire the agent. Arming here (rather than only when the
+        // provider call starts) closes the setup window in which a late
+        // original could otherwise be treated as a post-run prompt and start
+        // a second turn the winner had already displaced.
+        sink.print_run.start();
         self.print_followups.extend(hooks.into_iter().flatten());
         if original_collided {
             self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
@@ -5552,12 +5593,57 @@ impl Agent {
         sink.print_preflight_collisions = collisions;
         let result = self.finish_user_prompt(prompt, &before, sink);
         sink.print_preflight_collisions = 0;
-        if let Some(hook) = late_original {
-            let before = self.wait_hook_outcome(&hook.outcome, &hook.service, sink)?;
-            let crate::rpc::StartedInput::User(prompt, _) = hook.input.input else { unreachable!() };
+        sink.print_run.finish();
+        if sink.print_run.rejected() {
+            if let Some((_, service, watch)) = late_original {
+                // The rejection was published together with the outcome, so the
+                // hook thread has already stopped producing service requests.
+                // Drain the ones it published before returning and join it; the
+                // join cannot wait on a decision it already made.
+                while let Ok(request) = service.try_recv() {
+                    self.service_hook_request(request, sink)?;
+                }
+                let _ = watch.join();
+                // A hook that failed before the rejected run never reached
+                // agent.prompt, so it has no settlement of its own.
+                if let Some(Err(error)) = sink.print_run.take_late() {
+                    return Err(error.into());
+                }
+            }
+            self.emit_lifecycle(object! {"type":"agent_settled"}, sink)?;
+            return Err(PROMPT_IN_PROGRESS.into());
+        }
+        if let Some((input, service, watch)) = late_original {
+            let before = self.wait_watched_hook(&service, sink)?;
+            let _ = watch.join();
+            let crate::rpc::StartedInput::User(prompt, _) = input.input else { unreachable!() };
             self.finish_user_prompt(prompt, &before, sink)
         } else {
             result
+        }
+    }
+
+    /// Wait for a hook whose completion channel is owned by a lifetime watcher.
+    /// The watcher publishes the outcome before it decides whether the hook
+    /// collides with an active run, so this observes the same result.
+    fn wait_watched_hook(
+        &mut self,
+        service: &std::sync::mpsc::Receiver<HookService>,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        loop {
+            if let Some(result) = sink.print_run.take_late() {
+                self.drain_hook_service(service, sink)?;
+                return result.map_err(Into::into);
+            }
+            if sink.cancel.aborted() {
+                return Err("Request aborted".into());
+            }
+            match service.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(request) => self.service_hook_request(request, sink)?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+            }
         }
     }
 
@@ -6388,11 +6474,13 @@ impl Agent {
                 self.settings.resize_images,
             );
         }
-        self.run_inference(
+        let result = self.run_inference(
             crate::rpc::TurnInput::User((prompt, images)),
             before_start,
             sink,
-        )
+        );
+        sink.print_run.finish();
+        result
     }
 
     pub(crate) fn prompt_custom(
@@ -6553,6 +6641,9 @@ impl Agent {
                 }
             }
             result = self.run_turns(None, before_start, sink, pending);
+        }
+        if sink.print_run.rejected() {
+            return result;
         }
         self.sync_rpc_selection();
         self.cache_warmer
@@ -6783,6 +6874,7 @@ impl Agent {
         } else {
             None
         };
+        sink.print_run.start();
         self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
         let collisions = std::mem::take(&mut sink.print_preflight_collisions);
         for _ in 0..collisions {
@@ -6962,6 +7054,11 @@ impl Agent {
                     )
                 })
             };
+            if sink.print_run.rejected() {
+                // Print mode disposes the run when its awaited prompt rejects;
+                // the aborted assistant attempt is not persisted or announced.
+                return Err(PROMPT_IN_PROGRESS.into());
+            }
             let needs_start = !start.emitted();
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;

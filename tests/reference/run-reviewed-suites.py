@@ -108,6 +108,27 @@ def main():
                 with log.open("a") as output:
                     print(f"Cannot confirm Node test registrations: {error}", file=output)
                 code = 1
+        if code == 0 and "tests/reference/run-vitest-suite.mjs" in report["argv"]:
+            try:
+                rows = json.loads(log.read_text())["cases"]
+                for case in report["cases"]:
+                    if case["status"] != "verified":
+                        continue
+                    matches = [row for row in rows if row["title"] == case["title"]]
+                    if len(matches) != 1:
+                        raise ValueError(f"Missing or ambiguous case: {case['title']}")
+                    row = matches[0]
+                    if (row["status"] != "passed" or not row["calls"] or
+                            sorted(row["operations"]) != sorted(case["operations"])):
+                        raise ValueError(f"Missing assertion or adapter operation: {case['title']}")
+                names = {row["fullName"] for row in rows if row["status"] == "passed" and row["calls"]}
+                if any(case["fullName"] not in names for case in report.get("generated_cases", [])
+                       if case["status"] == "verified"):
+                    raise ValueError("Missing generated registration")
+            except (ValueError, KeyError, TypeError) as error:
+                with log.open("a") as output:
+                    print(f"Cannot confirm Vitest registrations: {error}", file=output)
+                code = 1
         count = sum(c["status"] == "verified" for c in report["cases"]) if code == 0 else 0
         return {"id": label, "suite": report["suite"], "exit": code, count_key: count,
                 "seconds": round(time.monotonic() - began, 3), "log": log.name}

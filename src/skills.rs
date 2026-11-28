@@ -394,25 +394,6 @@ mod tests {
     use super::*;
     use json::JsonValue;
 
-    fn suite_source_info(path: &Path, source: &str) -> JsonValue {
-        let (source, scope) = match source {
-            "user" => ("local", "user"),
-            "project" => ("local", "project"),
-            "path" => ("local", "temporary"),
-            other => (other, "temporary"),
-        };
-        let mut info = json::object! {
-            path: path.to_string_lossy().as_ref(),
-            source: source,
-            scope: scope,
-            origin: "top-level",
-        };
-        if let Some(parent) = path.parent() {
-            info["baseDir"] = parent.to_string_lossy().as_ref().into();
-        }
-        info
-    }
-
     fn suite_diagnostics(items: &[Diagnostic]) -> JsonValue {
         let mut output = json::array!();
         for item in items {
@@ -442,83 +423,19 @@ mod tests {
         }
     }
 
-    fn suite_add_dir(discovery: &mut Discovery, dir: &Path, source: &str) {
-        for path in discovered_paths(dir, false) {
-            let info = suite_source_info(&path, source);
-            discovery.add_with_info(&path, info);
-        }
-    }
-
     fn suite_load_from_dir(dir: &Path, source: &str) -> Skills {
-        let mut discovery = Discovery {
-            skills: Skills::default(),
-            collisions: Vec::new(),
-        };
-        suite_add_dir(&mut discovery, dir, source);
-        discovery.skills.diagnostics.extend(discovery.collisions);
-        discovery.skills
+        let mut skills = Skills::default();
+        skills.add_discovered(dir, source, None);
+        skills
     }
 
-    fn suite_resolve(raw: &str, cwd: &Path) -> PathBuf {
-        let raw = raw.trim();
-        match crate::path_input::normalize(raw) {
-            Ok(path) => crate::path_input::resolve(cwd, &path).unwrap_or(path),
-            Err(_) => PathBuf::from(raw),
-        }
-    }
-
-    // Pi's loadSkills option plumbing around the same production discovery and
-    // validation used by Skills::load. Explicit paths are classified exactly as
-    // Pi's getSource(), without reading the user's home .agents roots.
     fn suite_load_options(options: &JsonValue, cwd: &Path) -> Skills {
-        let agent_dir = PathBuf::from(options["agentDir"].as_str().unwrap_or_default());
-        let include_defaults = options["includeDefaults"].as_bool().unwrap_or(false);
-        let user_skills = agent_dir.join("skills");
-        let project_skills = cwd.join(".pi").join("skills");
-        let mut discovery = Discovery {
-            skills: Skills::default(),
-            collisions: Vec::new(),
-        };
-
-        if include_defaults {
-            suite_add_dir(&mut discovery, &user_skills, "user");
-            suite_add_dir(&mut discovery, &project_skills, "project");
-        }
-
-        for path in options["skillPaths"].members() {
-            let Some(raw) = path.as_str() else { continue };
-            let resolved = suite_resolve(raw, cwd);
-            let source = if include_defaults {
-                "path"
-            } else if resolved.starts_with(&user_skills) {
-                "user"
-            } else if resolved.starts_with(&project_skills) {
-                "project"
-            } else {
-                "path"
-            };
-            if !resolved.exists() {
-                discovery.skills.diagnostics.push(Diagnostic {
-                    message: "skill path does not exist".into(),
-                    path: resolved,
-                    collision: None,
-                });
-            } else if resolved.is_dir() {
-                suite_add_dir(&mut discovery, &resolved, source);
-            } else if resolved.extension().and_then(|value| value.to_str()) == Some("md") {
-                let info = suite_source_info(&resolved, source);
-                discovery.add_with_info(&resolved, info);
-            } else {
-                discovery.skills.diagnostics.push(Diagnostic {
-                    message: "skill path is not a markdown file".into(),
-                    path: resolved,
-                    collision: None,
-                });
-            }
-        }
-
-        discovery.skills.diagnostics.extend(discovery.collisions);
-        discovery.skills
+        let resources = Resources::load(cwd, Some(true)).unwrap();
+        assert_eq!(resources.agent, Path::new(options["agentDir"].as_str().unwrap()));
+        let extra = options["skillPaths"].members()
+            .map(|path| path.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        Skills::load(&resources, options["includeDefaults"] == false, &extra)
     }
 
     fn suite_format(skills: &JsonValue, file_read_tool: &str) -> String {

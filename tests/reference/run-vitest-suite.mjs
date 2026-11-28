@@ -135,6 +135,11 @@ function main(argv) {
   if (operations.length === 0) die("at least one export is required");
 
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "pi-vitest-suite-"));
+  process.on("exit", () => fs.rmSync(temporary, { recursive: true, force: true }));
+  const profile = path.join(temporary, "home");
+  fs.mkdirSync(profile);
+  const profileEnv = { ...process.env, HOME: profile, USERPROFILE: profile,
+    PI_CODING_AGENT_DIR: path.join(profile, ".pi", "agent") };
   const setup = path.join(temporary, "setup.mjs");
   const config = path.join(temporary, "vitest.config.mts");
   const inputs = path.join(temporary, "inputs.json");
@@ -165,7 +170,7 @@ function main(argv) {
     fs.rmSync(phaseConfig.calls, { force: true });
     if (phase === "rust") fs.rmSync(missingFile, { force: true });
     const env = {
-      ...process.env,
+      ...profileEnv,
       PI_VITEST_CWD: packageRoot,
       PI_VITEST_SUITE_CONFIG: JSON.stringify(phaseConfig),
     };
@@ -216,6 +221,9 @@ function main(argv) {
 
   const piPass = runPhase("pi");
   fs.writeFileSync(inputs, JSON.stringify(piPass.calls));
+  const agentDirs = new Set(piPass.calls.map(call => call.args[0]?.agentDir).filter(Boolean));
+  if (agentDirs.size > 1) die("These calls require separate agent profiles");
+  const agentDir = [...agentDirs][0] ?? profileEnv.PI_CODING_AGENT_DIR;
 
   let rustPass = null;
   for (let round = 0; round < 20; round += 1) {
@@ -223,7 +231,8 @@ function main(argv) {
       adapter,
       adapterArgs,
       {
-        ...process.env,
+        ...profileEnv,
+        PI_CODING_AGENT_DIR: agentDir,
         PI_UPSTREAM_INPUTS: inputs,
         PI_UPSTREAM_OUTPUTS: outputs,
       },

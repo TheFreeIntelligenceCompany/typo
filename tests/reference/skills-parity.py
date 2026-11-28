@@ -93,8 +93,7 @@ def normalize(value, root):
     return value
 
 
-def rpc_commands(binary, root, work, agent, env):
-    explicit = root / "extra" / "explicit"
+def rpc_commands(binary, root, work, env, explicit):
     ignored = root / "agent" / "skills" / "ignored"
     proc = subprocess.run(
         [
@@ -219,7 +218,11 @@ def probe(binary):
                 )
             )
             env = environment(root, agent)
-            commands = rpc_commands(binary, root, work, agent, env)
+            commands = rpc_commands(binary, root, work, env, root / "extra" / "explicit")
+            tilde_commands = rpc_commands(binary, root, work, env, "~/extra/explicit")
+            assert "skill:explicit" in tilde_commands and tilde_commands == commands, (
+                binary, tilde_commands, commands
+            )
             visible, invoked = print_probe(
                 binary,
                 root,

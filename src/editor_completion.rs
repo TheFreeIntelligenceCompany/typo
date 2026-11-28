@@ -13,6 +13,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("provider", "Add provider, API key, or custom model"),
     ("setup", "Guided setup for provider, API key, and model"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
+    ("help", "Show available slash commands and shortcuts"),
     (
         "model",
         "<provider/model|add> — Select or add a model",
@@ -41,12 +42,14 @@ const BUILTINS: &[(&str, &str)] = &[
     ("login", "<provider> — Configure provider authentication"),
     ("logout", "Remove provider authentication"),
     ("new", "Start a new session"),
+    ("clear", "Clear conversation and start a new session"),
     ("compact", "Manually compact the session context"),
     ("resume", "Resume a different session"),
     (
         "reload",
         "Reload keybindings, extensions, skills, prompts, themes, and context files",
     ),
+    ("exit", "Exit typo"),
     ("quit", "Quit typo"),
 ];
 

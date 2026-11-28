@@ -784,6 +784,11 @@ fn command(
         "/provider" | "/setup" => {
             let _ = provider_setup::run(agent, args, arg, sink)?;
         }
+        "/help" | "/?"
+            if arg.trim().is_empty() && agent.extension_commands().resolve(line).is_none() =>
+        {
+            print_slash_help();
+        }
         #[cfg(any(unix, windows))]
         "/login" => {
             auth::login(agent, args, arg, sink)?;
@@ -908,6 +913,38 @@ fn command(
             };
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
             println!("New session");
+        }
+        "/clear" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
+            if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
+                println!("New session cancelled");
+                return Ok(true);
+            }
+            let mut new_args = args.clone();
+            new_args.session = None;
+            new_args.session_id = None;
+            new_args.fork = None;
+            new_args.resume = false;
+            new_args.continue_session = false;
+            new_args.name = None;
+            if let Some(active) = &agent.session {
+                new_args.no_session = active.path.as_os_str().is_empty();
+                if let Some(parent) = active.path.parent() {
+                    new_args.session_dir = Some(
+                        std::env::current_dir()?
+                            .join(parent)
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+            new_args.provider = agent.connection.as_ref().map(|c| c.provider.clone());
+            new_args.model = agent.connection.as_ref().map(|c| c.model.clone());
+            let session = match Session::open(&new_args)? {
+                Some(s) => s,
+                None => Session::memory(None)?,
+            };
+            agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
+            println!("Started new session");
         }
         "/name" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
@@ -1160,6 +1197,40 @@ fn card_row(inner: usize, content: &str) -> String {
         " ".repeat(pad),
         crate::canvas::border_accent("│")
     )
+}
+
+fn print_slash_help() {
+    let section = |title: &str| println!("\n{}", crate::canvas::bold_accent(title));
+    let row = |cmd: &str, desc: &str| {
+        println!(
+            "  {}  {}",
+            crate::canvas::accent(&format!("{cmd:<16}")),
+            crate::canvas::muted(desc)
+        );
+    };
+    section("Setup & Appearance");
+    row("/provider", "Add API key, OAuth login, custom provider, or model");
+    row("/setup", "Alias for /provider");
+    row("/login [name]", "Sign in with OAuth or API key");
+    row("/logout", "Remove stored provider credentials");
+    row("/model [ref|add]", "Select active model or add a model ID");
+    row("/theme [name]", "Switch color mode (obsidian, ember, nord, paper, system)");
+    row("/settings", "Open full settings menu");
+    section("Session & Navigation");
+    row("/new, /clear", "Start a fresh session");
+    row("/resume", "Resume a previous session");
+    row("/session", "Show session stats and token usage");
+    row("/name <title>", "Set session display name");
+    row("/tree", "Navigate session branches");
+    row("/fork, /clone", "Fork from a message or clone current session");
+    row("/compact [hint]", "Compact conversation context");
+    row("/export, /import", "Export HTML/JSONL or import a session");
+    section("Utilities");
+    row("/thinking [lvl]", "Set reasoning effort level");
+    row("/hotkeys", "Show keyboard shortcuts");
+    row("/reload", "Reload config, skills, prompts, themes, extensions");
+    row("/exit, /quit, /q", "Exit typo");
+    println!();
 }
 
 fn builtin_header(agent: &Agent) -> String {
@@ -1886,7 +1957,7 @@ pub fn run(
                     editor.print_hotkeys();
                     continue;
                 }
-                if line.trim() == "/quit" {
+                if matches!(line.trim(), "/quit" | "/exit" | "/q") {
                     break;
                 }
                 #[cfg(any(unix, windows))]
@@ -1938,7 +2009,14 @@ pub fn run(
                             let cmd_name = line.trim().split_whitespace().next().unwrap_or("");
                             if matches!(
                                 cmd_name,
-                                "/theme" | "/provider" | "/setup" | "/login" | "/logout" | "/model"
+                                "/theme"
+                                    | "/provider"
+                                    | "/setup"
+                                    | "/login"
+                                    | "/logout"
+                                    | "/model"
+                                    | "/new"
+                                    | "/clear"
                             ) {
                                 let md = markdown::Markdown::for_agent(&agent);
                                 editor.set_scrollbar(
@@ -1973,7 +2051,24 @@ pub fn run(
                         eprintln!("{}", printable(&e.to_string()));
                         continue;
                     }
-                    Ok(false) => line.to_string(),
+                    Ok(false) => {
+                        let trimmed = line.trim();
+                        if agent.connection.is_none()
+                            && trimmed.starts_with('/')
+                            && !trimmed.starts_with("//")
+                            && agent.extension_commands().resolve(trimmed).is_none()
+                        {
+                            let cmd = trimmed.split_whitespace().next().unwrap_or(trimmed);
+                            eprintln!(
+                                "{}",
+                                crate::canvas::warning(&format!(
+                                    "Unknown command \"{cmd}\". Type /help to see commands, /provider to add a model, or /exit to quit."
+                                ))
+                            );
+                            continue;
+                        }
+                        line.to_string()
+                    }
                 }
             }
         };

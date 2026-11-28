@@ -763,7 +763,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     // A built-in command with Alt+Enter is a follow-up prompt in
                     // Pi. Enter runs it now, before the turn settles.
                     if !follow_up {
-                        if text == "/quit" {
+                        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
                             hooks.shutdown.store(true, Ordering::SeqCst);
                             hooks.cancel.abort();
                             break;

@@ -1,0 +1,185 @@
+//! End-to-end PTY integration tests exercising Typo's interactive slash
+//! commands under Kitty keyboard protocol (Ghostty / cmux / Kitty / WezTerm).
+
+#[cfg(unix)]
+#[test]
+fn interactive_slash_commands_work_end_to_end_under_kitty_protocol() {
+    use std::process::Command;
+
+    let script = r#"
+import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
+from pathlib import Path
+
+exe = sys.argv[1]
+
+def spawn_kitty_session(agent_dir, work_dir, extra_args=()):
+    m, s = pty.openpty()
+    fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120, 0, 0))
+    env = dict(os.environ, HOME=str(work_dir.parent), TYPO_AGENT_DIR=str(agent_dir),
+               COLORTERM="truecolor", TERM="xterm-256color")
+    env.pop("PI_CODING_AGENT_DIR", None)
+    p = subprocess.Popen([exe, "--no-extensions", *extra_args], cwd=str(work_dir), env=env,
+                         stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    buf = bytearray()
+    replied_kitty = [False]
+
+    def wait_for(needle, timeout=10.0):
+        end = time.monotonic() + timeout
+        while needle not in buf:
+            assert time.monotonic() < end, (needle, p.poll(), bytes(buf[-1600:]))
+            if select.select([m], [], [], 0.05)[0]:
+                try:
+                    chunk = os.read(m, 32768)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if not replied_kitty[0] and b"\x1b[?u" in buf:
+                    replied_kitty[0] = True
+                    os.write(m, b"\x1b[?0u\x1b[?1;2c")
+
+    def drain_exit(timeout=5.0):
+        end = time.monotonic() + timeout
+        while p.poll() is None and time.monotonic() < end:
+            if select.select([m], [], [], 0.05)[0]:
+                try:
+                    if not os.read(m, 32768):
+                        break
+                except OSError:
+                    break
+        rc = p.wait(timeout=2)
+        os.close(m)
+        return rc
+
+    return p, m, buf, wait_for, drain_exit
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    work = root / "work"
+    agent = root / "agent"
+    work.mkdir()
+    agent.mkdir()
+
+    # 1. Fresh launch: First-run Color Mode Picker + Kitty arrows + /exit
+    p, m, buf, wait_for, drain_exit = spawn_kitty_session(agent, work)
+    try:
+        wait_for(b"Color Mode")
+        buf.clear()
+        os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B")  # Down -> Ember
+        wait_for(b"\x1b[48;2;11;9;8m")
+        buf.clear()
+        os.write(m, b"\x1b[1;1:1A\x1b[1;1:3A")  # Up -> Obsidian
+        wait_for(b"\x1b[48;2;0;0;0m")
+        buf.clear()
+        os.write(m, b"\x1b[13;1:1u")            # Enter -> save Obsidian
+        wait_for(b"Welcome to Typo!")
+        wait_for(("╭" + "─" * 118 + "╮").encode())
+
+        # /help
+        buf.clear()
+        os.write(m, b"/help\r")
+        wait_for(b"Setup & Appearance")
+        wait_for(b"/exit, /quit, /q")
+
+        # Unknown slash command without a model gives helpful error (not "No API key found")
+        buf.clear()
+        os.write(m, b"/doesnotexist\r")
+        wait_for(b'Unknown command "/doesnotexist"')
+
+        # /name + /session
+        buf.clear()
+        os.write(m, b"/name smoke-check\r")
+        wait_for(b"Session name set: smoke-check")
+        buf.clear()
+        os.write(m, b"/session\r")
+        wait_for(b"smoke-check")
+
+        # /hotkeys
+        buf.clear()
+        os.write(m, b"/hotkeys\r")
+        wait_for(b"Slash commands")
+
+        # /theme ember + /theme obsidian (single Enter!)
+        buf.clear()
+        os.write(m, b"/theme ember\r")
+        wait_for(b"\x1b[48;2;11;9;8m")
+        buf.clear()
+        os.write(m, b"/theme obsidian\r")
+        wait_for(b"\x1b[48;2;0;0;0m")
+
+        # /provider -> Kitty arrows -> Add custom provider (ollama / qwen3:32b)
+        buf.clear()
+        os.write(m, b"/provider\r")
+        wait_for(b"Provider & Model Setup")
+        buf.clear()
+        os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[1;1:1B\x1b[1;1:3B")
+        wait_for(b"> Add custom provider")
+        os.write(m, b"\r")
+        wait_for(b"Step 1/5: Provider ID")
+        os.write(m, b"ollama\r")
+        wait_for(b"Step 2/5: Base URL")
+        os.write(m, b"\r")
+        wait_for(b"Step 3/5: API Protocol")
+        os.write(m, b"\r")
+        wait_for(b"Step 4/5: API key")
+        os.write(m, b"\r")
+        wait_for(b"Step 5/5: Model ID")
+        os.write(m, b"qwen3:32b\r")
+        wait_for(b"ollama/qwen3:32b")
+
+        # /settings open + Kitty Down + Esc
+        buf.clear()
+        os.write(m, b"/settings\r")
+        wait_for(b"Settings")
+        os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[27;1:1u")
+        wait_for(b"Welcome to Typo!")
+
+        # /clear resets session cleanly
+        buf.clear()
+        os.write(m, b"/clear\r")
+        wait_for(b"Welcome to Typo!")
+
+        # /exit exits cleanly with status 0
+        os.write(m, b"/exit\r")
+        assert drain_exit() == 0
+    except Exception:
+        if p.poll() is None:
+            p.kill()
+        raise
+
+    # 2. Verify /q exits cleanly too
+    p, m, buf, wait_for, drain_exit = spawn_kitty_session(agent, work)
+    try:
+        wait_for(b"Welcome to Typo!")
+        os.write(m, b"/q\r")
+        assert drain_exit() == 0
+    except Exception:
+        if p.poll() is None:
+            p.kill()
+        raise
+
+    # 3. Verify /quit exits cleanly too
+    p, m, buf, wait_for, drain_exit = spawn_kitty_session(agent, work)
+    try:
+        wait_for(b"Welcome to Typo!")
+        os.write(m, b"/quit\r")
+        assert drain_exit() == 0
+    except Exception:
+        if p.poll() is None:
+            p.kill()
+        raise
+
+    models = json.loads((agent / "models.json").read_text())
+    assert models["providers"]["ollama"]["models"][0]["id"] == "qwen3:32b"
+"#;
+
+    let status = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_typo"))
+        .status()
+        .expect("run python3 slash command PTY suite");
+    assert!(status.success(), "slash command PTY suite failed");
+}

@@ -2066,6 +2066,23 @@ function registryVirtualModelApi() {
     return virtualModelApi(null,registryVirtualChanges);
 }
 const extensionContext = new (require("node:async_hooks").AsyncLocalStorage)();
+// Extension-created grep/find tools resolve rg/fd through the Rust updater:
+// one cache directory, one platform asset choice and one failure message for
+// both the native and the extension tool definitions.
+const managedToolRequests = new Map();
+let nextManagedTool = 0;
+function ensureManagedTool(name) {
+    const {requestId} = extensionContext.getStore() ?? {};
+    // Outside a host request there is no Rust side to ask; the caller falls
+    // back to its local resolution.
+    if (requestId === undefined) return Promise.resolve(undefined);
+    const id = ++nextManagedTool;
+    return new Promise(resolve => {
+        managedToolRequests.set(id,{requestId,resolve});
+        write(JSON.stringify({requestId,ensureTool:{id,name}})+"\n");
+    });
+}
+globalThis[Symbol.for("pi-port.managed-tools")] = {ensure:ensureManagedTool};
 let loadingExtensions = false;
 let activeExtensions = new Set();
 function mcpServerApi(path, local) {
@@ -3217,6 +3234,12 @@ async function handle(request) {
         }
         return;
     }
+    if (request.op === "tool_ensure_result") {
+        const pending = managedToolRequests.get(request.ensureId);
+        managedToolRequests.delete(request.ensureId);
+        pending?.resolve(request.path ?? null);
+        return;
+    }
     extensionContext.getStore().requestId = requestId;
     extensionContext.getStore().sessionActions = request.sessionActions === true;
     const send = message => write(JSON.stringify({requestId,...message}) + "\n");
@@ -3825,6 +3848,11 @@ async function handle(request) {
         send({error:error.message ?? String(error)});
     } finally {
         controllers.delete(requestId);
+        for (const [id,pending] of managedToolRequests) {
+            if (pending.requestId !== requestId) continue;
+            managedToolRequests.delete(id);
+            pending.resolve(null);
+        }
         for (const [id,operation] of modelOperations) {
             if (operation.requestId !== requestId) continue;
             // Compaction is fire-and-forget: ctx.compact() returns before its

@@ -98,6 +98,11 @@ else
 fi
 "#;
 
+const EXTENSION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/extension_managed_search.mjs"
+);
+
 struct Fixture {
     root: PathBuf,
 }
@@ -177,6 +182,29 @@ impl Fixture {
     }
 
     fn run_with_path(&self, extra: &[&Path], calls: Vec<JsonValue>, tools: &str) -> Vec<JsonValue> {
+        self.run_scenario(extra, calls, tools, None, false)
+    }
+
+    /// Runs an extension-created tool pair. `node` must be reachable through
+    /// `extra` because the host also drops the parent PATH.
+    fn run_extension(
+        &self,
+        extra: &[&Path],
+        calls: Vec<JsonValue>,
+        tools: &str,
+        offline: bool,
+    ) -> Vec<JsonValue> {
+        self.run_scenario(extra, calls, tools, Some(EXTENSION), offline)
+    }
+
+    fn run_scenario(
+        &self,
+        extra: &[&Path],
+        calls: Vec<JsonValue>,
+        tools: &str,
+        extension: Option<&str>,
+        offline: bool,
+    ) -> Vec<JsonValue> {
         fs::write(self.root.join("calls"), chat_sse::tool_calls(calls)).unwrap();
         let mut directories = vec![self.root.to_string_lossy().into_owned()];
         directories.extend(
@@ -185,17 +213,24 @@ impl Fixture {
                 .map(|directory| directory.to_string_lossy().into_owned()),
         );
         let path = directories.join(":");
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
-            .args([
-                "--mode",
-                "json",
-                "--session-id",
-                "tools-test",
-                "--no-session",
-                "--tools",
-                tools,
-                "hello",
-            ])
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        if offline {
+            command.arg("--offline");
+        }
+        command.args([
+            "--mode",
+            "json",
+            "--session-id",
+            "tools-test",
+            "--no-session",
+            "--tools",
+            tools,
+        ]);
+        if let Some(extension) = extension {
+            command.args(["-e", extension]);
+        }
+        let out = command
+            .arg("hello")
             .env_remove("PI_OFFLINE")
             .env("PI_SKIP_VERSION_CHECK", "1")
             .env("PATH", &path)
@@ -276,7 +311,9 @@ fn text(result: &JsonValue) -> String {
 }
 
 fn result<'a>(ends: &'a [(String, bool, JsonValue)], id: &str) -> &'a (String, bool, JsonValue) {
-    ends.iter().find(|(got, _, _)| got == id).unwrap()
+    let found = ends.iter().find(|(got, _, _)| got == id);
+    assert!(found.is_some(), "no result for {id} in {ends:?}");
+    found.unwrap()
 }
 
 fn search_calls() -> Vec<JsonValue> {
@@ -284,6 +321,28 @@ fn search_calls() -> Vec<JsonValue> {
         call("grep", "grep", object! {pattern:"def ",path:"x.py"}),
         call("find", "find", object! {pattern:"*.py",path:"."}),
     ]
+}
+
+fn extension_search_calls() -> Vec<JsonValue> {
+    vec![
+        call("jsgrep", "jsgrep", object! {pattern:"def ",path:"x.py"}),
+        call("jsfind", "jsfind", object! {pattern:"*.py",path:"."}),
+    ]
+}
+
+/// The extension host runs under `node`, which the probe PATH does not carry.
+fn node_dir(root: &Path) -> PathBuf {
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("node"))
+        .find(|path| path.is_file())
+        .expect("node on PATH");
+    let dir = root.join("node-bin");
+    fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("node");
+    if !link.exists() {
+        std::os::unix::fs::symlink(node, link).unwrap();
+    }
+    dir
 }
 
 #[test]
@@ -410,4 +469,82 @@ fn interactive_startup_fetches_both_tools_before_input() {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[test]
+fn extension_search_tools_share_the_native_download_cache() {
+    let fixture = Fixture::new("extension-download");
+    fixture.write("x.py", "def findme():\n    return 1\n");
+    fixture.write("nested/other.py", "def other():\n    pass\n");
+    let nodes = node_dir(&fixture.root);
+    let ends = tool_ends(&fixture.run_extension(
+        &[&nodes],
+        extension_search_calls(),
+        "jsgrep,jsfind",
+        false,
+    ));
+    let grep = result(&ends, "jsgrep");
+    assert!(!grep.1, "jsgrep failed: {}", text(&grep.2));
+    assert_eq!(text(&grep.2), "x.py:1: def findme():");
+    let find = result(&ends, "jsfind");
+    assert!(!find.1, "jsfind failed: {}", text(&find.2));
+    assert!(text(&find.2).contains("x.py"));
+    assert!(text(&find.2).contains("nested/other.py"));
+    // Same agent `bin/`, same executable mode and one download per tool as the
+    // native tools: the extension never installs its own copy.
+    for tool in ["rg", "fd"] {
+        let path = fixture.agent_bin().join(tool);
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "{} has mode {mode:o}", path.display());
+        assert_eq!(
+            fs::read_to_string(fixture.root.join(format!("{tool}.attempts")))
+                .unwrap()
+                .trim(),
+            "1",
+            "{tool} was downloaded more than once"
+        );
+    }
+    // A second, offline run reuses the cached pair without touching the network.
+    fs::remove_file(fixture.root.join("sent")).unwrap();
+    let ends = tool_ends(&fixture.run_extension(
+        &[&nodes],
+        vec![call(
+            "jsgrep",
+            "jsgrep",
+            object! {pattern:"def ",path:"x.py"},
+        )],
+        "jsgrep",
+        true,
+    ));
+    let grep = result(&ends, "jsgrep");
+    assert!(!grep.1, "cached jsgrep failed: {}", text(&grep.2));
+    assert_eq!(text(&grep.2), "x.py:1: def findme():");
+    assert_eq!(fixture.download_attempts(), 2);
+}
+
+#[test]
+fn extension_search_tools_report_the_native_offline_failure() {
+    let fixture = Fixture::new("extension-offline");
+    fixture.write("x.py", "def findme():\n    return 1\n");
+    let nodes = node_dir(&fixture.root);
+    let ends = tool_ends(&fixture.run_extension(
+        &[&nodes],
+        extension_search_calls(),
+        "jsgrep,jsfind",
+        true,
+    ));
+    let grep = result(&ends, "jsgrep");
+    assert!(grep.1, "jsgrep unexpectedly succeeded: {}", text(&grep.2));
+    assert_eq!(
+        text(&grep.2),
+        "ripgrep (rg) is not available and could not be downloaded"
+    );
+    let find = result(&ends, "jsfind");
+    assert!(find.1, "jsfind unexpectedly succeeded: {}", text(&find.2));
+    assert_eq!(
+        text(&find.2),
+        "fd is not available and could not be downloaded"
+    );
+    assert!(!fixture.agent_bin().exists());
+    assert_eq!(fixture.download_attempts(), 0);
 }

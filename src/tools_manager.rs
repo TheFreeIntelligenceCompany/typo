@@ -31,6 +31,15 @@ pub(crate) enum Tool {
 }
 
 impl Tool {
+    /// Tool name as the extension host spells it (`"rg"` or `"fd"`).
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "rg" => Some(Self::Rg),
+            "fd" => Some(Self::Fd),
+            _ => None,
+        }
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Fd => "fd",

@@ -1480,6 +1480,27 @@ eval(source.toString('utf8'));"#,
                             }
                             continue;
                         }
+                        if reply["ensureTool"].is_object() {
+                            // The host's grep/find tools delegate provisioning to
+                            // the one updater so both tool sets share the agent
+                            // `bin/` cache, asset selection and failure text.
+                            let tool = reply["ensureTool"]["name"]
+                                .as_str()
+                                .and_then(crate::tools_manager::Tool::from_name);
+                            let path = tool.and_then(|tool| {
+                                crate::tools_manager::ensure(tool, |_| {})
+                            });
+                            let mut response = object! {
+                                op:"tool_ensure_result",
+                                ensureId:reply["ensureTool"]["id"].clone(),
+                            };
+                            response["path"] = match path {
+                                Some(path) => path.to_string_lossy().into_owned().into(),
+                                None => Value::Null,
+                            };
+                            self.send(&response)?;
+                            continue;
+                        }
                         if reply["modelOperation"].is_object() {
                             let operation = reply.remove("modelOperation");
                             let id = operation["id"].clone();

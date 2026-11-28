@@ -281,6 +281,13 @@ async function commandExists(command) {
     return false;
 }
 async function resolveManagedTool(name, systemNames) {
+    // The host owns the only updater: provisioning must land in the same
+    // agent `bin/` cache the native tools use.
+    const bridge = globalThis[Symbol.for("pi-port.managed-tools")];
+    if (bridge) {
+        const resolved = await bridge.ensure(name);
+        if (resolved !== undefined) return resolved;
+    }
     const localPath = path.join(getAgentDir(), "bin", name + (process.platform === "win32" ? ".exe" : ""));
     if (await pathExists(localPath)) return localPath;
     for (const command of systemNames) {

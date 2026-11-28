@@ -643,18 +643,36 @@ fn run_command(
     let start = Instant::now();
     let mut exited = false;
     let (status, stopped) = loop {
-        #[cfg(any(unix, windows))]
-        if let Some(input) = &mut bash_input
-            && input.poll(cancel).is_err()
-        {
-            cancel.abort();
-        }
         if !exited && shell_exited(&mut child)? {
             drain.exited();
             exited = true;
         }
+        // Once the shell and its output finish, queued keys belong to the editor.
+        if exited && reader.is_finished() && !cancel.aborted() {
+            break (child.wait()?, None);
+        }
+        #[cfg(any(unix, windows))]
+        let editor_interrupt = if let Some(input) = &mut bash_input {
+            let previously_aborted = cancel.aborted();
+            match input.poll(cancel) {
+                Ok(interrupted) => interrupted && !previously_aborted,
+                Err(_) => {
+                    cancel.abort();
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        #[cfg(not(any(unix, windows)))]
+        let editor_interrupt = false;
         let cancelled = cancel.aborted();
-        if !cancelled && exited && reader.is_finished() {
+        // An interactive interrupt can arrive while polling a shell that has just exited.
+        if editor_interrupt && !exited && shell_exited(&mut child)? {
+            drain.exited();
+            exited = true;
+        }
+        if exited && reader.is_finished() && (!cancelled || editor_interrupt) {
             break (child.wait()?, None);
         }
         let remaining =
@@ -1025,6 +1043,183 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "ready\n\nCommand timed out after 0.1 seconds"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cancelled_shell_kills_its_process_group_and_held_child() {
+        // Interrupting a user shell must remove the shell *and* the children it
+        // started, and must not let a held child run its side effect later.
+        use rustix::fs::{Mode, OFlags, open};
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let root = std::env::temp_dir().join(format!(
+            "pi-shell-group-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let fifo = root.join("hold");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let leaked = root.join("leaked");
+        let script = format!(
+            "exec 2>/dev/null; printf '%s' $$ > {}/parent.pid; \
+             ( read -r release < {}; [ \"$release\" = release ] && touch {} ) & \
+             printf '%s' $! > {}/child.pid; wait",
+            root.display(),
+            fifo.display(),
+            leaked.display(),
+            root.display()
+        );
+        let settings = Settings {
+            cwd: root.clone(),
+            ..Settings::default()
+        };
+        let cancel = crate::provider::Cancellation::default();
+        let worker_cancel = cancel.clone();
+        let (sent, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = run(&settings, &script, None, &worker_cancel, |_| {})
+                .map_err(|error| error.to_string());
+            let _ = sent.send(result);
+        });
+        let child_pid = wait_for_pid(&root.join("child.pid"));
+        let parent_pid = wait_for_pid(&root.join("parent.pid"));
+        let ours = format!("pi-shell-group-{}-", std::process::id());
+        assert!(
+            command_line(child_pid).contains(&ours),
+            "child pid identity"
+        );
+        assert!(
+            command_line(parent_pid).contains(&ours),
+            "parent pid identity"
+        );
+        cancel.abort();
+        let result = received
+            .recv_timeout(Duration::from_secs(10))
+            .expect("cancelled shell did not return")
+            .expect("cancelled shell failed");
+        assert_eq!(result["cancelled"], true, "{result}");
+        assert!(result["exitCode"].is_null(), "{result}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (shell_alive(child_pid) || shell_alive(parent_pid)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!shell_alive(child_pid), "held child survived cancellation");
+        assert!(!shell_alive(parent_pid), "shell survived cancellation");
+        // A surviving child would still hold the read end; release it so a
+        // missed kill shows up as the sentinel instead of passing silently.
+        if let Ok(fd) = open(&fifo, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()) {
+            let _ = rustix::io::write(&fd, b"release\n");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(!leaked.exists(), "cancel left the child's side effect");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn successful_shell_leaves_background_jobs_running() {
+        // Upstream keeps a successful command's background jobs alive; only the
+        // shell that started them exits.
+        use std::time::{Duration, Instant};
+
+        let root = std::env::temp_dir().join(format!(
+            "pi-shell-job-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let sleeper = root.join(format!("pi-sleeper-{}", crate::session::millis()));
+        std::os::unix::fs::symlink("/bin/sleep", &sleeper).unwrap();
+        let script = format!(
+            "{} 30 & printf '%s' $! > {}/job.pid; exit 0",
+            sleeper.display(),
+            root.display()
+        );
+        let settings = Settings {
+            cwd: root.clone(),
+            ..Settings::default()
+        };
+        let started = Instant::now();
+        let result = run(
+            &settings,
+            &script,
+            None,
+            &crate::provider::Cancellation::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "successful shell waited for its background job"
+        );
+        assert_eq!(result["cancelled"], false, "{result}");
+        assert_eq!(result["exitCode"], 0, "{result}");
+        let job = wait_for_pid(&root.join("job.pid"));
+        assert!(
+            command_line(job).contains(&sleeper.to_string_lossy().as_ref()),
+            "job pid identity: {}",
+            command_line(job)
+        );
+        assert!(
+            shell_alive(job),
+            "successful command killed its background job"
+        );
+        kill_pid(job);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn wait_for_pid(path: &Path) -> u32 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path)
+                && let Ok(pid) = text.trim().parse()
+            {
+                return pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pid file never appeared"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    fn command_line(pid: u32) -> String {
+        let output = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[cfg(unix)]
+    fn shell_alive(pid: u32) -> bool {
+        let output = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&output.stdout);
+        let state = state.trim();
+        !state.is_empty() && !state.starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    fn kill_pid(pid: u32) {
+        let _ = rustix::process::kill_process(
+            rustix::process::Pid::from_raw(pid as i32).unwrap(),
+            rustix::process::Signal::KILL,
         );
     }
 

@@ -78,6 +78,19 @@ for mode in ("regular", "fullscreen"):
                         break
             assert proc.wait(timeout=max(0, deadline - time.monotonic())) == 0
 
+        held_parent = held_child = None
+
+        def command_of(pid):
+            if not pid:
+                return ""
+            return subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                capture_output=True, text=True).stdout
+
+        def alive(pid):
+            # Only trust a PID whose command line still carries this run's
+            # unique temporary directory; never signal an unrelated process.
+            return bool(pid) and str(root) in command_of(pid)
+
         try:
             expect(b"\x1b[7m \x1b[0m", timeout=30)
             # Cancel an unsent shell draft with the cursor before the bang.
@@ -103,14 +116,47 @@ for mode in ("regular", "fullscreen"):
             expect(b"\x1b[7m \x1b[0m")
             # Bash may print its own job-termination notice on stderr after
             # the process group is signalled. Isolate the command's sentinel.
-            local_wait = "exec 2>/dev/null; printf 'LOCAL-%s' waiting; sleep 30; touch leaked"
+            # Hold a child on a FIFO as well: cancellation then cannot race a
+            # shell that finished on its own (a foreground `sleep` can fail to
+            # start instantly under resource pressure), and releasing the FIFO
+            # afterwards makes a missed process-group kill visible as `leaked`.
+            held = root / "held"
+            leaked = root / "leaked"
+            local_wait = (
+                "exec 2>/dev/null; printf 'LOCAL-%s' waiting; "
+                f"mkfifo {held}; printf '%s' $$ > {root/'held-parent.pid'}; "
+                f"( read -r release < {held}; [ \"$release\" = release ] && touch {leaked} ) & "
+                f"printf '%s' $! > {root/'held-child.pid'}; sleep 30; wait")
             submit("!" + local_wait)
             expect(b"LOCAL-waiting")
+            deadline = time.monotonic() + 10
+            while not (root / "held-child.pid").exists():
+                assert time.monotonic() < deadline, (mode, "held child did not start", pending)
+                if select.select([master], [], [], 0.05)[0]:
+                    pending.extend(os.read(master, 16384))
+            held_child = int((root / "held-child.pid").read_text())
+            held_parent = int((root / "held-parent.pid").read_text())
+            assert alive(held_child) and alive(held_parent), (mode, held_parent, held_child)
             # Interrupt bytes inside a bracketed paste belong to the editor.
             os.write(master, b"\x1b[200~!printf " + interrupt + b"%s \x1b[201~")
             os.write(master, interrupt)
             expect(b"(cancelled)")
             expect(b"\x1b[7m \x1b[0m")
+            # Both the shell and the child it started must be gone. If either
+            # survived, release the FIFO so its side effect exposes the miss.
+            deadline = time.monotonic() + 5
+            while (alive(held_child) or alive(held_parent)) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            try:
+                fd = os.open(held, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as error:
+                assert error.errno == errno.ENXIO, (mode, error)
+            else:
+                os.write(fd, b"release\n")
+                os.close(fd)
+                time.sleep(0.2)
+            assert not alive(held_child) and not alive(held_parent), (mode, "surviving shell tree")
+            assert not leaked.exists(), (mode, "cancel left a side effect")
             submit("after-local")
             expect(b"after-local")
             expect(b"\x1b[7m \x1b[0m")
@@ -155,6 +201,12 @@ for mode in ("regular", "fullscreen"):
             assert "extra" not in messages[0]
             assert not any((root / name).exists() for name in ("cancelled-draft", "should-never-exist", "blocked"))
         finally:
+            for pid in (held_child, held_parent):
+                if alive(pid):
+                    try:
+                        os.kill(pid, 9)
+                    except ProcessLookupError:
+                        pass
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()

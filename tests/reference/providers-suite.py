@@ -34,7 +34,7 @@ from reconcile_upstream_cases import extract_cases, PI_REVISION
 
 HERE = Path(__file__).resolve().parent
 SUITE = "packages/ai/test/providers.test.ts"
-REPORT = HERE / "upstream-suites" / "DF34-providers-suite-replay.json"
+REPORT = HERE / "upstream-suites" / "Sd8df2c9fac.json"
 EVIDENCE = "tests/reference/providers-suite.py::main"
 ROOT = "@earendil-works/pi-ai"
 MODULES = {

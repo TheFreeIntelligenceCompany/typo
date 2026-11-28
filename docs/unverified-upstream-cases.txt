@@ -2782,36 +2782,6 @@ packages/ai/test/provider-retry.test.ts:32 :: does not retry errors the provider
 packages/ai/test/provider-retry.test.ts:40 :: rejects a provider-requested retry delay above the limit
 packages/ai/test/provider-retry.test.ts:49 :: allows disabling the provider-requested retry delay cap
 packages/ai/test/provider-retry.test.ts:65 :: aborts a provider-requested retry delay
-packages/ai/test/providers.test.ts:56 :: builtinModels registers every builtin provider with models
-packages/ai/test/providers.test.ts:79 :: returns empty results for unknown provider ids
-packages/ai/test/providers.test.ts:94 :: stores native constrained-sampling capabilities in model metadata
-packages/ai/test/providers.test.ts:105 :: keeps the conservative resize profile on every vision model
-packages/ai/test/providers.test.ts:115 :: records known direct-provider image request limits
-packages/ai/test/providers.test.ts:134 :: does not infer image limits from gateway API compatibility
-packages/ai/test/providers.test.ts:139 :: uses models.dev effort levels for Google thinking models
-packages/ai/test/providers.test.ts:162 :: enables mid-conversation system messages only for verified models
-packages/ai/test/providers.test.ts:221 :: routes proxied tool changes through verified transports only
-packages/ai/test/providers.test.ts:263 :: uses official Kimi K3 pricing for Moonshot providers
-packages/ai/test/providers.test.ts:275 :: uses API-equivalent implied pricing for Kimi Coding subscription models
-packages/ai/test/providers.test.ts:287 :: resolves Anthropic bearer auth from env with auth token precedence
-packages/ai/test/providers.test.ts:303 :: preserves Anthropic OAuth token precedence over the API key
-packages/ai/test/providers.test.ts:314 :: runs provider-owned Bedrock bearer token and AWS profile login flows
-packages/ai/test/providers.test.ts:349 :: reports bedrock as configured from ambient AWS credentials without an api key
-packages/ai/test/providers.test.ts:363 :: requires Cloudflare Workers AI account config and returns scoped env
-packages/ai/test/providers.test.ts:378 :: requires Cloudflare AI Gateway account and gateway config and returns scoped env headers
-packages/ai/test/providers.test.ts:408 :: runs provider-owned Vertex API key and ADC login flows
-packages/ai/test/providers.test.ts:452 :: resolves vertex via ADC file plus project and location
-packages/ai/test/providers.test.ts:477 :: prefers the stored credential key and falls back through env vars in order
-packages/ai/test/providers.test.ts:495 :: login prompts for a secret and returns an api-key credential
-packages/ai/test/providers.test.ts:538 :: lazily exposes only declared deferred capabilities
-packages/ai/test/providers.test.ts:563 :: dispatches on model.api for mixed-API providers
-packages/ai/test/providers.test.ts:579 :: merges provider-resolved env into stream options
-packages/ai/test/providers.test.ts:620 :: applies resolved request options to deferred fetch and cancellation
-packages/ai/test/providers.test.ts:695 :: produces a stream error for a model whose api has no implementation
-packages/ai/test/providers.test.ts:707 :: lets a newer dynamic refresh bypass and supersede older network work
-packages/ai/test/providers.test.ts:755 :: streams queued responses through a Models collection
-packages/ai/test/providers.test.ts:768 :: submits, polls, and redeems deferred responses
-packages/ai/test/providers.test.ts:801 :: records cancellation and returns deferred fetch failures in-band
 packages/ai/test/qwen-token-plan-models.test.ts:122 :: exposes exactly the documented Individual text models
 packages/ai/test/qwen-token-plan-models.test.ts:130 :: reuses the international Token Plan environment variable
 packages/ai/test/radius-oauth.test.ts:37 :: uses gateway endpoints directly for device login

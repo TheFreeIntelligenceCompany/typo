@@ -821,8 +821,12 @@ impl Terminal {
             Ok(count) => count,
             // Some PTYs report EIO after a hangup instead of returning zero.
             // Drain readable bytes first and flush buffered input through the EOF path.
-            Err(error) if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error())
-                && self.events.iter().any(|event| event.is_hangup()) => 0,
+            Err(error)
+                if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error())
+                    && self.events.iter().any(|event| event.is_hangup()) =>
+            {
+                0
+            }
             Err(error) => return Err(error),
         };
         #[cfg(windows)]
@@ -1807,14 +1811,19 @@ mod tests {
     fn hung_up_pty_with_eio_delivers_eof() {
         let (peer, master) = pty_terminal();
         let mode = rustix::termios::tcgetattr(&master).unwrap();
-        let mut term = Terminal::reader(master, peer.output.try_clone().unwrap(), Mode::InlineEditor, mode);
+        let mut term = Terminal::reader(
+            master,
+            peer.output.try_clone().unwrap(),
+            Mode::InlineEditor,
+            mode,
+        );
         term.input = Arc::new(Mutex::new(TerminalInput::new()));
         drop(peer);
         assert!(term.wait_input(Duration::from_secs(1)).unwrap());
         assert!(term.events.iter().any(|event| event.is_hangup()));
         let error = term.file.read(&mut [0]).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(rustix::io::Errno::IO.raw_os_error()));
-        assert_eq!(term.wait_key(Duration::from_secs(1)).unwrap(), Some(Key::Eof));
+        assert!(matches!(term.wait_key(Duration::from_secs(1)).unwrap(), Some(Key::Eof)));
     }
 
     #[test]

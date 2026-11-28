@@ -85,39 +85,81 @@ fn pack_builtin_catalog(out: &Path) -> PathBuf {
     path
 }
 
+// The coordinator owns the shared extension-module manifest so parallel SDK
+// work adds entries in one place instead of editing a private table here. The
+// ordered file list for each module is concatenated into that module's source.
+// A name -> file-list object is accepted as well, for a manifest generated
+// from a map. Modules that the public SDK depends on are required: failing the
+// build is better than silently dropping a public export.
+const MODULE_MANIFEST: &str = "src/extensions/modules.json";
+const REQUIRED_MODULES: &[&str] = &["assistantMessageFrames"];
+
+fn extension_modules() -> Vec<(String, Vec<String>)> {
+    println!("cargo:rerun-if-changed={MODULE_MANIFEST}");
+    let manifest = fs::read_to_string(MODULE_MANIFEST).unwrap_or_else(|error| {
+        panic!("read extension module manifest {MODULE_MANIFEST}: {error}")
+    });
+    let manifest = json::parse(&manifest).unwrap_or_else(|error| {
+        panic!("parse extension module manifest {MODULE_MANIFEST}: {error}")
+    });
+    let mut modules: Vec<(String, Vec<String>)> = Vec::new();
+    let mut push = |name: &str, files: &json::JsonValue| {
+        let name = name.trim();
+        assert!(
+            !name.is_empty(),
+            "{MODULE_MANIFEST} has an empty module name"
+        );
+        assert!(
+            !modules.iter().any(|(present, _)| present == name),
+            "{MODULE_MANIFEST} declares module {name:?} more than once"
+        );
+        let files = files
+            .members()
+            .map(|file| {
+                file.as_str()
+                    .unwrap_or_else(|| panic!("module {name:?} has a non-string file entry"))
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert!(!files.is_empty(), "module {name:?} has no files");
+        modules.push((name.to_owned(), files));
+    };
+    if manifest.is_array() {
+        for entry in manifest.members() {
+            let name = entry["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{MODULE_MANIFEST} entry is missing a string name"));
+            push(name, &entry["files"]);
+        }
+    } else {
+        for (name, files) in manifest.entries() {
+            push(name, files);
+        }
+    }
+    for required in REQUIRED_MODULES {
+        assert!(
+            modules.iter().any(|(name, _)| name == required),
+            "{MODULE_MANIFEST} must declare the public {required:?} module"
+        );
+    }
+    modules
+}
+
 // The Node worker receives its embedded modules together in its first request.
 fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
-    let modules: &[(&str, &[&str])] = &[
-        ("themeApi", &["src/extensions/theme-api.mjs"]),
-        ("coreApi", &["src/extensions/core-api.mjs"]),
-        ("customUi", &["src/extensions/custom-ui.mjs"]),
-        (
-            "renderComponents",
-            &[
-                "vendor/pi-tui/text.mjs",
-                "src/extensions/render-components.mjs",
-                "vendor/pi-tui/keys.mjs",
-                "src/extensions/terminal-image.mjs",
-            ],
-        ),
-        ("transcriptHelpers", &["vendor/pi-ai/transcript.mjs"]),
-        ("modelUtils", &["vendor/pi-ai/model-utils.mjs"]),
-        ("toolValidation", &["vendor/typebox/validation.mjs"]),
-        ("agentCore", &["src/extensions/agent-core.mjs"]),
-        ("modelStream", &["src/extensions/model-stream.mjs"]),
-        ("packageManager", &["src/extensions/package-manager.mjs"]),
-        ("resourceLoader", &["src/extensions/resource-loader.mjs"]),
-        ("typebox", &["vendor/typebox/index.mjs"]),
-    ];
+    let modules = extension_modules();
     let mut sources = json::JsonValue::new_object();
-    for &(name, files) in modules {
+    for (name, files) in &modules {
         let mut source = String::new();
         for file in files {
             println!("cargo:rerun-if-changed={file}");
-            source.push_str(&fs::read_to_string(file).expect("read extension module"));
+            source.push_str(
+                &fs::read_to_string(file)
+                    .unwrap_or_else(|error| panic!("read extension module {file}: {error}")),
+            );
             source.push('\n');
         }
-        sources[name] = source.into();
+        sources[name.as_str()] = source.into();
     }
     let mut source =
         fs::read_to_string(builtin_catalog_data).expect("read generated builtin catalog");

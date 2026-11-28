@@ -1,0 +1,59 @@
+[
+  {
+    "name": "themeApi",
+    "files": ["src/extensions/theme-api.mjs"]
+  },
+  {
+    "name": "coreApi",
+    "files": ["src/extensions/core-api.mjs"]
+  },
+  {
+    "name": "customUi",
+    "files": ["src/extensions/custom-ui.mjs"]
+  },
+  {
+    "name": "renderComponents",
+    "files": [
+      "vendor/pi-tui/text.mjs",
+      "src/extensions/render-components.mjs",
+      "vendor/pi-tui/keys.mjs",
+      "src/extensions/terminal-image.mjs"
+    ]
+  },
+  {
+    "name": "transcriptHelpers",
+    "files": ["vendor/pi-ai/transcript.mjs"]
+  },
+  {
+    "name": "modelUtils",
+    "files": ["vendor/pi-ai/model-utils.mjs"]
+  },
+  {
+    "name": "assistantMessageFrames",
+    "files": ["vendor/pi-ai/assistant-message-frame.mjs"]
+  },
+  {
+    "name": "toolValidation",
+    "files": ["vendor/typebox/validation.mjs"]
+  },
+  {
+    "name": "agentCore",
+    "files": ["src/extensions/agent-core.mjs"]
+  },
+  {
+    "name": "modelStream",
+    "files": ["src/extensions/model-stream.mjs"]
+  },
+  {
+    "name": "packageManager",
+    "files": ["src/extensions/package-manager.mjs"]
+  },
+  {
+    "name": "resourceLoader",
+    "files": ["src/extensions/resource-loader.mjs"]
+  },
+  {
+    "name": "typebox",
+    "files": ["vendor/typebox/index.mjs"]
+  }
+]

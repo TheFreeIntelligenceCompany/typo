@@ -1,0 +1,246 @@
+{
+  "suite": "packages/ai/test/assistant-message-frame.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": "assistantMessageFrames",
+  "command": "{python} tests/reference/assistant-message-frames-public-suite.py --upstream {upstream} --pi {pi} --rust {rust} --audit",
+  "upstream_sha1": "1447781930e92256e963c46348cdbc5f8676bdc8",
+  "extension": "tests/fixtures/assistant-message-frames-public-extension.ts",
+  "extension_sha256": "2c03497cc95d460a8c0696871cf2bf23a2435b41bb4e4bdbea731a0aefe5e78f",
+  "audit": {
+    "ok": true,
+    "errors": [],
+    "sha1": "1447781930e92256e963c46348cdbc5f8676bdc8",
+    "titles": 20,
+    "lines": [
+      41,
+      63,
+      73,
+      107,
+      146,
+      229,
+      251,
+      267,
+      295,
+      330,
+      358,
+      381,
+      423,
+      450,
+      488,
+      513,
+      544,
+      557,
+      562,
+      596
+    ],
+    "throws": 6,
+    "helper": "vendor/pi-ai/assistant-message-frame.mjs",
+    "helper_sha256": "95bc075d952d2a38aa30225e443f1cb5009120a7063eb10918012b4286a4a183",
+    "manifest_entry": {
+      "name": "assistantMessageFrames",
+      "files": [
+        "vendor/pi-ai/assistant-message-frame.mjs"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "line": 41,
+      "title": "uses authoritative text end content and signature",
+      "status": "verified",
+      "official": 1,
+      "rust": 1,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 63,
+      "title": "preserves provider thinking level from the stream start",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 73,
+      "title": "preserves initial and final thinking metadata, including redaction",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 107,
+      "title": "parses unfinished tool JSON once and uses authoritative completed arguments",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 146,
+      "title": "round-trips OpenAI Responses content supplied only by authoritative end events",
+      "status": "verified",
+      "official": 19,
+      "rust": 19,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 229,
+      "title": "reconciles queued text events against one advanced live partial without duplicate content",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 251,
+      "title": "trims only the covered prefix when a start snapshot lands inside a delta",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 267,
+      "title": "checkpoints queued tool JSON without replaying covered deltas",
+      "status": "verified",
+      "official": 1,
+      "rust": 1,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 295,
+      "title": "resumes legacy grammar tool JSON from initial arguments",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 330,
+      "title": "streams tool JSON compactly from an empty argument start",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 358,
+      "title": "accepts a pre-generation error but rejects success or updates before start",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 381,
+      "title": "treats end signature metadata, including absence, as authoritative",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 423,
+      "title": "stores authoritative final arguments in toolcall_end frames",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 450,
+      "title": "whitelists public block fields from provider-shaped partials",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 488,
+      "title": "supports interleaved streams by contentIndex",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 513,
+      "title": "snapshots mutable event data and keeps reduction pure",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 544,
+      "title": "omits terminal events because settlement is separate",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 557,
+      "title": "returns undefined when there is no start frame",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 562,
+      "title": "rejects frames before start, wrong block kinds, duplicate ends, and index gaps",
+      "status": "verified",
+      "official": 1,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    },
+    {
+      "line": 596,
+      "title": "rejects conversion events whose contentIndex points to the wrong block kind",
+      "status": "verified",
+      "official": 0,
+      "rust": 0,
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    }
+  ],
+  "cost": [
+    {
+      "title": "encodes and reduces a many-delta stream with bounded incremental work",
+      "status": "verified",
+      "official": 10,
+      "rust": 7,
+      "metrics": {
+        "official": {
+          "deltas": 20000,
+          "characters": 228890,
+          "frames": 20002,
+          "emittedCharacters": 228890,
+          "longestDelta": 12,
+          "longestFrameDelta": 12,
+          "encodeMs": 6.85,
+          "reduceMs": 2.55,
+          "heapDeltaBytes": 0,
+          "subprocessCalls": 0
+        },
+        "rust": {
+          "deltas": 20000,
+          "characters": 228890,
+          "frames": 20002,
+          "emittedCharacters": 228890,
+          "longestDelta": 12,
+          "longestFrameDelta": 12,
+          "encodeMs": 3.22,
+          "reduceMs": 2.3,
+          "heapDeltaBytes": 7543848,
+          "subprocessCalls": 0
+        }
+      },
+      "evidence": "tests/reference/assistant-message-frames-public-suite.py::main"
+    }
+  ],
+  "summary": {
+    "verified": 21
+  }
+}

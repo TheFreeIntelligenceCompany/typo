@@ -771,6 +771,11 @@ export default exports_value;
         export {validateToolCall, validateToolArguments} from ${JSON.stringify(validationUrl)};
         export * from ${JSON.stringify(transcriptUrl)};
         ${request.modelUtils}
+        ${request.assistantMessageFrames}
+        // The frame helpers are the verbatim upstream encoder and reducer
+        // (vendor/pi-ai/assistant-message-frame.mjs, MIT, attribution there).
+        export const {AssistantMessageFrameEncoder, reduceAssistantMessageFrames}
+            = __PI_ASSISTANT_MESSAGE_FRAMES__;
         export const {createModels, createProvider, ModelsError, InMemoryCredentialStore, InMemoryModelsStore,
             EventStream, AssistantMessageEventStream, createAssistantMessageEventStream, lazyApi, lazyStream,
             envApiKeyAuth,

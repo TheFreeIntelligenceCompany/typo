@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1105 normalized keys
+- Rust tests indexed: 1139 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -246,7 +246,35 @@ Cases in `packages/coding-agent/test/auth-check.test.ts`:
 - L148 `accepts optional JSON output, credential output, and --no-refresh` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 - L167 `creates an auth-check runtime without catalog storage` → **DIFF** [tests/auth_command.rs::check_is_read_only_and_distinguishes_invalid_missing_and_unknown](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
 
-| `auth-storage.test.ts` | 24 | DIFF | 0/0/24/0/0 |
+| `auth-storage.test.ts` | 24 | DIFF | 8/0/16/0/0 |
+
+Cases in `packages/coding-agent/test/auth-storage.test.ts`:
+
+- L27 `reads and resolves stored API-key credentials` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_reads_and_resolves_stored_api_key_credentials
+- L40 `resolves command-backed API-key credentials` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_resolves_command_backed_api_key_credentials
+- L46 `returns OAuth credentials unchanged` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L57 `credential-scoped env takes precedence and remains inspectable` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_credential_scoped_env_takes_precedence_and_remains_inspectable
+- L72 `coalesces file reloads across concurrent readers and storage instances` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L116 `keeps a coalesced reload alive while another credential reader is waiting` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L158 `modify persists a credential while preserving unrelated external edits` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_modify_persists_credential_while_preserving_external_edits
+- L174 `modify with undefined leaves the current credential unchanged` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_modify_with_undefined_leaves_current_credential_unchanged
+- L181 `serializes concurrent modifications` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_serializes_concurrent_modifications
+- L195 `delete removes one credential while preserving others` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L216 `in-memory storage implements the same credential-store behavior` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L225 `does not write after lock acquisition failure and recovers on retry` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_does_not_write_after_lock_failure_and_recovers_on_retry
+- L245 `retries a briefly contended file lock` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L263 `surfaces a compromised file storage lock` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L280 `pre-aborted file operations do not create the backing file or run the mutation` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L293 `aborts while waiting for a held file lock without running the mutation later` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L314 `releases a file lock acquired concurrently with cancellation before mutation` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L333 `holds the file lock until a cancelled active callback settles without committing it` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L373 `cancels a signalled credential read waiting for a held file lock` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L391 `serializes in-memory mutations across providers` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L418 `cancels a queued in-memory mutation without running it later` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L448 `preserves the stored credential after cancelling an active refresh mutation` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L489 `translates a credential-store refresh failure and allows a later retry` → **DIFF** [tests/auth_command.rs::startup_initializes_private_empty_auth_storage](../tests/auth_command.rs) + [tests/credential_lifecycle.rs](../tests/credential_lifecycle.rs) + DIFF: [credential-lifecycle.py](../tests/reference/credential-lifecycle.py)
+- L544 `does not overwrite malformed auth files` → **REVIEWED** src/resources/auth_storage_tests.rs::upstream_does_not_overwrite_malformed_auth_files
+
 | `bash-close-hang-windows.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/coding-agent/test/bash-close-hang-windows.test.ts`:
@@ -5410,10 +5438,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1189
+- REVIEWED: 1197
 - RUST: 1
-- DIFF: 235
+- DIFF: 227
 - TS-ONLY: 37
 - UNVERIFIED: 3582
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3855 entries)
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3847 entries)
 

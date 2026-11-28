@@ -29,6 +29,10 @@ The [Unicode provider comparison](../tests/reference/unicode-surrogate-suite.py)
 
 The terminal input checks also exercised an extension consuming just the low surrogate of a typed emoji. Pi passes the remaining lone surrogate to the prompt input hook. The Rust editor currently supplies U+FFFD in that case. Preserve the original code unit through the editor and extension boundary alongside the saved-session string work.
 
+## Credential storage
+
+The [auth-storage suite](../tests/reference/upstream-suites/S3c6aa63c02.json) verifies eight literal cases for file-backed credential resolution and writes. Two additional POSIX cases cover new-file and existing-file permissions. Interactive key rotation and loopback OAuth refresh preserve an existing file's mode. The [SDK comparison](../tests/reference/package-sdk-surface.py) separately checks raw reads through `readStoredCredential`, including a BOM, command and environment references, and missing or malformed files. Credential-operation cancellation, competing readers and writers across Pi and Rust, and preservation of filesystem ACLs across replacement remain open.
+
 ## Interactive dogfood regressions from fe958d3
 
 The macOS report used the Rust binary at `fe958d3`. Direct comparisons below use the official Pi 1.0.0 executable and an isolated agent directory.

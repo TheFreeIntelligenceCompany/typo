@@ -84,18 +84,11 @@ packages/coding-agent/test/auth-check.test.ts:124 :: reports malformed auth stat
 packages/coding-agent/test/auth-check.test.ts:136 :: does not create an auth file or its parent directory
 packages/coding-agent/test/auth-check.test.ts:148 :: accepts optional JSON output, credential output, and --no-refresh
 packages/coding-agent/test/auth-check.test.ts:167 :: creates an auth-check runtime without catalog storage
-packages/coding-agent/test/auth-storage.test.ts:27 :: reads and resolves stored API-key credentials
-packages/coding-agent/test/auth-storage.test.ts:40 :: resolves command-backed API-key credentials
 packages/coding-agent/test/auth-storage.test.ts:46 :: returns OAuth credentials unchanged
-packages/coding-agent/test/auth-storage.test.ts:57 :: credential-scoped env takes precedence and remains inspectable
 packages/coding-agent/test/auth-storage.test.ts:72 :: coalesces file reloads across concurrent readers and storage instances
 packages/coding-agent/test/auth-storage.test.ts:116 :: keeps a coalesced reload alive while another credential reader is waiting
-packages/coding-agent/test/auth-storage.test.ts:158 :: modify persists a credential while preserving unrelated external edits
-packages/coding-agent/test/auth-storage.test.ts:174 :: modify with undefined leaves the current credential unchanged
-packages/coding-agent/test/auth-storage.test.ts:181 :: serializes concurrent modifications
 packages/coding-agent/test/auth-storage.test.ts:195 :: delete removes one credential while preserving others
 packages/coding-agent/test/auth-storage.test.ts:216 :: in-memory storage implements the same credential-store behavior
-packages/coding-agent/test/auth-storage.test.ts:225 :: does not write after lock acquisition failure and recovers on retry
 packages/coding-agent/test/auth-storage.test.ts:245 :: retries a briefly contended file lock
 packages/coding-agent/test/auth-storage.test.ts:263 :: surfaces a compromised file storage lock
 packages/coding-agent/test/auth-storage.test.ts:280 :: pre-aborted file operations do not create the backing file or run the mutation
@@ -107,7 +100,6 @@ packages/coding-agent/test/auth-storage.test.ts:391 :: serializes in-memory muta
 packages/coding-agent/test/auth-storage.test.ts:418 :: cancels a queued in-memory mutation without running it later
 packages/coding-agent/test/auth-storage.test.ts:448 :: preserves the stored credential after cancelling an active refresh mutation
 packages/coding-agent/test/auth-storage.test.ts:489 :: translates a credential-store refresh failure and allows a later retry
-packages/coding-agent/test/auth-storage.test.ts:544 :: does not overwrite malformed auth files
 packages/coding-agent/test/bash-close-hang-windows.test.ts:84 :: executeBash resolves after the shell exits even if inherited stdio handles stay open
 packages/coding-agent/test/bash-close-hang-windows.test.ts:109 :: bash tool resolves after the shell exits even if inherited stdio handles stay open
 packages/coding-agent/test/bash-execution-width.test.ts:35 :: collapsed preview lines respect render-time width, not construction-time width

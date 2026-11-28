@@ -172,7 +172,7 @@ class Box:
     def summaries(self):
         return [e for e in self.entries() if e.get("type") == "branch_summary"]
 
-    def tree_navigate(self, expect):
+    def tree_navigate(self, expect, then=None):
         """/tree, select the root user message, choose Summarize, wait for `expect`."""
         socket = f"branch-{os.getpid()}-{time.monotonic_ns()}"
         tmux = ["tmux", "-L", socket, "-f", "/dev/null"]
@@ -215,6 +215,8 @@ class Box:
             time.sleep(0.2)
             keys("Enter")
             text = wait(expect)
+            if then:
+                wait(then)
             time.sleep(1.0)  # let any follow-up write or request happen
             return text
         finally:
@@ -515,12 +517,27 @@ COMPACTION = {
 }
 
 
+def tree_retry_countdown(root, binary, provider, api):
+    """While a retry is waiting, /tree shows the attempt and the way to cancel."""
+    box = Box(root, binary, provider, api)
+    (box.agent / "settings.json").write_text(json.dumps({
+        "defaultProvider": "fixture", "defaultModel": "summary-model",
+        "retry": {"baseDelayMs": 4000}}))
+    provider.reply = "flaky"
+    screen = box.tree_navigate("Retrying (1/3) in", then="Navigated to")
+    line = next(l for l in screen.splitlines() if "Retrying (1/3) in" in l)
+    check("to cancel" in line, f"no cancel hint: {line!r}")
+    check(len(provider.requests) == 2 and box.summaries(), f"{len(provider.requests)} requests")
+    return {"shown": line.strip(" \u2500")[:80]}
+
+
 RELATED = {
     "navigateTree uses the default summarizer": command_default_summarizer,
     "navigateTree without summarize saves no summary": command_without_summary,
     "empty reply is accepted": tree_empty_reply,
     "provider rejection keeps the upstream error prefix": tree_provider_error,
     "transient provider failure is retried": tree_transient_error,
+    "retry countdown is shown in /tree": tree_retry_countdown,
     "navigateTree reports summarization retry events": command_retry_events,
     "hook instructions and label apply to navigateTree": command_instruction_override,
     "navigateTree surfaces a provider rejection": command_provider_error,

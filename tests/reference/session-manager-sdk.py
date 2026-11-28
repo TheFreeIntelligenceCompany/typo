@@ -2,7 +2,7 @@
 """Differential run of the pinned Pi 1.0.0 session-manager suites against both
 public extension SDKs.
 
-Usage: python3 tests/reference/session-manager-sdk.py <official-pi> <rust-pi>
+Usage: python3 tests/reference/session-manager-sdk.py <official-pi> <rust-pi> --upstream <built-checkout>
 
 The pinned upstream test files are read read-only. Only their import blocks are
 rewritten to point at the public `@earendil-works/pi-coding-agent` export and a
@@ -14,6 +14,8 @@ Both binaries run the same 64 pinned cases in RPC mode as an extension
 command and write a JSON report. Six additional cases exercise public
 SessionManager constructors/methods that the pinned suites do not cover.
 """
+import argparse
+from collections import Counter
 import json
 import os
 import re
@@ -24,10 +26,15 @@ import tempfile
 import time
 from pathlib import Path
 
-PI, RUST = [str(Path(binary).resolve()) for binary in sys.argv[1:3]]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("pi", type=Path)
+parser.add_argument("rust", type=Path)
+parser.add_argument("--upstream", type=Path, default=os.environ.get("PI_V100_SOURCE", "/tmp/pi-v100-tag-current"))
+args = parser.parse_args()
+PI, RUST = args.pi.resolve(), args.rust.resolve()
 HERE = Path(__file__).resolve().parent
 FIXTURE_FILES = HERE / "session-manager-sdk"
-PINNED = Path(os.environ.get("PI_V100_SOURCE", "/tmp/pi-v100-tag-current"))
+PINNED = args.upstream.resolve()
 FILE_OPERATIONS = PINNED / "packages/coding-agent/test/session-manager/file-operations.test.ts"
 TREE_TRAVERSAL = PINNED / "packages/coding-agent/test/session-manager/tree-traversal.test.ts"
 
@@ -141,15 +148,10 @@ def scenario(binary: Path) -> dict:
         "NODE_NO_WARNINGS": "1",
     })
     args = [str(binary), "--mode", "rpc", "--no-session", "-e", str(root / "wrapper.ts")]
-    proc = subprocess.Popen(
-        args,
-        cwd=str(work),
-        env=env,
-        text=True,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    stdout_file, stderr_file = root / "stdout.log", root / "stderr.log"
+    with stdout_file.open("w") as out, stderr_file.open("w") as err:
+        proc = subprocess.Popen(args, cwd=work, env=env, text=True, stdin=subprocess.PIPE,
+                                stdout=out, stderr=err)
     assert proc.stdin is not None
     proc.stdin.write('{"type":"get_commands","id":"c1"}\n')
     proc.stdin.write('{"type":"prompt","id":"p1","message":"/sm-suite"}\n')
@@ -174,8 +176,8 @@ def scenario(binary: Path) -> dict:
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
-    stdout = proc.stdout.read() if proc.stdout else ""
-    stderr = proc.stderr.read() if proc.stderr else ""
+    stdout = stdout_file.read_text(errors="replace")
+    stderr = stderr_file.read_text(errors="replace")
     report = {}
     if report_path.exists():
         try:
@@ -214,12 +216,55 @@ def split_tests(tests: list[dict]) -> tuple[list[dict], list[dict]]:
     return upstream, supplemental
 
 
+def original_tests():
+    package = PINNED / "packages/coding-agent"
+    suites = [FILE_OPERATIONS, TREE_TRAVERSAL]
+    reports = [json.loads((HERE / "upstream-suites" / name).read_text())
+               for name in ("S292d81af2d.json", "S58a6cec990.json")]
+    revision = subprocess.check_output(["git", "-C", PINNED, "rev-parse", "HEAD"], text=True).strip()
+    if any(report["pin"] != revision for report in reports):
+        raise ValueError("unexpected upstream revision")
+    subprocess.run(["git", "-C", PINNED, "diff", "--exit-code", revision, "--",
+                    *(suite.relative_to(PINNED) for suite in suites)], check=True)
+    with tempfile.TemporaryDirectory(prefix="pi-sm-vitest-") as scratch:
+        output = Path(scratch) / "result.json"
+        subprocess.run(["node", PINNED / "node_modules/vitest/vitest.mjs", "run",
+                        *(suite.relative_to(package) for suite in suites),
+                        "--reporter=json", f"--outputFile={output}"], cwd=package, check=True)
+        files = {Path(row["name"]).resolve(): row for row in json.loads(output.read_text())["testResults"]}
+    if set(files) != set(suites):
+        raise ValueError("unexpected original session-manager suites")
+    expected = {}
+    for suite, report in zip(suites, reports):
+        cases = files[suite]["assertionResults"]
+        mapped = report["cases"] + report["generated_cases"]
+        if Counter(c["title"] for c in mapped) != Counter(c["title"] for c in cases):
+            raise ValueError(f"runtime titles differ from mapping for {suite}")
+        for case in cases:
+            if case["status"] != "passed":
+                raise ValueError(f"original test did not pass: {case['fullName']}")
+            name = " > ".join([*case["ancestorTitles"], case["title"]])
+            blocked = blocked_name(name)
+            matches = [row for row in mapped if row["title"] == case["title"]
+                       and row.get("fullName", case["fullName"]) == case["fullName"]]
+            if len(matches) != 1 or matches[0]["status"] != ("blocked" if blocked else "verified"):
+                raise ValueError(f"case status differs from its receipt: {name}")
+            expected[name] = "skipped" if blocked else "passed"
+    return expected
+
+
 def main() -> int:
+    reference = original_tests()
     results = {"pi": scenario(Path(PI)), "rust": scenario(Path(RUST))}
     failed = False
     for label in ("pi", "rust"):
         tests = results[label]["report"].get("tests", [])
         upstream, supplemental = split_tests(tests)
+        actual = {case["name"]: case["status"] for case in upstream}
+        if actual != reference:
+            failed = True
+            print(f"{label}: differences from original Vitest names or verdicts:",
+                  sorted(reference.items() - actual.items()), sorted(actual.items() - reference.items()))
         upstream_passed = sum(1 for test in upstream if test.get("status") == "passed")
         upstream_skipped = sum(1 for test in upstream if test.get("status") == "skipped")
         supplemental_passed = sum(1 for test in supplemental if test.get("status") == "passed")

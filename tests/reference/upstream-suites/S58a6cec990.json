@@ -5,7 +5,9 @@
     "{python}",
     "tests/reference/session-manager-sdk.py",
     "{pi}",
-    "{rust}"
+    "{rust}",
+    "--upstream",
+    "{upstream}"
   ],
   "cases": [
     {

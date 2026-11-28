@@ -84,6 +84,8 @@ struct PendingSignIn {
 struct PendingConnection {
     id: u64,
     server: list::Server,
+    cancel: Cancellation,
+    worker: thread::JoinHandle<()>,
 }
 
 struct CompletedConnection {
@@ -164,8 +166,6 @@ pub struct Registry {
     next_pending_id: u64,
     connect_results: Option<mpsc::Receiver<CompletedConnection>>,
     connect_sender: Option<mpsc::Sender<CompletedConnection>>,
-    connect_handles: Vec<thread::JoinHandle<()>>,
-    connect_cancel: Cancellation,
     startup_waited: bool,
     /// Servers whose transport dropped, with their resources capability.
     /// Like Pi, the next call reconnects instead of failing forever.
@@ -1012,7 +1012,8 @@ impl Registry {
             .as_ref()
             .and_then(|store| store.token_fingerprint().ok().flatten());
         let sender = self.connection_sender();
-        let cancel = self.connect_cancel.clone();
+        let cancel = Cancellation::default();
+        let worker_cancel = cancel.clone();
         let providers = self.providers.clone();
         let cwd = self.cwd.clone();
         let pending_server = server.clone();
@@ -1020,7 +1021,7 @@ impl Registry {
         let spawned = thread::Builder::new()
             .name(format!("mcp-connect-{}", pending_server.name))
             .spawn(move || {
-                let result = if cancel.aborted() {
+                let result = if worker_cancel.aborted() {
                     Err((false, "MCP request aborted".to_owned()))
                 } else {
                     Client::connect_with_cancel(
@@ -1028,7 +1029,7 @@ impl Registry {
                         &worker_server.config,
                         Some(&providers),
                         &cwd,
-                        Some(&cancel),
+                        Some(&worker_cancel),
                     )
                     .map_err(|error| (error.is::<super::http::AuthRequired>(), error.to_string()))
                 };
@@ -1046,8 +1047,9 @@ impl Registry {
                 self.pending.push(PendingConnection {
                     id,
                     server: pending_server,
+                    cancel,
+                    worker: handle,
                 });
-                self.connect_handles.push(handle);
             }
             Err(error) => {
                 let message = format!("MCP connection worker failed: {error}");
@@ -1139,10 +1141,7 @@ impl Registry {
         else {
             return;
         };
-        self.pending.remove(index);
-        if self.connect_cancel.aborted() {
-            return;
-        }
+        let _ = self.pending.swap_remove(index).worker.join();
         let mut working = next.take().unwrap_or_else(|| definitions.clone());
         let mut errors = Vec::new();
         self.complete_connection(
@@ -1376,6 +1375,10 @@ impl Registry {
     }
 
     fn withdraw_servers(&mut self, removed: &HashSet<String>, definitions: &mut Value) {
+        for entry in self.pending.extract_if(.., |entry| removed.contains(&entry.server.name)) {
+            entry.cancel.abort();
+            let _ = entry.worker.join();
+        }
         for server in removed {
             Self::hide_server_tools(&mut self.tool_info, server);
         }
@@ -1744,11 +1747,14 @@ impl Registry {
     /// the cancellation and drop their child process; joining them here means
     /// shutdown and reload never leave an orphaned MCP server behind.
     pub fn shutdown(&mut self) {
-        self.connect_cancel.abort();
-        for handle in self.connect_handles.drain(..) {
-            let _ = handle.join();
+        for entry in &self.pending {
+            entry.cancel.abort();
         }
-        self.pending.clear();
+        for entry in self.pending.drain(..) {
+            let _ = entry.worker.join();
+        }
+        self.connect_results.take();
+        self.connect_sender.take();
         self.connections.clear();
         self.awaiting_sign_in.clear();
     }

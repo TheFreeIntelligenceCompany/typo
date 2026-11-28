@@ -286,6 +286,12 @@ def main() -> int:
             version = "9.9.9"
             publish(served, target, version, binary_version=version, work=work)
 
+            # GitHub releases publish the per-target manifest next to the archive.
+            # The custom API base keeps this fixture entirely on loopback.
+            release_dir = served / "releases" / version
+            (release_dir / "manifest.json").rename(release_dir / f"pi-port-{version}-{target}.manifest.json")
+            (served / "latest-version").write_text(json.dumps({"tag_name": f"v{version}"}) + "\n")
+
             def setup_success(root: Path, work: Path):
                 (root / "staging" / "update-abandoned").mkdir(parents=True)
                 (root / "staging" / "update-abandoned" / "partial").write_text("partial\n")
@@ -314,6 +320,8 @@ def main() -> int:
                 checks.expect("Updated pi-port from 0.1.0 to 9.9.9" in result["stdout"],
                               "success message matches the update pair")
                 checks.expect(result["stderr"] == "", "successful update has no error output")
+                checks.expect(any(path.endswith(f"/pi-port-{version}-{target}.manifest.json")
+                                  for path in detail["requests"]), "per-target manifest fetched after HTTP 404")
                 checks.expect(any(path.endswith("/manifest.json") for path in detail["requests"]),
                               "release manifest was fetched from the loopback server")
                 checks.expect(any(path.endswith(f"pi-port-{version}-{target}.tar.gz")
@@ -328,6 +336,20 @@ def main() -> int:
                 work, rust, server, target, version, setup_success,
                 ["update", "--self"], verify_success,
                 "Rust: staged immutable release (incl. stale lock recovery)"))
+
+            def setup_startup(root: Path, _work: Path):
+                (root / "staging" / "update-abandoned").mkdir(parents=True)
+                (root / "staging" / "other").mkdir()
+
+            def verify_startup(checks, root, result, before_current, before_old, detail):
+                checks.expect(result["exitCode"] == 0, "normal managed startup succeeds")
+                checks.expect(not (root / "staging" / "update-abandoned").exists(), "startup clears abandoned update")
+                checks.expect((root / "staging" / "other").is_dir(), "startup preserves other staging")
+                checks.expect(not detail["requests"], "cleanup is local")
+
+            report["rustCases"].append(managed_case(
+                work, rust, server, target, version, setup_startup, ["--version"],
+                verify_startup, "Rust: cleanup on managed startup"))
 
             # 2. A live lock rejects without touching staging or the release.
             version2 = "9.9.10"

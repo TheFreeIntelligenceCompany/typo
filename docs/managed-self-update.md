@@ -44,14 +44,14 @@ fall back to Cargo after a managed root has been positively identified.
 1. Reject `--force` before any fetch:
    `Managed pi installations do not support --force; rerun the installer to repair this installation.`
 2. Read the latest version from `PI_LATEST_VERSION_URL` (default
-   `https://pi.dev/api/latest-version`), retrying up to three times. The JSON
-   response must contain `{"version": "<semver>"}`.
+   `https://api.github.com/repos/dennisonbertram/pi-port/releases/latest`), retrying up to three times. The JSON
+   response accepts a GitHub release `tag_name` of `v<semver>` or a custom installer’s `version` field.
 3. If the latest version is not newer, print
    `pi-port is already up to date (v<current>)` and stop.
 4. Acquire `<root>/update.lock` as a directory. A fresh lock fails with
    `Another managed Pi update is already running.` A lock older than 10
-   seconds is stale and is removed. The owner refreshes the lock every 4
-   seconds, and removes it on drop.
+   seconds is stale and is removed. The owner refreshes the lock every 5
+   seconds, and removes its own lock on drop.
 5. Remove only abandoned `staging/update-*` entries.
 6. If `<root>/releases/<latest>` already exists, verify its executable and
    activate it without downloading.
@@ -64,15 +64,12 @@ fall back to Cargo after a managed root has been positively identified.
    `bin/pi-port` (or `bin/pi-port.exe`), and run it with `--version` before
    activation.
 9. Rename the staged payload to `<root>/releases/<latest>`, then replace
-   `<root>/current-version` through a temporary file and rename. Unix uses an
-   atomic rename; Windows retries the rename and falls back to a minimal
-   remove-and-rename window only when the platform requires it. If activation
+   `<root>/current-version` through a temporary file and rename. If replacing the pointer fails, the previous pointer stays in place. If activation
    fails, remove the newly installed release and leave the previous release
    active.
 10. Print `Updated pi-port from <current> to <latest>`.
 
-The API base defaults to `https://pi.dev/api/installer/releases`. Tests and
-self-hosted distributions can override it with `PI_INSTALLER_API_BASE`.
+By default the updater looks for release assets at `https://github.com/dennisonbertram/pi-port/releases/download/v<version>/`. A self-hosted `PI_INSTALLER_API_BASE` uses the existing `<api-base>/<version>/` layout.
 `PI_LATEST_VERSION_URL` is the corresponding override for the latest-version
 endpoint.
 

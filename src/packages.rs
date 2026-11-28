@@ -1,6 +1,7 @@
 //! Pi package discovery and lifecycle for user, project and transient scopes.
 mod cli;
 mod managed_update;
+pub(crate) use managed_update::cleanup_on_startup;
 mod self_update;
 mod source;
 mod transport;

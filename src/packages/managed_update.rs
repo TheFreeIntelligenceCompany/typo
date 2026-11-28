@@ -12,21 +12,16 @@ use node_semver::Version;
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
+    io::Read,
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const MARKER_FILE: &str = "managed-install.json";
-const DEFAULT_INSTALLER_API_BASE: &str = "https://pi.dev/api/installer/releases";
-const DEFAULT_LATEST_VERSION_URL: &str = "https://pi.dev/api/latest-version";
-const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(4);
+const GITHUB_RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/download");
+const LATEST_RELEASE: &str = "https://api.github.com/repos/dennisonbertram/pi-port/releases/latest";
 const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const USER_AGENT: &str = concat!("pi-port/", env!("CARGO_PKG_VERSION"));
@@ -55,6 +50,9 @@ impl Stage {
     fn create(root: &Path) -> Result<Self, Error> {
         let staging = root.join("staging");
         fs::create_dir_all(&staging)?;
+        if !fs::symlink_metadata(&staging)?.is_dir() {
+            return Err("Managed staging must be a directory within the install root".into());
+        }
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
@@ -80,60 +78,6 @@ impl Drop for Stage {
     }
 }
 
-#[derive(Debug)]
-struct ManagedLock {
-    directory: PathBuf,
-    stop: Arc<AtomicBool>,
-}
-
-impl ManagedLock {
-    fn acquire(root: &Path) -> Result<Self, Error> {
-        let directory = root.join("update.lock");
-        loop {
-            match fs::create_dir(&directory) {
-                Ok(()) => break,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    match lock_is_stale(&directory)? {
-                        Some(true) => remove_lock_path(&directory)?,
-                        Some(false) => {
-                            return Err("Another managed Pi update is already running.".into());
-                        }
-                        None => continue,
-                    }
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "Could not lock the managed pi-port installation: {error}"
-                    )
-                    .into());
-                }
-            }
-        }
-
-        let stop = Arc::new(AtomicBool::new(false));
-        heartbeat(&directory);
-        let thread_stop = Arc::clone(&stop);
-        let thread_directory = directory.clone();
-        thread::spawn(move || {
-            while !thread_stop.load(Ordering::Relaxed) {
-                thread::sleep(HEARTBEAT_INTERVAL);
-                if thread_stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                heartbeat(&thread_directory);
-            }
-        });
-        Ok(Self { directory, stop })
-    }
-}
-
-impl Drop for ManagedLock {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        let _ = fs::remove_dir_all(&self.directory);
-    }
-}
-
 /// Detect a running Rust managed installation. Detection intentionally requires
 /// the executable as well as the package directory to live under the same
 /// `releases` tree. This prevents an inherited `PI_MANAGED_INSTALL_ROOT` (for
@@ -153,12 +97,7 @@ pub(super) fn detect(executable: &Path) -> Result<Option<ManagedInstall>, Error>
     let package_dir = package_docs::package_dir_from(
         env::var_os("PI_PACKAGE_DIR").map(PathBuf::from),
         &executable,
-    )
-    .unwrap_or_else(|| {
-        executable
-            .parent()
-            .map_or_else(|| releases.clone(), Path::to_path_buf)
-    });
+    );
     let package_dir = canonical_or_absolute(&package_dir);
     if !package_dir.starts_with(&releases) {
         return Ok(None);
@@ -205,6 +144,22 @@ pub(super) fn detect(executable: &Path) -> Result<Option<ManagedInstall>, Error>
     Ok(Some(ManagedInstall { root }))
 }
 
+/// Release staging left by an interrupted managed update. A live updater
+/// owns its staging until it releases the shared directory lock.
+pub(crate) fn cleanup_on_startup() {
+    if env::var_os("PI_MANAGED_INSTALL_ROOT").is_none() {
+        return;
+    }
+    let Ok(executable) = env::current_exe() else {
+        return;
+    };
+    if let Ok(Some(install)) = detect(&executable)
+        && let Ok(_lock) = crate::resources::lock_managed_update(&install.root)
+    {
+        cleanup_staging(&install.root);
+    }
+}
+
 pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
     if force {
         return Err(
@@ -221,13 +176,14 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
         return Ok(());
     }
 
-    let _lock = ManagedLock::acquire(&install.root)?;
+    let lock = crate::resources::lock_managed_update(&install.root)?;
     cleanup_staging(&install.root);
 
     let releases = install.root.join("releases");
     let release_dir = releases.join(&latest);
     if release_dir.exists() {
         verify_release(&release_dir, &latest)?;
+        lock.ensure_owned()?;
         activate(&install.root, &latest)?;
         println!("Updated {name} from {current} to {latest}");
         return Ok(());
@@ -252,8 +208,10 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
     }
     verify_binary(&binary, &latest)?;
 
+    lock.ensure_owned()?;
     fs::rename(&stage.payload, &release_dir)
         .map_err(|error| format!("Could not activate managed pi-port release {latest}: {error}"))?;
+    lock.ensure_owned()?;
     if let Err(error) = activate(&install.root, &latest) {
         // The new release never became active. Remove it so a retry starts from
         // the previous immutable release instead of adopting a partial update.
@@ -283,7 +241,7 @@ fn latest_version() -> Result<String, Error> {
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_LATEST_VERSION_URL.to_owned());
+        .unwrap_or_else(|| LATEST_RELEASE.to_owned());
     let mut last_error = None;
     for attempt in 0..3 {
         match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
@@ -293,6 +251,7 @@ fn latest_version() -> Result<String, Error> {
                 let payload = json::parse(body)?;
                 let version = payload["version"]
                     .as_str()
+                    .or_else(|| payload["tag_name"].as_str()?.strip_prefix('v'))
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or("The latest pi-port version response has no version")?;
@@ -323,20 +282,28 @@ fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
     Ok(latest > current)
 }
 
-fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
-    let api_base = env::var("PI_INSTALLER_API_BASE")
-        .ok()
-        .map(|value| value.trim().trim_end_matches('/').to_owned())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_INSTALLER_API_BASE.to_owned());
-    let mut release_url = url::Url::parse(&api_base)
+fn release_base(version: &str, api_base: Option<&str>) -> Result<String, Error> {
+    let version_segment = if api_base.is_some() {
+        version.to_owned()
+    } else {
+        format!("v{version}")
+    };
+    let mut release_url = url::Url::parse(api_base.unwrap_or(GITHUB_RELEASES))
         .map_err(|error| format!("Invalid managed installer API base: {error}"))?;
     release_url
         .path_segments_mut()
         .map_err(|_| "Invalid managed installer API base")?
         .pop_if_empty()
-        .push(version);
-    let release_base = release_url.as_str().trim_end_matches('/').to_owned();
+        .push(&version_segment);
+    Ok(release_url.as_str().trim_end_matches('/').to_string())
+}
+
+fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
+    let api_base = env::var("PI_INSTALLER_API_BASE")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty());
+    let release_base = release_base(version, api_base.as_deref())?;
     let target = env!("PI_PORT_TARGET");
     let urls = [
         format!("{release_base}/manifest.json"),
@@ -522,26 +489,37 @@ fn safe_relative_path(value: &str) -> Option<PathBuf> {
 }
 
 fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error> {
-    let body = fetch_limited(
-        &artifact.archive_url,
-        MAX_ARCHIVE_BYTES,
-        "application/octet-stream",
-    )?;
+    let output = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream")
+        .arg("--output")
+        .arg(destination)
+        .arg("--")
+        .arg(&artifact.archive_url)
+        .output()?;
+    check_fetch(&output)?;
+    let mut file = fs::File::open(destination)?;
+    let size = file.metadata()?.len();
+    if size > MAX_ARCHIVE_BYTES as u64 {
+        return Err(format!("Managed release archive exceeds {MAX_ARCHIVE_BYTES} bytes").into());
+    }
     if let Some(expected) = artifact.size_bytes
-        && body.len() as u64 != expected
+        && size != expected
     {
         return Err(format!(
-            "Managed release archive size mismatch for {}: expected {expected}, got {}",
-            artifact.archive_url,
-            body.len()
+            "Managed release archive size mismatch for {}: expected {expected}, got {size}",
+            artifact.archive_url
         )
         .into());
     }
-    let digest = Sha256::digest(&body);
-    let actual = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let mut digest = Sha256::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut chunk)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&chunk[..count]);
+    }
+    let actual = format!("{:x}", digest.finalize());
     if actual != artifact.sha256 {
         return Err(format!(
             "Managed release archive checksum mismatch for {}: expected {}, got {actual}",
@@ -549,7 +527,6 @@ fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error
         )
         .into());
     }
-    fs::write(destination, body)?;
     Ok(())
 }
 
@@ -619,6 +596,12 @@ fn reject_symlinks(path: &Path) -> Result<(), Error> {
         }
         if kind.is_dir() {
             reject_symlinks(&entry.path())?;
+        } else if !kind.is_file() {
+            return Err(format!(
+                "Unsupported managed archive entry at {}",
+                entry.path().display()
+            )
+            .into());
         }
     }
     Ok(())
@@ -660,18 +643,7 @@ fn activate(root: &Path, version: &str) -> Result<(), Error> {
         .map_or(0, |duration| duration.as_nanos());
     let temporary = root.join(format!("current-version.tmp.{}-{seed}", std::process::id()));
     fs::write(&temporary, format!("{version}\n"))?;
-    let rename = fs::rename(&temporary, &current);
-    #[cfg(windows)]
-    let rename = rename.or_else(|_| -> std::io::Result<()> {
-        // Windows cannot atomically replace an existing destination with
-        // std::fs::rename. Try the same call first, then fall back to removing
-        // the old pointer only when the platform requires it.
-        if current.exists() {
-            fs::remove_file(&current)?;
-        }
-        fs::rename(&temporary, &current)
-    });
-    if let Err(error) = rename {
+    if let Err(error) = fs::rename(&temporary, &current) {
         let _ = fs::remove_file(&temporary);
         return Err(
             format!("Could not activate managed pi-port release {version}: {error}").into(),
@@ -682,6 +654,9 @@ fn activate(root: &Path, version: &str) -> Result<(), Error> {
 
 fn cleanup_staging(root: &Path) {
     let staging = root.join("staging");
+    if !fs::symlink_metadata(&staging).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(staging) else {
         return;
     };
@@ -701,42 +676,6 @@ fn cleanup_staging(root: &Path) {
     }
 }
 
-fn lock_is_stale(path: &Path) -> Result<Option<bool>, Error> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let modified = metadata.modified()?;
-    Ok(Some(
-        SystemTime::now()
-            .duration_since(modified)
-            .is_ok_and(|age| age >= LOCK_STALE_AFTER),
-    ))
-}
-
-fn remove_lock_path(path: &Path) -> Result<(), Error> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if metadata.file_type().is_dir() {
-        fs::remove_dir_all(path)?;
-    } else {
-        fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-fn heartbeat(directory: &Path) {
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let path = directory.join(format!("heartbeat-{seed}"));
-    let _ = fs::write(path, b"");
-}
-
 fn absolute(path: PathBuf) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
@@ -746,8 +685,23 @@ fn canonical_or_absolute(path: &Path) -> PathBuf {
 }
 
 fn fetch_limited(url: &str, limit: usize, accept: &str) -> Result<Vec<u8>, String> {
-    let output = crate::process_env::command("curl")
+    let output = fetch_command(limit, accept)
+        .arg("--")
+        .arg(url)
+        .output()
+        .map_err(|error| format!("Could not run curl: {error}"))?;
+    check_fetch(&output)?;
+    if output.stdout.len() > limit {
+        return Err(format!("Response exceeds the {limit}-byte limit"));
+    }
+    Ok(output.stdout)
+}
+
+fn fetch_command(limit: usize, accept: &str) -> Command {
+    let mut command = crate::process_env::command("curl");
+    command
         .args([
+            "--fail",
             "--silent",
             "--show-error",
             "--location",
@@ -763,10 +717,11 @@ fn fetch_limited(url: &str, limit: usize, accept: &str) -> Result<Vec<u8>, Strin
         .arg("--header")
         .arg(format!("Accept: {accept}"))
         .arg("--user-agent")
-        .arg(USER_AGENT)
-        .arg(url)
-        .output()
-        .map_err(|error| format!("Could not run curl: {error}"))?;
+        .arg(USER_AGENT);
+    command
+}
+
+fn check_fetch(output: &std::process::Output) -> Result<(), String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr = stderr.trim();
@@ -776,10 +731,7 @@ fn fetch_limited(url: &str, limit: usize, accept: &str) -> Result<Vec<u8>, Strin
             stderr.to_owned()
         });
     }
-    if output.stdout.len() > limit {
-        return Err(format!("Response exceeds the {limit}-byte limit"));
-    }
-    Ok(output.stdout)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -867,6 +819,18 @@ mod tests {
     }
 
     #[test]
+    fn release_urls_select_the_project_and_preserve_custom_layouts() {
+        assert_eq!(
+            release_base("1.2.3", None).unwrap(),
+            "https://github.com/dennisonbertram/pi-port/releases/download/v1.2.3"
+        );
+        assert_eq!(
+            release_base("1.2.3", Some("https://example.test/artifacts/")).unwrap(),
+            "https://example.test/artifacts/1.2.3"
+        );
+    }
+
+    #[test]
     fn compares_versions_before_updating() {
         assert!(is_newer("9.9.9", "0.1.0").unwrap());
         assert!(!is_newer("0.1.0", "0.1.0").unwrap());
@@ -892,13 +856,13 @@ mod tests {
             .unwrap()
             .set_times(fs::FileTimes::new().set_modified(stale))
             .unwrap();
-        let guard = ManagedLock::acquire(&root).unwrap();
+        let guard = crate::resources::lock_managed_update(&root).unwrap();
         assert!(lock.is_dir());
         drop(guard);
         assert!(!lock.exists());
 
         fs::create_dir(&lock).unwrap();
-        let error = ManagedLock::acquire(&root).unwrap_err();
+        let error = crate::resources::lock_managed_update(&root).err().unwrap();
         assert!(error.to_string().contains("Another managed Pi update"));
         fs::remove_dir_all(&lock).unwrap();
         fs::remove_dir_all(&root).unwrap();

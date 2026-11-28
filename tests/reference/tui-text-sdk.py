@@ -125,7 +125,7 @@ def main():
     if failed:
         raise SystemExit(1)
     if args.write_report:
-        label = "S" + hashlib.sha1(suite.encode()).hexdigest()[:10]
+        label = "S" + hashlib.sha256(suite.encode()).hexdigest()[:10]
         path = HERE / "upstream-suites" / (label + ".json")
         report = {"suite": suite, "pin": pin, "argv": [
             "{python}", "tests/reference/tui-text-sdk.py", "--suite", args.suite,

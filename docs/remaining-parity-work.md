@@ -96,3 +96,12 @@ On macOS arm64, both live OpenRouter regressions passed on published revision `d
 The faux provider extension replay covers all 23 pinned cases and compares registration lifetime, deferred responses, chunk boundaries, partial-message identity, and cancellation. A signal before streaming consumes zero random chunk draws. Cancelling in the first block leaves later blocks untouched. An explicitly supplied aborted message preserves its own error and timestamp. See [faux-provider-observables.py](../tests/reference/faux-provider-observables.py).
 
 The macOS arm64 archive built from `9d8e282` passed the installed-artifact checks against official Pi 1.0.0, including the full normalized prompt, local documentation paths and attribution. The Linux arm64 run at `1094c8d` exposed an intermittent mismatch in `preprompt_compaction_followup_sync_hooks`. The hook receipt log recorded the follow-up before the original, but the provider received only the original. Track the provider requests and settlement events in addition to hook arrival. That Linux run also lacked fd and ran as root, which invalidated its missing-tool and read-only-file checks.
+
+The full macOS arm64 suite at `5466392` passed 1,078 tests with seven ignored.
+The release built from `9d8e282` also passed all 24 live Morph dogfood checks.
+Only a viewport fixture and this document changed between those commits.
+A second Linux arm64 run, at `9d8e282` as an unprivileged user, reproduced
+the synchronous compaction ordering failure. Debian's fd 8.6.0 rejected the
+`--no-require-git` option used by both implementations, causing two search
+failures. The fourth failure used the older header expectation in the viewport
+fixture. The native Linux gate is still open.

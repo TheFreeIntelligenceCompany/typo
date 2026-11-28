@@ -70,15 +70,19 @@ impl NestedCallRecorder {
             .map_or(0., |started| started.elapsed().as_secs_f64() * 1000.);
         record["durationMs"] = (elapsed.round() as u64).into();
         if is_error && !error_text.is_empty() {
-            record["error"] = error_text.chars().take(MAX_ERROR_CHARS).collect::<String>().into();
+            // JS slices in UTF-16 code units. In a Rust UTF-8 string a
+            // trailing unmatched surrogate is represented by U+FFFD.
+            let prefix: Vec<_> = error_text.encode_utf16().take(MAX_ERROR_CHARS).collect();
+            record["error"] = String::from_utf16_lossy(&prefix).into();
         }
     }
 
     fn add_usage(&mut self, usage: &Value) {
-        self.usage = Some(self
-            .usage
-            .as_ref()
-            .map_or_else(|| usage.clone(), |first| combine_usage(first, usage)));
+        self.usage = Some(
+            self.usage
+                .as_ref()
+                .map_or_else(|| usage.clone(), |first| combine_usage(first, usage)),
+        );
     }
 
     /// Copy of the record so far, or `None` when no nested call was made.
@@ -110,7 +114,12 @@ pub(crate) struct NestedCalls {
 
 impl NestedCalls {
     /// Allocate the id `<caller>/<n>` of a nested call and record it as started.
-    pub(crate) fn start(&mut self, caller: &str, name: &str, arguments: &Value) -> (String, Option<usize>) {
+    pub(crate) fn start(
+        &mut self,
+        caller: &str,
+        name: &str,
+        arguments: &Value,
+    ) -> (String, Option<usize>) {
         let next = self.next.entry(caller.to_owned()).or_insert(1);
         let id = format!("{caller}/{next}");
         *next += 1;
@@ -164,9 +173,16 @@ impl NestedCalls {
 
     /// Remove and return the record of the nested calls a model-issued call made.
     pub(crate) fn take(&mut self, tool_call_id: &str) -> Option<(Option<Value>, Option<Value>)> {
-        self.roots.remove(tool_call_id);
-        self.next.remove(tool_call_id);
         let recorder = self.recorders.remove(tool_call_id)?;
+        self.next.remove(tool_call_id);
+        self.roots.retain(|id, root| {
+            if root == tool_call_id {
+                self.next.remove(id);
+                false
+            } else {
+                true
+            }
+        });
         Some((recorder.snapshot(), recorder.usage.clone()))
     }
 
@@ -179,38 +195,28 @@ impl NestedCalls {
 
 /// Sum two usage reports, including their nested `cost` breakdown.
 pub(crate) fn combine_usage(first: &Value, second: &Value) -> Value {
-    let mut total = first.clone();
-    if !total.is_object() {
-        total = Value::new_object();
+    let mut result = Value::new_object();
+    for key in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
+        result[key] = sum(&first[key], &second[key]);
     }
-    sum_into(&mut total, second);
-    total
-}
-
-fn sum_into(total: &mut Value, other: &Value) {
-    for (key, value) in other.entries() {
-        if value.is_number() {
-            let local = &total[key];
-            if local.is_null() || local.is_number() {
-                total[key] = add(local, value);
-            }
-        } else if value.is_object() {
-            if !total[key].is_object() {
-                total[key] = Value::new_object();
-            }
-            sum_into(&mut total[key], value);
-        } else if total[key].is_null() {
-            total[key] = value.clone();
+    for key in ["cacheWrite1h", "reasoning"] {
+        if first.has_key(key) || second.has_key(key) {
+            result[key] =
+                (first[key].as_f64().unwrap_or(0.) + second[key].as_f64().unwrap_or(0.)).into();
         }
     }
+    let mut cost = Value::new_object();
+    for key in ["input", "output", "cacheRead", "cacheWrite", "total"] {
+        cost[key] = sum(&first["cost"][key], &second["cost"][key]);
+    }
+    result["cost"] = cost;
+    result
 }
 
-fn add(first: &Value, second: &Value) -> Value {
-    let sum = first.as_f64().unwrap_or(0.) + second.as_f64().unwrap_or(0.);
-    if sum.fract() == 0. && sum.abs() < 9e15 {
-        (sum as i64).into()
-    } else {
-        sum.into()
+fn sum(first: &Value, second: &Value) -> Value {
+    match (first.as_f64(), second.as_f64()) {
+        (Some(left), Some(right)) => (left + right).into(),
+        _ => Value::Null,
     }
 }
 
@@ -235,7 +241,13 @@ mod tests {
         assert_eq!(id, "script/1");
         let (nested, nested_record) = calls.start(&id, "bash", &object! {command:"ls"});
         assert_eq!(nested, "script/1/1");
-        calls.finish(&nested, nested_record, false, "", Some(&object! {input:3,totalTokens:3,cost:{total:1.5}}));
+        calls.finish(
+            &nested,
+            nested_record,
+            false,
+            "",
+            Some(&object! {input:3,totalTokens:3,cost:{total:1.5}}),
+        );
         calls.finish(&id, record, true, "failed", None);
         let (snapshot, usage) = calls.take("script").unwrap();
         let snapshot = snapshot.unwrap();
@@ -247,6 +259,32 @@ mod tests {
         assert_eq!(snapshot["calls"][1]["status"], "ok");
         assert_eq!(usage.unwrap()["totalTokens"], 3);
         assert!(calls.take("script").is_none());
+    }
+
+    #[test]
+    fn nested_usage_combines_only_pi_fields_and_preserves_optional_zeroes() {
+        let first = object! {input:1,output:2,cacheRead:0,cacheWrite:3,totalTokens:6,reasoning:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:1,total:1},extra:10};
+        let second = object! {input:4,output:2,cacheRead:0,cacheWrite:2,totalTokens:8,cacheWrite1h:1,cost:{input:0,output:0,cacheRead:0,cacheWrite:2,total:2}};
+        let total = combine_usage(&first, &second);
+        assert_eq!(total["totalTokens"], 14);
+        assert_eq!(total["reasoning"], 0);
+        assert_eq!(total["cacheWrite1h"], 1);
+        assert_eq!(total["cost"]["total"], 3);
+        assert!(!total.has_key("extra"));
+    }
+
+    #[test]
+    fn finished_roots_release_child_ids_and_bound_errors_in_utf16() {
+        let mut calls = NestedCalls::default();
+        let (child, child_record) = calls.start("outer", "first", &Value::Null);
+        let (grandchild, record) = calls.start(&child, "second", &Value::Null);
+        calls.finish(&grandchild, record, true, &"😀".repeat(300), None);
+        calls.finish(&child, child_record, false, "", None);
+        let (snapshot, _) = calls.take("outer").unwrap();
+        assert_eq!(snapshot.unwrap()["calls"][1]["error"], "😀".repeat(250));
+        let (next, _) = calls.start(&child, "again", &Value::Null);
+        assert_eq!(next, format!("{child}/1"));
+        assert!(calls.take(&child).is_some());
     }
 
     #[test]

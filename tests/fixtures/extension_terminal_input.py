@@ -78,6 +78,8 @@ module.exports = pi => {
             assert json.loads((root/"answers").read_text().splitlines()[1])=="AA"
             os.write(master,b"/new\r")
             count("starts",2)
+            # Finish the keyboard and color queries before testing unsolicited OSC input.
+            os.write(master, b"\x1b[?1;2c\x1b[?1;2c")
             os.write(master,b"/probe A#\x1b]11;test\x07\r")
             count("answers",3)
             assert json.loads((root/"answers").read_text().splitlines()[2])=="okg2",(mode,(root/"answers").read_text())

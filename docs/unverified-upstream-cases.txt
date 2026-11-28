@@ -125,12 +125,6 @@ packages/coding-agent/test/clipboard-command.test.ts:5 :: preserves binary outpu
 packages/coding-agent/test/clipboard-command.test.ts:13 :: sends Unicode input to clipboard writers
 packages/coding-agent/test/clipboard-command.test.ts:20 :: times out without blocking the event loop
 packages/coding-agent/test/clipboard-command.test.ts:32 :: rejects output above the buffer limit
-packages/coding-agent/test/clipboard-image-native-errors.test.ts:22 :: native image errors abort paste without reading text or changing the editor
-packages/coding-agent/test/clipboard-image.test.ts:47 :: X11 does not probe image types when TARGETS fails
-packages/coding-agent/test/clipboard-image.test.ts:62 :: X11 does not probe unadvertised image types
-packages/coding-agent/test/clipboard-image.test.ts:97 :: WSL: tries PowerShell before a broken native X11 bridge
-packages/coding-agent/test/clipboard-image.test.ts:134 :: returns null without a native helper
-packages/coding-agent/test/clipboard-image.test.ts:156 :: Termux does not read image clipboards
 packages/coding-agent/test/clipboard-paste-file-paths.test.ts:22 :: Finder file paths take precedence over their icon image
 packages/coding-agent/test/clipboard-paste-file-paths.test.ts:46 :: clipboard file paths containing terminal control characters are rejected
 packages/coding-agent/test/clipboard-paste-file-paths.test.ts:68 :: native file-path errors are shown without falling through to the icon image

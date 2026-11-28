@@ -44,7 +44,7 @@ def check_pinned(coding_agent, pinned_root):
     pkg = json.loads((coding_agent / "package.json").read_text(encoding="utf-8"))
     if pkg.get("version") != PINNED_VERSION:
         raise SystemExit(f"pinned coding-agent version {pkg.get('version')} != {PINNED_VERSION}")
-    for rel in ("README.md", "docs", "examples"):
+    for rel in ("README.md", "CHANGELOG.md", "docs", "examples"):
         if not (coding_agent / rel).exists():
             raise SystemExit(f"pinned payload missing {rel}")
     if pinned_root is not None and not (pinned_root / "LICENSE").is_file():
@@ -55,7 +55,7 @@ def notice_text(version, target):
     return (
         f"pi-port {version} ({target})\n"
         "pi-port is an independent Rust project owned by dennisonbertram (MIT, LICENSE).\n"
-        "The README.md, docs/, and examples/ files in this archive are from\n"
+        "The README.md, CHANGELOG.md, docs/, and examples/ in this archive are from\n"
         "Pi 1.0.0 (MIT, Mario Zechner and the Pi contributors, LICENSE.pi):\n"
         "https://github.com/earendil-works/pi/tree/v1.0.0\n"
         "Project README is shipped as README.pi-port.md so the prompt-advertised\n"
@@ -73,7 +73,8 @@ def stage(binary, name, target, coding_agent, pinned_root, root, out_dir):
         dest.chmod(0o755)
     shutil.copytree(coding_agent / "docs", stage_dir / "docs")
     shutil.copytree(coding_agent / "examples", stage_dir / "examples")
-    shutil.copy2(coding_agent / "README.md", stage_dir / "README.md")
+    for name in ("README.md", "CHANGELOG.md"):
+        shutil.copy2(coding_agent / name, stage_dir / name)
     shutil.copy2(root / "LICENSE", stage_dir / "LICENSE")
     shutil.copy2(root / "vendor/pi-tui/get-east-asian-width.LICENSE", stage_dir / "LICENSE.get-east-asian-width")
     upstream_license = (pinned_root / "LICENSE") if pinned_root else (coding_agent / "../../LICENSE")

@@ -28,6 +28,7 @@ pi-port-<version>-<target>/
   examples/ (Pi 1.0.0, whole)                   LICENSE (this project)
   LICENSE.pi (Pi 1.0.0 MIT)                     NOTICE
   README.pi-port.md (this project)              CHANGELOG.pi-port.md
+  CHANGELOG.md (Pi 1.0.0 release notes)
 ```
 
 Payload is copied only from the pinned tag (version-checked `1.0.0` in

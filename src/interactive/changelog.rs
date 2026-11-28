@@ -50,7 +50,15 @@ fn write_notes(out: &mut impl Write, notes: &str, width: usize) -> io::Result<()
 }
 
 pub(super) fn show() -> io::Result<()> {
-    write_notes(&mut io::stdout().lock(), CHANGELOG, super::terminal_width())
+    let path = crate::package_docs::package_dir().join("CHANGELOG.md");
+    let notes = match std::fs::read_to_string(path) {
+        Ok(notes) => notes,
+        Err(_) if std::env::var_os("PI_PACKAGE_DIR").is_some_and(|dir| !dir.is_empty()) => {
+            String::new()
+        }
+        Err(_) => CHANGELOG.to_owned(),
+    };
+    write_notes(&mut io::stdout().lock(), &notes, super::terminal_width())
 }
 
 #[cfg(test)]

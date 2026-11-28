@@ -14,9 +14,11 @@ class PackageTest(unittest.TestCase):
         (root / "vendor/pi-tui").mkdir(parents=True)
         (root / "vendor/pi-tui/get-east-asian-width.LICENSE").write_text("width table license")
         (root / "README.md").write_text("# pi-port\n")
+        (root / "CHANGELOG.md").write_text("# pi-port releases\n")
         ca = root / "pin/packages/coding-agent"; ca.mkdir(parents=True)
         (ca / "package.json").write_text(json.dumps({"version": "1.0.0"}))
         (ca / "README.md").write_text("# Pi\n")
+        (ca / "CHANGELOG.md").write_text("# Pi releases\n")
         for rel in pkg.ADVERTISED:
             p = ca / rel
             if p.suffix: p.parent.mkdir(parents=True, exist_ok=True); p.write_text("x\n")
@@ -32,6 +34,8 @@ class PackageTest(unittest.TestCase):
             staged = pkg.stage(binary, "pi-port-0.1.0-x86_64-unknown-linux-gnu",
                                "x86_64-unknown-linux-gnu", ca, root / "pin", root, out)
             self.assertTrue((staged / "bin/pi-port").is_file())
+            self.assertEqual((staged / "CHANGELOG.md").read_bytes(), (ca / "CHANGELOG.md").read_bytes())
+            self.assertEqual((staged / "CHANGELOG.pi-port.md").read_bytes(), (root / "CHANGELOG.md").read_bytes())
             self.assertEqual((staged / "LICENSE.get-east-asian-width").read_text(), "width table license")
             self.assertTrue((staged / "NOTICE").read_text().count("dennisonbertram"))
             a1 = pkg.write_archive(staged, staged.name, "x86_64-unknown-linux-gnu", out)

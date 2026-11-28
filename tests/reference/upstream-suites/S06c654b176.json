@@ -18,10 +18,10 @@
       "failed": 0
     },
     "candidate": {
-      "verified": 45,
-      "divergent": 1,
-      "blocked": 0,
-      "ts-only": 4
+      "verified": 39,
+      "divergent": 2,
+      "blocked": 9,
+      "ts-only": 0
     },
     "checks": {
       "interpreter": "tests/reference/compare-vitest-rust.py (runs the pinned Vitest suite and the named Rust cases)",
@@ -33,9 +33,9 @@
     {
       "line": 34,
       "title": "should initialize with empty results before reload",
-      "status": "ts-only",
+      "status": "blocked",
       "evidence": "src/resources.rs::Resources::load",
-      "reason": "The SDK asserts lazy pre-reload getters return empty collections. Rust Resources loads eagerly, and the CLI has no observable pre-reload getter state, so the empty-fixture unit test is not an equivalent assertion."
+      "reason": "DefaultResourceLoader is a public SDK export in Pi. The SDK asserts lazy pre-reload getters return empty collections. Rust Resources loads eagerly, and the CLI has no observable pre-reload getter state, so the empty-fixture unit test is not an equivalent assertion."
     },
     {
       "line": 43,
@@ -52,8 +52,9 @@
     {
       "line": 87,
       "title": "should fail when an extension package manifest cannot be parsed",
-      "status": "verified",
-      "evidence": "src/resource_loader_cases.rs::invalid_extension_package_manifest_fails_resource_loading"
+      "status": "divergent",
+      "evidence": "src/resource_loader_cases.rs::invalid_extension_package_manifest_fails_resource_loading",
+      "reason": "Official reload rejects with SyntaxError. Rust reports Invalid package config. The assertion on the thrown type remains open."
     },
     {
       "line": 103,
@@ -124,8 +125,9 @@
     {
       "line": 459,
       "title": "should ignore context file candidates that are directories",
-      "status": "verified",
-      "evidence": "src/resource_loader_cases.rs::ignore_context_file_candidates_that_are_directories"
+      "status": "blocked",
+      "evidence": "src/resource_loader_cases.rs::ignore_context_file_candidates_that_are_directories",
+      "reason": "The Rust test checks fallback content and path. It does not capture the console errors asserted by upstream."
     },
     {
       "line": 477,
@@ -227,16 +229,16 @@
     {
       "line": 891,
       "title": "should apply skillsOverride",
-      "status": "ts-only",
+      "status": "blocked",
       "evidence": "src/resources.rs:480-760",
-      "reason": "The Rust Resources loader has no skillsOverride callback; the override is an SDK DefaultResourceLoader constructor option with no production CLI equivalent."
+      "reason": "DefaultResourceLoader is a public SDK export in Pi. The Rust Resources loader has no skillsOverride callback; the override is an SDK DefaultResourceLoader constructor option with no production CLI equivalent."
     },
     {
       "line": 915,
       "title": "should apply systemPromptOverride",
-      "status": "ts-only",
+      "status": "blocked",
       "evidence": "src/system_prompt.rs:build",
-      "reason": "The Rust system prompt builder has no systemPromptOverride callback; the override is an SDK DefaultResourceLoader constructor option."
+      "reason": "DefaultResourceLoader is a public SDK export in Pi. The Rust system prompt builder has no systemPromptOverride callback; the override is an SDK DefaultResourceLoader constructor option."
     },
     {
       "line": 928,
@@ -253,33 +255,37 @@
     {
       "line": 1041,
       "title": "should leave out replaceable extensions whose names another extension registers",
-      "status": "verified",
-      "evidence": "src/resource_loader_cases.rs::third_party_mcp_command_replaces_builtin_mcp"
+      "status": "blocked",
+      "evidence": "src/resource_loader_cases.rs::third_party_mcp_command_replaces_builtin_mcp",
+      "reason": "The replacement and command are checked. The complete built-in extension list, its errors and the surviving built-in command are still open."
     },
     {
       "line": 1091,
       "title": "should skip built-in extensions disabled in settings",
-      "status": "verified",
-      "evidence": "src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection"
+      "status": "blocked",
+      "evidence": "src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection",
+      "reason": "The Rust check covers enabling and disabling built-ins. The loader's returned metadata, hidden flag and executed factory names remain open."
     },
     {
       "line": 1113,
       "title": "should load built-in extensions after file extensions with and without trust resolution",
-      "status": "ts-only",
+      "status": "blocked",
       "evidence": "src/extensions.rs builtin catalog; src/resources.rs::builtin_extension_enabled",
-      "reason": "Rust loads built-ins from its catalog, and extension initialization order is not externally observable through the CLI. The SDK-only extensionFactories ordering assertion therefore has no equivalent."
+      "reason": "DefaultResourceLoader is a public SDK export in Pi. Rust loads built-ins from its catalog, and extension initialization order is not externally observable through the CLI. The SDK-only extensionFactories ordering assertion therefore has no equivalent."
     },
     {
       "line": 1133,
       "title": "should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>",
-      "status": "verified",
-      "evidence": "src/resource_loader_cases.rs::unknown_explicit_builtin_extension_is_reported"
+      "status": "blocked",
+      "evidence": "src/resource_loader_cases.rs::unknown_explicit_builtin_extension_is_reported",
+      "reason": "The missing-builtin error is checked. The remaining successful factory execution and returned extension list are still open."
     },
     {
       "line": 1154,
       "title": "should apply project built-in extension overrides after trust resolves",
-      "status": "verified",
-      "evidence": "src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection"
+      "status": "blocked",
+      "evidence": "src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection",
+      "reason": "The Rust settings check does not establish the noExtensions factory list and hidden source information asserted upstream."
     },
     {
       "line": 1215,

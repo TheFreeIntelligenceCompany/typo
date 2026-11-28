@@ -318,14 +318,11 @@ fn load_symlinked_user_and_project_extensions_once() {
     .unwrap();
     fs::create_dir_all(fixture.project.join(".pi")).unwrap();
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&shared, fixture.agent.join("extensions")).unwrap();
-        std::os::unix::fs::symlink(&shared, fixture.project.join(".pi/extensions")).unwrap();
-    }
-    #[cfg(not(unix))]
-    {
-        return;
-    }
+    use std::os::unix::fs::symlink as link_directory;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir as link_directory;
+    link_directory(&shared, fixture.agent.join("extensions")).unwrap();
+    link_directory(&shared, fixture.project.join(".pi/extensions")).unwrap();
     let resources = fixture.resources(Some(true));
     let args = Args::default();
     let paths = discover(&resources, &args);
@@ -341,6 +338,7 @@ fn load_symlinked_user_and_project_extensions_once() {
         )
     );
     let all = initialize(&resources, &args);
+    assert_eq!(all["errors"].len(), 0);
     assert_eq!(all["loadedExtensions"].len(), 1);
     assert_eq!(
         command(all["commands"].members(), "shared").unwrap()["description"],
@@ -355,7 +353,7 @@ fn load_user_extensions_before_trust_and_reuse_them_after_trust_resolves() {
         "agent/extensions/user.ts",
         r#"globalThis.__piResourceLoaderTrust = (globalThis.__piResourceLoaderTrust ?? 0) + 1;
 export default function(pi) {
-  pi.on("project_trust", () => ({ trusted: "yes" }));
+  pi.on("project_trust", () => ({ trusted: globalThis.__piResourceProjectLoaded ? "no" : "yes" }));
   pi.registerCommand("user-trust", {
     description: String(globalThis.__piResourceLoaderTrust),
     handler: async () => {},
@@ -365,6 +363,7 @@ export default function(pi) {
     fixture.write(
         "project/.pi/extensions/project.ts",
         r#"export default function(pi) {
+  globalThis.__piResourceProjectLoaded = true;
   pi.registerCommand("project-trusted", { description: "project trusted", handler: async () => {} });
 }"#,
     );

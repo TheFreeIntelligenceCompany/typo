@@ -66,10 +66,7 @@ that an unparsable configured package manifest aborts startup in both CLIs.
 Official Pi reports a JSON `SyntaxError` for the last case; Rust returns
 `Invalid package config <path>.` Both fail before commands are listed.
 
-`DefaultResourceLoader`'s pre-`reload()` getters return empty collections.
-Rust `Resources` loads eagerly and has no equivalent observable state, so that
-SDK-only assertion is recorded as `ts-only`, not claimed as a startup
-difference.
+`DefaultResourceLoader` exposes pre-reload collections and override callbacks through Pi's public SDK. These cases remain open in the Rust port. The native discovery tests cover filesystem and selection behavior. The case ledger also tracks the SDK error type, factory order and hidden source metadata separately. [Resource loader case report](../tests/reference/upstream-suites/S06c654b176.json).
 
 ## Upstream cases mapped
 

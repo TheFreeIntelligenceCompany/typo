@@ -23,31 +23,26 @@ fn model_key(model: &Value) -> Option<String> {
     ))
 }
 
-fn configured(overrides: &Value) -> usize {
-    overrides.entries().count()
+fn session_settings(agent: &Agent) -> Value {
+    agent
+        .extension_commands()
+        .settings_snapshot()
+        .map_or_else(Value::new_object, |snapshot| {
+            crate::resources::merge_settings(&snapshot.global, &snapshot.project)
+        })
 }
 
-/// The settings row summary: `none` or `N configured`.
 pub(super) fn summary(agent: &Agent) -> String {
-    let Ok(cwd) = std::env::current_dir() else {
-        return "none".into();
-    };
-    let Ok(resources) =
-        crate::resources::Resources::load(&cwd, Some(agent.prompt_resources.trusted))
-    else {
-        return "none".into();
-    };
-    let overrides = resources.setting("modelThinkingLevels");
-    if !overrides.is_object() {
-        return "none".into();
-    }
-    match configured(overrides) {
+    match session_settings(agent)["modelThinkingLevels"]
+        .entries()
+        .count()
+    {
         0 => "none".into(),
         count => format!("{count} configured"),
     }
 }
 
-fn save_override(key: &str, level: Option<&str>) -> Result<(), Error> {
+fn save_override(key: &str, level: Option<&str>) -> Result<Value, Error> {
     crate::resources::update_global_settings(|settings| {
         if let Some(level) = level {
             if !settings["modelThinkingLevels"].is_object() {
@@ -61,8 +56,7 @@ fn save_override(key: &str, level: Option<&str>) -> Result<(), Error> {
             }
         }
         Ok(())
-    })?;
-    Ok(())
+    })
 }
 
 fn apply_to_session(
@@ -97,7 +91,10 @@ fn apply_choice(
     overrides: &mut Value,
     global_default: &str,
 ) -> Result<(), Error> {
-    save_override(&choice.key, level)?;
+    let saved = save_override(&choice.key, level)?;
+    agent
+        .extension_commands()
+        .settings_changed(saved, &[&["modelThinkingLevels"]])?;
     if let Some(level) = level {
         overrides[&choice.key] = level.into();
     } else {
@@ -231,16 +228,12 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
         })
         .collect::<Vec<_>>();
 
-    let resources = crate::resources::Resources::load(
-        &std::env::current_dir()?,
-        Some(agent.prompt_resources.trusted),
-    )?;
-    let global_default = resources
-        .setting("defaultThinkingLevel")
+    let settings = session_settings(agent);
+    let global_default = settings["defaultThinkingLevel"]
         .as_str()
         .unwrap_or("medium")
         .to_owned();
-    let mut overrides = resources.setting("modelThinkingLevels").clone();
+    let mut overrides = settings["modelThinkingLevels"].clone();
     if !overrides.is_object() {
         overrides = Value::new_object();
     }
@@ -249,8 +242,8 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
         .as_ref()
         .map(|connection| format!("{}/{}", connection.provider, connection.model));
     let default = match (
-        resources.setting("defaultProvider").as_str(),
-        resources.setting("defaultModel").as_str(),
+        settings["defaultProvider"].as_str(),
+        settings["defaultModel"].as_str(),
     ) {
         (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
         _ => None,

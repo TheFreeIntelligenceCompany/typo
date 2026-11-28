@@ -349,8 +349,34 @@ def ui_survey(exe, args, server_url):
         term.close()
 
 
+def install_settings_probe(root):
+    extensions = root / "extensions"
+    extensions.mkdir(exist_ok=True)
+    (extensions / "thinking-probe.ts").write_text("""
+import {writeFileSync} from "node:fs";
+export default pi => pi.registerCommand("read-thinking-overrides", {
+  handler() {
+    const settings = pi.getSettings();
+    writeFileSync("thinking-probe.json", JSON.stringify({
+      present: Object.hasOwn(settings, "modelThinkingLevels"),
+      value: settings.modelThinkingLevels,
+    }));
+  },
+});
+""")
+
+
+def check_extension_settings(term, root, expected):
+    key(term, b"/read-thinking-overrides\r")
+    output = root / "thinking-probe.json"
+    assert wait(term, output.is_file), f"extension settings query did not run:\n{text(term)}"
+    actual = json.loads(output.read_text())
+    assert actual == expected, (actual, expected)
+
+
 def clear_override(exe, args, server_url, bodies):
     root, _ = setup(server_url, {"fake/reasoner": "low"})
+    install_settings_probe(root)
     term = launch_ui(exe, args, root)
     try:
         footer_before = footer_level(text(term))
@@ -368,6 +394,7 @@ def clear_override(exe, args, server_url, bodies):
         wait(term, lambda: "Default thinking level per model" not in text(term) and "Per-Model Thinking Level" not in text(term))
         assert wait(term, lambda: footer_level(text(term)) == "medium", 5), "clear footer"
         footer_after = footer_level(text(term))
+        check_extension_settings(term, root, {"present": False})
         before = len(bodies)
         key(term, b"cleared\r")
         assert wait(term, lambda: len(bodies) > before, 10), "clear request"
@@ -386,6 +413,7 @@ def clear_override(exe, args, server_url, bodies):
 
 def set_current(exe, args, server_url, bodies):
     root, _ = setup(server_url, {"fake/reasoner": "low"})
+    install_settings_probe(root)
     term = launch_ui(exe, args, root)
     try:
         footer_before = footer_level(text(term))
@@ -402,6 +430,7 @@ def set_current(exe, args, server_url, bodies):
         wait(term, lambda: "Default thinking level per model" not in text(term) and "Per-Model Thinking Level" not in text(term))
         assert wait(term, lambda: footer_level(text(term)) == "high", 5), "selection footer"
         footer_after = footer_level(text(term))
+        check_extension_settings(term, root, {"present": True, "value": {"fake/reasoner": "high"}})
         before = len(bodies)
         key(term, b"selected\r")
         assert wait(term, lambda: len(bodies) > before, 10), "selection request"

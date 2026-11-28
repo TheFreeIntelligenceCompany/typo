@@ -1846,11 +1846,18 @@ impl Commands {
             for path in paths {
                 let mut source = &saved;
                 let mut target = &mut settings.global;
-                for key in *path {
-                    target = &mut target[*key];
-                    source = &source[*key];
+                let Some((key, parents)) = path.split_last() else {
+                    continue;
+                };
+                for parent in parents {
+                    target = &mut target[*parent];
+                    source = &source[*parent];
                 }
-                *target = source.clone();
+                if source.has_key(key) {
+                    target[*key] = source[*key].clone();
+                } else {
+                    target.remove(key);
+                }
             }
             if let Some(host) = &self.host {
                 let effective =

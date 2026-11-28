@@ -48,7 +48,7 @@ always target the global user `settings.json`, matching Pi's
    - A current override adds `(clear override)` with
      `Revert to global default (<level>)`.
    - `Enter` writes and loops back to step 1, clearing the search. `Esc`
-     returns to step 1.
+     returns to step 1. Both paths put the cursor back on the current model.
 
 Setting or clearing a level for the current model updates the live session.
 Doing so for another model only persists the override. Clearing the current
@@ -94,12 +94,13 @@ override.
 The differential test covers:
 
 - summary text for zero and one override;
-- model ordering, labels, search, overrides, and provider scoping;
+- model ordering, labels, unfiltered arrow navigation, search, overrides, and provider scoping;
 - the active-level marker and clear row;
 - non-reasoning models showing only `off`;
 - a model with `xhigh` and `max` disabled, including explicit `max`/`xhigh`;
 - a model with `xhigh` and `max` enabled, including explicit `max`/`xhigh`;
 - clearing, setting the current model, and restart precedence;
+- extension reads of the updated override and removal of the last key via `pi.getSettings()`;
 - request `reasoning_effort` after each path;
 - the live footer level after setting, clearing, and cycling;
 - in-session cycling versus restart.

@@ -934,7 +934,46 @@ export default exports_value;
         ["@earendil-works/pi-coding-agent", `
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
-            export const VERSION = "1.0.0";
+            const coreApi=globalThis[Symbol.for("pi-port.core-api")];
+            export const {
+                VERSION, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH,
+                formatSize, truncateHead, truncateTail, truncateLine,
+                withFileMutationQueue, convertToLlm, serializeConversation,
+                bashExecutionToText, BorderedLoader,
+                createBashTool, createCodingTools, createEditTool, createFindTool,
+                createGrepTool, createLsTool, createPowerShellTool, createReadOnlyTools,
+                createReadTool, createWriteTool,
+                createBashToolDefinition, createEditToolDefinition, createFindToolDefinition,
+                createGrepToolDefinition, createLsToolDefinition, createPowerShellToolDefinition,
+                createReadToolDefinition, createWriteToolDefinition,
+                createCodingToolDefinitions, createReadOnlyToolDefinitions,
+                createAllTools, createAllToolDefinitions, createToolForName,
+                createLocalBashOperations, createLocalPowerShellOperations,
+                wrapToolDefinition, wrapToolDefinitions, createToolDefinitionFromAgentTool,
+            }=coreApi;
+            export const createTool=(name,cwd,options)=>coreApi.createToolForName(name,cwd,options);
+            export const getMarkdownTheme=()=>({
+                heading:text=>theme.fg("mdHeading",text), link:text=>theme.fg("mdLink",text),
+                linkUrl:text=>theme.fg("mdLinkUrl",text), code:text=>theme.fg("mdCode",text),
+                codeBlock:text=>theme.fg("mdCodeBlock",text), codeBlockBorder:text=>theme.fg("mdCodeBlockBorder",text),
+                quote:text=>theme.fg("mdQuote",text), quoteBorder:text=>theme.fg("mdQuoteBorder",text),
+                hr:text=>theme.fg("mdHr",text), listBullet:text=>theme.fg("mdListBullet",text),
+                bold:text=>theme.bold(text), italic:text=>theme.italic(text),
+                underline:text=>theme.underline(text), strikethrough:text=>theme.strikethrough(text),
+                highlightCode:(code,lang)=>code.split("\\n").map(line=>theme.fg("mdCodeBlock",line))
+            });
+            export const getSettingsListTheme=()=>({
+                label:(text,selected)=>selected?theme.fg("accent",text):text,
+                value:(text,selected)=>selected?theme.fg("accent",text):theme.fg("muted",text),
+                description:text=>theme.fg("dim",text), cursor:theme.fg("accent","→ "),
+                hint:text=>theme.fg("dim",text)
+            });
+            export const getSelectListTheme=()=>({
+                selectedPrefix:text=>theme.fg("accent",text), selectedText:text=>theme.fg("accent",text),
+                description:text=>theme.fg("muted",text), scrollInfo:text=>theme.fg("muted",text),
+                noMatch:text=>theme.fg("muted",text)
+            });
+            export const getEditorTheme=()=>({borderColor:text=>theme.fg("borderMuted",text),selectList:getSelectListTheme()});
             export const CONFIG_DIR_NAME = ".pi";
             export const getAgentDir = () => ${JSON.stringify(request.agentDir)};
             export class DynamicBorder {
@@ -2131,6 +2170,8 @@ async function initialize(request) {
         Object.assign(request, JSON.parse(sources.toString("utf8")));
         themeApi=await import("data:text/javascript;base64,"+Buffer.from(request.themeApi).toString("base64"));
         globalThis[Symbol.for("pi-port.extension-themes")]=themeApi;
+        const coreApi=await import("data:text/javascript;base64,"+Buffer.from(request.coreApi).toString("base64"));
+        globalThis[Symbol.for("pi-port.core-api")]=coreApi;
         const transcriptUrl="data:text/javascript;base64,"+Buffer.from(request.transcriptHelpers).toString("base64");
         transcriptApi=await import(transcriptUrl);
         modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));

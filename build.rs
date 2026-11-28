@@ -89,6 +89,7 @@ fn pack_builtin_catalog(out: &Path) -> PathBuf {
 fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
     let modules: &[(&str, &[&str])] = &[
         ("themeApi", &["src/extensions/theme-api.mjs"]),
+        ("coreApi", &["src/extensions/core-api.mjs"]),
         ("customUi", &["src/extensions/custom-ui.mjs"]),
         (
             "renderComponents",

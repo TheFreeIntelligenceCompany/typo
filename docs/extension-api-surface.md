@@ -10,6 +10,8 @@ This lane complements [upstream-compatibility-inventory.md](upstream-compatibili
 [upstream-tui-extension-parity.md](upstream-tui-extension-parity.md), and
 [extension-package-sdk-parity.md](extension-package-sdk-parity.md). It replaces
 the earlier name-level claim that every extension entry point was present.
+The official examples that previously failed at module import are covered
+separately in [example-extensions-parity.md](example-extensions-parity.md).
 
 Upstream credit: Pi is by Mario Zechner and the Pi contributors; this is an
 independent Rust CLI owned by dennisonbertram (see [README.md](../README.md)).

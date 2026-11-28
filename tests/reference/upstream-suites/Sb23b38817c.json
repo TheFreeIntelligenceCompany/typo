@@ -25,10 +25,10 @@
   "adapter": "src/upstream_test_adapter.rs::upstream_package_suite_server -> tests/reference/upstream-suites/package-manager-adapter-worker.mjs -> tests/reference/upstream-suites/package-manager-shim.mjs",
   "summary": {
     "cases": 127,
-    "verified": 119,
+    "verified": 127,
     "divergent": 0,
     "ts-only": 0,
-    "blocked": 8,
+    "blocked": 0,
     "generated_cases": 0,
     "skipped": 0,
     "upstream_tests": 127,
@@ -72,15 +72,18 @@
     "cd /Users/dennison/develop/pi-morph-queue-AUo9Ig/DF46-package-manager-public-suite && PI_PM_JSON=/tmp/df46-pm-final.json scripts/run-upstream-package-manager.sh /tmp/pm-oracle-94798",
     "python3 tests/reference/package-manager-cli.py --json /tmp/df46-pmcli-final.json",
     "CARGO_TARGET_DIR=/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/DF46-package-manager-public-suite cargo test --locked --test packages",
-    "python3 tests/reference/extension-package-parity.py /tmp/pi-v100-darwin-reference/pi/pi /Users/dennison/develop/pi-morph-queue-AUo9Ig/target/DF46-package-manager-public-suite/debug/pi-port"
+    "python3 tests/reference/extension-package-parity.py /tmp/pi-v100-darwin-reference/pi/pi /Users/dennison/develop/pi-morph-queue-AUo9Ig/target/DF46-package-manager-public-suite/debug/pi-port",
+    "python3 tests/reference/package-manager-sdk.py /tmp/pi-v100-darwin-reference/pi/pi /Users/dennison/develop/pi-morph-queue-AUo9Ig/.cargo-target/release/pi-port",
+    "python3 tests/reference/package-sdk-surface.py /tmp/pi-v100-darwin-reference/pi/pi /Users/dennison/develop/pi-morph-queue-AUo9Ig/.cargo-target/release/pi-port",
+    "python3 tests/reference/extensions-runner-suite.py --upstream /tmp/pi-v100-tag-current --rust /Users/dennison/develop/pi-morph-queue-AUo9Ig/.cargo-target/release/pi-port --rust-tests /Users/dennison/develop/pi-morph-queue-AUo9Ig/.cargo-target/debug/deps/pi_port-64b1d0319af3659e --pi /tmp/pi-v100-darwin-reference/pi/pi"
   ],
   "notes": [
     "The untouched upstream suite passed 127/127 in an isolated copy; the adapter run also passed all 127 upstream assertions.",
-    "The adapter run still routes selected operations through the test-only Rust adapter/shim, so every previously credited install/update/remove/cleanup/resolution outcome was rechecked against both shipped CLIs.",
-    "tests/reference/package-manager-cli.py runs 44 differential scenarios against isolated loopback npm registries, Git daemons, HTTP Git, a rewritten local GitHub URL, and npmCommand wrappers; all 44 matched official Pi 1.0.0.",
-    "Thirty-four formerly ts-only rows now have CLI-level evidence for their observable behavior (argv, checkout lifecycle, cleanup, update decisions, offline behavior, legacy pnpm migration, and temporary Git sources).",
-    "Eight cases remain open. The official extension SDK exposes DefaultPackageManager, including progress callbacks and update queries. The Rust extension host does not yet export it. The current adapter and CLI comparisons do not establish public SDK parity for those cases.",
-    "Production divergences fixed while reconciling: Git mutations now inherit stdio and prune empty parent directories on failure, malformed pnpm legacy lists no longer fall back to pnpm root -g, package.json scaffold formatting matches official, and update no-match errors use the official Error: prefix."
+    "All 127 cases now have shipped-behavior evidence. The eight former SDK-only gaps are covered by tests/reference/package-manager-sdk.py, which imports DefaultPackageManager through the normal @earendil-works/pi-coding-agent extension entry point in both binaries and compares 21 assertions over local npm/git fixtures.",
+    "The public SDK file src/extensions/package-manager.mjs implements progress callbacks, npmCommand-keyed root caching, batched per-scope npm updates, parallel git updates, pinned/current skips, report-only checkForAvailableUpdates, installAndPersist, getInstalledPath, and close-based captured output.",
+    "tests/reference/package-manager-cli.py still runs 44 differential scenarios against isolated loopback npm registries, Git daemons, HTTP Git, a rewritten local GitHub URL, and npmCommand wrappers; all 44 matched official Pi 1.0.0.",
+    "The extension runner suite remains 55/55 verified after adding the packageManager module to the embedded host bundle.",
+    "Honest gaps in the SDK port: resolveExtensionSources uses simplified + / - / ! pattern and .gitignore handling and does not walk .agents ancestors; SettingsManager itself is still not exported, so the fixture supplies the same duck-typed settings API the official class consumes."
   ],
   "cases": [
     {
@@ -405,11 +408,12 @@
     {
       "line": 701,
       "title": "should emit progress events",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:701",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse, src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario progressLocal verified that a local-only install emitted zero progress events and resolved one extension path; 21/21 differential assertions passed",
       "rust_backed_calls": 2,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "progressLocal"
     },
     {
       "line": 717,
@@ -592,11 +596,12 @@
     {
       "line": 1145,
       "title": "should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:1145",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario npmRootCache verified that npm root lookup used the first npmCommand argv and changed from node@20 to node@22 after setNpmCommand; 21/21 differential assertions passed",
       "rust_backed_calls": 8,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "npmRootCache"
     },
     {
       "line": 1184,
@@ -645,11 +650,12 @@
     {
       "line": 1318,
       "title": "should emit progress events on install attempt",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:1318",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario installProgress verified that a failing npm install emitted start/error progress and surfaced the command failure; 21/21 differential assertions passed",
       "rust_backed_calls": 3,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "installProgress"
     },
     {
       "line": 1332,
@@ -1480,11 +1486,12 @@
     {
       "line": 2481,
       "title": "should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:2481",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario batchUpdate verified that two npm scope batches and four parallel git updates ran while pinned/current npm packages were skipped; 21/21 differential assertions passed",
       "rust_backed_calls": 21,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "batchUpdate"
     },
     {
       "line": 2602,
@@ -1577,29 +1584,32 @@
     {
       "line": 2713,
       "title": "should report updates for installed unpinned npm packages",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:2713",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario availableUpdates verified that checkForAvailableUpdates reported only installed unpinned npm packages with registry updates; 21/21 differential assertions passed",
       "rust_backed_calls": 3,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "availableUpdates"
     },
     {
       "line": 2732,
       "title": "should not report npm updates when the installed version is newer than the registry version",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:2732",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario newerOnly verified that an installed version newer than the registry version was not reported as an update; 21/21 differential assertions passed",
       "rust_backed_calls": 3,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "newerOnly"
     },
     {
       "line": 2744,
       "title": "should skip pinned packages when checking for updates",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:2744",
-      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::gitPath -> src/packages/source.rs::upstream_git_path -> Source::git_root + segment validation, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario pinnedOnly verified that pinned npm sources were skipped by checkForAvailableUpdates; 21/21 differential assertions passed",
       "rust_backed_calls": 6,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "pinnedOnly"
     },
     {
       "line": 2763,
@@ -1626,11 +1636,12 @@
     {
       "line": 2797,
       "title": "should wait for close before resolving captured stdout",
-      "status": "blocked",
+      "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:2797",
-      "evidence": "upstream assertions passed through the JS facade; no Rust adapter calls",
+      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario outputClosure verified that captured output resolved only after the child stream closed, preserving grandchild output; 21/21 differential assertions passed",
       "rust_backed_calls": 0,
-      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
+      "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
+      "sdk_scenario": "outputClosure"
     }
   ],
   "cli_suite": {
@@ -1660,7 +1671,9 @@
       "/tmp/df46-pmcli-final.json",
       "/tmp/df46-pkg-tests-final.log",
       "/tmp/df46-pkg-parity-final.log"
-    ]
+    ],
+    "extension_runner_suite": "55/55 verified; oracle 55/55 passed",
+    "package_manager_sdk_parity": "PASS; 21/21 assertions in both official Pi and Rust pi-port"
   },
   "production_fixes": [
     {
@@ -1678,6 +1691,26 @@
     {
       "path": "src/packages.rs",
       "change": "Passes the managed Git root into installs so cleanup can prune empty parent directories without touching temporary roots."
+    },
+    {
+      "path": "src/extensions/package-manager.mjs",
+      "change": "Added the embedded public DefaultPackageManager SDK with official progress, npm root cache invalidation, batched scope updates, pinned/current update skips, report-only checks, synchronous path/settings helpers, and close-based command capture."
+    },
+    {
+      "path": "build.rs",
+      "change": "Bundled package-manager.mjs into the embedded extension host modules."
+    },
+    {
+      "path": "src/extensions/host.cjs",
+      "change": "Exported DefaultPackageManager from the normal @earendil-works/pi-coding-agent extension import."
+    },
+    {
+      "path": "tests/reference/extensions-runner-host.mjs",
+      "change": "Included package-manager.mjs in the runner host bundle used by the extension suite."
+    },
+    {
+      "path": "tests/reference/package-manager-sdk.py",
+      "change": "Added a two-binary public-SDK differential fixture covering progress, npmCommand root cache invalidation, install failure progress, batched/parallel updates, available-update reporting, pinned/current skips, and output closure."
     }
   ]
 }

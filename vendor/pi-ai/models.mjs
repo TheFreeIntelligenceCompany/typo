@@ -956,6 +956,133 @@ var ModelsImpl = class {
 function createModels(options) {
   return new ModelsImpl(options);
 }
+function createProvider(input) {
+  const single = input.api && typeof input.api.stream === "function" ? input.api : void 0;
+  const byApi = single || !input.api ? void 0 : input.api;
+  const images = input.images;
+  const classifiers = input.classifiers;
+  const streams = single ? [single] : Object.values(byApi ?? {}).filter((entry) => entry !== void 0);
+  const imageImplementations = Object.values(images ?? {}).filter((entry) => entry !== void 0);
+  const classifierImplementations = Object.values(classifiers ?? {}).filter((entry) => entry !== void 0);
+  if (streams.length === 0 && imageImplementations.length === 0 && classifierImplementations.length === 0) {
+    throw new Error(`Provider ${input.id}: at least one of "api", "images", or "classifiers" is required.`);
+  }
+  const baselineModels = input.models;
+  let dynamicModels = [];
+  const fetchModels = input.fetchModels;
+  const currentModels = () => {
+    const merged = [...baselineModels];
+    for (const model of dynamicModels) {
+      const index = merged.findIndex(
+        (entry) => getModelType(entry) === getModelType(model) && entry.id === model.id
+      );
+      if (index >= 0) merged[index] = model;
+      else merged.push(model);
+    }
+    return merged;
+  };
+  const apiFor = (model) => single ?? byApi?.[model.api];
+  const dispatch = (model, run) => {
+    const streams2 = apiFor(model);
+    if (!streams2) {
+      return lazyStream(model, async () => {
+        throw new ModelsError("stream", `Provider ${input.id} has no API implementation for "${model.api}"`);
+      });
+    }
+    return run(streams2);
+  };
+  const provider = {
+    id: input.id,
+    name: input.name ?? input.id,
+    baseUrl: input.baseUrl,
+    headers: input.headers,
+    auth: input.auth,
+    getModels: () => currentModels().filter((model) => isModelType(model, "chat")),
+    getAllModels: currentModels,
+    refreshModels: fetchModels ? async (context) => {
+      if (context.stored) {
+        const restored = context.stored.models.filter((model) => model.provider === input.id).map((model) => model);
+        if (!await context.publish({
+          update: () => {
+            dynamicModels = restored;
+          }
+        })) {
+          return;
+        }
+      }
+      if (!context.allowNetwork || context.signal.aborted) return;
+      const fetched = await fetchModels(context);
+      if (context.signal.aborted) return;
+      const refreshed = fetched.filter(hasKnownModelType);
+      await context.publish({
+        persist: { models: refreshed, checkedAt: Date.now() },
+        update: () => {
+          dynamicModels = refreshed;
+        }
+      });
+    } : void 0,
+    filterModels: input.filterModels,
+    filterAllModels: input.filterAllModels,
+    stream: (model, context, options) => dispatch(model, (streams2) => streams2.stream(model, context, options)),
+    streamSimple: (model, context, options) => dispatch(model, (streams2) => streams2.streamSimple(model, context, options))
+  };
+  if (streams.some((entry) => entry.fetchDeferred !== void 0)) {
+    provider.fetchDeferred = (model, handle, options) => lazyStream(model, async () => {
+      const implementation = apiFor(model);
+      if (!implementation?.fetchDeferred) {
+        throw new ModelsError(
+          "provider",
+          `Provider ${input.id} does not support deferred responses for "${model.api}"`
+        );
+      }
+      return implementation.fetchDeferred(model, handle, options);
+    });
+  }
+  if (streams.some((entry) => entry.cancelDeferred !== void 0)) {
+    provider.cancelDeferred = async (model, handle, options) => {
+      const implementation = apiFor(model);
+      if (!implementation?.cancelDeferred) {
+        throw new ModelsError(
+          "provider",
+          `Provider ${input.id} cannot cancel deferred responses for "${model.api}"`
+        );
+      }
+      await implementation.cancelDeferred(model, handle, options);
+    };
+  }
+  if (images && imageImplementations.length > 0) {
+    provider.generateImages = async (model, context, options) => {
+      const implementation = images[model.api];
+      if (!implementation) {
+        return imageErrorResult(
+          model,
+          new ModelsError(
+            "provider",
+            `Provider ${input.id} has no image generation implementation for "${model.api}"`
+          )
+        );
+      }
+      return implementation.generateImages(model, context, options);
+    };
+  }
+  if (classifiers && classifierImplementations.length > 0) {
+    provider.classify = async (model, context, options) => {
+      const implementation = classifiers[model.api];
+      if (!implementation) {
+        return classifierErrorResult(
+          model,
+          new ModelsError("provider", `Provider ${input.id} has no classifier implementation for "${model.api}"`)
+        );
+      }
+      return implementation.classify(model, context, options);
+    };
+  }
+  return provider;
+}
 export {
-  createModels
+  InMemoryCredentialStore,
+  InMemoryModelsStore,
+  ModelsError,
+  createModels,
+  createProvider
 };

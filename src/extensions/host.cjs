@@ -772,6 +772,8 @@ export default exports_value;
         export {validateToolCall, validateToolArguments} from ${JSON.stringify(validationUrl)};
         export * from ${JSON.stringify(transcriptUrl)};
         ${request.streamHelpers}
+        export const {createModels, createProvider, ModelsError, InMemoryCredentialStore, InMemoryModelsStore}
+            = globalThis[Symbol.for("pi-port.builtin-catalog")];
         export function StringEnum(values, options) {
             return Type.Unsafe({type:"string", enum:values,
                 ...(options?.description && {description:options.description}),

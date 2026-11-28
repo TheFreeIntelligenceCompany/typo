@@ -167,7 +167,7 @@ the extension registry. Consequently:
   excludes extension-owned entries.
 
 Each call to `builtinModels()` constructs an independent mutable collection.
-The extension host bundles the MIT-licensed Pi 1.0.0 `createModels` implementation.
+The root and compat extension imports expose `createModels`, `createProvider`, `ModelsError`, `InMemoryCredentialStore`, and `InMemoryModelsStore` from the same MIT-licensed Pi 1.0.0 bundle. The [models runtime comparison](../tests/reference/models-runtime-parity.py) runs all 40 upstream cases in Vitest and through both extension hosts. They exercise model listing, dynamic refresh, cancellation, credential ownership, OAuth refresh and stream dispatch using synthetic providers.
 Built-in providers implement the same observable callbacks as Pi 1.0.0:
 
 - Standard api-key auth, stored credentials, explicit api keys, environment
@@ -200,12 +200,7 @@ Built-in providers implement the same observable callbacks as Pi 1.0.0:
   (`Request aborted`), and exact callback exception messages with no retry.
   Image fetch rejections are normalized to the OpenAI client's
   `Connection error.` just like Pi.
-- `llama.cpp` classifier hooks use the same Rust path, but there is no
-  identical package-SDK entry point on both binaries: the pinned catalog has
-  no llama provider, and the port's virtual `pi-ai` root does not expose
-  `createModels` or `createProvider`. The native llama transport and Code Mode
-  catalog isolation remain covered by the Rust event tests rather than this
-  package differential.
+- The native llama classifier transport has Rust event coverage. The pinned SDK catalog has no built-in llama provider. A direct comparison using an explicitly registered classifier remains open.
 
 Catalog OAuth login is implemented for the nine bundled OAuth providers (Anthropic, GitHub Copilot, Kimi Code, Meta, OpenAI, OpenAI Codex, OpenRouter, Radius and xAI). The package SDK now runs Pi's provider interaction contracts itself: login-method selects, text and manual-code prompts, authorisation URLs and browser pages, device-code notifications and polling, dynamic-client and device-id checks, callback state validation, credential persistence and cancellation. The native Rust CLI login flows are unchanged, so interactive terminal login still uses the existing transports. The dedicated SDK fixture compares the login surface on both executables; stored resolution and refresh remain covered by the provider-callback fixture.
 
@@ -213,10 +208,14 @@ To reproduce [the SDK bundle](../vendor/pi-ai/models.mjs), run esbuild from
 the pinned upstream checkout's `packages/ai` directory using its installed dependencies.
 
 ```sh
-echo 'export { createModels } from "./src/models.ts";' | ../../node_modules/.bin/esbuild \
+../../node_modules/.bin/esbuild \
   --bundle --platform=node --format=esm \
   '--banner:js=// From earendil-works/pi v1.0.0, packages/ai/src/models.ts and dependencies. MIT license in this directory.' \
-  --outfile=models.mjs
+  --outfile=models.mjs <<'EOF'
+export { createModels, createProvider, ModelsError } from "./src/models.ts";
+export { InMemoryCredentialStore } from "./src/auth/credential-store.ts";
+export { InMemoryModelsStore } from "./src/models-store.ts";
+EOF
 ```
 
 ## Verification

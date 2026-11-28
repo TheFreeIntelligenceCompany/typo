@@ -1,0 +1,257 @@
+{
+  "suite": "packages/ai/test/models-runtime.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "cases": [
+    {
+      "line": 110,
+      "title": "enumerates credential metadata without exposing secrets",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 126,
+      "title": "applies request-wide pricing tiers above the configured input threshold",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 162,
+      "title": "registers, replaces, and deletes providers",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 180,
+      "title": "lists and finds models per provider",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 201,
+      "title": "keeps chat reads independent from the all-model catalog",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 215,
+      "title": "swallows provider source failures for both all-provider and single-provider listing",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 233,
+      "title": "refresh() updates every configured dynamic provider and reports failures",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 274,
+      "title": "restricts refresh work to selected providers",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 294,
+      "title": "restores cached models before waiting for network auth",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 338,
+      "title": "lets providers choose persistent deletion and ephemeral publication atomically",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 379,
+      "title": "persists dynamic catalogs and restores them without network access",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 410,
+      "title": "passes effective API-key credentials and refresh options while skipping unconfigured providers",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 442,
+      "title": "refreshes expired OAuth before refreshing models",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 476,
+      "title": "always gives providers a concrete signal",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 494,
+      "title": "binds model-store waits to the provider refresh signal",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 529,
+      "title": "returns aborted state without reporting cancellation as a provider error",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 547,
+      "title": "stops waiting on abort when a provider ignores its signal",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 584,
+      "title": "rejects late publication from a superseded non-cooperative provider",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 631,
+      "title": "passes caller signals to provider auth callbacks",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 663,
+      "title": "stops waiting for non-cooperative auth callbacks",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 718,
+      "title": "cancels queued credential mutations without running them later",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 749,
+      "title": "passes cancellation to OAuth refresh and preserves the previous credential",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 791,
+      "title": "resolves auth: stored credential owns the provider, ambient only when nothing stored",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 820,
+      "title": "checks provider auth without refreshing OAuth and filters available models",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 854,
+      "title": "runs provider login and logout through the credential store",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 872,
+      "title": "a stored credential without a matching handler blocks ambient fallback",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 882,
+      "title": "refreshes expired oauth credentials and persists the rotated credential",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 901,
+      "title": "refreshes oauth credentials with less than five minutes remaining",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 921,
+      "title": "honors a caller's longer OAuth minimum validity",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 941,
+      "title": "rejects with code oauth when refresh fails, preserving the stored credential",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 957,
+      "title": "serializes concurrent OAuth refreshes through store.modify (no double refresh)",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 979,
+      "title": "valid oauth tokens resolve without touching modify",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1004,
+      "title": "wraps credential store failures in ModelsError",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1032,
+      "title": "keeps the underlying reason in wrapped oauth refresh errors",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1054,
+      "title": "wraps api-key auth failures in ModelsError",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1066,
+      "title": "uses explicit request api key and env during provider auth resolution",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1090,
+      "title": "merges resolved auth into stream options; explicit options win per field",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1122,
+      "title": "adds model headers only for model auth and transforms assembled headers once",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1152,
+      "title": "produces an error stream for unknown providers instead of throwing",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 1159,
+      "title": "streams through the provider",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

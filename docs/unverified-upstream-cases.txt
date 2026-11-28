@@ -2722,44 +2722,6 @@ packages/ai/test/model-types.test.ts:54 :: work through a handwritten provider w
 packages/ai/test/model-types.test.ts:83 :: narrow mixed lists with isModelType
 packages/ai/test/model-types.test.ts:92 :: return model shapes that can be reassigned within one api
 packages/ai/test/model-types.test.ts:105 :: are dropped instead of failing the refresh
-packages/ai/test/models-runtime.test.ts:110 :: enumerates credential metadata without exposing secrets
-packages/ai/test/models-runtime.test.ts:126 :: applies request-wide pricing tiers above the configured input threshold
-packages/ai/test/models-runtime.test.ts:162 :: registers, replaces, and deletes providers
-packages/ai/test/models-runtime.test.ts:180 :: lists and finds models per provider
-packages/ai/test/models-runtime.test.ts:233 :: refresh() updates every configured dynamic provider and reports failures
-packages/ai/test/models-runtime.test.ts:274 :: restricts refresh work to selected providers
-packages/ai/test/models-runtime.test.ts:294 :: restores cached models before waiting for network auth
-packages/ai/test/models-runtime.test.ts:338 :: lets providers choose persistent deletion and ephemeral publication atomically
-packages/ai/test/models-runtime.test.ts:379 :: persists dynamic catalogs and restores them without network access
-packages/ai/test/models-runtime.test.ts:410 :: passes effective API-key credentials and refresh options while skipping unconfigured providers
-packages/ai/test/models-runtime.test.ts:442 :: refreshes expired OAuth before refreshing models
-packages/ai/test/models-runtime.test.ts:476 :: always gives providers a concrete signal
-packages/ai/test/models-runtime.test.ts:494 :: binds model-store waits to the provider refresh signal
-packages/ai/test/models-runtime.test.ts:529 :: returns aborted state without reporting cancellation as a provider error
-packages/ai/test/models-runtime.test.ts:547 :: stops waiting on abort when a provider ignores its signal
-packages/ai/test/models-runtime.test.ts:584 :: rejects late publication from a superseded non-cooperative provider
-packages/ai/test/models-runtime.test.ts:631 :: passes caller signals to provider auth callbacks
-packages/ai/test/models-runtime.test.ts:663 :: stops waiting for non-cooperative auth callbacks
-packages/ai/test/models-runtime.test.ts:718 :: cancels queued credential mutations without running them later
-packages/ai/test/models-runtime.test.ts:749 :: passes cancellation to OAuth refresh and preserves the previous credential
-packages/ai/test/models-runtime.test.ts:791 :: resolves auth: stored credential owns the provider, ambient only when nothing stored
-packages/ai/test/models-runtime.test.ts:820 :: checks provider auth without refreshing OAuth and filters available models
-packages/ai/test/models-runtime.test.ts:854 :: runs provider login and logout through the credential store
-packages/ai/test/models-runtime.test.ts:872 :: a stored credential without a matching handler blocks ambient fallback
-packages/ai/test/models-runtime.test.ts:882 :: refreshes expired oauth credentials and persists the rotated credential
-packages/ai/test/models-runtime.test.ts:901 :: refreshes oauth credentials with less than five minutes remaining
-packages/ai/test/models-runtime.test.ts:921 :: honors a caller's longer OAuth minimum validity
-packages/ai/test/models-runtime.test.ts:941 :: rejects with code oauth when refresh fails, preserving the stored credential
-packages/ai/test/models-runtime.test.ts:957 :: serializes concurrent OAuth refreshes through store.modify (no double refresh)
-packages/ai/test/models-runtime.test.ts:979 :: valid oauth tokens resolve without touching modify
-packages/ai/test/models-runtime.test.ts:1004 :: wraps credential store failures in ModelsError
-packages/ai/test/models-runtime.test.ts:1032 :: keeps the underlying reason in wrapped oauth refresh errors
-packages/ai/test/models-runtime.test.ts:1054 :: wraps api-key auth failures in ModelsError
-packages/ai/test/models-runtime.test.ts:1066 :: uses explicit request api key and env during provider auth resolution
-packages/ai/test/models-runtime.test.ts:1090 :: merges resolved auth into stream options; explicit options win per field
-packages/ai/test/models-runtime.test.ts:1122 :: adds model headers only for model auth and transforms assembled headers once
-packages/ai/test/models-runtime.test.ts:1152 :: produces an error stream for unknown providers instead of throwing
-packages/ai/test/models-runtime.test.ts:1159 :: streams through the provider
 packages/ai/test/node-http-proxy.test.ts:40 :: respects NO_PROXY exclusions
 packages/ai/test/node-http-proxy.test.ts:48 :: resolves HTTP and HTTPS proxy URLs
 packages/ai/test/node-http-proxy.test.ts:57 :: prefers scoped proxy env aliases before process env aliases

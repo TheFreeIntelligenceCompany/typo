@@ -221,8 +221,9 @@ def convert(exported, lines):
                     "height": terminal_rows,
                 })
                 plain, cursor = normalize_expected_rows(event["value"])
-                expected.append({"kind": "render", "rows": plain, "cursor": cursor,
-                                 "top_border": event["value"][0], "bottom_border": event["value"][-1]})
+                # Suggestions follow the lower border in the component output.
+                borders = [(i, raw) for i, raw in enumerate(event["value"]) if plain[i].startswith("─")]
+                expected.append({"kind": "render", "rows": plain, "cursor": cursor, "borders": borders})
             elif op == "getText":
                 commands.append({"op": "text"})
                 expected.append({"kind": "text", "value": event["value"]})
@@ -297,8 +298,9 @@ def compare(case, snapshots, submitted):
                     f"{plain!r} != {want['rows']!r}",
                 )
                 problems.append(f"render[{index}] {detail}")
-            if got["rows"] and (got["rows"][0], got["rows"][-1]) != (want["top_border"], want["bottom_border"]):
-                problems.append(f"render[{index}] styled border differs: {got['rows'][0]!r}, {got['rows'][-1]!r}")
+            for row, styled in want["borders"]:
+                if row >= len(got["rows"]) or got["rows"][row] != styled:
+                    problems.append(f"render[{index}] border {row} does not preserve {styled!r}")
             if cursor != want["cursor"]:
                 problems.append(f"render[{index}] cursor cells {cursor!r} != {want['cursor']!r}")
     want_submitted = [want["value"] for want in expected if want["kind"] == "submitted"]

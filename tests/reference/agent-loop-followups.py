@@ -38,9 +38,18 @@ export default function(pi) {
         if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
     });
+    if (TOOL_GATE) pi.on("tool_result", async () => {
+        appendFileSync("tool-result.jsonl", "result\n");
+        if (TOOL_GATE === "tool-before-request") {
+            appendFileSync("tool-held.jsonl", "held\n");
+            while (!existsSync("release-tool")) await new Promise(r => setTimeout(r, 10));
+        }
+    });
     if (HOLD_REQUEST) pi.on("before_provider_request", async event => {
         const text = JSON.stringify(event.payload);
-        if (text.includes("followup one") || text.includes("followup two")) {
+        const target = TOOL_GATE ? text.includes('"role":"tool"')
+            : text.includes("followup one") || text.includes("followup two");
+        if (target) {
             appendFileSync("request-held.jsonl", "held\n");
             while (!existsSync("release-request")) await new Promise(r => setTimeout(r, 10));
         }
@@ -48,11 +57,13 @@ export default function(pi) {
 }
 '''
 
-def serve(requests, turn_received, release_turn, hold_for_abort):
+def serve(requests, turn_received, release_turn, hold_for_abort,
+          tool_gate=False, tool_called=None, tool_result_received=None):
     class P(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             m = json.dumps(data["messages"])
+            roles = tuple(message["role"] for message in data["messages"])
             texts = []
             for message in data["messages"]:
                 if message["role"] == "user":
@@ -60,17 +71,43 @@ def serve(requests, turn_received, release_turn, hold_for_abort):
                     texts.extend([content] if isinstance(content, str) else
                                  [block["text"] for block in content if block.get("type") == "text"])
             prompts = tuple(text for text in texts if text.removesuffix(" [input]") in (ORIGINAL, F1, F2))
+            tool_output = "".join(
+                message["content"] if isinstance(message["content"], str) else
+                "".join(block.get("text", "") for block in message["content"] if isinstance(block, dict))
+                for message in data["messages"] if message["role"] == "tool")
+            tool = None
+            # Only the plain assistant turn is gated by release_turn; seeds,
+            # summaries and tool-call requests always answer immediately.
+            hold = False
             if "context summarization assistant" in m:
                 requests.append(("summary", prompts)); tok, ans = 20, SUMMARY
             elif texts and texts[-1].removesuffix(" [input]") == SEED:
                 requests.append(("seed", ())); tok, ans = 19995, "seed answer"
+            elif tool_gate and "tool" in roles:
+                requests.append(("turn", prompts, roles, tool_output,
+                                 tuple(sorted(t.get("function", {}).get("name") for t in data.get("tools", [])))))
+                tok, ans = 20, "turn answer"
+                tool_result_received.set()
+            elif tool_gate and texts and texts[-1].removesuffix(" [input]") in (F1, F2):
+                requests.append(("tool-call", prompts, roles,
+                                 tuple(sorted(t.get("function", {}).get("name") for t in data.get("tools", [])))))
+                tok, ans = 20, ""
+                tool = ("write", {"path": "artifact.txt", "content": "tool artifact"})
+                tool_called.set()
+                hold = False
             else:
                 requests.append(("turn", prompts, any(text.endswith(" [input]") for text in texts)))
                 tok, ans = 20, "turn answer"
                 turn_received.set()
-                if not release_turn.wait(30):
-                    raise TimeoutError("Test did not release the provider request")
-            chunk = {"id": "f", "choices": [{"index": 0, "delta": {"content": ans}, "finish_reason": "stop"}],
+                hold = True
+            delta = {"content": ans} if tool is None else {
+                "tool_calls": [{"index": 0, "id": "call_fixture", "type": "function",
+                                "function": {"name": tool[0], "arguments": json.dumps(tool[1])}}]}
+            if hold and not release_turn.wait(30):
+                raise TimeoutError("Test did not release the provider request")
+            chunk = {"id": "f",
+                     "choices": [{"index": 0, "delta": delta,
+                                  "finish_reason": "stop" if tool is None else "tool_calls"}],
                      "usage": {"prompt_tokens": tok - 1, "completion_tokens": 1, "total_tokens": tok}}
             body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
             self.send_response(200); self.send_header("Content-Type", "text/event-stream")
@@ -78,15 +115,16 @@ def serve(requests, turn_received, release_turn, hold_for_abort):
             try:
                 self.end_headers(); self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
-                if not turn_received.is_set() or not hold_for_abort:
+                if not turn_received.is_set() or not (hold_for_abort or tool_gate):
                     raise
         def log_message(self, *_a): pass
     return P
 
-def setup(root, server, multi, delayed, input_mode, throw_for, hold_request=False):
+def setup(root, server, multi, delayed, input_mode, throw_for, hold_request=False, tool_gate=""):
     agent = root / "agent"; agent.mkdir()
     ext = EXT.replace("MULTI", "true" if multi else "false").replace("DELAYED", json.dumps(delayed)) \
              .replace("INPUT_MODE", json.dumps(input_mode)).replace("THROW_FOR", json.dumps(throw_for)) \
+             .replace("TOOL_GATE", json.dumps(tool_gate)) \
              .replace("HOLD_REQUEST", "true" if hold_request else "false")
     (root / "followup.mjs").write_text(ext)
     (agent / "models.json").write_text(json.dumps({"providers": {"local": {
@@ -172,8 +210,7 @@ def run_gate(binary, mode, scenario):
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         turn_received, release_turn = threading.Event(), threading.Event()
-        if not before_send:
-            release_turn.clear()
+        release_turn.set()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, not before_send)) as server:
             t = threading.Thread(target=server.serve_forever); t.start()
             try:
@@ -190,8 +227,8 @@ def run_gate(binary, mode, scenario):
                     assert seed.returncode == 0, seed.stderr
                     st["compaction"]["enabled"] = True; sp.write_text(json.dumps(st))
                     turn_received.clear()
-                    if before_send:
-                        release_turn.set()
+                    if not before_send:
+                        release_turn.clear()
                     proc = subprocess.Popen([*cmd, ORIGINAL], env=env, cwd=root, text=True, stdin=subprocess.DEVNULL,
                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                     receive, reader = read_frames(proc.stdout)
@@ -258,8 +295,8 @@ def run_gate(binary, mode, scenario):
                         send("set_auto_compaction", "enable", enabled=True)
                         until(lambda f: f.get("id") == "enable" and f["success"])
                         turn_received.clear()
-                        if before_send:
-                            release_turn.set()
+                        if not before_send:
+                            release_turn.clear()
                         send("prompt", "original", message=ORIGINAL)
                         events, acked = [], False
                         end = time.monotonic() + 20
@@ -306,9 +343,231 @@ def run_gate(binary, mode, scenario):
                 release_turn.set()
                 server.shutdown(); t.join()
 
+def run_tool_gate(binary, mode, scenario):
+    """A losing hook decides during a winning tool-call turn that spans two
+    provider requests. `tool-before-request` releases the loser while the tool
+    result hook holds the turn between requests; `tool-held` releases it while
+    the second request waits in `before_provider_request`; `tool-after-receipt`
+    while the provider holds the second response; `tool-after-settlement` after
+    the whole turn finished. Every wait is bounded by one absolute deadline."""
+    deadline = time.monotonic() + 90
+    def left():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(f"{binary}: absolute deadline exceeded during {scenario}, requests={requests}, events={events}")
+        return remaining
+    requests, events = [], []
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        turn_received, release_turn = threading.Event(), threading.Event()
+        tool_called, tool_result_received = threading.Event(), threading.Event()
+        hold_response = scenario == "tool-after-receipt"
+        # The seed prompt runs before any gated request; only clear the gate
+        # once the seed completed and the tool turn is about to begin.
+        release_turn.set()
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(
+                requests, turn_received, release_turn, hold_response,
+                True, tool_called, tool_result_received)) as server:
+            t = threading.Thread(target=server.serve_forever); t.start()
+            try:
+                env, st, sp = setup(root, server, True, ORIGINAL, "none", "",
+                                    hold_request=scenario == "tool-held", tool_gate=scenario)
+                cmd = [str(Path(binary).resolve()), "--mode", mode, "--provider", "local", "--model", "small",
+                       "--session", str(root / "session.jsonl"), "--extension", str(root / "followup.mjs")]
+                if mode == "json":
+                    seed = subprocess.run([*cmd, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                          capture_output=True, text=True, timeout=min(20, left()))
+                    assert seed.returncode == 0, seed.stderr
+                    st["compaction"]["enabled"] = True; sp.write_text(json.dumps(st))
+                    if hold_response:
+                        release_turn.clear()
+                    proc = subprocess.Popen([*cmd, ORIGINAL], env=env, cwd=root, text=True, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    receive, reader = read_frames(proc.stdout)
+                    errors, error_lock, error_reader = read_stderr(proc.stderr)
+                    released = False
+                    try:
+                        with error_lock:
+                            baseline = len(errors)
+                        def rejected():
+                            with error_lock:
+                                return any(ERR in line for line in errors[baseline:])
+                        while time.monotonic() < deadline:
+                            if not released:
+                                if scenario == "tool-before-request" and (root / "tool-held.jsonl").exists():
+                                    assert [r[0] for r in requests].count("tool-call") == 1, requests
+                                    assert not any(r[0] == "turn" for r in requests), requests
+                                    (root / "release-hook").touch(); released = True
+                                elif scenario == "tool-held" and (root / "request-held.jsonl").exists():
+                                    assert not any(r[0] == "turn" for r in requests), requests
+                                    (root / "release-hook").touch(); released = True
+                                elif scenario == "tool-after-receipt" and tool_result_received.is_set():
+                                    assert any(r[0] == "turn" for r in requests), requests
+                                    (root / "release-hook").touch(); released = True
+                                elif scenario == "tool-after-settlement" and "agent_end" in events:
+                                    (root / "release-hook").touch(); released = True
+                            if scenario == "tool-before-request" and released and rejected() \
+                                    and not (root / "release-tool").exists():
+                                # The loser already failed; give print mode time
+                                # to dispose the runtime before the winner can
+                                # assemble its next provider request.
+                                time.sleep(0.3)
+                                assert not any(r[0] == "turn" for r in requests), requests
+                                (root / "release-tool").touch()
+                            if released and rejected():
+                                # Let the aborting request and any held
+                                # extension hook finish so the process can exit.
+                                if scenario == "tool-held":
+                                    time.sleep(0.3)
+                                release_turn.set()
+                                (root / "release-request").touch()
+                            try:
+                                frame = receive(timeout=0.2)
+                            except queue.Empty:
+                                continue
+                            if frame is None:
+                                break
+                            if frame["type"] in BOUND:
+                                events.append(frame["type"])
+                        rc = proc.wait(timeout=max(1, left()))
+                        with error_lock:
+                            err = "".join(errors)
+                    finally:
+                        (root / "release-hook").touch(); (root / "release-tool").touch()
+                        (root / "release-request").touch(); release_turn.set()
+                        if proc.poll() is None: proc.kill()
+                        reader.join(timeout=5); error_reader.join(timeout=5)
+                else:
+                    rpc = subprocess.Popen(cmd, env=env, cwd=root, text=True, stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    receive, reader = read_frames(rpc.stdout)
+                    errors, error_lock, error_reader = read_stderr(rpc.stderr)
+                    def send(kind, i, **fields):
+                        rpc.stdin.write(json.dumps({"type": kind, "id": i, **fields}) + "\n"); rpc.stdin.flush()
+                    def until(pred):
+                        while True:
+                            frame = receive(timeout=min(15, left()))
+                            assert frame is not None, (scenario, requests, events)
+                            if pred(frame):
+                                return frame
+                    released = False
+                    try:
+                        with error_lock:
+                            baseline = len(errors)
+                        send("prompt", "seed", message=SEED); until(lambda f: f["type"] == "agent_settled")
+                        send("set_auto_compaction", "enable", enabled=True)
+                        until(lambda f: f.get("id") == "enable" and f["success"])
+                        if hold_response:
+                            release_turn.clear()
+                        send("prompt", "original", message=ORIGINAL)
+                        acked = ended = False
+                        while time.monotonic() < deadline:
+                            if not released:
+                                if scenario == "tool-before-request" and (root / "tool-held.jsonl").exists():
+                                    assert [r[0] for r in requests].count("tool-call") == 1, requests
+                                    assert not any(r[0] == "turn" for r in requests), requests
+                                    (root / "release-hook").touch(); released = True
+                                elif scenario == "tool-held" and (root / "request-held.jsonl").exists():
+                                    assert not any(r[0] == "turn" for r in requests), requests
+                                    (root / "release-hook").touch(); released = True
+                                elif scenario == "tool-after-receipt" and tool_result_received.is_set():
+                                    assert any(r[0] == "turn" for r in requests), requests
+                                    (root / "release-hook").touch(); released = True
+                                elif scenario == "tool-after-settlement" and "agent_end" in events:
+                                    (root / "release-hook").touch(); released = True
+                            try:
+                                frame = receive(timeout=0.2)
+                            except queue.Empty:
+                                continue
+                            if frame is None:
+                                break
+                            kind = frame["type"]
+                            if kind == "response" and frame.get("id") == "original":
+                                events.append(("ack", frame["success"], frame.get("data", {}).get("disposition")))
+                                acked = True
+                                (root / "release-tool").touch(); (root / "release-request").touch()
+                                release_turn.set()
+                            elif kind in BOUND:
+                                events.append(kind)
+                                if kind == "agent_end" and acked:
+                                    ended = True
+                            if acked and ended:
+                                break
+                        rpc.stdin.close()
+                        rc = rpc.wait(timeout=max(1, left()))
+                        with error_lock:
+                            err = "".join(errors)
+                    finally:
+                        (root / "release-hook").touch(); (root / "release-tool").touch()
+                        (root / "release-request").touch(); release_turn.set()
+                        if rpc.poll() is None: rpc.kill()
+                        reader.join(timeout=5); error_reader.join(timeout=5)
+                tool_calls = [r for r in requests if r[0] == "tool-call"]
+                turns = [r for r in requests if r[0] == "turn"]
+                if os.environ.get("FIXTURE_DEBUG"):
+                    print(f"DEBUG {mode} {scenario}: requests={requests!r} events={events!r} "
+                          f"hooks={hooks(root)!r} rc={rc} err={err!r} transcript={transcript(root)!r}", flush=True)
+                assert len(tool_calls) == 1 and tool_calls[0][1] == (F1,), requests
+                assert "write" in tool_calls[0][3], requests
+                artifact = root / "artifact.txt"
+                assert artifact.exists() and artifact.read_text() == "tool artifact", requests
+                if mode == "rpc":
+                    # A losing original prompt submitted while the winning run
+                    # is active is acknowledged and dropped; the winner keeps
+                    # the turn and its second provider request. Once the run
+                    # settled, the original starts its own turn instead.
+                    assert [e for e in events if isinstance(e, tuple)] == [("ack", True, "started")], events
+                    assert "agent_end" in events, events
+                    assert rc == 0 and ERR not in err, (rc, err)
+                    assert "tool" in turns[0][2] and "Successfully wrote" in turns[0][3], requests
+                    assert "write" in turns[0][4], requests
+                    if scenario == "tool-after-settlement":
+                        assert len(turns) == 2 and turns[0][1] == (F1,), requests
+                        assert turns[1][1] == (F1, ORIGINAL), requests
+                        assert len(transcript(root)) == 7, transcript(root)
+                    else:
+                        assert len(turns) == 1 and turns[0][1] == (F1,), requests
+                        assert len(transcript(root)) == 5, transcript(root)
+                elif scenario in ("tool-before-request", "tool-held"):
+                    # The losing primary prompt tears down the print runtime
+                    # before the winner can start its second provider turn.
+                    assert turns == [], requests
+                    assert (root / "request-held.jsonl").exists() == (scenario == "tool-held"), requests
+                    assert rc == 1 and ERR in err, (rc, err)
+                    assert len(transcript(root)) == 4, transcript(root)
+                elif scenario == "tool-after-receipt":
+                    # The second request was already dispatched. Both binaries
+                    # can either dispose the run (the losing prompt throws) or
+                    # enqueue the original behind the in-flight turn; which one
+                    # wins is a scheduling race in both implementations, so
+                    # accept only those two shapes.
+                    assert len(turns) in (1, 2) and turns[0][1] == (F1,), requests
+                    assert "tool" in turns[0][2] and "Successfully wrote" in turns[0][3], requests
+                    assert "write" in turns[0][4], requests
+                    if len(turns) == 1:
+                        assert rc == 1 and ERR in err, (rc, err)
+                        assert len(transcript(root)) == 4, transcript(root)
+                    else:
+                        assert turns[1][1] == (F1, ORIGINAL), requests
+                        assert rc == 0, (rc, err)
+                        assert len(transcript(root)) == 7, transcript(root)
+                else:
+                    assert len(turns) == 2 and turns[0][1] == (F1,), requests
+                    assert "Successfully wrote" in turns[0][3], requests
+                    assert turns[1][1] == (F1, ORIGINAL), requests
+                    assert rc == 0, (rc, err)
+                    assert len(transcript(root)) == 7, transcript(root)
+                return (requests, events, hooks(root), rc, err, transcript(root))
+            finally:
+                (root / "release-hook").touch(); (root / "release-tool").touch()
+                (root / "release-request").touch(); release_turn.set()
+                server.shutdown(); t.join()
+
 def run(binary, scenario, mode="rpc"):
     if scenario.startswith("gate-"):
         return run_gate(binary, mode, scenario)
+    if scenario.startswith("tool-"):
+        return run_tool_gate(binary, mode, scenario)
     multi = scenario.startswith("multi"); delayed = ORIGINAL if "delay-original" in scenario else F1 if "delay-followup" in scenario else "none"
     if scenario in ("multi-original-wins", "multi-original-held"):
         delayed = "both"
@@ -323,8 +582,7 @@ def run(binary, scenario, mode="rpc"):
         hold_for_abort = scenario == "abort-inference"
         hold_for_multi = scenario in ("multi-held-delay-followup", "multi-original-held") and mode == "rpc"
         hold_json = mode == "json" and scenario in ("multi-held-delay-original", "multi-held-delay-original-error")
-        if not (hold_for_abort or hold_for_multi or hold_json):
-            release_turn.set()
+        release_turn.set()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort or hold_json)) as server:
             t = threading.Thread(target=server.serve_forever); t.start()
             try:
@@ -335,6 +593,8 @@ def run(binary, scenario, mode="rpc"):
                     seed = subprocess.run([*cmd, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
                     assert seed.returncode == 0, seed.stderr
                     st["compaction"]["enabled"] = True; sp.write_text(json.dumps(st))
+                    if hold_for_abort or hold_json:
+                        release_turn.clear()
                     if delayed != "none":
                         events = []
                         with subprocess.Popen([*cmd, ORIGINAL], env=env, cwd=root, text=True, stdin=subprocess.DEVNULL,
@@ -373,6 +633,8 @@ def run(binary, scenario, mode="rpc"):
                     try:
                         send("prompt", "seed", message=SEED); until(lambda f: f["type"] == "agent_settled")
                         send("set_auto_compaction", "enable", enabled=True); until(lambda f: f.get("id") == "enable" and f["success"])
+                        if hold_for_abort or hold_for_multi:
+                            release_turn.clear()
                         send("prompt", "original", message=ORIGINAL)
                         events, acked = [], False
                         abort_sent = abort_ack = ended = settled_after_end = False
@@ -465,7 +727,11 @@ def run(binary, scenario, mode="rpc"):
 # --scenario, but use the deterministic barrier scenarios in the default run.
 RACY = {("multi-delay-original", "rpc"), ("multi-delay-original", "json"),
         ("multi-delay-followup", "rpc"), ("multi-delay-followup", "json"),
-        ("abort-hook", "rpc")}
+        ("abort-hook", "rpc"),
+        # A losing original prompt released while the tool turn's second
+        # request is in flight is either rejected (dispose, rc 1) or queued
+        # behind the in-flight turn (rc 0) in both implementations.
+        ("tool-after-receipt", "rpc"), ("tool-after-receipt", "json")}
 
 SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
              ("multi-original-held", "rpc"), ("multi-original-wins", "rpc"), ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
@@ -475,7 +741,11 @@ SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"
              ("multi-original-error", "json"), ("multi-held-delay-original-error", "json"),
              ("multi-settled-delay-original-error", "json"),
              ("gate-before-send", "rpc"), ("gate-after-receipt", "rpc"),
-             ("gate-before-send", "json"), ("gate-after-receipt", "json"), ("gate-custom-after-receipt", "json")]
+             ("gate-before-send", "json"), ("gate-after-receipt", "json"), ("gate-custom-after-receipt", "json"),
+             ("tool-before-request", "rpc"), ("tool-before-request", "json"),
+             ("tool-held", "rpc"), ("tool-held", "json"),
+             ("tool-after-receipt", "rpc"), ("tool-after-receipt", "json"),
+             ("tool-after-settlement", "rpc"), ("tool-after-settlement", "json")]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

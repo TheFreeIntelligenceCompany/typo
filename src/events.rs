@@ -147,9 +147,13 @@ struct PrintRunState {
     armed: bool,
     active: bool,
     rejected: bool,
-    /// A rejection observed before the request started still lets the already
-    /// selected winner dispatch; the run is discarded after the response.
+    /// A rejection observed before the first request started still lets the
+    /// already selected winner dispatch; the run is discarded after the
+    /// response. Once a request has been dispatched, a rejection ends the run
+    /// at the next request boundary instead.
     allow_send: bool,
+    /// Whether the winning inference already dispatched a provider request.
+    dispatched: bool,
     request: RequestPhase,
     late: Option<Result<Value, String>>,
 }
@@ -216,16 +220,18 @@ impl PrintRun {
         }
         state.rejected = true;
         match state.request {
-            // The original hook completed before the winner reached its
-            // provider request. Pi still lets the selected winner dispatch;
-            // its turn is discarded when the rejected run unwinds.
-            RequestPhase::Idle | RequestPhase::BeforeHook => {
+            // The original hook completed before the winner dispatched its
+            // first provider request. Pi still lets the selected winner send
+            // that request; its turn is discarded when the rejected run
+            // unwinds.
+            RequestPhase::Idle | RequestPhase::BeforeHook if !state.dispatched => {
                 state.allow_send = true;
                 (PrintCompletion::Rejected, false)
             }
-            // The rejection landed while the pre-send hook held the request or
-            // after it returned. Dispose the winner before it sends.
-            RequestPhase::InHook | RequestPhase::Ready => (PrintCompletion::Rejected, true),
+            // Any later rejection lands at a request boundary: the finished
+            // request already belongs to the turn, so Pi disposes the run
+            // instead of starting another provider turn for it.
+            _ => (PrintCompletion::Rejected, true),
         }
     }
 
@@ -270,6 +276,7 @@ impl PrintRun {
             return false;
         }
         state.request = RequestPhase::Ready;
+        state.dispatched = true;
         true
     }
     /// The provider request finished, so a later rejection belongs to the next
@@ -298,6 +305,7 @@ impl PrintRun {
         state.active = false;
         state.rejected = false;
         state.allow_send = false;
+        state.dispatched = false;
         state.request = RequestPhase::Idle;
         state.late = None;
     }
@@ -310,6 +318,7 @@ fn begin_run(run: &PrintRun) -> u64 {
     state.active = false;
     state.rejected = false;
     state.allow_send = false;
+    state.dispatched = false;
     state.request = RequestPhase::Idle;
     state.late = None;
     state.epoch
@@ -992,7 +1001,7 @@ mod print_run_tests {
     }
 
     #[test]
-    fn rejection_after_a_completed_request_lets_the_winner_start_the_next_one() {
+    fn rejection_after_a_completed_request_ends_the_next_turn() {
         let run = Arc::new(PrintRun::default());
         let invocation = PrintRun::begin(&run);
         let epoch = invocation.epoch();
@@ -1002,10 +1011,25 @@ mod print_run_tests {
         run.end_request();
         let (completion, abort) = run.decide(epoch, outcome("between requests"));
         assert_eq!(completion, PrintCompletion::Rejected);
-        assert!(!abort);
+        assert!(abort);
+        assert!(!run.begin_request());
+    }
+
+    #[test]
+    fn rejection_while_a_later_request_is_assembled_ends_the_turn() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
         assert!(run.begin_request());
-        assert!(run.enter_request_hook());
         assert!(run.request_ready());
+        run.end_request();
+        assert!(run.begin_request());
+        let (completion, abort) = run.decide(epoch, outcome("next request"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(abort);
+        assert!(!run.enter_request_hook());
+        assert!(!run.request_ready());
     }
 
     #[test]

@@ -45,49 +45,6 @@ def fail(message):
     raise SystemExit(message)
 
 
-def stage_missing_model_data(upstream):
-    """The source checkout does not ship packages/ai/src/providers/data.
-
-    The resource-loader suite only needs the generated modules to import; it
-    does not resolve models. Stage empty catalogs for that import-only path,
-    and remove only the files created here afterwards. The public-SDK run below
-    still executes inside the official binary with its real embedded catalog.
-    """
-    package = Path(upstream) / "packages" / "ai"
-    providers = package / "src" / "providers"
-    data = providers / "data"
-    names = set()
-    for importer in providers.glob("*.models.ts"):
-        names.update(re.findall(r'from "\./data/([^"]+)"', importer.read_text()))
-    names.add(".manifest.json")
-    created = []
-    if not data.exists():
-        data.mkdir(parents=True)
-        created.append(data)
-    for name in sorted(names):
-        path = data / name
-        if path.exists():
-            continue
-        if name == ".manifest.json":
-            path.write_text('{"schemaVersion":6,"generatedAt":"2025-01-01T00:00:00.000Z",'
-                            '"structureHash":"","files":{}}\n')
-        else:
-            path.write_text("{}\n")
-        created.append(path)
-    return created
-
-
-def remove_staged(paths):
-    for path in reversed(paths):
-        if path.is_dir():
-            try:
-                path.rmdir()
-            except OSError:
-                pass
-        else:
-            path.unlink(missing_ok=True)
-
-
 def check_evidence(case):
     evidence = case["evidence"]
     if evidence.startswith(SDK_EVIDENCE):
@@ -112,18 +69,14 @@ def main():
     report = json.loads(Path(report_path).read_text())
     cases = report["cases"]
 
-    staged = stage_missing_model_data(upstream)
-    try:
-        subprocess.run([
-            sys.executable, "tests/reference/compare-vitest-rust.py",
-            upstream, report_path, rust_tests, rust_module,
-        ], check=True)
-    finally:
-        remove_staged(staged)
+    subprocess.run([
+        sys.executable, "tests/reference/compare-vitest-rust.py",
+        upstream, report_path, rust_tests, rust_module,
+    ], check=True)
 
     with tempfile.TemporaryDirectory(prefix="rl-suite-sdk-") as directory:
         sdk_path = Path(directory) / "sdk.json"
-        environment = dict(os.environ, PI_RL_SDK_REPORT=str(sdk_path))
+        environment = dict(os.environ, PI_RL_SDK_REPORT=str(sdk_path), PI_V100_SOURCE=upstream)
         subprocess.run([
             sys.executable, "tests/reference/resource-loader-sdk.py", pi, rust,
         ], env=environment, check=True)

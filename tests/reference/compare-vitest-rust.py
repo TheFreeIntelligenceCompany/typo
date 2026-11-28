@@ -42,6 +42,8 @@ def main():
         if case["status"] != "verified":
             continue
         if case["evidence"].startswith("tests/reference/resource-loader-sdk.py::"):
+            if case["fullName"] not in passed:
+                raise ValueError(f"original suite did not pass {case['fullName']}")
             # The resource-loader SDK runner checks these cases against both
             # public extension hosts; there is no native Rust test to run.
             continue

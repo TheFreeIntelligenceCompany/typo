@@ -3,16 +3,16 @@
 // The upstream suite is run twice.  The "pi" phase calls the original Pi
 // implementation.  The "rust" phase sends each eligible call directly to a
 // live Rust adapter process (a TCP loopback server started by
-// run-tools-suite.mjs); there is no captured-input replay path.  Cases that
-// depend on SDK-only seams (custom BashOperations/EditOperations objects or a
-// mocked getShellConfig) stay on the real Pi implementation and are reported
-// as ts-only by run-tools-suite.mjs.
+// run-tools-suite.mjs). Public callback-based tool operations use the port's
+// extension SDK implementation. Upstream shell-module mocks stay on the Pi
+// implementation and are reported independently.
 //
 // The runner gives each phase its own TMPDIR.  Do not freeze Date.now or share
 // temp names between phases: doing so would make the two runs depend on each
 // other's filesystem state instead of exercising Rust independently.
 import fs from "node:fs";
 import net from "node:net";
+import * as portSdk from "../../src/extensions/core-api.mjs";
 
 const phase = process.env.PI_TOOLS_SUITE_PHASE;
 const modesPath = process.env.PI_TOOLS_SUITE_MODES;
@@ -156,7 +156,14 @@ function makePassthrough(real, kind, cwd, options) {
 	};
 }
 
-function makeTool(kind, real, cwd, options) {
+function makeTool(kind, exportName, real, cwd, options) {
+	if (phase === "rust" && hasFunctions(options) && !shellIsMocked()) {
+		const implementation = portSdk[exportName](cwd, options);
+		return { ...implementation, execute(...args) {
+			logMode("sdk", kind);
+			return implementation.execute(...args);
+		} };
+	}
 	if (shellIsMocked() || hasFunctions(options)) {
 		return makePassthrough(real, kind, cwd, options);
 	}
@@ -249,5 +256,5 @@ export function adapt(kind, exportName, real) {
 	if (kind === "userBash") {
 		return (...args) => runUserBash(real, ...args);
 	}
-	return (...args) => makeTool(kind, real(...args), args[0], args[1]);
+	return (...args) => makeTool(kind, exportName, real(...args), args[0], args[1]);
 }

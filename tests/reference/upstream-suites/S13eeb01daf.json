@@ -11,11 +11,7 @@
     "--rust-tests",
     "{rust_tests}"
   ],
-  "seconds": 11.68,
-  "oracle_tools": {
-    "fd": "/Users/dennison/.pi/agent/bin/fd",
-    "rg": "/Users/dennison/.pi/agent/bin/rg"
-  },
+  "seconds": 18.332,
   "cases": [
     {
       "line": 81,
@@ -195,8 +191,10 @@
     {
       "line": 448,
       "title": "should include the original error message for unknown edit access errors",
-      "status": "ts-only",
-      "reason": "Uses SDK-only custom EditOperations to throw an unknown access error; served by Pi's TypeScript implementation."
+      "status": "verified",
+      "evidence": "src/extensions/core-api.mjs",
+      "sdk_calls": 1,
+      "rust_backed_calls": 0
     },
     {
       "line": 467,
@@ -236,8 +234,10 @@
     {
       "line": 571,
       "title": "should reject a null exit code from custom operations",
-      "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations that return a null exit code; the injection seam is TS-only. The production guard is covered by src/shell.rs::upstream_bash_missing_exit_code_is_rejected."
+      "status": "verified",
+      "evidence": "src/extensions/core-api.mjs",
+      "sdk_calls": 1,
+      "rust_backed_calls": 0
     },
     {
       "line": 585,
@@ -249,8 +249,10 @@
     {
       "line": 590,
       "title": "should include full output path for truncated timeout and abort errors",
-      "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations that throw timeout/abort errors; the injection seam is TS-only. The production footer is covered by src/shell.rs::tool_truncated_timeout_and_abort_keep_the_full_output_footer."
+      "status": "verified",
+      "evidence": "src/extensions/core-api.mjs",
+      "sdk_calls": 2,
+      "rust_backed_calls": 0
     },
     {
       "line": 626,
@@ -307,20 +309,26 @@
     {
       "line": 744,
       "title": "should coalesce streaming updates for chatty output",
-      "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations to emit 5000 synthetic chunks; the injection seam is TS-only. Production update coalescing is covered by src/shell.rs::upstream_bash_coalesces_streaming_updates."
+      "status": "verified",
+      "evidence": "src/extensions/core-api.mjs",
+      "sdk_calls": 1,
+      "rust_backed_calls": 0
     },
     {
       "line": 764,
       "title": "should not count a trailing newline as an extra truncated bash output line",
-      "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations to emit 4000 synthetic lines; the injection seam is TS-only. The production line-limit path is covered by src/shell.rs::upstream_bash_trailing_newline_is_not_an_extra_line and src/shell.rs::line_limit_ignores_final_newline_and_spools_complete_output."
+      "status": "verified",
+      "evidence": "src/extensions/core-api.mjs",
+      "sdk_calls": 1,
+      "rust_backed_calls": 0
     },
     {
       "line": 786,
       "title": "should decode UTF-8 characters split across output chunks",
-      "status": "ts-only",
-      "reason": "Uses SDK-only custom BashOperations to split a UTF-8 sequence; the injection seam is TS-only. The production decoder is covered by src/shell.rs::upstream_bash_tool_decodes_split_utf8_chunks and src/shell.rs::decodes_character_and_escape_sequences_across_reads."
+      "status": "verified",
+      "evidence": "src/extensions/core-api.mjs",
+      "sdk_calls": 1,
+      "rust_backed_calls": 0
     },
     {
       "line": 802,
@@ -611,10 +619,10 @@
   ],
   "summary": {
     "literal": {
-      "verified": 73,
+      "verified": 79,
       "divergent": 0,
       "blocked": 0,
-      "ts-only": 10
+      "ts-only": 4
     },
     "generated": {
       "verified": 2,
@@ -623,7 +631,7 @@
       "ts-only": 0
     },
     "adapter_calls": 80,
-    "adapter_passthrough_calls": 9,
+    "adapter_passthrough_calls": 2,
     "oracle": {
       "total": 85,
       "passed": 85,
@@ -639,6 +647,7 @@
       "pending": 0,
       "todo": 0,
       "success": true
-    }
+    },
+    "sdk_calls": 7
   }
 }

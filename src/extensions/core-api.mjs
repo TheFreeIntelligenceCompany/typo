@@ -505,19 +505,17 @@ class BashOutput {
         this.chunks = [];
         this.byteLength = 0;
         this.text = "";
-        this.finished = false;
         this.path = undefined;
     }
     append(data) { this.chunks.push(Buffer.from(data)); this.byteLength += data.length; }
-    finish() {
-        if (this.finished) return;
-        this.finished = true;
+    async finish() {
         this.text = Buffer.concat(this.chunks).toString("utf-8");
         const truncation = truncateTail(this.text);
         if (truncation.truncated) {
             this.path = path.join(tmpdir(), `${this.prefix}-${randomBytes(8).toString("hex")}.log`);
-            try { requireWrite(this.path, this.text); } catch {}
+            await fsWriteFile(this.path, this.text, {flag:"wx", mode:0o600});
         }
+        return this.snapshot();
     }
     snapshot() {
         const truncation = truncateTail(this.text);
@@ -530,8 +528,6 @@ class BashOutput {
         return {content: `${buffer.subarray(0, Math.floor(maxBytes / 2)).toString("utf-8")}\n\n[... ${buffer.length - maxBytes} bytes omitted ...]\n\n${truncateStringToBytesFromEnd(this.text, maxBytes - Math.floor(maxBytes / 2))}`, truncated: true};
     }
 }
-const pendingWrites = [];
-function requireWrite(file, content) { pendingWrites.push(fsWriteFile(file, content)); }
 
 function createShellToolDefinition(cwd, config, options = {}) {
     const operations = options.operations ?? createLocalBashOperations(options);
@@ -573,7 +569,6 @@ function createShellToolDefinition(cwd, config, options = {}) {
                         fullOutputPath: snapshot.fullOutputPath}});
                 }
             };
-            const finish = () => { output.finish(); const snapshot = output.snapshot(); return snapshot; };
             const formatOutput = (snapshot, empty = "(no output)") => {
                 const truncation = snapshot.truncation;
                 let text = snapshot.content || empty;
@@ -595,12 +590,12 @@ function createShellToolDefinition(cwd, config, options = {}) {
                 const result = await operations.exec(spawnContext.command, spawnContext.cwd, {onData: handleData, signal, timeout, env: spawnContext.env});
                 exitCode = result.exitCode;
             } catch (error) {
-                const {text} = formatOutput(finish(), "");
+                const {text} = formatOutput(await output.finish(), "");
                 if (error instanceof Error && error.message === "aborted") throw new Error(appendStatus(text, "Command aborted"));
                 if (error instanceof Error && error.message.startsWith("timeout:")) throw new Error(appendStatus(text, `Command timed out after ${error.message.split(":")[1]} seconds`));
                 throw error;
             }
-            const snapshot = finish();
+            const snapshot = await output.finish();
             const {text: outputText, details} = formatOutput(snapshot);
             if (exitCode === null) throw new Error(appendStatus(outputText, "Command terminated without an exit code"));
             const wallTimeSeconds = Math.round((performance.now() - startedAt) / 100) / 10;

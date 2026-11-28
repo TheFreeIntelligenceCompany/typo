@@ -444,7 +444,9 @@ async function main() {
 			budget.reason = reasonFor(row, entries);
 		} else {
 			budget.status = "verified";
-			budget.evidence = "src/tools.rs::upstream_suite_adapter";
+			budget.evidence = entries.some((entry) => entry.mode === "sdk")
+				? "src/extensions/core-api.mjs" : "src/tools.rs::upstream_suite_adapter";
+			if (entries.some((entry) => entry.mode === "sdk")) budget.sdk_calls = entries.filter((entry) => entry.mode === "sdk").length;
 			budget.rust_backed_calls = entries.filter((entry) => entry.mode === "rust").length;
 		}
 		if (row.kind === "literal") cases.push(budget);
@@ -466,6 +468,7 @@ async function main() {
 			]),
 		),
 		adapter_calls: modeEntries.filter((entry) => entry.mode === "rust").length,
+		sdk_calls: modeEntries.filter((entry) => entry.mode === "sdk").length,
 		adapter_passthrough_calls: modeEntries.filter((entry) => entry.mode === "passthrough").length,
 		oracle: oracleSummary,
 		rust: rustSummary,
@@ -475,20 +478,22 @@ async function main() {
 		pin,
 		argv: ARGV,
 		seconds: Number(((Date.now() - started) / 1000).toFixed(3)),
-		oracle_tools: tools,
 		cases,
 		generated_cases: generated,
 		summary,
 	};
-	const reportPath = path.resolve(ROOT, args.report ?? DEFAULT_REPORT);
 	if (!args["update-report"]) compareCaseStatuses(report, DEFAULT_REPORT);
-	fs.mkdirSync(path.dirname(reportPath), { recursive: true });
-	fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+	if (args["update-report"] || args.report) {
+		const dest = path.resolve(ROOT, args.report ?? DEFAULT_REPORT);
+		fs.mkdirSync(path.dirname(dest), { recursive: true });
+		fs.writeFileSync(dest, `${JSON.stringify(report, null, 2)}\n`);
+	}
 	process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
 	if (rustRun.status !== 0 || failures.length > 0) {
 		process.stderr.write(`${failures.join("\n")}\n`);
 		return 1;
 	}
+	fs.rmSync(work, {recursive:true, force:true});
 	return 0;
 }
 

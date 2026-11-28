@@ -1,0 +1,66 @@
+{
+  "suite": "packages/ai/test/anthropic-force-adaptive-thinking.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "anthropic-force-adaptive-thinking"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite anthropic-force-adaptive-thinking",
+  "cases": [
+    {
+      "line": 71,
+      "title": "sends legacy thinking payload for custom model ids by default",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 78,
+      "title": "sends adaptive thinking payload when compat.forceAdaptiveThinking is true",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 85,
+      "title": "uses adaptive thinking with native xhigh effort for Claude Fable 5",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 106,
+      "title": "allows built-in adaptive models to opt out with compat.forceAdaptiveThinking false",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 117,
+      "title": "preserves thinking.type=disabled when reasoning is off regardless of override",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ],
+  "generated_cases": [
+    {
+      "fullName": "Anthropic forceAdaptiveThinking compat override uses adaptive thinking effort without a token budget for Kimi Coding kimi-for-coding",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Anthropic forceAdaptiveThinking compat override uses adaptive thinking effort without a token budget for Kimi Coding k3",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Anthropic forceAdaptiveThinking compat override uses adaptive thinking effort without a token budget for Kimi Coding kimi-for-coding-highspeed",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

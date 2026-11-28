@@ -16,6 +16,7 @@ SUITES = {
     "models-runtime": "S0083a13919",
     "anthropic-adaptive-thinking-models": "S2dbf17b8c5",
     "anthropic-temperature-compat": "S931f92bea0",
+    "anthropic-force-adaptive-thinking": "S29acf8c09a",
     "anthropic-thinking-disable": "S7c41a9b2e",
     "env-api-keys": "S99a6d2ac92",
     "compat-env": "S2467507f83",
@@ -93,14 +94,23 @@ const describe = (_name, callback) => {
 };
 describe.skipIf = condition => (_name, callback) => runOrSkip(condition, callback);
 describe.skip = (_name, callback) => runOrSkip(true, callback);
-const it = (title, body) => {
+const register = (title, body, template) => {
     const enclosing = [...scopes].reverse();
     cases.push([title, skipping ? null : async () => {
         try { await body(); }
         finally {
             for (const scope of enclosing) for (const cleanup of [...scope].reverse()) await cleanup();
         }
-    }, title]);
+    }, template]);
+};
+const it = (title, body) => register(title, body, title);
+it.each = rows => (template, body) => {
+    for (const row of rows) {
+        const args = Array.isArray(row) ? row : [row];
+        let index = 0;
+        const title = template.replace(/%s/g, () => String(args[index++]));
+        register(title, () => body(...args), template);
+    }
 };
 const test = it;
 """
@@ -136,9 +146,10 @@ def main():
         oracle = sdk["oracle"](upstream, source, env={"PATH": os.environ["PATH"], "HOME": home},
                                allow_skips=bool(expected_pending))
     oracle_pending = {row["title"] for row in oracle if row["status"] != "passed"}
-    if (not titles or [row["title"] for row in oracle] != titles
-            or oracle_pending != expected_pending
-            or any(row["status"] != "passed" and row["title"] not in expected_pending for row in oracle)):
+    oracle_titles = [row["title"] for row in oracle]
+    if (not titles or [title for title in oracle_titles if title in titles] != titles
+            or oracle_pending != expected_pending or len(set(oracle_titles)) != len(oracle_titles)
+            or any(row["status"] != "pending" for row in oracle if row["title"] in expected_pending)):
         raise SystemExit("Unmodified Vitest results differ from the literal source inventory")
 
     # Strip types before remapping the suite's implementation imports to the public SDK.
@@ -163,7 +174,8 @@ def main():
     extension = REGISTER + identity + original + sdk["EXECUTE"]
     for label, binary in [("Pi", args.pi), ("Rust", args.rust)]:
         rows, _ = sdk["execute"](binary, extension, 120)
-        if [row["title"] for row in rows] != titles:
+        if ([row["title"] for row in rows] != oracle_titles
+                or [row["title"] for row in rows if row["template"] == row["title"]] != titles):
             raise SystemExit(f"{label} executed a different set or order of tests")
         skipped = {row["title"] for row in rows if row.get("skipped")}
         if skipped != expected_pending:
@@ -193,6 +205,12 @@ def main():
             case.update(status="verified", evidence="tests/reference/models-runtime-parity.py::main")
         cases.append(case)
     report = {"suite": suite, "pin": revision, "argv": argv, "command": " ".join(argv), "cases": cases}
+    generated = [row for row in oracle if row["title"] not in titles]
+    if generated:
+        report["generated_cases"] = [
+            {"fullName": row["fullName"], "status": "verified", "evidence": "tests/reference/models-runtime-parity.py::main"}
+            for row in generated
+        ]
     if args.write_report:
         report_path.write_text(json.dumps(report, indent=2) + "\n")
     elif report != json.loads(report_path.read_text()):

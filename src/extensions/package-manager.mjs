@@ -12,6 +12,15 @@ const NETWORK_TIMEOUT_MS = 10000;
 const UPDATE_CHECK_CONCURRENCY = 4;
 const GIT_UPDATE_CONCURRENCY = 4;
 const RESOURCE_TYPES = ["extensions", "skills", "prompts", "themes"];
+const IGNORE_FILE_NAMES = [".gitignore", ".ignore", ".fdignore"];
+
+function toPosixPath(value) {
+    return value.split(sep).join("/");
+}
+
+function getHomeDir() {
+    return process.env.HOME || homedir();
+}
 
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -326,14 +335,24 @@ function globToRegExp(pattern) {
                 index += 1;
             } else source += "[^/]*";
         } else if (character === "?") source += "[^/]";
-        else source += character.replace(/[|\\{}()[\]^$+.]/g, "\\$&");
+        else if (character === "[") {
+            const end = normalized.indexOf("]", index + 1);
+            if (end === -1) source += "\\[";
+            else {
+                let cls = normalized.slice(index + 1, end);
+                if (cls.startsWith("!")) cls = "^" + cls.slice(1);
+                source += `[${cls}]`;
+                index = end;
+            }
+        } else source += character.replace(/[|\\{}()[\]^$+.]/g, "\\$&");
     }
     return new RegExp(`${source}$`);
 }
 
 function expandGlob(pattern, root) {
     const normalized = pattern.replaceAll("\\", "/");
-    const matcher = globToRegExp(normalized);
+    const wantsDirectory = normalized.endsWith("/");
+    const matcher = globToRegExp(wantsDirectory ? normalized.slice(0, -1) : normalized);
     const results = [];
     const walk = (dir, prefix) => {
         let entries;
@@ -353,18 +372,132 @@ function expandGlob(pattern, root) {
                 continue;
             }
             if (stats.isDirectory()) {
-                if (!normalized.includes("**") && matcher.test(relPath)) results.push(path);
+                if ((wantsDirectory || !normalized.includes("**")) && matcher.test(relPath)) results.push(path);
                 walk(path, relPath);
-            } else if (matcher.test(relPath)) results.push(path);
+            } else if (!wantsDirectory && matcher.test(relPath)) results.push(path);
         }
     };
     walk(root, "");
     return results.sort();
 }
 
-function collectFiles(dir, pattern) {
+function parseIgnoreRule(line, base) {
+    const rawLine = String(line ?? "").replace(/\r$/, "");
+    if (!rawLine.trim()) return null;
+    if (rawLine.startsWith("#") && !rawLine.startsWith("\\#")) return null;
+    let pattern = rawLine;
+    let negated = false;
+    if (pattern.startsWith("!")) {
+        negated = true;
+        pattern = pattern.slice(1);
+    } else if (pattern.startsWith("\\!")) {
+        pattern = pattern.slice(1);
+    } else if (pattern.startsWith("\\#")) {
+        pattern = pattern.slice(1);
+    }
+    if (!pattern) return null;
+    let directoryOnly = false;
+    if (pattern.endsWith("/")) {
+        directoryOnly = true;
+        pattern = pattern.slice(0, -1);
+    }
+    let anchored = false;
+    if (pattern.startsWith("/")) {
+        anchored = true;
+        pattern = pattern.slice(1);
+    }
+    if (pattern.includes("/")) anchored = true;
+    if (!pattern) return null;
+    const body = ignoreGlobToSource(pattern);
+    const source = anchored ? `^${body}$` : `(?:^|/)${body}$`;
+    return {base, negated, directoryOnly, regex: new RegExp(source)};
+}
+
+function ignoreGlobToSource(pattern) {
+    let source = "";
+    for (let index = 0; index < pattern.length; index += 1) {
+        const character = pattern[index];
+        if (character === "\\") {
+            const next = pattern[index + 1];
+            if (next === undefined) {
+                source += "\\\\";
+                continue;
+            }
+            source += next.replace(/[|\\{}()[\]^$+.*?]/g, "\\$&");
+            index += 1;
+            continue;
+        }
+        if (character === "*") {
+            if (pattern[index + 1] === "*") {
+                const previous = pattern[index - 1];
+                const next = pattern[index + 2];
+                if ((previous === undefined || previous === "/") && next === "/") {
+                    source += "(?:.*/)?";
+                    index += 2;
+                } else {
+                    source += ".*";
+                    index += 1;
+                }
+            } else source += "[^/]*";
+        } else if (character === "?") source += "[^/]";
+        else if (character === "[") {
+            const end = pattern.indexOf("]", index + 1);
+            if (end === -1) source += "\\[";
+            else {
+                let cls = pattern.slice(index + 1, end);
+                if (cls.startsWith("!")) cls = "^" + cls.slice(1);
+                source += `[${cls}]`;
+                index = end;
+            }
+        } else source += character.replace(/[|\\{}()[\]^$+.]/g, "\\$&");
+    }
+    return source;
+}
+
+function createIgnoreMatcher() {
+    return {rules: []};
+}
+
+function addIgnoreRules(ig, dir, rootDir) {
+    const relativeDir = toPosixPath(relative(rootDir, dir));
+    for (const filename of IGNORE_FILE_NAMES) {
+        const ignorePath = join(dir, filename);
+        if (!existsSync(ignorePath)) continue;
+        let content;
+        try {
+            content = readFileSync(ignorePath, "utf8");
+        } catch {
+            continue;
+        }
+        for (const line of content.split(/\r?\n/)) {
+            const rule = parseIgnoreRule(line, relativeDir);
+            if (rule) ig.rules.push(rule);
+        }
+    }
+}
+
+function ignoreMatches(ig, relPath, isDirectory) {
+    const posixPath = toPosixPath(relPath);
+    let ignored = false;
+    for (const rule of ig.rules) {
+        if (rule.directoryOnly && !isDirectory) continue;
+        let candidate = posixPath;
+        if (rule.base) {
+            if (!posixPath.startsWith(`${rule.base}/`)) continue;
+            candidate = posixPath.slice(rule.base.length + 1);
+        }
+        if (rule.regex.test(candidate)) ignored = !rule.negated;
+    }
+    return ignored;
+}
+
+function collectFiles(dir, pattern, skipNodeModules = true, ignoreMatcher, rootDir) {
     const files = [];
     if (!existsSync(dir)) return files;
+    const root = rootDir ?? dir;
+    const ig = ignoreMatcher ?? createIgnoreMatcher();
+    addIgnoreRules(ig, dir, root);
+
     let entries;
     try {
         entries = readdirSync(dir, {withFileTypes: true});
@@ -372,16 +505,24 @@ function collectFiles(dir, pattern) {
         return files;
     }
     for (const entry of entries) {
-        if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+        if (entry.name.startsWith(".")) continue;
+        if (skipNodeModules && entry.name === "node_modules") continue;
         const path = join(dir, entry.name);
-        let stats;
-        try {
-            stats = entry.isSymbolicLink() ? statSync(path) : entry;
-        } catch {
-            continue;
+        let isDirectory = entry.isDirectory();
+        let isFile = entry.isFile();
+        if (entry.isSymbolicLink()) {
+            try {
+                const stats = statSync(path);
+                isDirectory = stats.isDirectory();
+                isFile = stats.isFile();
+            } catch {
+                continue;
+            }
         }
-        if (stats.isDirectory()) files.push(...collectFiles(path, pattern));
-        else if (stats.isFile() && pattern.test(entry.name)) files.push(path);
+        const relPath = toPosixPath(relative(root, path));
+        if (ignoreMatches(ig, relPath, isDirectory)) continue;
+        if (isDirectory) files.push(...collectFiles(path, pattern, skipNodeModules, ig, root));
+        else if (isFile && pattern.test(entry.name)) files.push(path);
     }
     return files;
 }
@@ -402,11 +543,14 @@ function resolveExtensionEntries(dir) {
     return undefined;
 }
 
-function collectAutoExtensionEntries(dir) {
-    if (!existsSync(dir)) return [];
+function collectAutoExtensionEntries(dir, ignoreMatcher, rootDir) {
+    const entries = [];
+    if (!existsSync(dir)) return entries;
     const rootEntries = resolveExtensionEntries(dir);
     if (rootEntries) return rootEntries;
-    const entries = [];
+    const root = rootDir ?? dir;
+    const ig = ignoreMatcher ?? createIgnoreMatcher();
+    addIgnoreRules(ig, dir, root);
     let dirEntries;
     try {
         dirEntries = readdirSync(dir, {withFileTypes: true});
@@ -416,14 +560,21 @@ function collectAutoExtensionEntries(dir) {
     for (const entry of dirEntries) {
         if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
         const path = join(dir, entry.name);
-        let stats;
-        try {
-            stats = entry.isSymbolicLink() ? statSync(path) : entry;
-        } catch {
-            continue;
+        let isDirectory = entry.isDirectory();
+        let isFile = entry.isFile();
+        if (entry.isSymbolicLink()) {
+            try {
+                const stats = statSync(path);
+                isDirectory = stats.isDirectory();
+                isFile = stats.isFile();
+            } catch {
+                continue;
+            }
         }
-        if (stats.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) entries.push(path);
-        else if (stats.isDirectory()) {
+        const relPath = toPosixPath(relative(root, path));
+        if (ignoreMatches(ig, relPath, isDirectory)) continue;
+        if (isFile && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) entries.push(path);
+        else if (isDirectory) {
             const resolved = resolveExtensionEntries(path);
             if (resolved) entries.push(...resolved);
         }
@@ -431,11 +582,12 @@ function collectAutoExtensionEntries(dir) {
     return entries;
 }
 
-function collectSkillEntries(dir) {
+function collectSkillEntries(dir, mode = "pi", ignoreMatcher, rootDir) {
     const entries = [];
-    const skillPath = join(dir, "SKILL.md");
-    if (existsSync(skillPath) && safeStat(skillPath)?.isFile()) return [skillPath];
     if (!existsSync(dir)) return entries;
+    const root = rootDir ?? dir;
+    const ig = ignoreMatcher ?? createIgnoreMatcher();
+    addIgnoreRules(ig, dir, root);
     let dirEntries;
     try {
         dirEntries = readdirSync(dir, {withFileTypes: true});
@@ -443,22 +595,53 @@ function collectSkillEntries(dir) {
         return entries;
     }
     for (const entry of dirEntries) {
+        if (entry.name !== "SKILL.md") continue;
+        const path = join(dir, entry.name);
+        let isFile = entry.isFile();
+        if (entry.isSymbolicLink()) {
+            try {
+                isFile = statSync(path).isFile();
+            } catch {
+                continue;
+            }
+        }
+        const relPath = toPosixPath(relative(root, path));
+        if (isFile && !ignoreMatches(ig, relPath, false)) {
+            entries.push(path);
+            return entries;
+        }
+    }
+    for (const entry of dirEntries) {
         if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
         const path = join(dir, entry.name);
-        let stats;
-        try {
-            stats = entry.isSymbolicLink() ? statSync(path) : entry;
-        } catch {
+        let isDirectory = entry.isDirectory();
+        let isFile = entry.isFile();
+        if (entry.isSymbolicLink()) {
+            try {
+                const stats = statSync(path);
+                isDirectory = stats.isDirectory();
+                isFile = stats.isFile();
+            } catch {
+                continue;
+            }
+        }
+        const relPath = toPosixPath(relative(root, path));
+        const isMarkdown = isFile && entry.name.endsWith(".md") && !ignoreMatches(ig, relPath, false)
+            && ((mode === "pi" && dir === root) || (mode === "agents" && dir !== root));
+        if (isMarkdown) {
+            entries.push(path);
             continue;
         }
-        if (stats.isDirectory()) entries.push(...collectSkillEntries(path));
+        if (!isDirectory) continue;
+        if (ignoreMatches(ig, relPath, true)) continue;
+        entries.push(...collectSkillEntries(path, mode, ig, root));
     }
     return entries;
 }
 
 function collectResourceFiles(dir, resourceType) {
     if (resourceType === "extensions") return collectAutoExtensionEntries(dir);
-    if (resourceType === "skills") return collectSkillEntries(dir);
+    if (resourceType === "skills") return collectSkillEntries(dir, "pi");
     return collectFiles(dir, resourceType === "themes" ? /\.json$/ : /\.md$/);
 }
 
@@ -488,23 +671,60 @@ function collectFilesFromPaths(paths, resourceType) {
     return files;
 }
 
+function collectFilesFromManifestEntries(entries, root, resourceType) {
+    const sourceEntries = entries.filter((entry) => !isOverridePattern(entry));
+    const resolved = sourceEntries.flatMap((entry) =>
+        hasGlobPattern(entry) ? expandGlob(entry, root) : [resolve(root, entry)]);
+    return [...new Set(collectFilesFromPaths(resolved, resourceType))];
+}
+
 function collectManifestFiles(packageRoot, resourceType) {
     const manifest = readManifest(join(packageRoot, "package.json"));
     const entries = manifest?.[resourceType];
     if (entries && entries.length > 0) {
-        const paths = entries.filter((entry) => !isOverridePattern(entry)).flatMap((entry) =>
-            hasGlobPattern(entry) ? expandGlob(entry, packageRoot) : [resolve(packageRoot, entry)]);
-        return [...new Set(collectFilesFromPaths(paths, resourceType))];
+        const files = collectFilesFromManifestEntries(entries, packageRoot, resourceType);
+        const patterns = entries.filter(isOverridePattern);
+        return patterns.length > 0 ? [...applyPatterns(files, patterns, packageRoot)] : files;
     }
     const convention = join(packageRoot, resourceType);
     return existsSync(convention) ? collectResourceFiles(convention, resourceType) : [];
 }
 
 function matchesPattern(filePath, pattern, baseDir) {
-    const rel = relative(baseDir, filePath).split(sep).join("/");
+    const rel = toPosixPath(relative(baseDir, filePath));
     const name = basename(filePath);
-    const normalized = pattern.replaceAll("\\", "/");
-    return globToRegExp(normalized).test(rel) || globToRegExp(normalized).test(name);
+    const filePathPosix = toPosixPath(filePath);
+    const isSkillFile = name === "SKILL.md";
+    const parentDir = isSkillFile ? dirname(filePath) : undefined;
+    const parentRel = isSkillFile ? toPosixPath(relative(baseDir, parentDir)) : undefined;
+    const parentName = isSkillFile ? basename(parentDir) : undefined;
+    const parentDirPosix = isSkillFile ? toPosixPath(parentDir) : undefined;
+    const normalizedPattern = toPosixPath(pattern);
+    const matcher = globToRegExp(normalizedPattern);
+    if (matcher.test(rel) || matcher.test(name) || matcher.test(filePathPosix)) return true;
+    if (!isSkillFile) return false;
+    return matcher.test(parentRel) || matcher.test(parentName) || matcher.test(parentDirPosix);
+}
+
+function normalizeExactPattern(pattern) {
+    const normalized = pattern.startsWith("./") || pattern.startsWith(".\\") ? pattern.slice(2) : pattern;
+    return toPosixPath(normalized);
+}
+
+function matchesExactPattern(filePath, patterns, baseDir) {
+    if (patterns.length === 0) return false;
+    const rel = toPosixPath(relative(baseDir, filePath));
+    const filePathPosix = toPosixPath(filePath);
+    const isSkillFile = basename(filePath) === "SKILL.md";
+    const parentDir = isSkillFile ? dirname(filePath) : undefined;
+    const parentRel = isSkillFile ? toPosixPath(relative(baseDir, parentDir)) : undefined;
+    const parentDirPosix = isSkillFile ? toPosixPath(parentDir) : undefined;
+    return patterns.some((pattern) => {
+        const normalized = normalizeExactPattern(pattern);
+        if (normalized === rel || normalized === filePathPosix) return true;
+        if (!isSkillFile) return false;
+        return normalized === parentRel || normalized === parentDirPosix;
+    });
 }
 
 function applyPatterns(paths, patterns, baseDir) {
@@ -518,15 +738,49 @@ function applyPatterns(paths, patterns, baseDir) {
         else if (pattern.startsWith("!")) excludes.push(pattern.slice(1));
         else includes.push(pattern);
     }
-    const result = new Map();
-    for (const path of paths) {
-        let enabled = includes.length === 0 || includes.some((pattern) => matchesPattern(path, pattern, baseDir));
-        if (excludes.some((pattern) => matchesPattern(path, pattern, baseDir))) enabled = false;
-        if (forceIncludes.some((pattern) => matchesPattern(path, pattern, baseDir))) enabled = true;
-        if (forceExcludes.some((pattern) => matchesPattern(path, pattern, baseDir))) enabled = false;
-        result.set(path, enabled);
+    let result = includes.length === 0
+        ? [...paths]
+        : paths.filter((path) => includes.some((pattern) => matchesPattern(path, pattern, baseDir)));
+    if (excludes.length > 0) {
+        result = result.filter((path) => !excludes.some((pattern) => matchesPattern(path, pattern, baseDir)));
     }
-    return result;
+    if (forceIncludes.length > 0) {
+        for (const path of paths) {
+            if (!result.includes(path) && matchesExactPattern(path, forceIncludes, baseDir)) result.push(path);
+        }
+    }
+    if (forceExcludes.length > 0) {
+        result = result.filter((path) => !matchesExactPattern(path, forceExcludes, baseDir));
+    }
+    return new Set(result);
+}
+function findGitRepoRoot(startDir) {
+    let dir = resolve(startDir);
+    while (true) {
+        if (existsSync(join(dir, ".git"))) return dir;
+        const parent = dirname(dir);
+        if (parent === dir) return null;
+        dir = parent;
+    }
+}
+
+function collectAncestorAgentsSkillDirs(startDir) {
+    const skillDirs = [];
+    const resolvedStart = resolve(startDir);
+    const gitRepoRoot = findGitRepoRoot(resolvedStart);
+    let dir = resolvedStart;
+    while (true) {
+        skillDirs.push(join(dir, ".agents", "skills"));
+        if (gitRepoRoot && dir === gitRepoRoot) break;
+        const parent = dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+    }
+    return skillDirs;
+}
+
+function getOverridePatterns(entries) {
+    return entries.filter((pattern) => pattern.startsWith("!") || pattern.startsWith("+") || pattern.startsWith("-"));
 }
 
 function resourcePrecedenceRank(metadata) {
@@ -1439,20 +1693,53 @@ export class DefaultPackageManager {
 
     addManifestEntries(entries, root, resourceType, target, metadata) {
         if (!entries) return;
-        const plain = entries.filter((entry) => !isOverridePattern(entry));
+        const files = collectFilesFromManifestEntries(entries, root, resourceType);
         const patterns = entries.filter(isOverridePattern);
-        const paths = plain.flatMap((entry) => hasGlobPattern(entry) ? expandGlob(entry, root) : [resolve(root, entry)]);
-        const files = collectFilesFromPaths(paths, resourceType);
-        const enabled = patterns.length > 0
-            ? applyPatterns(files, patterns, root) : new Map(files.map((file) => [file, true]));
-        for (const file of files) this.addResource(target, file, metadata, enabled.get(file) === true);
+        const enabled = applyPatterns(files, patterns, root);
+        for (const file of files) {
+            if (enabled.has(file)) this.addResource(target, file, metadata, true);
+        }
     }
 
-    applyPackageFilter(packageRoot, patterns, resourceType, target, metadata, defaultEnabled) {
+    applyPackageFilter(packageRoot, userPatterns, resourceType, target, metadata) {
         const files = collectManifestFiles(packageRoot, resourceType);
-        const enabled = patterns.length > 0
-            ? applyPatterns(files, patterns, packageRoot) : new Map(files.map((file) => [file, defaultEnabled]));
-        for (const file of files) this.addResource(target, file, metadata, enabled.get(file) === true);
+        if (userPatterns.length === 0) {
+            for (const file of files) this.addResource(target, file, metadata, false);
+            return;
+        }
+        const enabled = applyPatterns(files, userPatterns, packageRoot);
+        for (const file of files) this.addResource(target, file, metadata, enabled.has(file));
+    }
+
+    applyPackageDeltaFilter(packageRoot, userPatterns, resourceType, target, metadata) {
+        if (userPatterns.length === 0) return;
+        const files = collectManifestFiles(packageRoot, resourceType);
+        const enabled = new Map();
+        for (const pattern of userPatterns) {
+            const targetPattern = pattern.slice(
+                pattern.startsWith("+") || pattern.startsWith("-") || pattern.startsWith("!") ? 1 : 0);
+            const isEnabled = !pattern.startsWith("-") && !pattern.startsWith("!");
+            const exact = pattern.startsWith("+") || pattern.startsWith("-");
+            for (const file of files) {
+                const matches = exact
+                    ? matchesExactPattern(file, [targetPattern], packageRoot)
+                    : matchesPattern(file, targetPattern, packageRoot);
+                if (matches) enabled.set(file, isEnabled);
+            }
+        }
+        for (const [file, isEnabled] of enabled) this.addResource(target, file, metadata, isEnabled);
+    }
+
+    collectDefaultResources(packageRoot, resourceType, target, metadata) {
+        const manifest = readManifest(join(packageRoot, "package.json"));
+        const entries = manifest?.[resourceType];
+        if (entries) {
+            this.addManifestEntries(entries, packageRoot, resourceType, target, metadata);
+            return;
+        }
+        const dir = join(packageRoot, resourceType);
+        if (!existsSync(dir)) return;
+        for (const file of collectResourceFiles(dir, resourceType)) this.addResource(target, file, metadata, true);
     }
 
     collectPackageResources(packageRoot, accumulator, filter, metadata) {
@@ -1461,11 +1748,11 @@ export class DefaultPackageManager {
                 const target = this.getTargetMap(accumulator, resourceType);
                 const patterns = filter[resourceType];
                 if (filter.autoload === false) {
-                    this.applyPackageFilter(packageRoot, patterns ?? [], resourceType, target, metadata, false);
+                    this.applyPackageDeltaFilter(packageRoot, patterns ?? [], resourceType, target, metadata);
                 } else if (patterns !== undefined) {
-                    this.applyPackageFilter(packageRoot, patterns, resourceType, target, metadata, false);
+                    this.applyPackageFilter(packageRoot, patterns, resourceType, target, metadata);
                 } else {
-                    this.applyPackageFilter(packageRoot, [], resourceType, target, metadata, true);
+                    this.collectDefaultResources(packageRoot, resourceType, target, metadata);
                 }
             }
             return true;
@@ -1519,13 +1806,14 @@ export class DefaultPackageManager {
         const paths = plain.map((entry) => this.resolvePathFromBase(entry, baseDir));
         const files = collectFilesFromPaths(paths, resourceType);
         const enabled = applyPatterns(files, patterns, baseDir);
-        for (const file of files) this.addResource(target, file, metadata, enabled.get(file) !== false);
+        for (const file of files) this.addResource(target, file, metadata, enabled.has(file));
     }
 
     isEnabledByOverrides(path, overrides, baseDir) {
-        if (overrides.length === 0) return true;
-        const enabled = applyPatterns([path], overrides, baseDir);
-        return enabled.get(path) === true;
+        const patterns = getOverridePatterns(overrides);
+        if (patterns.length === 0) return true;
+        const enabled = applyPatterns([path], patterns, baseDir);
+        return enabled.has(path);
     }
 
     addAutoDiscoveredResources(accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir) {
@@ -1546,13 +1834,25 @@ export class DefaultPackageManager {
         };
         const userOverrides = (type) => globalSettings[type] ?? [];
         const projectOverrides = (type) => projectSettings[type] ?? [];
-        const userAgentsSkillsDir = join(homedir(), ".agents", "skills");
+        const userAgentsSkillsDir = join(getHomeDir(), ".agents", "skills");
         const projectTrusted = this.settingsManager.isProjectTrusted();
+        const projectAgentsSkillDirs = projectTrusted
+            ? collectAncestorAgentsSkillDirs(this.cwd)
+                .filter((dir) => resolve(dir) !== resolve(userAgentsSkillsDir))
+            : [];
         if (projectTrusted) {
             add("extensions", collectAutoExtensionEntries(projectDirs.extensions), projectMetadata,
                 projectOverrides("extensions"), projectBaseDir);
-            add("skills", collectSkillEntries(projectDirs.skills), projectMetadata,
+            add("skills", collectSkillEntries(projectDirs.skills, "pi"), projectMetadata,
                 projectOverrides("skills"), projectBaseDir);
+        }
+        for (const agentsSkillsDir of projectAgentsSkillDirs) {
+            const agentsBaseDir = dirname(agentsSkillsDir);
+            add("skills", collectSkillEntries(agentsSkillsDir, "agents"),
+                {...projectMetadata, baseDir: agentsBaseDir},
+                projectOverrides("skills"), agentsBaseDir);
+        }
+        if (projectTrusted) {
             add("prompts", collectFiles(projectDirs.prompts, /\.md$/), projectMetadata,
                 projectOverrides("prompts"), projectBaseDir);
             add("themes", collectFiles(projectDirs.themes, /\.json$/), projectMetadata,
@@ -1560,10 +1860,12 @@ export class DefaultPackageManager {
         }
         add("extensions", collectAutoExtensionEntries(userDirs.extensions), userMetadata,
             userOverrides("extensions"), globalBaseDir);
-        add("skills", collectSkillEntries(userDirs.skills), userMetadata,
+        add("skills", collectSkillEntries(userDirs.skills, "pi"), userMetadata,
             userOverrides("skills"), globalBaseDir);
-        add("skills", collectSkillEntries(userAgentsSkillsDir), {...userMetadata, baseDir: dirname(userAgentsSkillsDir)},
-            userOverrides("skills"), dirname(userAgentsSkillsDir));
+        const userAgentsBaseDir = dirname(userAgentsSkillsDir);
+        add("skills", collectSkillEntries(userAgentsSkillsDir, "agents"),
+            {...userMetadata, baseDir: userAgentsBaseDir},
+            userOverrides("skills"), userAgentsBaseDir);
         add("prompts", collectFiles(userDirs.prompts, /\.md$/), userMetadata,
             userOverrides("prompts"), globalBaseDir);
         add("themes", collectFiles(userDirs.themes, /\.json$/), userMetadata,

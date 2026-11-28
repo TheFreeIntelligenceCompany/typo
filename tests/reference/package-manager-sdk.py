@@ -343,6 +343,176 @@ export default function (pi) {
       });
     }
 
+    // 7. Public SDK resource edge cases: ignore files, filters, .agents ancestors.
+    function writeResource(file, content) {
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, content);
+    }
+
+    function relativePath(value, base = root) {
+      return path.relative(base, value).split(path.sep).join("/");
+    }
+
+    function resourceSummary(resolved, base = root) {
+      const summary = {};
+      for (const type of ["extensions", "skills", "prompts", "themes"]) {
+        summary[type] = (resolved[type] ?? []).map((entry) => ({
+          path: relativePath(entry.path, base),
+          enabled: entry.enabled,
+          scope: entry.metadata?.scope ?? null,
+          source: entry.metadata?.source ?? null,
+          baseDir: entry.metadata?.baseDir ? relativePath(entry.metadata.baseDir, base) : null,
+        })).sort((left, right) => left.path.localeCompare(right.path));
+      }
+      return summary;
+    }
+
+    {
+      const pkg = path.join(root, "sdk-ignore-pkg");
+      writeResource(path.join(pkg, "extensions", "keep.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "skip.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", ".gitignore"), "skip.ts\n");
+      writeResource(path.join(pkg, "extensions", "nested", "keep2.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "nested", ".ignore"), "keep2.ts\n");
+      writeResource(path.join(pkg, "extensions", "nested", "keep3.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", ".fdignore"), "keep3.ts\n");
+      writeResource(path.join(pkg, "skills", "keep-skill", "SKILL.md"), "---\nname: keep-skill\n---\n");
+      writeResource(path.join(pkg, "skills", "skip-skill", "SKILL.md"), "---\nname: skip-skill\n---\n");
+      writeResource(path.join(pkg, "skills", ".gitignore"), "skip-skill/\n");
+      writeResource(path.join(pkg, "prompts", "keep.md"), "keep\n");
+      writeResource(path.join(pkg, "prompts", "skip.md"), "skip\n");
+      writeResource(path.join(pkg, "prompts", ".gitignore"), "skip.md\n");
+      writeResource(path.join(pkg, "themes", "keep.json"), "{}\n");
+      writeResource(path.join(pkg, "themes", "skip.json"), "{}\n");
+      writeResource(path.join(pkg, "themes", ".gitignore"), "/skip.json\n");
+      const resolved = await manager(makeSettings()).resolveExtensionSources([pkg]);
+      record("sdkIgnoreFiles", resourceSummary(resolved));
+    }
+
+    {
+      const pkg = path.join(root, "sdk-ignore-negation");
+      writeResource(path.join(pkg, "extensions", "a.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "b.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "restore.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "#hash.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "!literal.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", ".gitignore"),
+        "*.ts\n!restore.ts\n\\#hash.ts\n\\!literal.ts\n");
+      const resolved = await manager(makeSettings()).resolveExtensionSources([pkg]);
+      record("sdkIgnoreNegation", resourceSummary(resolved));
+    }
+
+    {
+      const pkg = path.join(root, "sdk-ignore-anchor");
+      writeResource(path.join(pkg, "prompts", "sub", "only.md"), "only\n");
+      writeResource(path.join(pkg, "prompts", "sub", "deep", "only.md"), "deep\n");
+      writeResource(path.join(pkg, "prompts", "sub", "keep.md"), "keep\n");
+      writeResource(path.join(pkg, "prompts", "sub", ".gitignore"), "/only.md\n");
+      const resolved = await manager(makeSettings()).resolveExtensionSources([pkg]);
+      record("sdkIgnoreAnchor", resourceSummary(resolved));
+    }
+
+    {
+      const pkg = path.join(root, "sdk-manifest-force");
+      writeResource(path.join(pkg, "extensions", "one.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "two.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "three.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "skills", "skill-a", "SKILL.md"), "---\nname: skill-a\n---\n");
+      writeResource(path.join(pkg, "skills", "skill-b", "SKILL.md"), "---\nname: skill-b\n---\n");
+      writeResource(path.join(pkg, "skills", "skill-c", "SKILL.md"), "---\nname: skill-c\n---\n");
+      writeResource(path.join(pkg, "package.json"), JSON.stringify({
+        name: "sdk-manifest-force",
+        pi: {
+          extensions: ["extensions", "!**/two.ts", "+extensions/two.ts"],
+          skills: ["skills", "!**/*", "+skills/skill-a", "+skills/skill-c"],
+        },
+      }));
+      const resolved = await manager(makeSettings()).resolveExtensionSources([pkg]);
+      record("sdkManifestForce", resourceSummary(resolved));
+    }
+
+    {
+      const localAgent = path.join(root, "sdk-local-agent");
+      writeResource(path.join(localAgent, "extensions", "keep.ts"), "export default function() {}\n");
+      writeResource(path.join(localAgent, "extensions", "excluded.ts"), "export default function() {}\n");
+      writeResource(path.join(localAgent, "extensions", "force-back.ts"), "export default function() {}\n");
+      writeResource(path.join(localAgent, "prompts", "review.md"), "review\n");
+      writeResource(path.join(localAgent, "prompts", "debug.md"), "debug\n");
+      const settings = makeSettings({
+        extensions: ["extensions", "!extensions/*.ts", "+./extensions/force-back.ts"],
+        prompts: ["prompts", "!prompts/*.md", "+prompts/debug.md"],
+      });
+      const pm = new DefaultPackageManager({
+        cwd: path.join(root, "sdk-local-work"), agentDir: localAgent, settingsManager: settings, builtinExtensions: [],
+      });
+      const resolved = await pm.resolve();
+      record("sdkLocalForce", resourceSummary(resolved));
+    }
+
+    {
+      const localAgent = path.join(root, "sdk-local-exclude-agent");
+      writeResource(path.join(localAgent, "extensions", "alpha.ts"), "export default function() {}\n");
+      writeResource(path.join(localAgent, "extensions", "beta.ts"), "export default function() {}\n");
+      const settings = makeSettings({
+        extensions: ["extensions", "+extensions/alpha.ts", "-extensions/alpha.ts"],
+      });
+      const pm = new DefaultPackageManager({
+        cwd: path.join(root, "sdk-local-exclude-work"), agentDir: localAgent, settingsManager: settings,
+        builtinExtensions: [],
+      });
+      const resolved = await pm.resolve();
+      record("sdkLocalForceExclude", resourceSummary(resolved));
+    }
+
+    {
+      const pkg = path.join(root, "sdk-delta-pkg");
+      writeResource(path.join(pkg, "extensions", "foo.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "bar.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "skills", "foo", "SKILL.md"), "---\nname: foo\n---\n");
+      const settings = makeSettings({
+        packages: [{source: pkg, autoload: false, extensions: ["-extensions/foo.ts", "+extensions/bar.ts"]}],
+      });
+      const resolved = await manager(settings).resolve();
+      record("sdkDeltaFilter", resourceSummary(resolved));
+    }
+
+    {
+      const pkg = path.join(root, "sdk-package-filter-pkg");
+      writeResource(path.join(pkg, "extensions", "alpha.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "beta.ts"), "export default function() {}\n");
+      writeResource(path.join(pkg, "extensions", "gamma.ts"), "export default function() {}\n");
+      const settings = makeSettings({
+        packages: [{source: pkg, extensions: ["!**/*.ts", "+extensions/beta.ts", "-extensions/gamma.ts"]}],
+      });
+      const resolved = await manager(settings).resolve();
+      record("sdkPackageFilter", resourceSummary(resolved));
+    }
+
+    {
+      const repo = path.join(root, "sdk-monorepo");
+      const app = path.join(repo, "packages", "app");
+      writeResource(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      writeResource(path.join(repo, ".gitignore"), ".pi\n");
+      writeResource(path.join(root, ".agents", "skills", "above-repo", "SKILL.md"), "---\nname: above\n---\n");
+      writeResource(path.join(root, "home", ".agents", "skills", "home-skill", "SKILL.md"), "---\nname: home\n---\n");
+      writeResource(path.join(repo, ".agents", "skills", "repo-root", "SKILL.md"), "---\nname: repo\n---\n");
+      writeResource(path.join(repo, ".agents", "skills", "root-only.md"), "root markdown\n");
+      writeResource(path.join(repo, ".agents", "skills", "nested", "child.md"), "nested markdown\n");
+      writeResource(path.join(repo, ".agents", "skills", "with-skill", "SKILL.md"), "---\nname: nested\n---\n");
+      writeResource(path.join(repo, ".agents", "skills", "with-skill", "other.md"), "other\n");
+      writeResource(path.join(repo, "packages", ".agents", "skills", "package", "SKILL.md"), "---\nname: pkg\n---\n");
+      writeResource(path.join(app, ".agents", "skills", "app", "SKILL.md"), "---\nname: app\n---\n");
+      writeResource(path.join(app, ".pi", "skills", ".gitignore"), "ignored-pi/\n");
+      writeResource(path.join(app, ".pi", "skills", "ignored-pi", "SKILL.md"), "---\nname: ignored\n---\n");
+      writeResource(path.join(app, ".pi", "skills", "root-pi.md"), "root pi markdown\n");
+      writeResource(path.join(app, ".pi", "skills", "nested", "child-pi.md"), "nested pi markdown\n");
+      writeResource(path.join(app, ".pi", "skills", "pi-skill", "SKILL.md"), "---\nname: pi\n---\n");
+      const settings = makeSettings();
+      const pm = new DefaultPackageManager({cwd: app, agentDir, settingsManager: settings, builtinExtensions: []});
+      const resolved = await pm.resolve();
+      record("sdkAgentsAncestors", resourceSummary(resolved));
+    }
+
     record("done", {ok: true});
   }});
 }
@@ -351,6 +521,7 @@ export default function (pi) {
 REPOS = ["user-repo-a", "user-repo-b", "user-repo-pinned", "project-repo-a"]
 
 def stage(f, git):
+    (f.root / "home").mkdir()
     (f.root / "work" / "node20" / "lib" / "node_modules" / "@scope" / "pkg").mkdir(parents=True)
     (f.root / "work" / "node22" / "lib" / "node_modules").mkdir(parents=True)
     write(f.bin / "npm", NPM_WRAPPER)
@@ -396,6 +567,7 @@ def stage(f, git):
         "report-a": "2.0.0", "report-current": "2.0.0", "report-newer": "2.0.0",
     }
     env_extra = dict(
+        HOME=str(f.root / "home"),
         PI_FIXTURE_LOG=f.root / "fixture.log",
         PM_FIXTURE_ROOT=f.root,
         PM_LOG=f.root / "pm.log",
@@ -471,6 +643,91 @@ def validate(records):
     checks["closure waits for stream close"] = closure.get("updates") == [
         {"source": "npm:closure", "displayName": "closure", "type": "npm", "scope": "project"}]
     checks["closure grandchild completed"] = closure.get("grandchild") is True
+    def rows(key, resource_type):
+        return (records.get(key) or {}).get(resource_type) or []
+
+    def paths(key, resource_type):
+        return [row.get("path") for row in rows(key, resource_type)]
+
+    def enabled(key, resource_type):
+        return {row.get("path"): row.get("enabled") for row in rows(key, resource_type)}
+
+    ignore_files = records.get("sdkIgnoreFiles", {})
+    checks["ignore .gitignore/.ignore/.fdignore extensions"] = paths("sdkIgnoreFiles", "extensions") == [
+        "sdk-ignore-pkg/extensions/keep.ts"]
+    checks["ignore skills"] = paths("sdkIgnoreFiles", "skills") == [
+        "sdk-ignore-pkg/skills/keep-skill/SKILL.md"]
+    checks["ignore prompts"] = paths("sdkIgnoreFiles", "prompts") == ["sdk-ignore-pkg/prompts/keep.md"]
+    checks["ignore themes"] = paths("sdkIgnoreFiles", "themes") == ["sdk-ignore-pkg/themes/keep.json"]
+    checks["ignore negation and escapes"] = paths("sdkIgnoreNegation", "extensions") == [
+        "sdk-ignore-negation/extensions/restore.ts"]
+    checks["ignore nested root anchor"] = sorted(paths("sdkIgnoreAnchor", "prompts")) == [
+        "sdk-ignore-anchor/prompts/sub/deep/only.md",
+        "sdk-ignore-anchor/prompts/sub/keep.md",
+    ]
+
+    force = enabled("sdkManifestForce", "extensions")
+    checks["manifest force-include after exclusion"] = force == {
+        "sdk-manifest-force/extensions/one.ts": True,
+        "sdk-manifest-force/extensions/three.ts": True,
+        "sdk-manifest-force/extensions/two.ts": True,
+    }
+    checks["manifest skill force-include via SKILL.md parent"] = paths("sdkManifestForce", "skills") == [
+        "sdk-manifest-force/skills/skill-a/SKILL.md",
+        "sdk-manifest-force/skills/skill-c/SKILL.md",
+    ]
+
+    local = enabled("sdkLocalForce", "extensions")
+    checks["local force-include with leading ./"] = local == {
+        "sdk-local-agent/extensions/excluded.ts": False,
+        "sdk-local-agent/extensions/force-back.ts": True,
+        "sdk-local-agent/extensions/keep.ts": False,
+    }
+    checks["local prompt force-include"] = enabled("sdkLocalForce", "prompts") == {
+        "sdk-local-agent/prompts/debug.md": True,
+        "sdk-local-agent/prompts/review.md": False,
+    }
+    checks["local force-exclude exact"] = enabled("sdkLocalForceExclude", "extensions") == {
+        "sdk-local-exclude-agent/extensions/alpha.ts": False,
+        "sdk-local-exclude-agent/extensions/beta.ts": True,
+    }
+
+    delta = enabled("sdkDeltaFilter", "extensions")
+    checks["autoload-disabled delta filter"] = delta == {
+        "sdk-delta-pkg/extensions/foo.ts": False,
+        "sdk-delta-pkg/extensions/bar.ts": True,
+    }
+    checks["autoload-disabled delta does not imply skills"] = paths("sdkDeltaFilter", "skills") == []
+
+    package_filter = enabled("sdkPackageFilter", "extensions")
+    checks["package filter force-include/exclude"] = package_filter == {
+        "sdk-package-filter-pkg/extensions/alpha.ts": False,
+        "sdk-package-filter-pkg/extensions/beta.ts": True,
+        "sdk-package-filter-pkg/extensions/gamma.ts": False,
+    }
+
+    ancestor = enabled("sdkAgentsAncestors", "skills")
+    expected_ancestor = {
+        "home/.agents/skills/home-skill/SKILL.md",
+        "sdk-monorepo/.agents/skills/nested/child.md",
+        "sdk-monorepo/.agents/skills/repo-root/SKILL.md",
+        "sdk-monorepo/.agents/skills/with-skill/SKILL.md",
+        "sdk-monorepo/packages/.agents/skills/package/SKILL.md",
+        "sdk-monorepo/packages/app/.agents/skills/app/SKILL.md",
+        "sdk-monorepo/packages/app/.pi/skills/pi-skill/SKILL.md",
+        "sdk-monorepo/packages/app/.pi/skills/root-pi.md",
+    }
+    checks["agents ancestor discovery stops at git root"] = set(ancestor) == expected_ancestor
+    checks["agents ancestor skills enabled"] = all(ancestor.values()) if ancestor else False
+    scopes = {row.get("path"): row.get("scope") for row in rows("sdkAgentsAncestors", "skills")}
+    checks["agents ancestor scopes"] = scopes.get("home/.agents/skills/home-skill/SKILL.md") == "user" and all(
+        scope == "project" for path, scope in scopes.items() if path in expected_ancestor and not path.startswith("home/"))
+    base_dirs = {row.get("path"): row.get("baseDir") for row in rows("sdkAgentsAncestors", "skills")}
+    checks["agents ancestor baseDirs"] = base_dirs.get("sdk-monorepo/.agents/skills/repo-root/SKILL.md") == \
+        "sdk-monorepo/.agents" and base_dirs.get("sdk-monorepo/packages/.agents/skills/package/SKILL.md") == \
+        "sdk-monorepo/packages/.agents" and base_dirs.get("sdk-monorepo/packages/app/.pi/skills/root-pi.md") == \
+        "sdk-monorepo/packages/app/.pi"
+
     return checks
 
 def scenario(binary):

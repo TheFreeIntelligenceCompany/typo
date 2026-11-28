@@ -83,7 +83,7 @@
     "The public SDK file src/extensions/package-manager.mjs implements progress callbacks, npmCommand-keyed root caching, batched per-scope npm updates, parallel git updates, pinned/current skips, report-only checkForAvailableUpdates, installAndPersist, getInstalledPath, and close-based captured output.",
     "tests/reference/package-manager-cli.py still runs 44 differential scenarios against isolated loopback npm registries, Git daemons, HTTP Git, a rewritten local GitHub URL, and npmCommand wrappers; all 44 matched official Pi 1.0.0.",
     "The extension runner suite remains 55/55 verified after adding the packageManager module to the embedded host bundle.",
-    "Honest gaps in the SDK port: resolveExtensionSources uses simplified + / - / ! pattern and .gitignore handling and does not walk .agents ancestors; SettingsManager itself is still not exported, so the fixture supplies the same duck-typed settings API the official class consumes."
+    "The public-SDK implementation now matches official ignore-file handling (.gitignore/.ignore/.fdignore with negation, escaping, nested root anchors), exact + / - force patterns (including SKILL.md parent matching and a leading ./), autoload-disabled delta filters, and .agents ancestor discovery up to the Git root with pi-mode root markdown and agents-mode nested markdown. SettingsManager itself remains intentionally unexported in this task."
   ],
   "cases": [
     {
@@ -1666,14 +1666,18 @@
     "cargo_package_tests": "11 passed; 0 failed",
     "extension_package_parity": "PASS",
     "artifacts": [
-      "/tmp/df46-pm-oracle-final.json",
-      "/tmp/df46-pm-final.json",
-      "/tmp/df46-pmcli-final.json",
-      "/tmp/df46-pkg-tests-final.log",
-      "/tmp/df46-pkg-parity-final.log"
+      "/tmp/df70-pm-final.json",
+      "/tmp/df70-pm-oracle.log",
+      "/tmp/df70-extension-runner.json",
+      "/tmp/df70-reviewed/summary.json",
+      "/tmp/df70-reviewed/S06c654b176.log"
     ],
     "extension_runner_suite": "55/55 verified; oracle 55/55 passed",
-    "package_manager_sdk_parity": "PASS; 21/21 assertions in both official Pi and Rust pi-port"
+    "package_manager_sdk_parity": "PASS; 39/39 assertions in both official Pi and Rust pi-port (21 baseline + 18 resource edge cases)",
+    "package_manager_sdk_prefix_defects": "Pre-fix DF65 release binary: 28/39; the 11 new ignore/filter/ancestor checks failed and were fixed in this worktree.",
+    "resource_loader_cases": "46 passed; 0 failed",
+    "resource_loader_upstream": "45/45 candidate literals passed via run-reviewed-suites.py --candidate S06c654b176",
+    "config_resource_precedence": "OK: 26 case assertions matched Pi 1.0.0 precedence"
   },
   "production_fixes": [
     {
@@ -1711,6 +1715,49 @@
     {
       "path": "tests/reference/package-manager-sdk.py",
       "change": "Added a two-binary public-SDK differential fixture covering progress, npmCommand root cache invalidation, install failure progress, batched/parallel updates, available-update reporting, pinned/current skips, and output closure."
+    },
+    {
+      "path": "src/extensions/package-manager.mjs",
+      "change": "Brought the embedded public SDK resource resolver in line with official Pi: .gitignore/.ignore/.fdignore rules, exact + / - force include/exclude, manifest filters, autoload-disabled delta filters, and .agents ancestor skill discovery with pi/agents modes and Git-root stopping."
+    },
+    {
+      "path": "tests/reference/package-manager-sdk.py",
+      "change": "Expanded the public-SDK differential fixture from 21 to 39 assertions covering ignore files, negation/escaping/root anchors, manifest and package force filters, delta filters, and .agents ancestor discovery with isolated HOME."
+    },
+    {
+      "path": "src/resources.rs",
+      "change": "Restored the test-only upstream_new constructor after the DF55 merge so the resource_loader_cases test target compiles with the new home field."
     }
-  ]
+  ],
+  "worker_verification": {
+    "worktree": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/DF70-resource-package-integration",
+    "branch": "pi-morph-queue-AUo9Ig/DF70-resource-package-integration",
+    "base": "1cd4cab",
+    "target_dir": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target-df55-resource-loader",
+    "commits": [
+      "e40c1d6 (DF55 merge)",
+      "3272829 (DF65 merge)"
+    ],
+    "commands": [
+      "export CARGO_TARGET_DIR=/Users/dennison/develop/pi-morph-queue-AUo9Ig/target-df55-resource-loader && cargo build --locked --bin pi-port",
+      "python3 tests/reference/package-manager-sdk.py /tmp/pi-v100-darwin-reference/pi/pi $CARGO_TARGET_DIR/debug/pi-port",
+      "python3 tests/reference/package-manager-cli.py --pi /tmp/pi-v100-darwin-reference/pi/pi --rust $CARGO_TARGET_DIR/debug/pi-port",
+      "cargo test --locked --test packages",
+      "cargo test --locked --bin pi-port resource_loader_cases::",
+      "PI_PM_JSON=/tmp/df70-pm-final.json node tests/reference/upstream-suites/package-manager.mjs /tmp/pm-oracle-94798 /tmp/pm-oracle-94798/node_modules/.bin/vitest $CARGO_TARGET_DIR/debug/deps/pi_port-12be2eb335133eba",
+      "python3 tests/reference/run-reviewed-suites.py --candidate --upstream /tmp/pi-v100-tag-current --pi /tmp/pi-v100-darwin-reference/pi/pi --output /tmp/df70-reviewed --jobs 1 S06c654b176",
+      "python3 tests/reference/extension-package-parity.py /tmp/pi-v100-darwin-reference/pi/pi $CARGO_TARGET_DIR/debug/pi-port",
+      "python3 tests/reference/package-sdk-surface.py /tmp/pi-v100-darwin-reference/pi/pi $CARGO_TARGET_DIR/debug/pi-port",
+      "python3 tests/reference/extensions-runner-suite.py --upstream /tmp/pi-v100-tag-current --rust $CARGO_TARGET_DIR/debug/pi-port --rust-tests $CARGO_TARGET_DIR/debug/deps/pi_port-12be2eb335133eba --pi /tmp/pi-v100-darwin-reference/pi/pi --out /tmp/df70-extension-runner.json",
+      "python3 tests/reference/config-resource-precedence.py /tmp/pi-v100-darwin-reference/pi/pi $CARGO_TARGET_DIR/debug/pi-port"
+    ],
+    "review_candidates": [
+      "Sb23b38817c",
+      "S06c654b176"
+    ],
+    "outstanding_gaps": [
+      "SettingsManager is still not exported; out of scope for this task.",
+      "globToRegExp remains a focused glob (supports **, *, ?, character classes, escaping) but not brace expansion or extglob."
+    ]
+  }
 }

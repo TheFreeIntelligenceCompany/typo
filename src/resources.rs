@@ -1040,6 +1040,7 @@ impl Resources {
             bootstrap_host: None,
             cwd,
             agent,
+            home: None,
             trusted: true,
             resolved_project_trust: true,
             merged_settings: None,

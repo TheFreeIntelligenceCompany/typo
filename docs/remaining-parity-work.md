@@ -134,3 +134,37 @@ synchronous compaction failure remains open because it has reproduced on two
 Linux runs. The macOS archive from `8c6e39a` passed the clean install and all
 24 live Morph dogfood cases. Both opt-in OpenRouter tests passed on the same
 production code.
+
+### Verification at 73cd894
+
+The published Rust revision passed 1,083 tests on macOS arm64 and Linux arm64.
+Each default run ignored ten fixture-driven or credentialed tests. The macOS
+coordinator separately ran all 50 approved upstream suites at the pinned Pi
+1.0.0 revision. All 50 passed and exercised 1,232 reviewed literal cases.
+The complete ledger, which also includes individually mapped assertions, has
+1,501 reviewed cases out of 5,044. The two credentialed OpenRouter tests passed
+on this revision, including a streamed tool call and session resume.
+
+The terminal-image comparison exercised eight PTY scenarios on both arm64
+platforms. Extension discovery passed 31 pinned cases and a separate CLI check
+for two extensions with different private copies of the same dependency.
+Skill discovery passed 28 pinned cases. A CLI comparison checked that tilde
+and absolute paths discover the same real skill and preserve its source information.
+
+The fullscreen transcript on this revision lost the current prompt after the
+first reply. Of seven history scenarios on macOS, Pi passed seven and Rust
+passed the two regular-mode scenarios. On the
+[fullscreen review branch](https://github.com/dennisonbertram/pi-port/commit/7cf4bfa),
+Pi and Rust both passed the eight history scenarios on macOS arm64 and
+Linux arm64, including the additional local command check. The following
+integration failures on both platforms still require reconciliation before
+merging that branch.
+
+| Check | What to reproduce |
+| --- | --- |
+| `tests/fixtures/transcript.py` | Replace an in-progress tool snapshot, finish the tool, and inspect the visible and retained transcript. The fullscreen viewport consumed carriage returns in the progress renderer's cursor-control sequences. Check single-line and multiline extension renderers. |
+| `tests/fixtures/editor.py` | Resize the fullscreen terminal to 13 columns during editing. Check the caret, the submitted provider request, and the wrapped reply. The fixture waits for a literal CRLF between parts of the reply. Inspect terminal cells as well as output bytes. |
+| `tests/fixtures/transport_settings.py` | Enable terminal progress, submit a prompt, and check the order of the progress start, visible reply, progress clear and idle prompt. |
+
+The [case ledger](upstream-case-reconciliation.md) and
+[remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

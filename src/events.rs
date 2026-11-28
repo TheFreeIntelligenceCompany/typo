@@ -126,12 +126,30 @@ pub(crate) struct PrintRun {
     state: Mutex<PrintRunState>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RequestPhase {
+    /// No provider request has begun for the winning inference.
+    #[default]
+    Idle,
+    /// Request headers and payload are being assembled; the pre-send hook has
+    /// not started yet. A rejection here still lets the selected winner send.
+    BeforeHook,
+    /// The `before_provider_request` hook is held before dispatch.
+    InHook,
+    /// The pre-send hook has returned; the transport is dispatching.
+    Ready,
+}
+
 #[derive(Default)]
 struct PrintRunState {
     epoch: u64,
     armed: bool,
     active: bool,
     rejected: bool,
+    /// A rejection observed before the request started still lets the already
+    /// selected winner dispatch; the run is discarded after the response.
+    allow_send: bool,
+    request: RequestPhase,
     late: Option<Result<Value, String>>,
 }
 
@@ -175,17 +193,90 @@ impl PrintRun {
     }
     /// Publish a hook outcome and atomically decide whether it collides with
     /// the winning run. The reader takes the same outcome only after this.
+    #[cfg(test)]
     pub(crate) fn complete(&self, epoch: u64, outcome: Result<Value, String>) -> PrintCompletion {
+        self.decide(epoch, outcome).0
+    }
+
+    /// Publish a hook outcome and decide, in the same critical section, whether
+    /// the winner may still dispatch and whether its transport must be aborted.
+    pub(crate) fn decide(
+        &self,
+        epoch: u64,
+        outcome: Result<Value, String>,
+    ) -> (PrintCompletion, bool) {
         let mut state = self.state.lock().unwrap();
         if !state.armed || state.epoch != epoch {
-            return PrintCompletion::Stale;
+            return (PrintCompletion::Stale, false);
         }
         state.late = Some(outcome);
-        if state.active {
-            state.rejected = true;
-            PrintCompletion::Rejected
-        } else {
-            PrintCompletion::Deferred
+        if !state.active {
+            return (PrintCompletion::Deferred, false);
+        }
+        state.rejected = true;
+        match state.request {
+            // The original hook completed before the winner reached its
+            // provider request. Pi still lets the selected winner dispatch;
+            // its turn is discarded when the rejected run unwinds.
+            RequestPhase::Idle | RequestPhase::BeforeHook => {
+                state.allow_send = true;
+                (PrintCompletion::Rejected, false)
+            }
+            // The rejection landed while the pre-send hook held the request or
+            // after it returned. Dispose the winner before it sends.
+            RequestPhase::InHook | RequestPhase::Ready => (PrintCompletion::Rejected, true),
+        }
+    }
+
+    /// Mark the winning inference as preparing its first provider request.
+    /// Returns false when a competing hook already rejected the run.
+    pub(crate) fn begin_request(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || !state.active {
+            return true;
+        }
+        if state.rejected && !state.allow_send {
+            return false;
+        }
+        state.request = RequestPhase::BeforeHook;
+        true
+    }
+
+    /// Enter the pre-send hook. A rejection that landed while the payload was
+    /// being assembled already allowed this winner to send; one that arrives
+    /// while the hook runs cancels the request.
+    pub(crate) fn enter_request_hook(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || !state.active {
+            return true;
+        }
+        if state.rejected && !state.allow_send {
+            return false;
+        }
+        state.request = RequestPhase::InHook;
+        true
+    }
+
+    /// Mark the pre-send hooks as complete. A rejection that arrived while the
+    /// request was held before dispatch cancels it here; an earlier rejection
+    /// already allowed this winner to send.
+    pub(crate) fn request_ready(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || !state.active {
+            return true;
+        }
+        if state.rejected && !state.allow_send {
+            return false;
+        }
+        state.request = RequestPhase::Ready;
+        true
+    }
+    /// The provider request finished, so a later rejection belongs to the next
+    /// request boundary rather than to the transport that just completed.
+    pub(crate) fn end_request(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.armed && state.active {
+            state.request = RequestPhase::Idle;
         }
     }
     pub(crate) fn take_late(&self) -> Option<Result<Value, String>> {
@@ -205,6 +296,8 @@ impl PrintRun {
         state.armed = false;
         state.active = false;
         state.rejected = false;
+        state.allow_send = false;
+        state.request = RequestPhase::Idle;
         state.late = None;
     }
 }
@@ -215,6 +308,8 @@ fn begin_run(run: &PrintRun) -> u64 {
     state.armed = true;
     state.active = false;
     state.rejected = false;
+    state.allow_send = false;
+    state.request = RequestPhase::Idle;
     state.late = None;
     state.epoch
 }
@@ -855,6 +950,66 @@ mod print_run_tests {
             PrintCompletion::Rejected
         );
         assert!(run.rejected());
+    }
+
+    #[test]
+    fn rejection_before_the_pre_send_hook_still_allows_the_winner_to_send() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        let (completion, abort) = run.decide(epoch, outcome("idle"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(!abort);
+        assert!(run.rejected());
+        assert!(run.begin_request());
+        assert!(run.enter_request_hook());
+        assert!(run.request_ready());
+    }
+
+    #[test]
+    fn rejection_while_the_pre_send_hook_holds_the_request_cancels_it() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert!(run.begin_request());
+        assert!(run.enter_request_hook());
+        let (completion, abort) = run.decide(epoch, outcome("held"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(abort);
+        assert!(!run.enter_request_hook());
+        assert!(!run.request_ready());
+    }
+
+    #[test]
+    fn rejection_after_a_completed_request_lets_the_winner_start_the_next_one() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert!(run.begin_request());
+        assert!(run.request_ready());
+        run.end_request();
+        let (completion, abort) = run.decide(epoch, outcome("between requests"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(!abort);
+        assert!(run.begin_request());
+        assert!(run.enter_request_hook());
+        assert!(run.request_ready());
+    }
+
+    #[test]
+    fn rejection_after_the_request_was_ready_aborts_the_transport() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert!(run.begin_request());
+        assert!(run.request_ready());
+        let (completion, abort) = run.decide(epoch, outcome("in-flight"));
+        assert_eq!(completion, PrintCompletion::Rejected);
+        assert!(abort);
     }
 
     #[test]

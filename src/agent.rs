@@ -5361,7 +5361,7 @@ impl Agent {
                 // the winner's lifetime happen in one critical section. The
                 // reader therefore observes a result only after this decision,
                 // and a stale invocation never aborts an unrelated run.
-                if state.complete(epoch, result) == crate::events::PrintCompletion::Rejected {
+                if state.decide(epoch, result).1 {
                     cancel.abort();
                 }
             });

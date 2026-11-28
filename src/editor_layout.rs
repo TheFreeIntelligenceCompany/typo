@@ -7,7 +7,7 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Widgets {
     pub suggestions: Vec<String>,
     pub editor: Option<Vec<String>>,
@@ -16,6 +16,17 @@ pub struct Widgets {
     below: Vec<String>,
 }
 impl Widgets {
+    /// A copy with extra rows placed above the existing ones. A live turn uses
+    /// this for its streamed tail, working line and pending queue.
+    pub fn prepend_above(&self, rows: Vec<String>) -> Self {
+        Self {
+            suggestions: self.suggestions.clone(),
+            editor: self.editor.clone(),
+            editor_cursor: self.editor_cursor,
+            above: rows.into_iter().chain(self.above.iter().cloned()).collect(),
+            below: self.below.clone(),
+        }
+    }
     /// Build the widget rows. `default_footer` is the built-in footer; a
     /// extension footer (even an empty one) suppresses both it and extension
     /// statuses, matching Pi's `FooterComponent` replacement semantics.
@@ -198,6 +209,10 @@ impl Layout {
 
     pub fn row_count(&self) -> usize {
         self.rows.len()
+    }
+
+    pub fn row_ranges(&self) -> &[std::ops::Range<usize>] {
+        &self.rows
     }
 
     pub fn at_top(&self) -> bool {

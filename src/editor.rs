@@ -311,6 +311,13 @@ fn apply_changes(
                 ));
                 before.push_str(&pastes.insert(text));
             }
+            EditorChange::Restore { text, cursor } => {
+                undo.push((
+                    std::mem::replace(before, text[..cursor].into()),
+                    std::mem::replace(after, text[cursor..].into()),
+                    PasteUndo::Restore(std::mem::take(pastes)),
+                ));
+            }
             _ => {}
         }
     }
@@ -318,6 +325,11 @@ fn apply_changes(
 
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
+    /// Live-turn hooks: while a model turn runs the editor keeps the console
+    /// and hands streamed output to the turn for placement above the frame.
+    turn: Option<crate::turn_input::Hooks>,
+    /// Set when the submission came from Alt+Enter (a follow-up, not a steer).
+    pub(crate) submitted_follow_up: bool,
     term: Terminal,
     pub commands: crate::editor_completion::Catalog,
     widget_host: Option<std::sync::Arc<crate::extensions::Host>>,
@@ -344,6 +356,11 @@ impl Editor {
         frame: &crate::editor_layout::Frame,
         source: &str,
     ) -> std::io::Result<()> {
+        if self.turn.is_some() {
+            // A live turn renders the queued message in its own rows. Printing
+            // the prompt here would duplicate the injected user message.
+            return frame.clear(&mut self.term.output);
+        }
         if let Some(markdown) = &self.markdown
             && !source.starts_with(['/', '!'])
         {
@@ -360,6 +377,8 @@ impl Editor {
             term: Terminal::open(mode)?,
             commands: Default::default(),
             markdown: None,
+            turn: None,
+            submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
             completion_pending: false,
@@ -381,6 +400,75 @@ impl Editor {
 
     pub fn set_padding_x(&mut self, padding_x: usize) {
         self.padding_x = padding_x;
+    }
+
+    /// Attach (or detach) the live-turn hooks that let a running model turn
+    /// keep the prompt interactive.
+    pub(crate) fn set_turn(&mut self, turn: Option<crate::turn_input::Hooks>) {
+        self.term.live_reader = turn.is_some();
+        self.turn = turn;
+        self.submitted_follow_up = false;
+    }
+
+    pub(crate) fn turn_key_label<'a>(&'a self, key: Key, fallback: &'a str) -> &'a str {
+        self.term.key_label(key, fallback)
+    }
+
+    /// Raw console handle for output that belongs to a live turn rather than
+    /// the prompt frame.
+    pub(crate) fn raw_output(&mut self) -> &mut dyn std::io::Write {
+        &mut self.term.output
+    }
+
+    /// Rows the live turn owns above the prompt: the unterminated streamed
+    /// line, the working line, and the pending message queue.
+    fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
+        self.turn
+            .as_ref()
+            .map(|turn| turn.rows(width, height))
+            .unwrap_or_default()
+    }
+
+    /// Draw the prompt frame, keeping a live turn's rows and streamed output in
+    /// the right order: streamed lines first, then the turn rows, then the
+    /// prompt and its widgets.
+    fn draw_draft(
+        &mut self,
+        text: &str,
+        cursor: usize,
+        pastes: &Pastes,
+        frame: &mut crate::editor_layout::Frame,
+        widgets: Option<&crate::editor_layout::Widgets>,
+    ) -> std::io::Result<()> {
+        if let Some(turn) = self.turn.clone()
+            && turn.needs_flush()
+        {
+            frame.clear(&mut self.term.output)?;
+            let bytes = turn.take_output();
+            self.term.output.write_all(&bytes)?;
+            *frame = crate::editor_layout::Frame::default();
+        }
+        let width = self.layout_width();
+        let extra = self.turn_rows(self.term.width, self.term.height);
+        let widgets = widgets.unwrap_or(&self.widgets);
+        let combined;
+        let widgets = if extra.is_empty() {
+            widgets
+        } else {
+            combined = widgets.prepend_above(extra);
+            &combined
+        };
+        crate::editor_layout::Layout::new(text, cursor, width, pastes).draw(
+            text,
+            cursor,
+            self.term.width,
+            self.term.height,
+            widgets,
+            self.padding_x,
+            frame,
+            &mut self.term.output,
+        )?;
+        Ok(())
     }
 
     fn layout_width(&self) -> usize {
@@ -596,6 +684,25 @@ impl Editor {
                 if shutdown_requested() {
                     return Ok(Key::Eof);
                 }
+                if let Some(turn) = editor.turn.clone() {
+                    if turn.finished() {
+                        return Ok(Key::Eof);
+                    }
+                    // An extension dialog reads the console itself; stay out of
+                    // its way until it closes, then repaint once.
+                    if turn.blocked() {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        continue;
+                    }
+                    if turn.needs_redraw() {
+                        // A fast continuous stream must still yield to a pending
+                        // key before requesting another frame.
+                        if let Some(key) = editor.term.poll_key()? {
+                            return Ok(turn.intercept(key));
+                        }
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
+                }
                 if editor.hide_viewport_scrollbar_if_due() {
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
@@ -634,7 +741,8 @@ impl Editor {
                 }
                 let interval = if editor.completion_pending {
                     Duration::from_millis(20)
-                } else if editor.widget_host.is_some()
+                } else if editor.turn.is_some()
+                    || editor.widget_host.is_some()
                     || warming
                     || editor.viewport_hide_pending().is_some()
                 {
@@ -645,7 +753,10 @@ impl Editor {
                     return editor.term.key();
                 };
                 if let Some(key) = editor.term.wait_key(interval)? {
-                    return Ok(key);
+                    return Ok(match &editor.turn {
+                        Some(turn) => turn.intercept(key),
+                        None => key,
+                    });
                 }
                 if editor.completion_pending {
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -735,21 +846,22 @@ impl Editor {
         self.widgets.suggestions.clear();
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
         self.refresh_widgets();
-        let width = self.layout_width();
-        let layout = crate::editor_layout::Layout::new(&before, before.len(), width, &pastes);
-        layout.draw(
-            &before,
-            before.len(),
-            self.term.width,
-            self.term.height,
-            &self.widgets,
-            self.padding_x,
-            &mut frame,
-            &mut self.term.output,
-        )?;
+        self.draw_draft(&format!("{before}{after}"), before.len(), &pastes, &mut frame, None)?;
         loop {
             self.term.menu_visible = menu.visible();
             self.completion_pending = menu.pending();
+            if let Some(turn) = self.turn.clone() {
+                // Extension draft edits and the cursor stay live mid-turn.
+                let changes = turn.sync_draft(
+                    pastes.expand(&before),
+                    pastes.expand(&after),
+                );
+                if !changes.is_empty() {
+                    apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
+                    index = self.history.len();
+                    preferred = None;
+                }
+            }
             let mut captured_paste = None;
             self.term.editor_input = self.widgets.editor.as_ref().map(|_| Vec::new());
             // Windows console output uses buffered stdout.
@@ -990,18 +1102,16 @@ impl Editor {
                 Key::Enter | Key::Edit(EditKey::FollowUp) => {
                     if !self.widgets.is_empty() {
                         let text = format!("{before}{after}");
-                        crate::editor_layout::Layout::new(&text, before.len(), width, &pastes)
-                            .draw(
-                                &text,
-                                before.len(),
-                                self.term.width,
-                                self.term.height,
-                                &Default::default(),
-                                self.padding_x,
-                                &mut frame,
-                                &mut self.term.output,
-                            )?;
+                        let empty = crate::editor_layout::Widgets::default();
+                        self.draw_draft(
+                            &text,
+                            before.len(),
+                            &pastes,
+                            &mut frame,
+                            Some(&empty),
+                        )?;
                     }
+                    self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);
                     if !pastes.0.is_empty() {
                         before = pastes.expand(&before);
@@ -1020,7 +1130,14 @@ impl Editor {
                     self.add_history(&before);
                     return Ok(Some(before));
                 }
-                Key::Eof => return Ok(None),
+                Key::Eof => {
+                    if self.turn.is_some() {
+                        // The idle editor starts a fresh frame; erase the one
+                        // this read still owns instead of leaving its rows.
+                        frame.clear(&mut self.term.output)?;
+                    }
+                    return Ok(None);
+                }
                 Key::Delete if before.is_empty() && after.is_empty() => {
                     return Ok(None);
                 }
@@ -1359,16 +1476,7 @@ impl Editor {
             {
                 frame = crate::editor_layout::Frame::default();
             }
-            layout.draw(
-                &text,
-                before.len(),
-                self.term.width,
-                self.term.height,
-                &self.widgets,
-                self.padding_x,
-                &mut frame,
-                &mut self.term.output,
-            )?;
+            self.draw_draft(&text, before.len(), &pastes, &mut frame, None)?;
         }
     }
 }

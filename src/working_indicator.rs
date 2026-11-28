@@ -23,6 +23,11 @@ struct State {
     next: Instant,
     index: usize,
     worker: bool,
+    /// The prompt editor owns the console and paints this line itself.
+    framed: bool,
+    /// Streamed bytes waiting for the frame owner to place them above itself.
+    queued: Vec<u8>,
+    since: Instant,
 }
 impl Default for State {
     fn default() -> Self {
@@ -41,6 +46,9 @@ impl Default for State {
             next: Instant::now(),
             index: 0,
             worker: false,
+            framed: false,
+            queued: Vec::new(),
+            since: Instant::now(),
         }
     }
 }
@@ -56,8 +64,37 @@ fn clear(state: &mut State, out: &mut impl Write) -> io::Result<()> {
 fn eligible(s: &State) -> bool {
     s.active && s.visible && s.dialogs == 0 && !s.partial_line
 }
+fn turn_line(s: &State) -> Option<String> {
+    if !eligible(s) {
+        return None;
+    }
+    let frame = if s.frames.len() > 1 {
+        let elapsed = s.since.elapsed().as_nanos();
+        let interval = s.interval.as_nanos().max(1);
+        s.frames.get((elapsed / interval) as usize % s.frames.len())
+    } else {
+        s.frames.first()
+    }
+    .map(String::as_str)
+    .unwrap_or("");
+    let (mut start, mut end) = (s.style.0.as_str(), s.style.1.as_str());
+    if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+        start = "";
+        end = "";
+    }
+    let message = format!("{start}{}{end}", s.message);
+    let text = if frame.is_empty() {
+        message
+    } else if s.verbatim {
+        format!("{frame} {message}")
+    } else {
+        format!("{start}{frame}{end} {message}")
+    };
+    let width = crate::interactive::terminal_width().saturating_sub(1);
+    let line = crate::editor_layout::status_line(&text, width);
+    (!line.is_empty()).then_some(line)
+}
 fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
-    clear(s, out)?;
     let frame = s.frames.get(s.index).map(String::as_str).unwrap_or("");
     if s.embedded {
         crate::terminal::publish_working_frame(
@@ -67,26 +104,13 @@ fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
             s.verbatim,
         );
     }
-    if eligible(s) {
-        let (mut start, mut end) = (s.style.0.as_str(), s.style.1.as_str());
-        if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
-            start = "";
-            end = "";
-        }
-        let message = format!("{start}{}{end}", s.message);
-        let text = if frame.is_empty() {
-            message
-        } else if s.verbatim {
-            format!("{frame} {message}")
-        } else {
-            format!("{start}{frame}{end} {message}")
-        };
-        let width = crate::interactive::terminal_width().saturating_sub(1);
-        let line = crate::editor_layout::status_line(&text, width);
-        if !line.is_empty() {
-            write!(out, "{line}\r")?;
-            s.drawn = true;
-        }
+    if s.framed {
+        return Ok(());
+    }
+    clear(s, out)?;
+    if let Some(line) = turn_line(s) {
+        write!(out, "{line}\r")?;
+        s.drawn = true;
     }
     out.flush()
 }
@@ -126,6 +150,7 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
     s.active = active;
     s.partial_line = false;
     s.index = 0;
+    s.since = Instant::now();
     s.next = Instant::now() + s.interval;
     animate(&mut s);
     wake.notify_all();
@@ -202,12 +227,56 @@ pub(crate) fn dialog(open: bool) -> io::Result<()> {
     }
     Ok(())
 }
+/// Hand the console to the prompt editor for the duration of a turn. Streamed
+/// output is queued instead of written so the frame owner can place it above
+/// its own rows. Returns the bytes queued while the frame had no owner.
+pub(crate) fn framed(framed: bool) -> Vec<u8> {
+    let (lock, wake) = &*INDICATOR;
+    let mut s = lock.lock().unwrap();
+    s.framed = framed;
+    s.drawn = false;
+    s.partial_line = false;
+    s.since = Instant::now();
+    wake.notify_all();
+    std::mem::take(&mut s.queued)
+}
+/// The working line for a frame owner, or `None` when the indicator is hidden.
+pub(crate) fn turn_line_frame() -> Option<String> {
+    let (lock, _) = &*INDICATOR;
+    let s = lock.lock().unwrap();
+    s.framed.then(|| turn_line(&s)).flatten()
+}
+pub(crate) fn turn_interval() -> Duration {
+    let (lock, _) = &*INDICATOR;
+    lock.lock().unwrap().interval
+}
+pub(crate) fn take_output() -> Vec<u8> {
+    let (lock, _) = &*INDICATOR;
+    let mut s = lock.lock().unwrap();
+    std::mem::take(&mut s.queued)
+}
+pub(crate) fn pending_output() -> bool {
+    let (lock, _) = &*INDICATOR;
+    !lock.lock().unwrap().queued.is_empty()
+}
+pub(crate) fn open_dialogs() -> usize {
+    let (lock, _) = &*INDICATOR;
+    lock.lock().unwrap().dialogs
+}
 pub(crate) fn output(bytes: &[u8]) -> io::Result<()> {
     if bytes.is_empty() {
         return Ok(());
     }
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();
+    if s.framed {
+        s.queued.extend_from_slice(bytes);
+        if s.active {
+            s.partial_line = !bytes.ends_with(b"\n");
+        }
+        wake.notify_all();
+        return Ok(());
+    }
     let mut out = io::stdout().lock();
     clear(&mut s, &mut out)?;
     out.write_all(bytes)?;

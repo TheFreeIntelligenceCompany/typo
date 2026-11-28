@@ -1249,6 +1249,8 @@ pub fn run(
     let mut input = io::stdin().lock();
     let mut initial = prompts.into_iter();
     let mut decisions = TrustDecisions::new();
+    // A command submitted mid-turn runs as soon as the turn is over.
+    let mut pending_commands = std::collections::VecDeque::<String>::new();
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
         agent.run_triggered_messages(&mut sink)?;
         if agent.prompt_resources.resolved_project_trust {
@@ -1256,7 +1258,8 @@ pub fn run(
                 .entry(agent.settings.shell.cwd.clone())
                 .or_insert(agent.prompt_resources.trusted);
         }
-        let line = match initial.next() {
+        let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
+        let line = match initial_prompt {
             Some(prompt) => prompt,
             None => {
                 #[cfg(not(any(unix, windows)))]
@@ -1264,7 +1267,7 @@ pub fn run(
                     let mut draft = String::new();
                     for change in sink.take_editor_changes() {
                         match change {
-                            crate::events::EditorChange::Set(text) => draft = text,
+                            crate::events::EditorChange::Set(text) | crate::events::EditorChange::Restore { text, .. } => draft = text,
                             crate::events::EditorChange::Paste(text) => draft.push_str(&text),
                         }
                     }
@@ -1292,7 +1295,10 @@ pub fn run(
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
                 #[cfg(any(unix, windows))]
-                let edited = editor.read(
+                let edited = if let Some(command) = pending_commands.pop_front() {
+                    Some(command)
+                } else {
+                    editor.read(
                     sink.take_editor_changes(),
                     &agent.settings.external_editor.clone(),
                     || sink.shutdown_requested() || crate::terminal::process_signal() != 0,
@@ -1465,12 +1471,17 @@ pub fn run(
                                     eprintln!("{}", printable(&error.to_string()));
                                 }
                             }
+                            // No turn is running, so there is nothing to abort;
+                            // queued messages only exist inside a live turn.
+                            crate::terminal::EditorEvent::AbortTurn
+                            | crate::terminal::EditorEvent::Dequeue => {}
                         }
                         #[cfg(any(unix, windows))]
                         editor.set_footer(crate::footer::Footer::from_agent(&agent));
                         sink.take_editor_changes()
                     },
-                )?;
+                    )?
+                };
                 #[cfg(not(any(unix, windows)))]
                 let edited = {
                     let mut line = String::new();
@@ -1564,7 +1575,28 @@ pub fn run(
         sink.hide_thinking = agent.settings.hide_thinking;
         sink.transcript_display = agent.settings.transcript_display.clone();
         sink.set_transcript_renderers(&agent);
-        if let Err(e) = agent.prompt(line, std::mem::take(&mut images), &mut sink) {
+        // Upstream resets the abort controller for every prompt, so a turn
+        // escaped earlier must not poison this one.
+        sink.cancel = Default::default();
+        #[cfg(unix)]
+        {
+            *signal_cancel.lock().unwrap() = sink.cancel.clone();
+        }
+        let images = std::mem::take(&mut images);
+        #[cfg(any(unix, windows))]
+        let result = match agent.handle_prompt_command(&line, &mut sink) {
+            // Local commands can open selectors and use the terminal on the current thread.
+            Ok(true) => Ok(String::new()),
+            Err(error) => Err(error),
+            Ok(false) => crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, images)
+                .and_then(|turn| {
+                    pending_commands.extend(turn.commands);
+                    turn.result
+                }),
+        };
+        #[cfg(not(any(unix, windows)))]
+        let result = agent.prompt(line, images, &mut sink);
+        if let Err(e) = result {
             sink.set_terminal_progress(false)?;
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;

@@ -4522,14 +4522,8 @@ impl Agent {
         }
     }
 
-    fn submit_prompt(
-        &mut self,
-        prompt: crate::rpc::Prompt,
-        source: &str,
-        expand: bool,
-        sink: &mut Events,
-    ) -> Result<String, Error> {
-        if expand && let Some((name, args)) = self.extensions.commands.resolve(&prompt.0) {
+    pub(crate) fn handle_prompt_command(&mut self, text: &str, sink: &mut Events) -> Result<bool, Error> {
+        if let Some((name, args)) = self.extensions.commands.resolve(text) {
             let context = self.extension_context(sink)?;
             let commands = self.extensions.commands.clone();
             commands.invoke(
@@ -4540,22 +4534,33 @@ impl Agent {
                 |event| sink.emit(event),
                 &mut |selection| self.handle_extension_action(selection, sink),
             )?;
-            return Ok(String::new());
+            return Ok(true);
         }
-        if expand
-            && self.prompt_resources.providers.llama
-            && crate::llama::handles_command(&prompt.0)
+        if self.prompt_resources.providers.llama
+            && crate::llama::handles_command(text)
         {
             eprintln!("/llama is available in interactive mode");
-            return Ok(String::new());
+            return Ok(true);
         }
-        if expand
-            && let Some(args) = crate::mcp::command_arguments(&prompt.0)
+        if let Some(args) = crate::mcp::command_arguments(text)
             && let Some((_, status)) = self.mcp_command(args, sink)?
         {
             if !status.is_empty() {
                 eprintln!("{status}");
             }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn submit_prompt(
+        &mut self,
+        prompt: crate::rpc::Prompt,
+        source: &str,
+        expand: bool,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        if expand && self.handle_prompt_command(&prompt.0, sink)? {
             return Ok(String::new());
         }
         let Some((text, images)) =

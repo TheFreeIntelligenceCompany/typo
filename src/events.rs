@@ -24,15 +24,20 @@ pub(crate) fn content_end(kind: &str, index: usize, block: &Value) -> Value {
 pub enum EditorChange {
     Set(String),
     Paste(String),
+    /// Replace the draft and place the cursor, keeping the text a live turn
+    /// has already shown in its frame.
+    Restore { text: String, cursor: usize },
 }
 #[derive(Default)]
-struct Draft {
-    before: String,
-    after: String,
-    changes: Vec<EditorChange>,
+pub(crate) struct Draft {
+    pub(crate) before: String,
+    pub(crate) after: String,
+    pub(crate) changes: Vec<EditorChange>,
 }
 #[derive(Default)]
 struct ProgressIndicator {
+    frame_owned: bool,
+    pending_clear: bool,
     worker: Option<(std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>)>,
 }
 
@@ -74,6 +79,12 @@ impl ProgressIndicator {
     fn set(&mut self, active: bool) -> io::Result<()> {
         if !active {
             self.stop();
+            if self.frame_owned {
+                self.pending_clear = true;
+                return Ok(());
+            }
+        } else if std::mem::take(&mut self.pending_clear) {
+            Self::display(false)?;
         }
         Self::display(active)?;
         if active && self.worker.is_none() {
@@ -109,8 +120,8 @@ pub struct Events {
     transcript: Option<std::sync::Mutex<crate::interactive::transcript::Live>>,
     pub hide_thinking: bool,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
-    shutdown_requested: std::sync::atomic::AtomicBool,
-    draft: std::sync::Mutex<Draft>,
+    shutdown_requested: Arc<std::sync::atomic::AtomicBool>,
+    draft: Arc<std::sync::Mutex<Draft>>,
     progress: std::sync::Mutex<Option<ProgressIndicator>>,
     usage: Mutex<Value>,
     message_updates: Option<MessageUpdates>,
@@ -195,6 +206,14 @@ impl Events {
         draft.before = before;
         draft.after = after;
     }
+    /// A handle a live turn keeps while it owns the editor, so extension draft
+    /// edits and the cursor stay live even though the turn holds `Events`.
+    pub(crate) fn draft_handle(&self) -> Arc<std::sync::Mutex<Draft>> {
+        Arc::clone(&self.draft)
+    }
+    pub(crate) fn shutdown_handle(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.shutdown_requested)
+    }
     pub fn edit_draft(&self, change: EditorChange) {
         let mut draft = self.draft.lock().unwrap();
         match &change {
@@ -203,6 +222,10 @@ impl Events {
                 draft.after.clear();
             }
             EditorChange::Paste(text) => draft.before.push_str(text),
+            EditorChange::Restore { text, cursor } => {
+                draft.before = text[..*cursor].into();
+                draft.after = text[*cursor..].into();
+            }
         }
         draft.changes.push(change);
     }
@@ -216,6 +239,16 @@ impl Events {
     pub fn configure_terminal_progress(&self, enabled: bool) {
         *self.progress.lock().unwrap() = enabled.then(ProgressIndicator::default);
     }
+    pub(crate) fn frame_terminal_progress(&self, owned: bool) -> io::Result<()> {
+        if let Some(progress) = self.progress.lock().unwrap().as_mut() {
+            progress.frame_owned = owned;
+            if !owned && std::mem::take(&mut progress.pending_clear) {
+                ProgressIndicator::display(false)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn set_terminal_progress(&self, active: bool) -> io::Result<()> {
         if let Some(indicator) = self.progress.lock().unwrap().as_mut() {
             indicator.set(active)?;

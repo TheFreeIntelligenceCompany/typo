@@ -13,6 +13,9 @@ import tempfile
 import termios
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
+from pty_cells import Screen
+
 plugin = r'''import fs from "node:fs";
 import {createAssistantMessageEventStream} from "@earendil-works/pi-ai";
 const wait=async(name)=>{while(!fs.existsSync(name))await new Promise(r=>setTimeout(r,10));};
@@ -92,17 +95,25 @@ for mode in ["regular", "fullscreen"]:
                                 env=dict(os.environ, HOME=folder, PI_CODING_AGENT_DIR=folder, NO_COLOR="1"),
                                 cwd=folder, stdin=s, stdout=s, stderr=s)
         buf=bytearray()
+        screen=Screen(72,24)
+        def read_output():
+            chunk = os.read(m,32768)
+            screen.feed(chunk)
+            if any("DeltaOneDeltaTwo" in row["text"] for row in screen.snapshot()):
+                saw_joined_stream[0]=True
+            buf.extend(chunk)
+        saw_joined_stream=[False]
         def expect(marker):
             deadline=time.monotonic()+60
             while marker not in buf:
                 assert select.select([m],[],[],max(0,deadline-time.monotonic()))[0],(mode,marker,buf[-1400:])
-                buf.extend(os.read(m,32768))
+                read_output()
             i=buf.index(marker)+len(marker)
             seen=bytes(buf[:i]);del buf[:i];return seen
         def quiet(forbidden):
             until=time.monotonic()+0.22
             while time.monotonic()<until and select.select([m],[],[],max(0,until-time.monotonic()))[0]:
-                buf.extend(os.read(m,32768))
+                read_output()
             assert forbidden not in buf,(mode,forbidden,buf)
         try:
             expect(b"\x1b[7m \x1b[0m")
@@ -127,7 +138,8 @@ for mode in ["regular", "fullscreen"]:
             expect(b"DeltaOne")
             quiet(b"Working")
             (root/"finish").touch()
-            assert expect(b"DeltaTwo")==b"DeltaTwo"
+            expect(b"DeltaTwo")
+            assert saw_joined_stream[0], (mode, screen.snapshot())
             expect(b"\x1b[7m \x1b[0m")
             quiet(b"Working")
             os.write(m,b"/quit\r")

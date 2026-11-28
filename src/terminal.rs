@@ -91,7 +91,38 @@ pub(crate) fn set_input_host(host: Option<std::sync::Arc<crate::extensions::Host
         .unwrap_or_default();
 }
 
+// A popup may open on the model thread while the prompt thread is waiting for
+// a readable terminal. Discard that readiness if focus changed in the meantime.
+static FOCUS_GENERATION: Mutex<u64> = Mutex::new(0);
+
+fn dialog_focus(open: bool) -> io::Result<()> {
+    let mut generation = FOCUS_GENERATION.lock().unwrap();
+    *generation = generation.wrapping_add(1);
+    crate::working_indicator::dialog(open)
+}
+
+pub(crate) struct ParentTerminal {
+    mode: Option<Mode>,
+    original: Option<InputMode>,
+}
+
+impl ParentTerminal {
+    pub(crate) fn capture() -> Self {
+        Self {
+            mode: MODES.with_borrow(|modes| modes.last().copied()),
+            original: ORIGINAL_INPUT.with_borrow(Clone::clone),
+        }
+    }
+
+    pub(crate) fn enter_turn_thread(self) {
+        MODES.with_borrow_mut(|modes| modes.extend(self.mode));
+        ORIGINAL_INPUT.with_borrow_mut(|original| *original = self.original);
+        HAS_LIVE_EDITOR.set(true);
+    }
+}
+
 thread_local! {
+    static HAS_LIVE_EDITOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODES: RefCell<Vec<Mode>> = const { RefCell::new(Vec::new()) };
     static ORIGINAL_INPUT: RefCell<Option<InputMode>> = const { RefCell::new(None) };
 }
@@ -246,6 +277,7 @@ impl TerminalInput {
 }
 
 pub(crate) struct Terminal {
+    pub(crate) live_reader: bool,
     bindings: crate::keybindings::Bindings,
     pub menu_visible: bool,
     pub menu_action: Option<Key>,
@@ -294,6 +326,9 @@ enum NextInput {
 #[cfg(any(unix, windows))]
 impl BashInput {
     pub fn active() -> Result<Option<Self>, Error> {
+        if HAS_LIVE_EDITOR.get() {
+            return Ok(None);
+        }
         let Some(mode @ (Mode::InlineEditor | Mode::FullscreenEditor)) =
             MODES.with_borrow(|modes| modes.last().copied())
         else {
@@ -471,6 +506,7 @@ impl Terminal {
             .dimensions()
             .unwrap_or_else(crate::interactive::fallback_terminal_dimensions);
         Self {
+            live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
             menu_action: None,
@@ -494,6 +530,7 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
             menu_action: None,
@@ -573,7 +610,7 @@ impl Terminal {
             ORIGINAL_INPUT.with_borrow_mut(|slot| *slot = Some(original));
         }
         if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
-            crate::working_indicator::dialog(true)?;
+            dialog_focus(true)?;
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
             write!(self.output, "\x1b[?1049h")?;
@@ -793,12 +830,16 @@ impl Terminal {
                 return Ok(NextInput::Resize);
             }
             let now = Self::now_micros();
-            let due = {
+            let (due, generation) = {
+                let focus = self.live_reader.then(|| FOCUS_GENERATION.lock().unwrap());
+                if focus.is_some() && crate::working_indicator::open_dialogs() > 0 {
+                    return Ok(NextInput::Idle);
+                }
                 let mut input = self.input.lock().unwrap();
                 if let Some(event) = input.next(now) {
                     return Ok(event);
                 }
-                input.deadline()
+                (input.deadline(), focus.map(|generation| *generation))
             };
             let mut wait = Duration::from_millis(100);
             let mut expired = false;
@@ -815,6 +856,10 @@ impl Terminal {
             // A zero timeout is still one non-blocking read, so `poll_key` can
             // consume already-available bytes before reporting no input.
             if self.wait_input(wait)? {
+                let focus = generation.map(|_| FOCUS_GENERATION.lock().unwrap());
+                if focus.as_deref().copied() != generation {
+                    return Ok(NextInput::Idle);
+                }
                 self.read_transport(Self::now_micros())?;
             } else if expired {
                 return Ok(NextInput::Idle);
@@ -940,6 +985,9 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         b"Z" if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::CycleThinking)),
         b"1;3A" if mode == Mode::ScopedModels => Key::ModelReorder(true),
         b"1;3B" if mode == Mode::ScopedModels => Key::ModelReorder(false),
+        b"1;3A" if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::App(EditorEvent::Dequeue))
+        }
         b"A" => Key::Up,
         b"B" => Key::Down,
         b"C" => Key::Right,
@@ -1158,6 +1206,9 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
                 Key::Edit(EditKey::FollowUp)
             }
             (2, 13 | 57414) => Key::Edit(EditKey::Newline),
+            (2, 57352 | 57419) if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+                Key::Edit(EditKey::App(EditorEvent::Dequeue))
+            }
             (4, 57354 | 57421) => Key::PageUp,
             (4, 57355 | 57422) => Key::PageDown,
             (4, 57356 | 57423) => Key::Home,
@@ -1225,7 +1276,7 @@ impl Terminal {
             #[cfg(unix)]
             Self::restore_input(&self.file, &self.restore)?;
             if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
-                crate::working_indicator::dialog(false)?;
+                dialog_focus(false)?;
             }
         }
         Ok(())
@@ -1253,6 +1304,10 @@ pub enum EditorEvent {
     CycleThinking,
     Redraw,
     CycleModel(crate::model_scope::Direction),
+    /// Alt+Up: move queued messages back into the prompt.
+    Dequeue,
+    /// Escape while a turn is streaming: abort it, restoring the queue.
+    AbortTurn,
 }
 
 #[derive(Clone, Copy, PartialEq)]

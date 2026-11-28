@@ -143,6 +143,7 @@ const RESERVED: &[(&str, &[&str])] = &[
     ("app.editor.external", &["ctrl+g"]),
     ("app.message.copy", &["ctrl+x"]),
     ("app.message.followUp", &["alt+enter"]),
+    ("app.message.dequeue", &["alt+up"]),
     ("tui.input.submit", &["enter"]),
     ("tui.select.confirm", &["enter"]),
     ("tui.select.cancel", &["escape", "ctrl+c"]),
@@ -205,6 +206,10 @@ impl Bindings {
                 Key::Edit(Edit::App(EditorEvent::ExpandTools)),
             ));
             actions.push(("app.message.followUp", Key::Edit(Edit::FollowUp)));
+            actions.push((
+                "app.message.dequeue",
+                Key::Edit(Edit::App(EditorEvent::Dequeue)),
+            ));
             actions.push((
                 "app.thinking.toggle",
                 Key::Edit(Edit::App(EditorEvent::ToggleThinking)),
@@ -433,6 +438,11 @@ impl Bindings {
                     (Key::Enter, "Enter", "Send message"),
                     (Key::Edit(Edit::Newline), "Shift+Enter / Ctrl+J", "New line"),
                     (Key::Edit(Edit::FollowUp), "Alt+Enter", "Submit when idle"),
+                    (
+                        Key::Edit(Edit::App(EditorEvent::Dequeue)),
+                        "Alt+Up",
+                        "Restore queued messages",
+                    ),
                     (
                         Key::WordErase,
                         "Ctrl+W / Alt+Backspace",

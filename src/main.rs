@@ -71,6 +71,8 @@ mod session_message;
 mod session_picker;
 mod session_tree;
 mod startup_session;
+#[cfg(any(unix, windows))]
+mod turn_input;
 mod xai_oauth;
 #[cfg(not(any(unix, windows)))]
 mod session_picker {

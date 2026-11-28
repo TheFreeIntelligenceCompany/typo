@@ -123,6 +123,13 @@ pub struct Queues {
     pub(crate) deferred_custom: Vec<Value>,
 }
 impl Queues {
+    /// A queue for one live turn, starting with the session's delivery modes.
+    pub(crate) fn with_modes(modes: QueueModes) -> Self {
+        Self {
+            modes,
+            ..Default::default()
+        }
+    }
     pub fn has_messages(&self) -> bool {
         !self.steer.is_empty() || !self.follow.is_empty()
     }
@@ -152,6 +159,21 @@ impl Queues {
         let mut d = self.data();
         d["type"] = "queue_update".into();
         d
+    }
+    /// Rendered queue rows for the live prompt frame: steering then follow-ups.
+    pub fn previews(&self) -> (Vec<String>, Vec<String>) {
+        (
+            self.steer.iter().map(|i| i.preview().to_owned()).collect(),
+            self.follow.iter().map(|i| i.preview().to_owned()).collect(),
+        )
+    }
+    /// Drain every queued message, steering first, for restoring to the editor.
+    pub fn restore(&mut self) -> Vec<String> {
+        let mut restored = Vec::new();
+        for queue in [&mut self.steer, &mut self.follow] {
+            restored.extend(queue.drain(..).map(|input| input.preview().to_owned()));
+        }
+        restored
     }
     pub(crate) fn push_custom(&mut self, message: Value, follow: bool) {
         let queue = if follow {

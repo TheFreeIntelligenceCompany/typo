@@ -49,6 +49,8 @@ const BUILTINS: &[(&str, &str)] = &[
 #[derive(Default)]
 pub struct Catalog {
     entries: Vec<(String, String)>,
+    /// Commands that run the moment they are submitted, even mid-turn.
+    immediate: Vec<String>,
     limit: usize,
     cwd: std::path::PathBuf,
     registry: Option<crate::catalog::ProviderRegistrations>,
@@ -64,6 +66,7 @@ impl Catalog {
             .iter()
             .map(|&(n, d)| (n.to_string(), d.to_string()))
             .collect();
+        let mut immediate: Vec<String> = BUILTINS.iter().map(|&(n, _)| n.to_string()).collect();
         let commands = agent.commands();
         for source in ["prompt", "extension", "skill"] {
             if source == "skill" && !agent.settings.skill_commands {
@@ -101,11 +104,15 @@ impl Catalog {
                         format!("{hint} — {description}")
                     };
                 }
+                if source == "extension" {
+                    immediate.push(name.into());
+                }
                 entries.push((name.into(), description));
             }
         }
         Self {
             entries,
+            immediate,
             limit: agent.settings.autocomplete_max_visible,
             cwd: agent.settings.shell.cwd.clone(),
             registry: Some(agent.prompt_resources.providers.clone()),
@@ -125,6 +132,20 @@ fn ranked<T>(
     crate::fuzzy::fuzzy_filter(entries, prefix, search).into_iter().map(item).collect()
 }
 impl Catalog {
+    /// Upstream handles built-in and extension commands before it looks at
+    /// whether the session is streaming, so they never join the steering
+    /// queue. Prompt and skill templates do, so they are not listed here.
+    pub(crate) fn immediate_command(&self, text: &str) -> bool {
+        if text.trim() == "/debug" {
+            return true; // Pi keeps this local command out of completion suggestions.
+        }
+        let Some(rest) = text.trim().strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split_whitespace().next().unwrap_or("");
+        !name.is_empty() && self.immediate.iter().any(|command| command == name)
+    }
+
     fn slash(&self, line: &str) -> Value {
         let Some(command) = line.trim_start().strip_prefix('/') else {
             return Value::Null;

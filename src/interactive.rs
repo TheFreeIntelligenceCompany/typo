@@ -1568,7 +1568,7 @@ pub fn run(
                                 editor.set_footer(crate::footer::Footer::from_agent(&agent));
                                 if fullscreen
                                     && let Err(e) =
-                                        editor.redraw_transcript(viewport_messages(&agent))
+                                        editor.redraw_transcript(viewport_messages(&agent, fullscreen))
                                 {
                                     eprintln!("{}", printable(&e.to_string()));
                                 }

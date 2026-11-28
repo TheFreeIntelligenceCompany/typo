@@ -182,7 +182,7 @@ pub(crate) fn execute_prepared(
     model: &JsonValue,
     resize: bool,
     shell: &crate::shell::Settings,
-    reservation: Option<crate::file_mutation::Reservation>,
+    reservation: Option<&crate::file_mutation::Reservation>,
 ) -> Result<JsonValue, Error> {
     if name == "edit" {
         return crate::edit::execute(&shell.cwd, args, cancel, reservation);
@@ -207,9 +207,13 @@ pub(crate) fn execute_prepared(
             let name = string(args, "path")?;
             let path = resolve_path(&shell.cwd, name)?;
             let content = string(args, "content")?;
+            let local;
             let reservation = match reservation {
                 Some(reservation) => reservation,
-                None => crate::file_mutation::reserve(&path)?,
+                None => {
+                    local = crate::file_mutation::reserve(&path)?;
+                    &local
+                }
             };
             reservation.wait();
             if cancel.aborted() {

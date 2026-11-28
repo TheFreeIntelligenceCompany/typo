@@ -2785,7 +2785,7 @@ impl Agent {
                     model.clone()
                 };
                 scope.spawn(move || {
-                    let mut reservation = reservation;
+                    // Notify the dispatcher before the next mutation of this file may finish.
                     if let Some(reservation) = &reservation {
                         reservation.wait();
                     }
@@ -2816,15 +2816,15 @@ impl Agent {
                             index,
                             &sender,
                             false,
-                            reservation.take(),
+                            reservation.as_ref(),
                         )
                     };
-                    drop(reservation);
                     let _ = sender.send(ParallelExtensionMessage::Done(
                         index,
                         result.map_err(|e| e.to_string()),
                         ran,
                     ));
+                    drop(reservation);
                 });
             }
             let mut completed = ordered.iter().filter(|result| result.is_some()).count();
@@ -3081,7 +3081,7 @@ impl Agent {
                         let resize = self.settings.resize_images;
                         let callable_tools = callable_tools.clone();
                         scope.spawn(move || {
-                            let mut reservation = reservation;
+                            // Notify the dispatcher before the next mutation of this file may finish.
                             if let Some(reservation) = &reservation {
                                 reservation.wait();
                             }
@@ -3112,15 +3112,15 @@ impl Agent {
                                     index,
                                     &sender,
                                     true,
-                                    reservation.take(),
+                                    reservation.as_ref(),
                                 )
                             };
-                            drop(reservation);
                             let _ = sender.send(ParallelExtensionMessage::Done(
                                 index,
                                 result.map_err(|e| e.to_string()),
                                 ran,
                             ));
+                            drop(reservation);
                         });
                     }
                     ParallelExtensionMessage::Action(action, reply) => {
@@ -3422,7 +3422,7 @@ impl Agent {
         index: usize,
         sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
         report_shell_start: bool,
-        reservation: Option<crate::file_mutation::Reservation>,
+        reservation: Option<&crate::file_mutation::Reservation>,
     ) -> Result<Value, Error> {
         if !matches!(name, "bash" | "powershell") {
             return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);

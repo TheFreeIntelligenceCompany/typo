@@ -279,7 +279,7 @@ FILTER = {
     "split-batches": {"queue": {"write", "edit-link"}},
     # Three nested calls finish concurrently, so intermediate snapshots carry
     # the completed subset in wall-clock order; only the last one is stable.
-    "nested-alias": {"queue": {"write", "script/1"}, "final_update": {"script"}},
+    "nested-alias": {"queue": {"write", "script/1", "script/2"}, "final_update": {"script"}},
     "prep-failure": {"queue": {"write-first", "write-second"}},
     "blocked-preparation": {"queue": {"edit"}},
     "hooks-transcript": {"updates": {"script"},
@@ -363,6 +363,8 @@ def run_json(binary, scenario):
             assert observed["sub"] == "sub-two", observed
             assert all(not error for _, error, _ in observed["ends"]), observed
         elif scenario == "nested-alias":
+            same_file = ["write", "script/1", "script/2"]
+            assert mutation_order(observed["ends"], same_file) == same_file, observed
             assert observed["target"] == "n2", observed
             assert all(not error for _, error, _ in observed["ends"]), observed
         elif scenario == "prep-failure":

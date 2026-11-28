@@ -253,14 +253,18 @@ pub fn execute(
     cwd: &std::path::Path,
     args: &Value,
     cancel: &Cancellation,
-    reservation: Option<crate::file_mutation::Reservation>,
+    reservation: Option<&crate::file_mutation::Reservation>,
 ) -> Result<Value, Error> {
     let path = args["path"].as_str().ok_or("Expected string field path")?;
     let edits = arguments(args)?;
     let target = crate::tools::resolve_path(cwd, path)?;
+    let local;
     let reservation = match reservation {
         Some(reservation) => reservation,
-        None => crate::file_mutation::reserve(&target)?,
+        None => {
+            local = crate::file_mutation::reserve(&target)?;
+            &local
+        }
     };
     reservation.wait();
     if cancel.aborted() {

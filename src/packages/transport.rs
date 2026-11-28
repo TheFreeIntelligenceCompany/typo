@@ -22,12 +22,44 @@ fn run(cmd: &mut Command) -> Result<String, Error> {
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
-fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
-    run(crate::process_env::command("git")
+fn git_command(cwd: &Path, args: &[&str]) -> Command {
+    let mut command = crate::process_env::command("git");
+    command
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(args))
+        .args(args);
+    command
 }
+fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
+    run(&mut git_command(cwd, args))
+}
+fn git_mutate(cwd: &Path, args: &[&str]) -> Result<(), Error> {
+    let mut command = git_command(cwd, args);
+    command.stdin(Stdio::null());
+    let status = command.status()?;
+    if status.success() {
+        return Ok(());
+    }
+    let code = status
+        .code()
+        .map_or_else(|| "null".to_owned(), |code| code.to_string());
+    Err(format!("Error: git {} failed with code {code}", args.join(" ")).into())
+}
+fn dependency_args(name: &str) -> &'static [&'static str] {
+    match name {
+        "bun" => &["install", "--omit=dev", "--omit=peer"],
+        "pnpm" => &[
+            "install",
+            "--prod",
+            "--config.auto-install-peers=false",
+            "--config.strict-peer-dependencies=false",
+            "--config.strict-dep-builds=false",
+        ],
+        "npm" => &["install", "--omit=dev", "--legacy-peer-deps"],
+        _ => &["install"],
+    }
+}
+
 pub(super) struct Npm {
     command: String,
     args: Vec<String>,
@@ -144,7 +176,7 @@ impl Npm {
         ignore(root)?;
         create(
             root.join("package.json"),
-            b"{\"name\":\"pi-extensions\",\"private\":true}\n",
+            b"{\n  \"name\": \"pi-extensions\",\n  \"private\": true\n}",
         )?;
         let mut args = vec!["install"];
         args.extend_from_slice(specs);
@@ -184,19 +216,7 @@ impl Npm {
     }
     fn deps(&self, dir: &Path) -> Result<(), Error> {
         if dir.join("package.json").is_file() {
-            let args: &[&str] = match self.name.as_str() {
-                "bun" => &["install", "--omit=dev", "--omit=peer"],
-                "pnpm" => &[
-                    "install",
-                    "--prod",
-                    "--config.auto-install-peers=false",
-                    "--config.strict-peer-dependencies=false",
-                    "--config.strict-dep-builds=false",
-                ],
-                "npm" => &["install", "--omit=dev", "--legacy-peer-deps"],
-                _ => &["install"],
-            };
-            self.mutate(dir, args)?;
+            self.mutate(dir, dependency_args(&self.name))?;
         }
         Ok(())
     }
@@ -225,10 +245,11 @@ impl Npm {
             .is_none_or(|latest| latest > version)
     }
     pub(super) fn legacy(&self, cwd: &Path, name: &str) -> Option<PathBuf> {
-        if self.name == "pnpm"
-            && let Ok(output) = self.run(cwd, &["list", "-g", "--depth", "0", "--json"])
-            && let Ok(entries) = json::parse(&output)
-        {
+        if self.name == "pnpm" {
+            let output = self
+                .run(cwd, &["list", "-g", "--depth", "0", "--json"])
+                .ok()?;
+            let entries = json::parse(&output).ok()?;
             for entry in entries.members() {
                 if let Some(path) = entry["dependencies"][name]["path"].as_str() {
                     let path = PathBuf::from(path);
@@ -318,7 +339,7 @@ fn repair_git_dependencies(target: &Path, npm: &Npm) -> Result<(), Error> {
 
 fn fetch_git_target(target: &Path, reference: Option<&str>) -> Result<String, Error> {
     if let Some(reference) = reference {
-        git(target, &["fetch", "origin", reference])?;
+        git_mutate(target, &["fetch", "origin", reference])?;
         return Ok("FETCH_HEAD".into());
     }
     let upstream = git(target, &["rev-parse", "--abbrev-ref", "@{upstream}"]).ok();
@@ -326,7 +347,7 @@ fn fetch_git_target(target: &Path, reference: Option<&str>) -> Result<String, Er
         if let Some(branch) = upstream.as_deref().and_then(|s| s.strip_prefix("origin/")) {
             (Some(branch.to_owned()), "@{upstream}")
         } else {
-            let _ = git(target, &["remote", "set-head", "origin", "-a"]);
+            let _ = git_mutate(target, &["remote", "set-head", "origin", "-a"]);
             git(target, &["rev-parse", "origin/HEAD"])?;
             let branch = git(
                 target,
@@ -340,14 +361,19 @@ fn fetch_git_target(target: &Path, reference: Option<&str>) -> Result<String, Er
         || "+HEAD:refs/remotes/origin/HEAD".to_owned(),
         |branch| format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"),
     );
-    git(
+    git_mutate(
         target,
         &["fetch", "--prune", "--no-tags", "origin", &refspec],
     )?;
     Ok(target_ref.into())
 }
 
-pub(super) fn git_install(target: &Path, source: &Source, npm: &Npm) -> Result<(), Error> {
+pub(super) fn git_install(
+    target: &Path,
+    source: &Source,
+    npm: &Npm,
+    git_root: Option<&Path>,
+) -> Result<(), Error> {
     let Source::Git {
         repo, reference, ..
     } = source
@@ -362,24 +388,20 @@ pub(super) fn git_install(target: &Path, source: &Source, npm: &Npm) -> Result<(
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
-        let mut random = [0; 16];
-        getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
-        let tmp = parent.join(format!(".pi-clone-{:032x}", u128::from_be_bytes(random)));
-        fs::create_dir(&tmp)?;
         let result = (|| {
-            git(
+            git_mutate(
                 parent,
-                &["clone", "--", repo, tmp.to_str().ok_or("Invalid Git path")?],
+                &["clone", repo, target.to_str().ok_or("Invalid Git path")?],
             )?;
             if let Some(reference) = reference {
-                git(&tmp, &["checkout", reference])?;
+                git_mutate(target, &["checkout", reference])?;
             }
-            npm.deps(&tmp)?;
-            fs::rename(&tmp, target)?;
+            npm.deps(target)?;
             Ok(())
         })();
         if result.is_err() {
-            let _ = fs::remove_dir_all(&tmp);
+            let _ = fs::remove_dir_all(target);
+            prune_empty_parents(target, git_root);
         }
         return result;
     }
@@ -393,11 +415,11 @@ pub(super) fn git_install(target: &Path, source: &Source, npm: &Npm) -> Result<(
     let changed = git(target, &["rev-parse", "HEAD"])? != git(target, &["rev-parse", &commit])?;
     if changed {
         fs::write(&marker, [])?;
-        git(target, &["reset", "--hard", &commit])?;
+        git_mutate(target, &["reset", "--hard", &commit])?;
     } else if !marker.exists() {
         return repair_git_dependencies(target, npm);
     }
-    if let Err(error) = git(target, &["clean", "-fdx"]) {
+    if let Err(error) = git_mutate(target, &["clean", "-fdx"]) {
         let _ = repair_git_dependencies(target, npm);
         return Err(error);
     }
@@ -407,6 +429,25 @@ pub(super) fn git_install(target: &Path, source: &Source, npm: &Npm) -> Result<(
 }
 pub(super) fn git_root(root: &Path) -> Result<(), Error> {
     ignore(root)
+}
+
+fn prune_empty_parents(target: &Path, root: Option<&Path>) {
+    let Some(root) = root else {
+        return;
+    };
+    let mut current = target.parent();
+    while let Some(dir) = current {
+        if dir == root || !dir.starts_with(root) {
+            break;
+        }
+        let Ok(mut entries) = fs::read_dir(dir) else {
+            break;
+        };
+        if entries.next().is_some() || fs::remove_dir(dir).is_err() {
+            break;
+        }
+        current = dir.parent();
+    }
 }
 
 #[cfg(test)]
@@ -436,4 +477,18 @@ mod tests {
             assert!(!satisfies(&v, Some(range)), "{range}");
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_package_manager(settings: &Value) -> Result<String, Error> {
+    Ok(Npm::new(settings)?.name)
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_git_dependency_args(settings: &Value) -> Result<Vec<String>, Error> {
+    let npm = Npm::new(settings)?;
+    Ok(dependency_args(&npm.name)
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .collect())
 }

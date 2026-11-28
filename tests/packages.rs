@@ -175,10 +175,11 @@ fn real_git_clone_change_pin_update_and_remove_use_local_remote() {
     assert_eq!(fs::read_to_string(checkout.join("sample")).unwrap(), "two");
     fs::write(repo.join("sample"), "three").unwrap();
     git(&repo, &["commit", "-am", "third"]);
-    assert_eq!(
-        f.success(&["update", "--extensions"]),
-        "Updating https://git.fixture.test/team/pkg@main...\nUpdated packages\n"
+    let update = f.success(&["update", "--extensions"]);
+    assert!(
+        update.starts_with("Updating https://git.fixture.test/team/pkg@main...\nHEAD is now at ")
     );
+    assert!(update.ends_with(" third\nUpdated packages\n"));
     assert_eq!(
         fs::read_to_string(checkout.join("sample")).unwrap(),
         "three"
@@ -437,4 +438,78 @@ fn mode_help_preserves_release_stdout_and_routes_package_progress_to_stderr() {
     assert!(String::from_utf8_lossy(&json.stdout).contains("Usage:"));
     assert!(!String::from_utf8_lossy(&json.stdout).contains("fixture installation progress"));
     assert!(String::from_utf8_lossy(&json.stderr).contains("fixture installation progress"));
+}
+
+#[test]
+fn failed_git_install_prunes_empty_host_directories() {
+    let f = Fixture::new("git-cleanup");
+    let missing = f.dir.join("missing-repo");
+    let rewrite = format!("url.file://{}.insteadOf", missing.display());
+    git(
+        &f.dir,
+        &[
+            "config",
+            "--file",
+            f.dir.join("gitconfig").to_str().unwrap(),
+            &rewrite,
+            "https://git.fixture.test/team/missing",
+        ],
+    );
+    let output = f
+        .command()
+        .args(["install", "git:git.fixture.test/team/missing"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(f.agent.join("git/.gitignore").is_file());
+    assert!(!f.agent.join("git/git.fixture.test").exists());
+}
+
+#[test]
+fn npm_scaffold_matches_upstream_format_and_malformed_pnpm_list_has_no_legacy_fallback() {
+    let f = Fixture::new("npm-scaffold");
+    let script = f.dir.join("manager.py");
+    fs::write(
+        &script,
+        r#"import json,sys
+from pathlib import Path
+args=sys.argv[1:]
+if "--" in args: args=args[args.index("--")+1:]
+root=Path(__file__).parent
+if args[:1]==["list"]:
+    print("not json")
+elif args[:2]==["root","-g"]:
+    print(root/"legacy")
+"#,
+    )
+    .unwrap();
+    let legacy = f.dir.join("legacy/pnpm-pkg");
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(
+        legacy.join("package.json"),
+        r#"{"name":"pnpm-pkg","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.agent.join("settings.json"),
+        object! {npmCommand:["python3",script.to_str().unwrap(),"--","pnpm"],packages:["npm:pnpm-pkg"]}.dump(),
+    )
+    .unwrap();
+    assert_eq!(f.success(&["list"]), "User packages:\n  npm:pnpm-pkg\n");
+
+    fs::write(
+        f.agent.join("settings.json"),
+        object! {npmCommand:["python3",script.to_str().unwrap(),"--","npm"]}.dump(),
+    )
+    .unwrap();
+    let manifest = f.agent.join("npm/package.json");
+    let output = successful(f.command().args(["install", "npm:fixture"]));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Installing npm:fixture...\nInstalled npm:fixture\n"
+    );
+    assert_eq!(
+        fs::read_to_string(manifest).unwrap(),
+        "{\n  \"name\": \"pi-extensions\",\n  \"private\": true\n}"
+    );
 }

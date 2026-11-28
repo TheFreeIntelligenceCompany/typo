@@ -340,3 +340,21 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) fn upstream_collect_directory(
+    dir: &std::path::Path,
+    recursive: bool,
+    discovery: bool,
+) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    collect_directory(
+        dir,
+        recursive,
+        discovery,
+        &mut Vec::new(),
+        &mut std::collections::HashSet::new(),
+        &mut files,
+    );
+    files
+}

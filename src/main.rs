@@ -76,6 +76,8 @@ mod session_tree;
 mod startup_session;
 #[cfg(any(unix, windows))]
 mod turn_input;
+#[cfg(test)]
+mod upstream_test_adapter;
 mod xai_oauth;
 #[cfg(not(any(unix, windows)))]
 mod session_picker {

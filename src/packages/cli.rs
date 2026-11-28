@@ -172,7 +172,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             // `Error: `; remove's no-match diagnostic is printed bare.
             match (command, result) {
                 ("install", Err(e)) if !e.to_string().starts_with("Error: ") => {
-                    return Err(format!("Error: {e}").into())
+                    return Err(format!("Error: {e}").into());
                 }
                 (_, result) => result?,
             }
@@ -386,7 +386,7 @@ fn update(
         let hint = suggestion
             .map(|s| format!(". Did you mean {s}?"))
             .unwrap_or_default();
-        return Err(format!("No matching package found for {target}{hint}").into());
+        return Err(format!("Error: No matching package found for {target}{hint}").into());
     }
     Ok(())
 }

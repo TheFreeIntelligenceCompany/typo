@@ -4,6 +4,12 @@ mod self_update;
 mod source;
 mod transport;
 pub(crate) use source::relative;
+#[cfg(test)]
+pub(crate) use source::{
+    upstream_git_path, upstream_identity, upstream_npm_path, upstream_npm_root, upstream_parse,
+};
+#[cfg(test)]
+pub(crate) use transport::{upstream_git_dependency_args, upstream_package_manager};
 pub(crate) fn display_source(source: &str) -> String {
     match Source::parse(source) {
         Ok(Source::Git { path, .. }) => path,
@@ -124,10 +130,11 @@ fn install(agent: &Path, cwd: &Path, scope: &str, source: &Source, npm: &Npm) ->
         }
         Source::Git { .. } => {
             check_managed(&base, &target)?;
-            if scope != "temporary" {
-                transport::git_root(&base.join("git"))?;
+            let git_root = (scope != "temporary").then(|| base.join("git"));
+            if let Some(root) = &git_root {
+                transport::git_root(root)?;
             }
-            transport::git_install(&target, source, npm)?;
+            transport::git_install(&target, source, npm, git_root.as_deref())?;
         }
     }
     Ok(())
@@ -274,4 +281,55 @@ fn mutate(
         Ok(())
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_edit_source_settings(
+    agent: &Path,
+    cwd: &Path,
+    scope: &str,
+    source: &str,
+    remove: bool,
+) -> Result<bool, Error> {
+    let base = scope_dir(agent, cwd, scope)?;
+    let parsed = Source::parse(source)?;
+    let input_key = parsed.identity(cwd)?;
+    let normalized = match &parsed {
+        Source::Local(path) => relative(&base, &crate::path_input::resolve(cwd, path)?)
+            .to_string_lossy()
+            .into_owned(),
+        _ => source.into(),
+    };
+    let matches = |v: &Value| {
+        source_str(v)
+            .and_then(|s| identity(agent, cwd, scope, s))
+            .as_ref()
+            == Some(&input_key)
+    };
+    let settings = resources::config(&base, "settings.json")?;
+    if !settings.is_object() || settings.has_key("packages") && !settings["packages"].is_array() {
+        return Err("Expected settings.packages to be an array".into());
+    }
+    let before = settings["packages"].dump();
+    resources::update_json(&base, "settings.json", |doc| {
+        if doc.has_key("packages") && !doc["packages"].is_array() {
+            return Err("Expected settings.packages to be an array".into());
+        }
+        let mut packages: Vec<_> = doc["packages"].members().cloned().collect();
+        if let Some(i) = packages.iter().position(matches) {
+            if remove {
+                packages.remove(i);
+            } else if packages[i].is_object() {
+                packages[i]["source"] = normalized.as_str().into();
+            } else {
+                packages[i] = normalized.as_str().into();
+            }
+        } else if !remove {
+            packages.push(normalized.as_str().into());
+        }
+        doc["packages"] = packages.into();
+        Ok(())
+    })?;
+    let after = resources::config(&base, "settings.json")?;
+    Ok(before != after["packages"].dump())
 }

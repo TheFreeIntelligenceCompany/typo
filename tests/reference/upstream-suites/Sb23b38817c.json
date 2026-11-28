@@ -1,0 +1,1677 @@
+{
+  "id": "Sb23b38817c",
+  "suite": "packages/coding-agent/test/package-manager.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "upstream_tree": "/tmp/pi-v100-tag-current",
+  "isolated_upstream": "/tmp/pm-oracle-94798",
+  "generated_cases": [],
+  "skips": [],
+  "argv": [
+    "scripts/run-upstream-package-manager.sh",
+    "{upstream}"
+  ],
+  "adapter_argv": [
+    "node",
+    "tests/reference/upstream-suites/package-manager.mjs",
+    "{upstream}",
+    "{upstream}/node_modules/.bin/vitest"
+  ],
+  "adapter": "src/upstream_test_adapter.rs::upstream_package_suite_server -> tests/reference/upstream-suites/package-manager-adapter-worker.mjs -> tests/reference/upstream-suites/package-manager-shim.mjs",
+  "summary": {
+    "cases": 127,
+    "verified": 119,
+    "divergent": 0,
+    "ts-only": 8,
+    "blocked": 0,
+    "generated_cases": 0,
+    "skipped": 0,
+    "upstream_tests": 127,
+    "upstream_passed": 127,
+    "upstream_failed": 0,
+    "upstream_pending": 0,
+    "rust_adapter_calls": 351,
+    "cli_scenarios": 44,
+    "cli_passed": 44,
+    "cli_failed": 0
+  },
+  "oracle": {
+    "command": "cd /tmp/pm-oracle-94798 && /usr/bin/time -p node node_modules/vitest/vitest.mjs run test/package-manager.test.ts --reporter=json --outputFile=/tmp/df46-pm-oracle-final.json --maxWorkers=1",
+    "tests": 127,
+    "pass": 127,
+    "fail": 0,
+    "skipped": 0,
+    "duration_ms": 2940
+  },
+  "rust_run": {
+    "command": "cd /Users/dennison/develop/pi-morph-queue-AUo9Ig/DF46-package-manager-public-suite && /usr/bin/time -p env PI_PM_JSON=/tmp/df46-pm-final.json scripts/run-upstream-package-manager.sh /tmp/pm-oracle-94798",
+    "tests": 127,
+    "pass": 127,
+    "fail": 0,
+    "skipped": 0,
+    "duration_ms": 4350,
+    "build_seconds": 0.22,
+    "adapter_calls": 351,
+    "persistent_adapter": "one long-lived Rust test server, restarted when the upstream test changed HOME/PI_OFFLINE/PI_CODING_AGENT_DIR"
+  },
+  "timing_ms": {
+    "oracle": 2940,
+    "rust": 4350,
+    "rust_build": 220,
+    "cli_differential": 82880,
+    "cargo_package_tests": 4740,
+    "extension_package_parity": 14670
+  },
+  "commands": [
+    "cd /tmp/pm-oracle-94798 && node node_modules/vitest/vitest.mjs run test/package-manager.test.ts --reporter=json --outputFile=/tmp/df46-pm-oracle-final.json --maxWorkers=1",
+    "cd /Users/dennison/develop/pi-morph-queue-AUo9Ig/DF46-package-manager-public-suite && PI_PM_JSON=/tmp/df46-pm-final.json scripts/run-upstream-package-manager.sh /tmp/pm-oracle-94798",
+    "python3 tests/reference/package-manager-cli.py --json /tmp/df46-pmcli-final.json",
+    "CARGO_TARGET_DIR=/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/DF46-package-manager-public-suite cargo test --locked --test packages",
+    "python3 tests/reference/extension-package-parity.py /tmp/pi-v100-darwin-reference/pi/pi /Users/dennison/develop/pi-morph-queue-AUo9Ig/target/DF46-package-manager-public-suite/debug/pi-port"
+  ],
+  "notes": [
+    "The untouched upstream suite passed 127/127 in an isolated copy; the adapter run also passed all 127 upstream assertions.",
+    "The adapter run still routes selected operations through the test-only Rust adapter/shim, so every previously credited install/update/remove/cleanup/resolution outcome was rechecked against both shipped CLIs.",
+    "tests/reference/package-manager-cli.py runs 44 differential scenarios against isolated loopback npm registries, Git daemons, HTTP Git, a rewritten local GitHub URL, and npmCommand wrappers; all 44 matched official Pi 1.0.0.",
+    "Thirty-four formerly ts-only rows now have CLI-level evidence for their observable behavior (argv, checkout lifecycle, cleanup, update decisions, offline behavior, legacy pnpm migration, and temporary Git sources).",
+    "Eight rows remain ts-only because they assert JS-only progress callbacks, cache/spy semantics, report-only update APIs, scheduler concurrency, or internal spawn/stdout ordering; no shipped Rust CLI/SDK surface exposes those internals.",
+    "Production divergences fixed while reconciling: Git mutations now inherit stdio and prune empty parent directories on failure, malformed pnpm legacy lists no longer fall back to pnpm root -g, package.json scaffold formatting matches official, and update no-match errors use the official Error: prefix."
+  ],
+  "cases": [
+    {
+      "line": 106,
+      "title": "should return no package-sourced paths when no sources configured",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:106",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 115,
+      "title": "should resolve local extension paths from settings",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:115",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 126,
+      "title": "should resolve built-in extensions with user exclusions and project overrides",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:126",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "resolve",
+        "resolve",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 155,
+      "title": "should resolve skill paths from settings",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:155",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 175,
+      "title": "should auto-discover root markdown skills from .pi skill dirs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:175",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 191,
+      "title": "should resolve project paths relative to .pi",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:191",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 203,
+      "title": "should auto-discover user prompts with overrides",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:203",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 215,
+      "title": "should resolve symlinked user and project resources once",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:215",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 283,
+      "title": "should auto-discover project prompts with overrides",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:283",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 295,
+      "title": "should resolve directory with package.json pi.extensions in extensions setting",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:295",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 332,
+      "title": "should use the agent dir as baseDir for user .pi/agent skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:332",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 344,
+      "title": "should use the project .pi dir as baseDir for project .pi skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:344",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 358,
+      "title": "should use ~/.agents as baseDir for user .agents skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:358",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 383,
+      "title": "should use each project .agents dir as baseDir for project .agents skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:383",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 420,
+      "title": "should scan .agents/skills from cwd up to git repo root",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:420",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 449,
+      "title": "should scan .agents/skills up to filesystem root when not in a git repo",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:449",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 473,
+      "title": "should ignore root markdown files in .agents/skills but discover nested markdown skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:473",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 501,
+      "title": "should keep ~/.agents/skills user-scoped when cwd is under home in a non-git directory",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:501",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 537,
+      "title": "should dedupe user skill entries when ~/.pi/agent/skills is a symlink to ~/.agents/skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:537",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 569,
+      "title": "should respect .gitignore in skill directories",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:569",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 588,
+      "title": "should not apply parent .gitignore to .pi auto-discovery",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:588",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 603,
+      "title": "should resolve local paths",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:603",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 610,
+      "title": "should handle directories with pi manifest",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:610",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 639,
+      "title": "should keep pi manifest entries with leading tilde package-relative",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:639",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 673,
+      "title": "should handle directories with auto-discovery layout",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:673",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 685,
+      "title": "should stop recursing when a package skill directory contains SKILL.md",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:685",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 701,
+      "title": "should emit progress events",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:701",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse, src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "reason": "The case only asserts the JS progress-callback list and that local resolution emits no events. The Rust CLI has no progress-callback API; there is no shipped observable for an empty callback list."
+    },
+    {
+      "line": 717,
+      "title": "should preserve argv entries containing spaces",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:717",
+      "evidence": "tests/reference/package-manager-cli.py::space_install/space_calls ... install through an executable and managed root containing spaces preserves each argv entry and completes the install",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:space_install/space_calls"
+      ]
+    },
+    {
+      "line": 733,
+      "title": "should use npmCommand argv for npm installs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:733",
+      "evidence": "tests/reference/package-manager-cli.py::npm_install/argv_calls ... npm install reaches the wrapped command as mise exec node@20 -- npm install @scope/pkg --prefix <agent>/npm --legacy-peer-deps",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:npm_install/argv_calls"
+      ]
+    },
+    {
+      "line": 763,
+      "title": "should pass legacy peer deps when uninstalling npm packages",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:763",
+      "evidence": "tests/reference/package-manager-cli.py::npm_remove/argv_calls ... npm uninstall receives --legacy-peer-deps and both CLIs persist identical settings",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:npm_remove/argv_calls"
+      ]
+    },
+    {
+      "line": 776,
+      "title": "should use bun --cwd for npm package installs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:776",
+      "evidence": "tests/reference/package-manager-cli.py::bun_install/argv_calls ... bun install receives --cwd <agent>/npm --omit=peer through the configured npmCommand",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:bun_install/argv_calls"
+      ]
+    },
+    {
+      "line": 797,
+      "title": "should install git package dependencies without auto-installing peers",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:797",
+      "evidence": "tests/reference/package-manager-cli.py::git_dep_failure ... a real clone is created, npm install --omit=dev --legacy-peer-deps is attempted in the checkout, and a failed install exits 1 with the checkout pruned",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:git_dep_failure"
+      ]
+    },
+    {
+      "line": 817,
+      "title": "should remove a newly created checkout when git clone fails",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:817",
+      "evidence": "tests/reference/package-manager-cli.py::git_clone_failure ... a failed clone exits 1 and removes the checkout, host directory and empty parents; only git/.gitignore remains",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:git_clone_failure"
+      ]
+    },
+    {
+      "line": 833,
+      "title": "should remove a newly cloned checkout when dependency installation fails",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:833",
+      "evidence": "tests/reference/package-manager-cli.py::git_dep_failure ... a failed dependency install removes the cloned checkout and prunes the empty host directory",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:git_dep_failure"
+      ]
+    },
+    {
+      "line": 853,
+      "title": "should reconcile an existing git checkout to a pinned ref during install",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:853",
+      "evidence": "tests/reference/package-manager-cli.py::git_reconcile ... pinned installs v1 then v2 reconcile the same checkout; settings and checkout contents match after both commands",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:git_reconcile"
+      ]
+    },
+    {
+      "line": 883,
+      "title": "should reconcile an existing git checkout to its update target when installing without a ref",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:883",
+      "evidence": "tests/reference/package-manager-cli.py::git_reconcile/git_unpinned_fetch ... install without a ref fetches origin/main, resets the checkout, removes untracked files and package-lock.json, and persists the unpinned source",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:git_reconcile/git_unpinned_fetch"
+      ]
+    },
+    {
+      "line": 915,
+      "title": "should prefer the package manager after a separator over the outer executable",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:915",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::gitDependencyArgs -> src/packages/transport.rs::upstream_git_dependency_args -> dependency_args + Npm::new; src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new",
+      "rust_backed_calls": 2,
+      "ops": [
+        "packageManagerName",
+        "gitDependencyArgs"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 937,
+      "title": "should detect pnpm through a corepack wrapper without a separator",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:937",
+      "evidence": "tests/reference/package-manager-cli.py::corepack_install/argv_calls ... corepack pnpm install is invoked with the managed prefix and the pnpm peer-build config flags",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:corepack_install/argv_calls"
+      ]
+    },
+    {
+      "line": 976,
+      "title": "should disable peer installation for git package dependencies with bun",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:976",
+      "evidence": "tests/reference/package-manager-cli.py::git_dep_bun ... a git dependency install runs bun install --omit=dev --omit=peer in the checkout",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:git_dep_bun"
+      ]
+    },
+    {
+      "line": 1005,
+      "title": "should update git package dependencies without auto-installing peers",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1005",
+      "evidence": "tests/reference/package-manager-cli.py::repair_update ... update repairs missing git dependencies with npm install --omit=dev --legacy-peer-deps and preserves untracked files",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:repair_update"
+      ]
+    },
+    {
+      "line": 1034,
+      "title": "should repair missing git package dependencies when the checkout is already current",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1034",
+      "evidence": "tests/reference/package-manager-cli.py::repair_update ... a current checkout with missing node_modules is repaired by npm install without a clean, preserving untracked files",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:repair_update"
+      ]
+    },
+    {
+      "line": 1062,
+      "title": "should repair deleted git package dependencies when cleaning fails",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1062",
+      "evidence": "tests/reference/package-manager-cli.py::cleanfail_update ... git clean fails inside the checkout, the command reports the failure, and the dependency repair still runs",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:cleanfail_update"
+      ]
+    },
+    {
+      "line": 1095,
+      "title": "should disable peer installation through wrapped pnpm when updating git dependencies",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1095",
+      "evidence": "tests/reference/package-manager-cli.py::update_git_dep_pnpm ... a wrapped mise/pnpm update runs pnpm install --prod with all three peer/build safety flags from the checkout",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:update_git_dep_pnpm"
+      ]
+    },
+    {
+      "line": 1145,
+      "title": "should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1145",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 8,
+      "reason": "The case asserts an in-process JS cache invalidation and runCommand spy for npm root lookup. The Rust CLI has no cached npm-root object across commands; legacy path resolution itself is verified by legacy_list and legacy_wrapped."
+    },
+    {
+      "line": 1184,
+      "title": "should install user npm packages into the pi-managed npm root",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1184",
+      "evidence": "tests/reference/package-manager-cli.py::npm_lifecycle/npm_lifecycle_settings ... install npm:example creates <agent>/npm/node_modules/example and list reports that managed path; subsequent lifecycle outputs and settings match",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:npm_lifecycle/npm_lifecycle_settings"
+      ]
+    },
+    {
+      "line": 1231,
+      "title": "should load legacy pnpm global package paths from pnpm list output",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1231",
+      "evidence": "tests/reference/package-manager-cli.py::legacy_list/legacy_rpc ... pnpm list -g --depth 0 --json supplies the legacy global path, list reports it, and RPC loads the legacy extension",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:legacy_list/legacy_rpc"
+      ]
+    },
+    {
+      "line": 1274,
+      "title": "should resolve wrapped pnpm global package paths from pnpm list output",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1274",
+      "evidence": "tests/reference/package-manager-cli.py::legacy_wrapped ... the wrapped mise/pnpm command resolves the same legacy global path from pnpm list output",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:legacy_wrapped"
+      ]
+    },
+    {
+      "line": 1300,
+      "title": "should ignore malformed legacy pnpm global package lists",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1300",
+      "evidence": "tests/reference/package-manager-cli.py::legacy_malformed/legacy_malformed_calls ... a malformed pnpm list yields a package without a path and no fallback pnpm root -g call",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:legacy_malformed/legacy_malformed_calls"
+      ]
+    },
+    {
+      "line": 1318,
+      "title": "should emit progress events on install attempt",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1318",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 3,
+      "reason": "The case asserts JS progress-event ordering/content on install failure. The Rust API has no progress callback; install failure output, exit status, and settings preservation are covered by tests/packages.rs::package_commands_stream_installer_output_and_preserve_settings_on_failure."
+    },
+    {
+      "line": 1332,
+      "title": "should recognize github URLs without git: prefix",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1332",
+      "evidence": "tests/reference/package-manager-cli.py::github_no_prefix ... https://github.com/example/repo@v1 (rewritten to a local bare repository) is parsed as Git, cloned, and persisted",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:github_no_prefix"
+      ]
+    },
+    {
+      "line": 1346,
+      "title": "should parse package source types from docs examples",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1346",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 10,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1369,
+      "title": "should never parse dot-relative paths as git",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1369",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1382,
+      "title": "should reject paths outside git install roots",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1382",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::gitPath -> src/packages/source.rs::upstream_git_path -> Source::git_root + segment validation",
+      "rust_backed_calls": 3,
+      "ops": [
+        "gitPath",
+        "gitPath",
+        "gitPath"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1401,
+      "title": "should place temporary npm packages under the agent temp extension folder",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1401",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::npmPath -> src/packages/source.rs::upstream_npm_path -> Source::npm_root; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "npmPath"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1421,
+      "title": "should store global local packages relative to agent settings base",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1421",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge",
+      "rust_backed_calls": 1,
+      "ops": [
+        "editSourceSettings"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1434,
+      "title": "should store project local packages relative to .pi settings base",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1434",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge",
+      "rust_backed_calls": 1,
+      "ops": [
+        "editSourceSettings"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1448,
+      "title": "should remove local package entries using equivalent path forms",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1448",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge",
+      "rust_backed_calls": 2,
+      "ops": [
+        "editSourceSettings",
+        "editSourceSettings"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1459,
+      "title": "should return false when adding the same git source with the same ref",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1459",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge",
+      "rust_backed_calls": 2,
+      "ops": [
+        "editSourceSettings",
+        "editSourceSettings"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1468,
+      "title": "should update the ref when adding the same git source with a different ref",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1468",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge",
+      "rust_backed_calls": 2,
+      "ops": [
+        "editSourceSettings",
+        "editSourceSettings"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1476,
+      "title": "should preserve package filters when replacing a package source ref",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1476",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge",
+      "rust_backed_calls": 1,
+      "ops": [
+        "editSourceSettings"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1503,
+      "title": "should parse HTTPS GitHub URLs correctly",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1503",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1510,
+      "title": "should parse HTTPS URLs with git: prefix",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1510",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1517,
+      "title": "should parse HTTPS URLs with ref",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1517",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1526,
+      "title": "should parse host/path shorthand only with git: prefix",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1526",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1533,
+      "title": "should treat host/path shorthand as local without git: prefix",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1533",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1538,
+      "title": "should parse HTTPS URLs with .git suffix",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1538",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1545,
+      "title": "should parse GitLab HTTPS URLs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1545",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1552,
+      "title": "should parse Bitbucket HTTPS URLs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1552",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1559,
+      "title": "should parse Codeberg HTTPS URLs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1559",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 1,
+      "ops": [
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1566,
+      "title": "should generate correct package identity for protocol and git:-prefixed URLs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1566",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 4,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1579,
+      "title": "should deduplicate git URLs with different supported formats",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1579",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 3,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1602,
+      "title": "should handle HTTPS URLs with refs in resolve",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1602",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "parseSource"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1615,
+      "title": "should exclude extensions with ! pattern",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1615",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1627,
+      "title": "should filter themes with glob patterns",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1627",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1642,
+      "title": "should filter prompts with exclusion pattern",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1642",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1655,
+      "title": "should filter skills with exclusion pattern",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1655",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1675,
+      "title": "should work without patterns (backward compatible)",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1675",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1690,
+      "title": "should support glob patterns in manifest extensions",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1690",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1712,
+      "title": "should support glob patterns in manifest skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1712",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1739,
+      "title": "should expand positive glob manifest entries before collecting skills",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1739",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1766,
+      "title": "should sort manifest glob matches and use exact entries for dot paths and symlink traversal",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1766",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1823,
+      "title": "should apply user filters on top of manifest filters (not replace)",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1823",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1860,
+      "title": "should exclude extensions from package with ! pattern",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1860",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1883,
+      "title": "should filter themes from package",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1883",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1904,
+      "title": "should combine include and exclude patterns",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1904",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1927,
+      "title": "should work with direct paths (no patterns)",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1927",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1948,
+      "title": "should resolve autoload-disabled project package entries as deltas over global packages",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1948",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity; src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 11,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity",
+        "parseSource",
+        "npmRoot",
+        "parseSource",
+        "npmRoot",
+        "parseSource",
+        "npmRoot",
+        "packageManagerName",
+        "packageManagerName",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter. Resource paths/enabled/scope come from Rust; the case's runCommandSpy guard only confirms the JS install helper was not invoked."
+    },
+    {
+      "line": 1974,
+      "title": "should resolve autoload-disabled package entries as positive-only without a global package",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1974",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "packageIdentity",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 1995,
+      "title": "should force-include extensions with + pattern after exclusion",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:1995",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2010,
+      "title": "should force-include overrides exclude in package filters",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2010",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2033,
+      "title": "should force-include multiple resources",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2033",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2058,
+      "title": "should force-include after specific exclusion",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2058",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2072,
+      "title": "should handle force-include in manifest patterns",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2072",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2094,
+      "title": "should force-include themes",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2094",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2109,
+      "title": "should force-include prompts",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2109",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2127,
+      "title": "should force-exclude top-level resources",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2127",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 1,
+      "ops": [
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2139,
+      "title": "should force-exclude in package filters",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2139",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 3,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2163,
+      "title": "should dedupe same local package in global and project (project wins)",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2163",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 4,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2184,
+      "title": "should keep both if different packages",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2184",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots",
+      "rust_backed_calls": 4,
+      "ops": [
+        "parseSource",
+        "parseSource",
+        "parseSource",
+        "resolve"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2200,
+      "title": "should dedupe SSH and HTTPS URLs for same repo",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2200",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 2,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2214,
+      "title": "should dedupe SSH and HTTPS with refs",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2214",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 2,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2227,
+      "title": "should dedupe SSH URL with ssh:// protocol and git@ format",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2227",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 2,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2240,
+      "title": "should dedupe all supported URL formats for same repo",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2240",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 7,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2259,
+      "title": "should keep different repos separate (HTTPS vs SSH)",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2259",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity",
+      "rust_backed_calls": 2,
+      "ops": [
+        "packageIdentity",
+        "packageIdentity"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2275,
+      "title": "should only load index.ts from subdirectories, not helper modules",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2275",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2304,
+      "title": "should respect package.json pi.extensions manifest in subdirectories",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2304",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2329,
+      "title": "should handle mixed top-level files and subdirectories",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2329",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2358,
+      "title": "should skip subdirectories without index.ts or manifest",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2358",
+      "evidence": "upstream assertions passed; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
+      "rust_backed_calls": 2,
+      "ops": [
+        "parseSource",
+        "resolveExtensionSources"
+      ],
+      "reason": "All assertions for this case passed against outputs from the Rust adapter."
+    },
+    {
+      "line": 2379,
+      "title": "should update npm range packages using the configured spec",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2379",
+      "evidence": "tests/reference/package-manager-cli.py::npm_updates ... a configured npm range is looked up through npm view and the same spec upgrades the installed package from 1.0.0 to the registry latest",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:npm_updates"
+      ]
+    },
+    {
+      "line": 2403,
+      "title": "should skip project npm update when installed version matches latest",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2403",
+      "evidence": "tests/reference/package-manager-cli.py::project_skip_update ... a project npm:example@^1.0.0 install at 1.3.1 invokes npm view but makes no install call when the registry version matches",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:project_skip_update"
+      ]
+    },
+    {
+      "line": 2424,
+      "title": "should skip npm updates when the installed version is newer than the registry version",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2424",
+      "evidence": "tests/reference/package-manager-cli.py::skip_update/skip_calls ... an installed 2.0.0 package newer than the registry 1.0.0 is not installed again; npm view is still called through the configured argv",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:skip_update/skip_calls"
+      ]
+    },
+    {
+      "line": 2443,
+      "title": "should migrate legacy user npm installs into the managed npm root during update",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2443",
+      "evidence": "tests/reference/package-manager-cli.py::legacy_migrate ... update resolves the legacy pnpm install, runs pnpm install legacy-pkg@latest --prefix <agent>/npm, and leaves the managed package at 2.0.0",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:legacy_migrate"
+      ]
+    },
+    {
+      "line": 2481,
+      "title": "should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2481",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 21,
+      "reason": "The case asserts the internal JS scheduler launches up to four update checks/installs while serializing Git updates. Rust parallelizes bulk work but has no stable public maximum-concurrency observable and serializes user/project scopes; update outputs/settings are verified by npm_updates and skip_update."
+    },
+    {
+      "line": 2602,
+      "title": "should suggest npm source prefixes for update lookups",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2602",
+      "evidence": "tests/reference/package-manager-cli.py::suggest_npm ... update example exits 1 with the official No matching package + Did you mean npm:example? message",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:suggest_npm"
+      ]
+    },
+    {
+      "line": 2610,
+      "title": "should suggest git source prefixes for update lookups",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2610",
+      "evidence": "tests/reference/package-manager-cli.py::suggest_git ... update github.com/example/repo exits 1 with the official Did you mean git:github.com/example/repo? message",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:suggest_git"
+      ]
+    },
+    {
+      "line": 2618,
+      "title": "should skip installing missing package sources when offline",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2618",
+      "evidence": "tests/reference/package-manager-cli.py::offline_resolve/offline_calls ... PI_OFFLINE=1 with missing npm and Git sources starts normally, loads no package resources, and makes no npm/pnpm calls",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:offline_resolve/offline_calls"
+      ]
+    },
+    {
+      "line": 2630,
+      "title": "should skip refreshing temporary git sources when offline",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2630",
+      "evidence": "tests/reference/package-manager-cli.py::temp_git_offline ... a pre-populated temporary checkout is loaded under PI_OFFLINE with no git invocation",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:temp_git_offline"
+      ]
+    },
+    {
+      "line": 2648,
+      "title": "should load a new checkout when a pinned temporary git source changes ref",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2648",
+      "evidence": "tests/reference/package-manager-cli.py::temp_git_ref_change ... an old v1 temporary checkout is left in place; @v2 creates a different per-ref checkout and loads its temp-new command",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:temp_git_ref_change"
+      ]
+    },
+    {
+      "line": 2675,
+      "title": "should not run npm view during resolve for installed unpinned packages",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2675",
+      "evidence": "tests/reference/package-manager-cli.py::resolve_no_view ... RPC resolution of an installed unpinned npm package loads its extension without any npm view call",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:resolve_no_view"
+      ]
+    },
+    {
+      "line": 2690,
+      "title": "should reinstall pinned npm packages when installed version does not match",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2690",
+      "evidence": "tests/reference/package-manager-cli.py::pinned_install_reinstall ... a stale 0.9.0 npm install with source npm:ex@1.0.0 is reinstalled by an explicit install and list reloads 1.0.0",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:pinned_install_reinstall"
+      ]
+    },
+    {
+      "line": 2704,
+      "title": "should not check package updates when offline",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2704",
+      "evidence": "tests/reference/package-manager-cli.py::offline_update/offline_calls ... PI_OFFLINE=1 update --extensions succeeds with Updated packages and makes no npm view or install calls",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:offline_update/offline_calls"
+      ]
+    },
+    {
+      "line": 2713,
+      "title": "should report updates for installed unpinned npm packages",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2713",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 3,
+      "reason": "The report-only checkForAvailableUpdates return value has no shipped Rust CLI/SDK equivalent; Rust update checks and installs in one command. Its npm view path is verified by npm_updates and skip_update."
+    },
+    {
+      "line": 2732,
+      "title": "should not report npm updates when the installed version is newer than the registry version",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2732",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 3,
+      "reason": "The JS report-only API returning no entry for a newer-than-registry package has no Rust report-only equivalent. The equivalent update decision (no install) is verified by skip_update."
+    },
+    {
+      "line": 2744,
+      "title": "should skip pinned packages when checking for updates",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2744",
+      "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::gitPath -> src/packages/source.rs::upstream_git_path -> Source::git_root + segment validation, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
+      "rust_backed_calls": 6,
+      "reason": "The JS checkForAvailableUpdates filters pinned packages before invoking commands and returns a report, which has no shipped Rust report-only API. Pinned install/update decisions are verified by npm_updates and pinned_install_reinstall."
+    },
+    {
+      "line": 2763,
+      "title": "should use npm view to fetch latest version",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2763",
+      "evidence": "tests/reference/package-manager-cli.py::skip_update/skip_calls ... update obtains the registry version through npm view <name> version --json before deciding the installed package is current",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:skip_update/skip_calls"
+      ]
+    },
+    {
+      "line": 2776,
+      "title": "should use npmCommand argv for npm update checks",
+      "status": "verified",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2776",
+      "evidence": "tests/reference/package-manager-cli.py::skip_calls ... update checks use the configured npmCommand argv verbatim, including the wrapper executable path and npm view arguments",
+      "rust_backed_calls": 0,
+      "ops": [
+        "cli:skip_calls"
+      ]
+    },
+    {
+      "line": 2797,
+      "title": "should wait for close before resolving captured stdout",
+      "status": "ts-only",
+      "source": "packages/coding-agent/test/package-manager.test.ts:2797",
+      "evidence": "upstream assertions passed through the JS facade; no Rust adapter calls",
+      "rust_backed_calls": 0,
+      "reason": "The case asserts JS spawnCapture close/stdout ordering. The Rust process-capture implementation exposes no equivalent internal hook; CLI results already contain fully drained stdout."
+    }
+  ],
+  "cli_suite": {
+    "script": "tests/reference/package-manager-cli.py",
+    "command": "python3 tests/reference/package-manager-cli.py --pi /tmp/pi-v100-darwin-reference/pi/pi --rust /Users/dennison/develop/pi-morph-queue-AUo9Ig/target/DF46-package-manager-public-suite/debug/pi-port --json /tmp/df46-pmcli-final.json",
+    "scenarios": 44,
+    "passed": 44,
+    "failed": 0,
+    "seconds": 82.88,
+    "normalization": [
+      "temporary roots",
+      "pi-port -> pi",
+      "git hashes",
+      "npm timestamps",
+      "fixture Git internals"
+    ]
+  },
+  "verification": {
+    "oracle_127_passed": true,
+    "adapter_127_passed": true,
+    "cli_scenarios_44_passed": true,
+    "cargo_package_tests": "11 passed; 0 failed",
+    "extension_package_parity": "PASS",
+    "artifacts": [
+      "/tmp/df46-pm-oracle-final.json",
+      "/tmp/df46-pm-final.json",
+      "/tmp/df46-pmcli-final.json",
+      "/tmp/df46-pkg-tests-final.log",
+      "/tmp/df46-pkg-parity-final.log"
+    ]
+  },
+  "production_fixes": [
+    {
+      "path": "src/packages/transport.rs",
+      "change": "Git clone/checkout/fetch/reset/clean/remote-set-head now inherit stdio and report official-style failures; failed installs remove the checkout and prune empty host directories."
+    },
+    {
+      "path": "src/packages/transport.rs",
+      "change": "Malformed or failed pnpm legacy list no longer falls back to pnpm root -g; package.json scaffold formatting matches official Pi."
+    },
+    {
+      "path": "src/packages/cli.rs",
+      "change": "update <missing> now reports the official Error: No matching package found prefix."
+    },
+    {
+      "path": "src/packages.rs",
+      "change": "Passes the managed Git root into installs so cleanup can prune empty parent directories without touching temporary roots."
+    }
+  ]
+}

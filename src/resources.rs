@@ -1023,6 +1023,30 @@ pub struct Resources {
     pub project_settings: Value,
 }
 impl Resources {
+    #[cfg(test)]
+    pub(crate) fn upstream_new(
+        cwd: PathBuf,
+        agent: PathBuf,
+        extension_sources: Vec<String>,
+        user_settings: Value,
+        project_settings: Value,
+    ) -> Self {
+        Self {
+            runtime_key: None,
+            extension_sources,
+            no_extensions: false,
+            unavailable_packages: std::collections::HashMap::new(),
+            bootstrap_host: None,
+            cwd,
+            agent,
+            trusted: true,
+            resolved_project_trust: true,
+            merged_settings: None,
+            user_settings,
+            project_settings,
+        }
+    }
+
     pub(crate) fn builtin_extension_enabled(&self, name: &str) -> bool {
         self.extension_sources.iter().any(|source| source == name)
             || (!self.no_extensions && crate::resource_paths::builtin_enabled(self, name))

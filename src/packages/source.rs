@@ -229,3 +229,160 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) fn upstream_parse(source: &str) -> Result<json::JsonValue, Error> {
+    use json::object;
+    Ok(match Source::parse(source)? {
+        Source::Local(path) => object! {
+            type: "local",
+            path: path.to_string_lossy().as_ref()
+        },
+        Source::Npm {
+            spec,
+            name,
+            version,
+        } => {
+            let pinned = version
+                .as_deref()
+                .is_some_and(|v| node_semver::Version::parse(v.trim()).is_ok());
+            let mut value = object! {
+                type: "npm", spec: spec, name: name, pinned: pinned
+            };
+            if let Some(version) = version {
+                if let Ok(range) = node_semver::Range::parse(&version) {
+                    value["range"] = range.to_string().into();
+                }
+                value["version"] = version.into();
+            }
+            value
+        }
+        Source::Git {
+            repo,
+            host,
+            path,
+            reference,
+        } => {
+            let mut value = object! {
+                type: "git", repo: repo, host: host, path: path,
+                pinned: reference.is_some()
+            };
+            if let Some(reference) = reference {
+                value["ref"] = reference.into();
+            }
+            value
+        }
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_identity(
+    agent: &Path,
+    cwd: &Path,
+    scope: &str,
+    source: &str,
+) -> Result<String, Error> {
+    let source = Source::parse(source)?;
+    source.identity(&scope_dir(agent, cwd, scope)?)
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_git_path(
+    agent: &Path,
+    cwd: &Path,
+    scope: &str,
+    host: &str,
+    path: &str,
+    reference: Option<&str>,
+) -> Result<PathBuf, Error> {
+    let safe = |value: &str| {
+        valid_segment(value)
+            && percent_encoding::percent_decode_str(value)
+                .decode_utf8()
+                .is_ok_and(|decoded| valid_segment(&decoded))
+    };
+    if !safe(host) || !path.contains('/') || !path.split('/').all(safe) {
+        return Err("Refusing to use path outside package install root".into());
+    }
+    let base = scope_dir(agent, cwd, scope)?;
+    let source = Source::Git {
+        repo: String::new(),
+        host: host.into(),
+        path: path.into(),
+        reference: reference.map(str::to_owned),
+    };
+    let target = source.path(agent, cwd, scope)?;
+    let root = if scope == "temporary" {
+        agent.join("tmp/extensions")
+    } else {
+        base
+    };
+    let resolved_root = crate::path_input::resolve(agent, &root)?;
+    let resolved_target = crate::path_input::resolve(agent, &target)?;
+    if resolved_target != resolved_root && !resolved_target.starts_with(&resolved_root) {
+        return Err(format!(
+            "Refusing to use path outside package install root: {}",
+            target.display()
+        )
+        .into());
+    }
+    Ok(target)
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_npm_path(
+    agent: &Path,
+    cwd: &Path,
+    scope: &str,
+    name: &str,
+    temporary: bool,
+) -> Result<PathBuf, Error> {
+    let source = Source::Npm {
+        spec: name.into(),
+        name: name.into(),
+        version: None,
+    };
+    if temporary {
+        let root = source.npm_root(agent, cwd, "temporary")?;
+        let temp = agent.join("tmp/extensions");
+        std::fs::create_dir_all(&temp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(root.join("node_modules").join(name))
+    } else {
+        Ok(source
+            .npm_root(agent, cwd, scope)?
+            .join("node_modules")
+            .join(name))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_npm_root(
+    agent: &Path,
+    cwd: &Path,
+    scope: &str,
+    temporary: bool,
+) -> Result<PathBuf, Error> {
+    let source = Source::Npm {
+        spec: String::new(),
+        name: String::new(),
+        version: None,
+    };
+    if temporary {
+        let root = source.npm_root(agent, cwd, "temporary")?;
+        let temp = agent.join("tmp/extensions");
+        std::fs::create_dir_all(&temp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(root)
+    } else {
+        source.npm_root(agent, cwd, scope)
+    }
+}

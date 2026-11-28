@@ -139,7 +139,7 @@ pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
         let paths: Vec<_> = manifest["pi"]["extensions"]
             .members()
             .filter_map(Value::as_str)
-            .map(|p| dir.join(p))
+            .filter_map(|p| crate::path_input::resolve(dir, Path::new(p)).ok())
             .filter(|p| p.is_file())
             .collect();
         if !paths.is_empty() {

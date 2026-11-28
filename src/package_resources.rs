@@ -298,7 +298,9 @@ fn manifest_paths(root: &Path, entries: &Value, kind: &str) -> Vec<PathBuf> {
             continue;
         }
         if !globbed(entry) {
-            expand(root.join(entry), kind, &mut out);
+            let path = crate::path_input::resolve(root, Path::new(entry))
+                .unwrap_or_else(|_| root.join(entry));
+            expand(path, kind, &mut out);
             continue;
         }
         for pat in crate::package_glob::expand(entry) {
@@ -404,6 +406,26 @@ pub(crate) fn temporary(r: &Resources, kind: &str) -> Vec<PackageResource> {
             scope: "temporary",
             install_source: s.clone(),
             install_scope: "temporary",
+            filter: Value::Null,
+        })
+        .collect();
+    discover(r, kind, sources)
+}
+
+#[cfg(test)]
+pub(crate) fn upstream_sources(
+    r: &Resources,
+    kind: &str,
+    sources: &[String],
+    scope: &'static str,
+) -> Vec<PackageResource> {
+    let sources = sources
+        .iter()
+        .map(|s| ConfiguredSource {
+            source: s.clone(),
+            scope,
+            install_source: s.clone(),
+            install_scope: scope,
             filter: Value::Null,
         })
         .collect();

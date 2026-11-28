@@ -1,0 +1,276 @@
+{
+  "suite": "packages/coding-agent/test/extensions-discovery.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "python3 tests/reference/extensions-discovery-suite.py --upstream /tmp/pi-v100-tag-current --suite /tmp/pi-v100-tag-current/packages/coding-agent/test/extensions-discovery.test.ts --pi /tmp/pi-v100-darwin-reference/pi/pi --rust-tests <test-binary>",
+  "seconds": 12.602,
+  "oracle_seconds": 5.965,
+  "rust_seconds": 6.633,
+  "literal_cases": 31,
+  "verified_literals": 31,
+  "adapter_invocations": 31,
+  "skipped": [],
+  "generated_cases": [],
+  "cases": [
+    {
+      "line": 43,
+      "title": "discovers direct .ts files in extensions/",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 54,
+      "title": "loads the coding-agent entrypoint without rewriting pi-ai provider subpaths",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::registerHooks.resolve/load (virtual module map + TypeScript loader)",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 72,
+      "title": "does not infer package ownership from ancestor manifests",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::registerHooks.resolve (physical next() before virtual fallback)",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 107,
+      "title": "keeps the type-only pi-ai OAuth compatibility barrel resolvable",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::registerHooks.resolve/load (virtual module map + TypeScript loader)",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 125,
+      "title": "discovers direct .js files in extensions/",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 135,
+      "title": "discovers subdirectory with index.ts",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 148,
+      "title": "discovers subdirectory with index.js",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 160,
+      "title": "prefers index.ts over index.js",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 173,
+      "title": "discovers subdirectory with package.json pi field",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 197,
+      "title": "keeps package.json pi extension entries with leading tilde package-relative",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 222,
+      "title": "package.json can declare multiple extensions",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 243,
+      "title": "package.json with pi field takes precedence over index.ts",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 268,
+      "title": "ignores package.json without pi field, falls back to index.ts",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 287,
+      "title": "ignores subdirectory without index or package.json",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 299,
+      "title": "does not recurse beyond one level",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 313,
+      "title": "handles mixed direct files and subdirectories",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 334,
+      "title": "skips non-existent paths declared in package.json",
+      "status": "verified",
+      "evidence": "src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 354,
+      "title": "loads extensions and registers commands",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 364,
+      "title": "loads extensions and registers tools",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 374,
+      "title": "reports errors for invalid extension code",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (rememberExtensionError); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 384,
+      "title": "handles explicitly configured paths",
+      "status": "verified",
+      "evidence": "src/resource_paths.rs::roots + src/extensions.rs::discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 396,
+      "title": "resolves dependencies from extension's own node_modules",
+      "status": "verified",
+      "evidence": "src/resource_paths.rs::roots + src/extensions.rs::discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter. The pinned fixture has no local node_modules; both oracle and Rust resolve the hoisted upstream dependency, so this confirms the assertion, not a stronger per-extension node_modules guarantee."
+    },
+    {
+      "line": 409,
+      "title": "registers message and entry renderers",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 434,
+      "title": "reports error when extension throws during initialization",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (rememberExtensionError); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 449,
+      "title": "reports error when extension has no default export",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (rememberExtensionError); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 464,
+      "title": "allows multiple extensions to register different tools",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter. The original assertion checks the union of tools; the adapter reports the host aggregate tool set for each loaded extension."
+    },
+    {
+      "line": 483,
+      "title": "loads extension with event handlers",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 502,
+      "title": "loads extension with shortcuts",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 520,
+      "title": "loads extension with flags",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 538,
+      "title": "loadExtensions only loads explicit paths without discovery",
+      "status": "verified",
+      "evidence": "src/resource_paths.rs::roots (no_extensions + explicit CLI roots) + src/extensions.rs::discover",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    },
+    {
+      "line": 556,
+      "title": "loadExtensions with no paths loads nothing",
+      "status": "verified",
+      "evidence": "src/resource_paths.rs::roots (no_extensions + explicit CLI roots) + src/extensions.rs::discover",
+      "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/extensions-discovery-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--pi",
+    "{pi}",
+    "--rust-tests",
+    "{rust_tests}"
+  ],
+  "notes": "The suite is asynchronous Vitest, so run-node-suite.mjs does not apply. The shim invokes one test-only Rust adapter per upstream call; the adapter uses Resources::load, Extensions::initialize, and report_extensions, and the original it() bodies/assertions run unchanged. Oracle and Rust both executed 31 literal cases with no skips or generated rows."
+}

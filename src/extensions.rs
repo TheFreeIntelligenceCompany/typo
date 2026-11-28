@@ -2885,3 +2885,104 @@ mod execution_mode_tests {
         assert!(!take_sequential_mode(&mut function));
     }
 }
+
+/// Test-only bridge for the pinned `extensions-discovery.test.ts` suite. The
+/// upstream assertions run unchanged in Vitest against this single batch
+/// process; it exercises the same `discover` and host initialization path as
+/// the CLI without exposing a production command.
+#[cfg(test)]
+mod upstream_suite_adapter {
+    use super::*;
+    use std::path::Path;
+
+    fn strings(value: &Value) -> Vec<String> {
+        value
+            .members()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn run_request(request: &Value) -> Result<Value, Error> {
+        let cwd = request["cwd"].as_str().ok_or("Missing cwd")?;
+        let load_only = request["mode"].as_str() == Some("load");
+        let mut resources = crate::resources::Resources::load(Path::new(cwd), Some(true))?;
+        let mut args = pi_port::Args::default();
+        args.extension = strings(&request["configured"]);
+        args.no_extensions = load_only;
+        // `Resources::load` precedes argument parsing in the CLI. Mirror the
+        // parsed CLI sources here so explicit paths reach `discover`.
+        resources.extension_sources = args.extension.clone();
+        let (host, all) = Extensions::initialize(&resources, &args, std::iter::empty(), &[])?;
+        let report = match &host {
+            Some(host) => host.request(
+                object! {op:"report_extensions"},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?,
+            None => object! {extensions:[],errors:[]},
+        };
+        let commands: Vec<_> = all["commands"].members().collect();
+        let tools = strings(
+            &all["functions"]
+                .members()
+                .filter_map(|f| f["name"].as_str().map(Value::from))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        let events = strings(&all["events"]);
+        let shortcuts = all["shortcuts"]
+            .members()
+            .filter_map(|s| s["key"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        let flags = all["flags"].members().collect::<Vec<_>>();
+        let message_renderers = strings(&all["messageRenderers"]);
+        let entry_renderers = strings(&all["entryRenderers"]);
+        let extensions = report["extensions"]
+            .members()
+            .map(|source| {
+                let path = source["path"].as_str().unwrap_or("");
+                object! {
+                    path: path,
+                    commands: commands
+                        .iter()
+                        .filter(|command| command["sourceInfo"]["path"] == path)
+                        .filter_map(|command| command["name"].as_str())
+                        .collect::<Vec<_>>(),
+                    tools: tools.clone(),
+                    handlers: events.clone(),
+                    shortcuts: shortcuts.clone(),
+                    flags: flags
+                        .iter()
+                        .filter(|flag| flag["extensionPath"] == path)
+                        .filter_map(|flag| flag["name"].as_str())
+                        .collect::<Vec<_>>(),
+                    markdownTransformer: all["transformsMarkdown"] == true,
+                    messageRenderers: message_renderers.clone(),
+                    entryRenderers: entry_renderers.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        Ok(object! {
+            extensions: extensions,
+            errors: report["errors"].clone(),
+            warnings: [],
+        })
+    }
+
+    #[test]
+    fn run() {
+        let Ok(request_path) = std::env::var("PI_EXTENSIONS_DISCOVERY_REQUEST") else {
+            return;
+        };
+        let request = json::parse(&fs::read_to_string(&request_path).unwrap()).unwrap();
+        let output = request["output"].as_str().unwrap();
+        match run_request(&request) {
+            Ok(result) => fs::write(output, result.dump()).unwrap(),
+            Err(error) => {
+                let failure = object! {extensions:[],errors:[object!{path:"<adapter>",error:error.to_string()}],warnings:[]};
+                fs::write(output, failure.dump()).unwrap();
+            }
+        }
+    }
+}

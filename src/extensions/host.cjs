@@ -2766,6 +2766,8 @@ async function initialize(request) {
             const previousProviders = new Map(providers);
             try {
                 const { default:factory } = await import(pathToFileURL(path));
+                if (typeof factory !== "function")
+                    throw Error(`Extension does not export a valid factory function: ${path}`);
                 await factory({ ...providerApi(path,providerChanges), ...virtualModelApi(path,virtualChanges), ...mcpServerApi(path,localServers), events, exec:execCommand.bind(null, workspace), registerTool(tool) {
                     if (!tool || typeof tool.parameters !== "object" || tool.parameters === null || Array.isArray(tool.parameters)) {
                         throw Error(`Tool "${tool?.name}" registered by extension "${path}" must define an object parameter schema.`);

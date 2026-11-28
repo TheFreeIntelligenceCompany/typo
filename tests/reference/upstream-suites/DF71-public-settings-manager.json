@@ -1,0 +1,1948 @@
+{
+  "schema": 1,
+  "source": "Pi 1.0.0 packages/coding-agent/test/settings-manager.test.ts",
+  "upstream_revision": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "binary": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/Sd6c79c9bdd/debug/pi-port",
+  "oracle": {
+    "runner": "upstream TypeScript via Vitest",
+    "cases": 51,
+    "passed": 51,
+    "titles": [
+      "SettingsManager TUI mode defaults to fullscreen and persists regular mode",
+      "SettingsManager TUI mode does not recognize the old uiMode setting",
+      "SettingsManager TUI mode falls back to fullscreen for unsupported values",
+      "SettingsManager cacheWarming defaults to streaming and ignores project settings",
+      "SettingsManager cacheWarming persists the mode globally",
+      "SettingsManager defaultTools applies +name and -name to the default selection",
+      "SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting",
+      "SettingsManager defaultTools layers project modifiers on top of the global selection",
+      "SettingsManager defaultTools loads global defaults and lets project settings replace them",
+      "SettingsManager defaultTools preserves an empty tool list",
+      "SettingsManager deviceId creates one global device ID and reuses it in later processes",
+      "SettingsManager error tracking should collect and clear load errors via drainErrors",
+      "SettingsManager externalEditor should fall back to platform defaults",
+      "SettingsManager externalEditor should resolve editor commands by precedence",
+      "SettingsManager getSessionDir should expand ~ in sessionDir",
+      "SettingsManager getSessionDir should return global sessionDir",
+      "SettingsManager getSessionDir should return project sessionDir, overriding global",
+      "SettingsManager getSessionDir should return undefined when not set",
+      "SettingsManager getShellPath should expand a bare ~ in shellPath",
+      "SettingsManager getShellPath should expand ~ in shellPath",
+      "SettingsManager getShellPath should return an absolute shellPath unchanged",
+      "SettingsManager getShellPath should return undefined when not set",
+      "SettingsManager httpIdleTimeoutMs should default to 5 minutes",
+      "SettingsManager httpIdleTimeoutMs should reject invalid timeout values",
+      "SettingsManager httpIdleTimeoutMs should use merged global and project settings",
+      "SettingsManager markdown.mermaid defaults to streaming and persists rendering modes",
+      "SettingsManager markdown.mermaid falls back to streaming for unsupported values",
+      "SettingsManager outputPad should default to 1 and persist binary values",
+      "SettingsManager outputPad should treat unsupported outputPad values as default padding",
+      "SettingsManager packages migration should handle packages with filtering objects",
+      "SettingsManager packages migration should keep local-only extensions in extensions array",
+      "SettingsManager persists fullscreen wheel scroll lines",
+      "SettingsManager preserves externally added settings should let in-memory changes override file changes for same key",
+      "SettingsManager preserves externally added settings should preserve custom settings when changing theme",
+      "SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level",
+      "SettingsManager project settings directory creation should create .pi folder when writing project settings",
+      "SettingsManager project settings directory creation should not create .pi folder when only reading project settings",
+      "SettingsManager project trust should default invalid project trust settings to ask",
+      "SettingsManager project trust should fail project settings writes when project is not trusted",
+      "SettingsManager project trust should read default project trust from global settings only",
+      "SettingsManager project trust should reload project settings after trust changes to true",
+      "SettingsManager project trust should skip project settings when project is not trusted",
+      "SettingsManager reload should keep previous settings and report the file path when the file is invalid",
+      "SettingsManager reload should reload global settings from disk",
+      "SettingsManager retry settings defaults and overrides agent retry delay cap",
+      "SettingsManager shellCommandPrefix should load shellCommandPrefix from settings",
+      "SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings",
+      "SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set",
+      "SettingsManager terminal capability overrides maps explicit values and omits auto values",
+      "SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names",
+      "SettingsManager validates and persists fullscreen settings"
+    ]
+  },
+  "settings_manager_probes": {
+    "save_queue_order_and_independent_writers": {
+      "afterConcurrentWriters": {
+        "defaultThinkingLevel": "high",
+        "defaultModel": "model-b",
+        "theme": "dark"
+      },
+      "afterExternalEdit": {
+        "defaultThinkingLevel": "medium",
+        "defaultModel": "model-b",
+        "theme": "dark",
+        "enabledModels": [
+          "external-model"
+        ],
+        "terminal": {
+          "showImages": false
+        }
+      },
+      "queueOrdered": true,
+      "externalEditsPreserved": true
+    }
+  },
+  "package_manager_interop": {
+    "verified": 3,
+    "results": [
+      {
+        "kind": "cli-global-packages",
+        "argv": [
+          "{rust}",
+          "install",
+          "./local-pkg"
+        ],
+        "status": "verified",
+        "observed": {
+          "path": "$TMP/package-manager/agent/settings.json",
+          "packages": [
+            "$TMP/package-manager/project/local-pkg"
+          ]
+        }
+      },
+      {
+        "kind": "cli-project-packages",
+        "argv": [
+          "{rust}",
+          "install",
+          "./local-pkg",
+          "-l",
+          "--approve"
+        ],
+        "status": "verified",
+        "observed": {
+          "path": "$TMP/package-manager/project/.pi/settings.json",
+          "packages": [
+            "../local-pkg"
+          ]
+        }
+      },
+      {
+        "kind": "cli-untrusted-project-packages",
+        "argv": [
+          "{rust}",
+          "install",
+          "./local-pkg",
+          "-l",
+          "--no-approve"
+        ],
+        "status": "verified",
+        "observed": "refused untrusted project write; project/.pi/settings.json absent"
+      }
+    ]
+  },
+  "host": {
+    "runner": "original suite + synchronous proxy to SettingsManager exported by pi-port extension host",
+    "cases": 51,
+    "passed": 51,
+    "cases_with_real_host_calls": 51,
+    "distinct_operations": [
+      "applyOverrides",
+      "drainErrors",
+      "flush",
+      "getCacheWarmingMode",
+      "getDefaultModel",
+      "getDefaultProjectTrust",
+      "getDefaultTools",
+      "getExtensionPaths",
+      "getExternalEditorCommand",
+      "getFullscreenCopyOnSelect",
+      "getFullscreenExitOutput",
+      "getFullscreenScrollbar",
+      "getFullscreenWheelScrollLines",
+      "getHttpIdleTimeoutMs",
+      "getMermaidRenderingMode",
+      "getOrCreateDeviceId",
+      "getOutputPad",
+      "getPackages",
+      "getProjectSettings",
+      "getRetrySettings",
+      "getSessionDir",
+      "getShellCommandPrefix",
+      "getShellPath",
+      "getTerminalCapabilityOverrides",
+      "getTheme",
+      "getThemeSetting",
+      "getTuiMode",
+      "isProjectTrusted",
+      "reload",
+      "setCacheWarmingMode",
+      "setDefaultThinkingLevel",
+      "setFullscreenCopyOnSelect",
+      "setFullscreenExitOutput",
+      "setFullscreenScrollbar",
+      "setFullscreenWheelScrollLines",
+      "setMermaidRenderingMode",
+      "setOutputPad",
+      "setProjectPackages",
+      "setProjectTrusted",
+      "setTheme",
+      "setTuiMode",
+      "static:create",
+      "static:inMemory"
+    ]
+  },
+  "reference": {
+    "binary": "/tmp/pi-v100-darwin-reference/pi/pi",
+    "oracle": {
+      "runner": "upstream TypeScript via Vitest",
+      "cases": 51,
+      "passed": 51,
+      "titles": [
+        "SettingsManager TUI mode defaults to fullscreen and persists regular mode",
+        "SettingsManager TUI mode does not recognize the old uiMode setting",
+        "SettingsManager TUI mode falls back to fullscreen for unsupported values",
+        "SettingsManager cacheWarming defaults to streaming and ignores project settings",
+        "SettingsManager cacheWarming persists the mode globally",
+        "SettingsManager defaultTools applies +name and -name to the default selection",
+        "SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting",
+        "SettingsManager defaultTools layers project modifiers on top of the global selection",
+        "SettingsManager defaultTools loads global defaults and lets project settings replace them",
+        "SettingsManager defaultTools preserves an empty tool list",
+        "SettingsManager deviceId creates one global device ID and reuses it in later processes",
+        "SettingsManager error tracking should collect and clear load errors via drainErrors",
+        "SettingsManager externalEditor should fall back to platform defaults",
+        "SettingsManager externalEditor should resolve editor commands by precedence",
+        "SettingsManager getSessionDir should expand ~ in sessionDir",
+        "SettingsManager getSessionDir should return global sessionDir",
+        "SettingsManager getSessionDir should return project sessionDir, overriding global",
+        "SettingsManager getSessionDir should return undefined when not set",
+        "SettingsManager getShellPath should expand a bare ~ in shellPath",
+        "SettingsManager getShellPath should expand ~ in shellPath",
+        "SettingsManager getShellPath should return an absolute shellPath unchanged",
+        "SettingsManager getShellPath should return undefined when not set",
+        "SettingsManager httpIdleTimeoutMs should default to 5 minutes",
+        "SettingsManager httpIdleTimeoutMs should reject invalid timeout values",
+        "SettingsManager httpIdleTimeoutMs should use merged global and project settings",
+        "SettingsManager markdown.mermaid defaults to streaming and persists rendering modes",
+        "SettingsManager markdown.mermaid falls back to streaming for unsupported values",
+        "SettingsManager outputPad should default to 1 and persist binary values",
+        "SettingsManager outputPad should treat unsupported outputPad values as default padding",
+        "SettingsManager packages migration should handle packages with filtering objects",
+        "SettingsManager packages migration should keep local-only extensions in extensions array",
+        "SettingsManager persists fullscreen wheel scroll lines",
+        "SettingsManager preserves externally added settings should let in-memory changes override file changes for same key",
+        "SettingsManager preserves externally added settings should preserve custom settings when changing theme",
+        "SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level",
+        "SettingsManager project settings directory creation should create .pi folder when writing project settings",
+        "SettingsManager project settings directory creation should not create .pi folder when only reading project settings",
+        "SettingsManager project trust should default invalid project trust settings to ask",
+        "SettingsManager project trust should fail project settings writes when project is not trusted",
+        "SettingsManager project trust should read default project trust from global settings only",
+        "SettingsManager project trust should reload project settings after trust changes to true",
+        "SettingsManager project trust should skip project settings when project is not trusted",
+        "SettingsManager reload should keep previous settings and report the file path when the file is invalid",
+        "SettingsManager reload should reload global settings from disk",
+        "SettingsManager retry settings defaults and overrides agent retry delay cap",
+        "SettingsManager shellCommandPrefix should load shellCommandPrefix from settings",
+        "SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings",
+        "SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set",
+        "SettingsManager terminal capability overrides maps explicit values and omits auto values",
+        "SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names",
+        "SettingsManager validates and persists fullscreen settings"
+      ]
+    },
+    "host": {
+      "runner": "original suite + synchronous proxy to SettingsManager exported by pi-port extension host",
+      "cases": 51,
+      "passed": 50,
+      "cases_with_real_host_calls": 51,
+      "distinct_operations": [
+        "applyOverrides",
+        "drainErrors",
+        "flush",
+        "getCacheWarmingMode",
+        "getDefaultModel",
+        "getDefaultProjectTrust",
+        "getDefaultTools",
+        "getExtensionPaths",
+        "getExternalEditorCommand",
+        "getFullscreenCopyOnSelect",
+        "getFullscreenExitOutput",
+        "getFullscreenScrollbar",
+        "getFullscreenWheelScrollLines",
+        "getHttpIdleTimeoutMs",
+        "getMermaidRenderingMode",
+        "getOrCreateDeviceId",
+        "getOutputPad",
+        "getPackages",
+        "getProjectSettings",
+        "getRetrySettings",
+        "getSessionDir",
+        "getShellCommandPrefix",
+        "getShellPath",
+        "getTerminalCapabilityOverrides",
+        "getTheme",
+        "getThemeSetting",
+        "getTuiMode",
+        "isProjectTrusted",
+        "reload",
+        "setCacheWarmingMode",
+        "setDefaultThinkingLevel",
+        "setFullscreenCopyOnSelect",
+        "setFullscreenExitOutput",
+        "setFullscreenScrollbar",
+        "setFullscreenWheelScrollLines",
+        "setMermaidRenderingMode",
+        "setOutputPad",
+        "setProjectPackages",
+        "setProjectTrusted",
+        "setTheme",
+        "setTuiMode",
+        "static:create",
+        "static:inMemory"
+      ]
+    },
+    "divergent_cases": [
+      {
+        "full_name": "SettingsManager externalEditor should fall back to platform defaults",
+        "title": "should fall back to platform defaults",
+        "status": "failed",
+        "operations": [
+          {
+            "op": "static:inMemory",
+            "args": [],
+            "result": "<manager>"
+          },
+          {
+            "op": "getExternalEditorCommand",
+            "args": [],
+            "result": "nano"
+          }
+        ]
+      }
+    ],
+    "notes": "The standalone Pi 1.0.0 binary's bundled getExternalEditorCommand hardcodes 'nano' after VISUAL/EDITOR; the v1.0.0 tag source and the original suite expect 'notepad' on win32. The Rust host matches the tag source."
+  },
+  "cases": [
+    {
+      "full_name": "SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level",
+      "title": "should preserve enabledModels when changing thinking level",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setDefaultThinkingLevel",
+          "args": [
+            "high"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager preserves externally added settings should preserve custom settings when changing theme",
+      "title": "should preserve custom settings when changing theme",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setTheme",
+          "args": [
+            "light"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager preserves externally added settings should let in-memory changes override file changes for same key",
+      "title": "should let in-memory changes override file changes for same key",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setDefaultThinkingLevel",
+          "args": [
+            "high"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager deviceId creates one global device ID and reuses it in later processes",
+      "title": "creates one global device ID and reuses it in later processes",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getOrCreateDeviceId",
+          "args": [],
+          "result": "<uuid>"
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "getOrCreateDeviceId",
+          "args": [],
+          "result": "<uuid>"
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getOrCreateDeviceId",
+          "args": [],
+          "result": "<uuid>"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager packages migration should keep local-only extensions in extensions array",
+      "title": "should keep local-only extensions in extensions array",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getPackages",
+          "args": [],
+          "result": []
+        },
+        {
+          "op": "getExtensionPaths",
+          "args": [],
+          "result": [
+            "/local/ext.ts",
+            "./relative/ext.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager packages migration should handle packages with filtering objects",
+      "title": "should handle packages with filtering objects",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getPackages",
+          "args": [],
+          "result": [
+            "npm:simple-pkg",
+            {
+              "source": "npm:shitty-extensions",
+              "extensions": [
+                "extensions/oracle.ts"
+              ],
+              "skills": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager reload should reload global settings from disk",
+      "title": "should reload global settings from disk",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "reload",
+          "args": []
+        },
+        {
+          "op": "getTheme",
+          "args": [],
+          "result": "light"
+        },
+        {
+          "op": "getExtensionPaths",
+          "args": [],
+          "result": [
+            "/after.ts"
+          ]
+        },
+        {
+          "op": "getDefaultModel",
+          "args": [],
+          "result": "claude-sonnet"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager reload should keep previous settings and report the file path when the file is invalid",
+      "title": "should keep previous settings and report the file path when the file is invalid",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "reload",
+          "args": []
+        },
+        {
+          "op": "getTheme",
+          "args": [],
+          "result": "dark"
+        },
+        {
+          "op": "drainErrors",
+          "args": [],
+          "result": [
+            {
+              "scope": "global",
+              "path": "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent/settings.json",
+              "error": {}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names",
+      "title": "stores slash-separated automatic theme settings separately from fixed theme names",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTheme",
+          "args": []
+        },
+        {
+          "op": "getThemeSetting",
+          "args": [],
+          "result": "light/dark"
+        },
+        {
+          "op": "setTheme",
+          "args": [
+            "solarized-light/tokyo-night"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager error tracking should collect and clear load errors via drainErrors",
+      "title": "should collect and clear load errors via drainErrors",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "drainErrors",
+          "args": [],
+          "result": [
+            {
+              "scope": "global",
+              "path": "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent/settings.json",
+              "error": {}
+            },
+            {
+              "scope": "project",
+              "path": "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project/.pi/settings.json",
+              "error": {}
+            }
+          ]
+        },
+        {
+          "op": "drainErrors",
+          "args": [],
+          "result": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project trust should skip project settings when project is not trusted",
+      "title": "should skip project settings when project is not trusted",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent",
+            {
+              "projectTrusted": false
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "isProjectTrusted",
+          "args": [],
+          "result": false
+        },
+        {
+          "op": "getTheme",
+          "args": [],
+          "result": "global"
+        },
+        {
+          "op": "getProjectSettings",
+          "args": [],
+          "result": {}
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project trust should reload project settings after trust changes to true",
+      "title": "should reload project settings after trust changes to true",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent",
+            {
+              "projectTrusted": false
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setProjectTrusted",
+          "args": [
+            true
+          ]
+        },
+        {
+          "op": "isProjectTrusted",
+          "args": [],
+          "result": true
+        },
+        {
+          "op": "getTheme",
+          "args": [],
+          "result": "project"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project trust should fail project settings writes when project is not trusted",
+      "title": "should fail project settings writes when project is not trusted",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent",
+            {
+              "projectTrusted": false
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setProjectPackages",
+          "args": [
+            [
+              "npm:new"
+            ]
+          ],
+          "error": {
+            "name": "Error",
+            "message": "Project is not trusted; refusing to write project settings"
+          }
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "getProjectSettings",
+          "args": [],
+          "result": {}
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project trust should read default project trust from global settings only",
+      "title": "should read default project trust from global settings only",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultProjectTrust",
+          "args": [],
+          "result": "always"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project trust should default invalid project trust settings to ask",
+      "title": "should default invalid project trust settings to ask",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultProjectTrust",
+          "args": [],
+          "result": "ask"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project settings directory creation should not create .pi folder when only reading project settings",
+      "title": "should not create .pi folder when only reading project settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTheme",
+          "args": [],
+          "result": "dark"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager project settings directory creation should create .pi folder when writing project settings",
+      "title": "should create .pi folder when writing project settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setProjectPackages",
+          "args": [
+            [
+              {
+                "source": "npm:test-pkg"
+              }
+            ]
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager terminal capability overrides maps explicit values and omits auto values",
+      "title": "maps explicit values and omits auto values",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "terminal": {
+                "images": false,
+                "trueColor": false,
+                "hyperlinks": false
+              }
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTerminalCapabilityOverrides",
+          "args": [],
+          "result": {
+            "images": null,
+            "trueColor": false,
+            "hyperlinks": false
+          }
+        },
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "terminal": {
+                "images": "kitty",
+                "trueColor": true,
+                "hyperlinks": true
+              }
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTerminalCapabilityOverrides",
+          "args": [],
+          "result": {
+            "images": "kitty",
+            "trueColor": true,
+            "hyperlinks": true
+          }
+        },
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "terminal": {
+                "images": "auto",
+                "trueColor": "auto",
+                "hyperlinks": "auto"
+              }
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTerminalCapabilityOverrides",
+          "args": [],
+          "result": {}
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager retry settings defaults and overrides agent retry delay cap",
+      "title": "defaults and overrides agent retry delay cap",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getRetrySettings",
+          "args": [],
+          "result": {
+            "enabled": true,
+            "maxRetries": 3,
+            "baseDelayMs": 2000,
+            "maxAgentDelayMs": 60000
+          }
+        },
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "retry": {
+                "enabled": true,
+                "maxRetries": 10,
+                "baseDelayMs": 500,
+                "maxAgentDelayMs": 5000
+              }
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getRetrySettings",
+          "args": [],
+          "result": {
+            "enabled": true,
+            "maxRetries": 10,
+            "baseDelayMs": 500,
+            "maxAgentDelayMs": 5000
+          }
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager httpIdleTimeoutMs should default to 5 minutes",
+      "title": "should default to 5 minutes",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getHttpIdleTimeoutMs",
+          "args": [],
+          "result": 300000
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager httpIdleTimeoutMs should use merged global and project settings",
+      "title": "should use merged global and project settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getHttpIdleTimeoutMs",
+          "args": [],
+          "result": 0
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager httpIdleTimeoutMs should reject invalid timeout values",
+      "title": "should reject invalid timeout values",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getHttpIdleTimeoutMs",
+          "args": [],
+          "error": {
+            "name": "Error",
+            "message": "Invalid httpIdleTimeoutMs setting: -1"
+          }
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager cacheWarming defaults to streaming and ignores project settings",
+      "title": "defaults to streaming and ignores project settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getCacheWarmingMode",
+          "args": [],
+          "result": "streaming"
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getCacheWarmingMode",
+          "args": [],
+          "result": "streaming"
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getCacheWarmingMode",
+          "args": [],
+          "result": "idle"
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getCacheWarmingMode",
+          "args": [],
+          "result": "streaming"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager cacheWarming persists the mode globally",
+      "title": "persists the mode globally",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setCacheWarmingMode",
+          "args": [
+            "off"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getCacheWarmingMode",
+          "args": [],
+          "result": "off"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager externalEditor should resolve editor commands by precedence",
+      "title": "should resolve editor commands by precedence",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "externalEditor": "code --wait"
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getExternalEditorCommand",
+          "args": [],
+          "result": "code --wait"
+        },
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getExternalEditorCommand",
+          "args": [],
+          "result": "vim"
+        },
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getExternalEditorCommand",
+          "args": [],
+          "result": "emacs"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager externalEditor should fall back to platform defaults",
+      "title": "should fall back to platform defaults",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getExternalEditorCommand",
+          "args": [],
+          "result": "notepad"
+        },
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getExternalEditorCommand",
+          "args": [],
+          "result": "nano"
+        },
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getExternalEditorCommand",
+          "args": [],
+          "result": "nano"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager TUI mode defaults to fullscreen and persists regular mode",
+      "title": "defaults to fullscreen and persists regular mode",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTuiMode",
+          "args": [],
+          "result": "fullscreen"
+        },
+        {
+          "op": "setTuiMode",
+          "args": [
+            "regular"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "getTuiMode",
+          "args": [],
+          "result": "regular"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager TUI mode falls back to fullscreen for unsupported values",
+      "title": "falls back to fullscreen for unsupported values",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTuiMode",
+          "args": [],
+          "result": "fullscreen"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager TUI mode does not recognize the old uiMode setting",
+      "title": "does not recognize the old uiMode setting",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getTuiMode",
+          "args": [],
+          "result": "fullscreen"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager validates and persists fullscreen settings",
+      "title": "validates and persists fullscreen settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenExitOutput",
+          "args": [],
+          "result": "transcript"
+        },
+        {
+          "op": "getFullscreenScrollbar",
+          "args": [],
+          "result": "auto"
+        },
+        {
+          "op": "getFullscreenCopyOnSelect",
+          "args": [],
+          "result": true
+        },
+        {
+          "op": "setFullscreenExitOutput",
+          "args": [
+            "resume-hint"
+          ]
+        },
+        {
+          "op": "setFullscreenScrollbar",
+          "args": [
+            "hidden"
+          ]
+        },
+        {
+          "op": "setFullscreenCopyOnSelect",
+          "args": [
+            false
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenExitOutput",
+          "args": [],
+          "result": "transcript"
+        },
+        {
+          "op": "getFullscreenScrollbar",
+          "args": [],
+          "result": "auto"
+        },
+        {
+          "op": "getFullscreenCopyOnSelect",
+          "args": [],
+          "result": true
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager persists fullscreen wheel scroll lines",
+      "title": "persists fullscreen wheel scroll lines",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenWheelScrollLines",
+          "args": [],
+          "result": "auto"
+        },
+        {
+          "op": "setFullscreenWheelScrollLines",
+          "args": [
+            3
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenWheelScrollLines",
+          "args": [],
+          "result": 7
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenWheelScrollLines",
+          "args": [],
+          "result": 1
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenWheelScrollLines",
+          "args": [],
+          "result": 100
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenWheelScrollLines",
+          "args": [],
+          "result": "auto"
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getFullscreenWheelScrollLines",
+          "args": [],
+          "result": "auto"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager outputPad should default to 1 and persist binary values",
+      "title": "should default to 1 and persist binary values",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getOutputPad",
+          "args": [],
+          "result": 1
+        },
+        {
+          "op": "setOutputPad",
+          "args": [
+            0
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "getOutputPad",
+          "args": [],
+          "result": 0
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager outputPad should treat unsupported outputPad values as default padding",
+      "title": "should treat unsupported outputPad values as default padding",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getOutputPad",
+          "args": [],
+          "result": 1
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager markdown.mermaid defaults to streaming and persists rendering modes",
+      "title": "defaults to streaming and persists rendering modes",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getMermaidRenderingMode",
+          "args": [],
+          "result": "streaming"
+        },
+        {
+          "op": "setMermaidRenderingMode",
+          "args": [
+            "final"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        },
+        {
+          "op": "getMermaidRenderingMode",
+          "args": [],
+          "result": "final"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager markdown.mermaid falls back to streaming for unsupported values",
+      "title": "falls back to streaming for unsupported values",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getMermaidRenderingMode",
+          "args": [],
+          "result": "streaming"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager shellCommandPrefix should load shellCommandPrefix from settings",
+      "title": "should load shellCommandPrefix from settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getShellCommandPrefix",
+          "args": [],
+          "result": "shopt -s expand_aliases"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set",
+      "title": "should return undefined when shellCommandPrefix is not set",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getShellCommandPrefix",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings",
+      "title": "should preserve shellCommandPrefix when saving unrelated settings",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "setTheme",
+          "args": [
+            "light"
+          ]
+        },
+        {
+          "op": "flush",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager defaultTools loads global defaults and lets project settings replace them",
+      "title": "loads global defaults and lets project settings replace them",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "read",
+            "bash"
+          ]
+        },
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "grep"
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager defaultTools preserves an empty tool list",
+      "title": "preserves an empty tool list",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "defaultTools": []
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": []
+        },
+        {
+          "op": "static:inMemory",
+          "args": [],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager defaultTools applies +name and -name to the default selection",
+      "title": "applies +name and -name to the default selection",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "defaultTools": [
+                "+codemode",
+                "-write"
+              ]
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "read",
+            "bash",
+            "edit",
+            "codemode"
+          ]
+        },
+        {
+          "op": "static:inMemory",
+          "args": [
+            {
+              "defaultTools": [
+                "read",
+                "+grep",
+                "+read"
+              ]
+            }
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "read",
+            "grep"
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager defaultTools layers project modifiers on top of the global selection",
+      "title": "layers project modifiers on top of the global selection",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "read",
+            "bash",
+            "tool_search"
+          ]
+        },
+        {
+          "op": "applyOverrides",
+          "args": [
+            {
+              "defaultTools": [
+                "+codemode"
+              ]
+            }
+          ]
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "read",
+            "bash",
+            "tool_search",
+            "codemode"
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting",
+      "title": "applies project modifiers to the built-in defaults without a global setting",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getDefaultTools",
+          "args": [],
+          "result": [
+            "read",
+            "bash",
+            "edit",
+            "write",
+            "codemode"
+          ]
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getSessionDir should return undefined when not set",
+      "title": "should return undefined when not set",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getSessionDir",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getSessionDir should return global sessionDir",
+      "title": "should return global sessionDir",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getSessionDir",
+          "args": [],
+          "result": "/tmp/sessions"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getSessionDir should return project sessionDir, overriding global",
+      "title": "should return project sessionDir, overriding global",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getSessionDir",
+          "args": [],
+          "result": "./sessions"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getSessionDir should expand ~ in sessionDir",
+      "title": "should expand ~ in sessionDir",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getSessionDir",
+          "args": [],
+          "result": "/Users/dennison/sessions"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getShellPath should return undefined when not set",
+      "title": "should return undefined when not set",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getShellPath",
+          "args": []
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getShellPath should return an absolute shellPath unchanged",
+      "title": "should return an absolute shellPath unchanged",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getShellPath",
+          "args": [],
+          "result": "/bin/zsh"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getShellPath should expand ~ in shellPath",
+      "title": "should expand ~ in shellPath",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getShellPath",
+          "args": [],
+          "result": "/Users/dennison/.local/bin/agent-shell-sandbox"
+        }
+      ]
+    },
+    {
+      "full_name": "SettingsManager getShellPath should expand a bare ~ in shellPath",
+      "title": "should expand a bare ~ in shellPath",
+      "status": "passed",
+      "operations": [
+        {
+          "op": "static:create",
+          "args": [
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/project",
+            "/private/tmp/pi-v100-tag-current/packages/coding-agent/test-settings-tmp/agent"
+          ],
+          "result": "<manager>"
+        },
+        {
+          "op": "getShellPath",
+          "args": [],
+          "result": "/Users/dennison"
+        }
+      ]
+    }
+  ]
+}

@@ -1606,26 +1606,6 @@ packages/ai/test/anthropic-tool-name-normalization.test.ts:28 :: should normaliz
 packages/ai/test/anthropic-tool-name-normalization.test.ts:70 :: should handle pi's built-in tools (read, write, edit, bash)
 packages/ai/test/anthropic-tool-name-normalization.test.ts:111 :: should NOT map find to Glob - find is not a CC tool name
 packages/ai/test/anthropic-tool-name-normalization.test.ts:164 :: should handle custom tools that don't match any CC tool names
-packages/ai/test/assistant-message-frame.test.ts:41 :: uses authoritative text end content and signature
-packages/ai/test/assistant-message-frame.test.ts:64 :: preserves provider thinking level from the stream start
-packages/ai/test/assistant-message-frame.test.ts:74 :: preserves initial and final thinking metadata, including redaction
-packages/ai/test/assistant-message-frame.test.ts:108 :: parses unfinished tool JSON once and uses authoritative completed arguments
-packages/ai/test/assistant-message-frame.test.ts:147 :: round-trips OpenAI Responses content supplied only by authoritative end events
-packages/ai/test/assistant-message-frame.test.ts:230 :: reconciles queued text events against one advanced live partial without duplicate content
-packages/ai/test/assistant-message-frame.test.ts:252 :: trims only the covered prefix when a start snapshot lands inside a delta
-packages/ai/test/assistant-message-frame.test.ts:268 :: checkpoints queued tool JSON without replaying covered deltas
-packages/ai/test/assistant-message-frame.test.ts:296 :: resumes legacy grammar tool JSON from initial arguments
-packages/ai/test/assistant-message-frame.test.ts:331 :: streams tool JSON compactly from an empty argument start
-packages/ai/test/assistant-message-frame.test.ts:359 :: accepts a pre-generation error but rejects success or updates before start
-packages/ai/test/assistant-message-frame.test.ts:382 :: treats end signature metadata, including absence, as authoritative
-packages/ai/test/assistant-message-frame.test.ts:424 :: stores authoritative final arguments in toolcall_end frames
-packages/ai/test/assistant-message-frame.test.ts:451 :: whitelists public block fields from provider-shaped partials
-packages/ai/test/assistant-message-frame.test.ts:489 :: supports interleaved streams by contentIndex
-packages/ai/test/assistant-message-frame.test.ts:514 :: snapshots mutable event data and keeps reduction pure
-packages/ai/test/assistant-message-frame.test.ts:545 :: omits terminal events because settlement is separate
-packages/ai/test/assistant-message-frame.test.ts:558 :: returns undefined when there is no start frame
-packages/ai/test/assistant-message-frame.test.ts:563 :: rejects frames before start, wrong block kinds, duplicate ends, and index gaps
-packages/ai/test/assistant-message-frame.test.ts:597 :: rejects conversion events whose contentIndex points to the wrong block kind
 packages/ai/test/azure-openai-base-url.test.ts:122 :: normalizes Cognitive Services root endpoints to /openai/v1
 packages/ai/test/azure-openai-base-url.test.ts:127 :: normalizes Microsoft Foundry root endpoints to /openai/v1
 packages/ai/test/azure-openai-base-url.test.ts:132 :: normalizes Azure OpenAI root endpoints to /openai/v1

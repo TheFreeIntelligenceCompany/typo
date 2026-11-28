@@ -267,5 +267,20 @@ The subsequent changes stabilized terminal and shell test fixtures. The
 Windows x86-64 GNU/LLVM build passed at `4ec029f`. Native Windows and Linux
 x86-64 runs remain open.
 
+### Built-in provider SDK suite
+
+At `eaf589b`, all 30 cases from Pi's `packages/ai/test/providers.test.ts`
+passed in both the official and Rust extension hosts. Extensions can now
+import `envApiKeyAuth` from the SDK root and compatibility entry points.
+The Rust package and resource tests also passed (9 and 72 tests).
+The ledger now has **1,606 of 5,044 cases reviewed**, with **3,438 open**.
+[Provider suite comparison](../tests/reference/providers-suite.py)
+
+### Work awaiting integration
+
+- Credential locking has a [review branch](https://github.com/dennisonbertram/pi-port/tree/review/auth-input-cache). The paired macOS and Linux arm64 comparisons exercised credential printing and `auth check` with fresh and stale locks. The full suites on the combined revision are running.
+- The [release-note branch](https://github.com/dennisonbertram/pi-port/tree/review/package-changelog-startup) ships both changelogs and uses Pi's release version for its shared settings marker. Eleven startup scenarios matched on macOS, including read-only settings. Both pinned changelog URL cases passed.
+- The [compaction dispatch branch](https://github.com/dennisonbertram/pi-port/tree/review/compaction-dispatch-current) fixes a synchronous dispatch race. On macOS, 12 of 18 differential scenarios matched. The six open comparisons are multiple synchronous follow-ups in JSON, delayed originals and delayed follow-ups in both RPC and JSON, and transformed RPC input. Run `tests/reference/agent-loop-followups.py` for all scenarios. The separate compaction retry cancellation difference above also remains open.
+
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

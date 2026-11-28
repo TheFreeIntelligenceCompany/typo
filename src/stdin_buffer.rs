@@ -37,6 +37,20 @@ fn scan_csi(data: &[u8]) -> Scan {
     }
     let payload = &data[2..];
     let last = *payload.last().expect("non-empty CSI payload");
+    // Rxvt/SCO prefix a literal second bracket; it is not the final byte.
+    if last == b'[' && payload.iter().all(|byte| *byte == b'[') {
+        return Scan::Incomplete;
+    }
+    // `\x1b[2$`, `\x1b[7$`: rxvt shift-modified keys end with an intermediate
+    // byte before the final byte would otherwise be read.
+    if last == b'$' {
+        let head = &payload[..payload.len() - 1];
+        return if !head.is_empty() && head.iter().all(u8::is_ascii_digit) {
+            Scan::Complete(data.len())
+        } else {
+            Scan::Incomplete
+        };
+    }
     if !(0x40..=0x7e).contains(&last) {
         return Scan::Incomplete;
     }
@@ -67,8 +81,8 @@ fn sgr_mouse_complete(payload: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-// Counts `scan_escape` calls in tests so an accidental return to rescanning
-// every prefix of an unbounded OSC/paste does not go unnoticed.
+/// Counts `scan_escape` calls in tests so an accidental return to rescanning
+/// every prefix of an unbounded OSC/paste does not go unnoticed.
 thread_local! { static SCAN_CALLS: Cell<usize> = const { Cell::new(0) }; }
 
 /// Port of `isCompleteSequence`, returning the prefix length instead of a

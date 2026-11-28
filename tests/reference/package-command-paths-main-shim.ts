@@ -42,7 +42,7 @@ function run(args: string[]): Promise<void> {
 				if (lines.at(-1) === "") lines.pop();
 				for (const line of lines) sink(line.replace(/\bpi-port\b/g, "pi"));
 			};
-			record({ args, code });
+			record({ args, code, stdout: out.slice(0, 4000), stderr: err.slice(0, 4000) });
 			emit(out, (line) => console.log(line));
 			emit(err, (line) => console.error(line));
 			if (code !== 0) process.exitCode = code ?? 1;

@@ -39,6 +39,15 @@ SHIMS = {
 	"packages/coding-agent/src/package-manager-cli.ts": HERE / "package-command-paths-package-manager-cli-shim.ts",
 }
 CASE_RE = re.compile(r"^[ \t]*it\(\s*(['\"])((?:\\.|(?!\1).)*)\1", re.MULTILINE)
+TRUST_EXTENSION = (
+	'export default function (pi: any) {\n'
+	'\tpi.on("project_trust", () => ({ trusted: "yes" }));\n'
+	'}\n'
+)
+# The pinned tree comes from git, so the generated model catalogs that
+# packages/ai imports with `with { type: "json" }` must have been hydrated in
+# the built checkout before Vitest can collect the suite.
+MODEL_DATA = "packages/ai/src/providers/data/.manifest.json"
 
 TUI_CASES = {
 	"cycles project package overrides in config local mode",
@@ -122,6 +131,9 @@ def results_by_title(data: dict, titles: list[str]) -> dict[str, dict]:
 	if len(files) != 1:
 		raise RuntimeError(f"expected one Vitest file, got {len(files)}")
 	rows = files[0].get("assertionResults") or []
+	if not rows:
+		message = files[0].get("message") or "the file reported no assertion results"
+		raise RuntimeError(f"Vitest collected no cases for {SUITE}: {message}")
 	unexpected = [row["title"] for row in rows if row["status"] not in ("passed", "failed")]
 	if unexpected:
 		raise RuntimeError(f"Vitest reported non-executed cases: {unexpected}")
@@ -135,7 +147,11 @@ def failure_text(row: dict) -> str:
 	message = "\n".join(row.get("failureMessages") or [])
 	message = re.sub(r"\x1b\[[0-9;]*m", "", message)
 	lines = [line.strip() for line in message.splitlines() if line.strip()]
-	return lines[0][:500] if lines else "assertion failed"
+	text = lines[0][:500] if lines else "assertion failed"
+	# Keep the report repeatable: the suite's temp directories carry a pid-like
+	# suffix, and some failures quote one in an ENOENT message.
+	text = re.sub(r"[^\s'\"]*pi-package-commands?-[^\s'\"]*", "<tempdir>", text)
+	return text
 
 
 def parse_cases(source: Path) -> list[tuple[int, str]]:
@@ -147,6 +163,40 @@ def parse_cases(source: Path) -> list[tuple[int, str]]:
 	if len({title for _, title in cases}) != len(cases):
 		raise RuntimeError("duplicate case titles in the pinned suite")
 	return cases
+
+
+def project_trust_extension_comparison(pi: Path, rust: Path, work: Path, env: dict[str, str]) -> dict:
+	"""Compare the project_trust hook through the public `list` command.
+
+	The pinned case hands an in-process factory to main(), which no CLI can
+	accept. An extension in the user settings directory is the production way to
+	register the same hook, so run it against both executables and also run an
+	extension-free control that must stay untrusted.
+	"""
+	observations = {}
+	for label, binary in (("pi", pi), ("pi-port", rust)):
+		for variant, extension in (("hook", True), ("control", False)):
+			base = work / f"project-trust-{label}-{variant}"
+			agent, project = base / "agent", base / "project"
+			(agent / "extensions").mkdir(parents=True)
+			(project / ".pi").mkdir(parents=True)
+			(project / ".pi/settings.json").write_text(json.dumps({"packages": ["npm:@project/pkg"]}))
+			(agent / "settings.json").write_text(json.dumps({"extensions": ["extensions/trust.ts"]})
+			                                  if extension else "{}")
+			if extension:
+				(agent / "extensions/trust.ts").write_text(TRUST_EXTENSION)
+			child = dict(env, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1")
+			code, out, err, _ = capture([str(binary), "list"], project, child,
+			                            work / f"project-trust-{label}-{variant}.log", 60)
+			if variant == "hook":
+				if code != 0 or "Project packages:" not in out or "npm:@project/pkg" not in out \
+						or "No packages installed." in out:
+					raise RuntimeError(f"{label} ignored the user project_trust extension: {code} {out!r} {err!r}")
+			else:
+				if code != 0 or "No packages installed." not in out or "Project packages:" in out:
+					raise RuntimeError(f"{label} trusted the project without the extension: {code} {out!r} {err!r}")
+			observations[f"{label}-{variant}"] = out.strip().replace("\n", " | ")
+	return observations
 
 
 def rust_reason(title: str, failure: str) -> str:
@@ -196,6 +246,9 @@ def main() -> int:
 		raise SystemExit(f"{rust} is an installed Cargo binary; refusing to run self-update cases")
 	if not shutil.which("node"):
 		raise SystemExit("node is not on PATH")
+	if not (upstream / MODEL_DATA).is_file():
+		raise SystemExit(f"{upstream} has no generated model data ({MODEL_DATA}); "
+		                 "pass the hydrated built pinned checkout, not the bare source tree")
 
 	expected = {}
 	for title in titles:
@@ -267,6 +320,13 @@ def main() -> int:
 			raise RuntimeError("the Rust shim never ran update --self")
 		if any("error" in call for call in invocations):
 			raise RuntimeError("the Rust shim failed to spawn the binary")
+		self_updates = [call for call in invocations if call.get("args", [])[:2] == ["update", "--self"]]
+		if len(self_updates) != len(SELF_UPDATE):
+			raise RuntimeError(f"expected {len(SELF_UPDATE)} self-update invocations, saw {len(self_updates)}")
+		for call in self_updates:
+			if call.get("code") != 1 or "cannot self-update" not in call.get("stderr", ""):
+				raise RuntimeError(f"self-update did not stop at the Cargo receipt check: {call}")
+		trust_hook = project_trust_extension_comparison(pi, rust, work, env)
 
 		# The upstream ModelRuntime.create spy has no Rust equivalent. Verify the
 		# production `update --models` path with the existing loopback fixture.
@@ -303,9 +363,14 @@ def main() -> int:
 			if oracle_rows[title]["status"] != "passed":
 				entry["oracle_failure"] = failure_text(oracle_rows[title])
 			if title in TS_ONLY:
-				entry["reason"] = ("The case passes extensionFactories through main()'s SDK-only options. "
-				                   "The Rust package commands accept no in-process extension factories and do not "
-				                   "load extensions for `list`, so this hook has no CLI/RPC equivalent.")
+				entry["evidence"] = "tests/reference/package-command-paths.py::project_trust_extension_comparison"
+				entry["comparison"] = trust_hook
+				entry["reason"] = ("The case hands an in-process extensionFactories callback to main()'s "
+				                   "programmatic options; neither executable has a CLI seam for in-process "
+				                   "factories, so the literal call cannot reach Rust. The production user-extension "
+				                   "path is compared instead: both `pi list` and `pi-port list` print Project "
+				                   "packages: npm:@project/pkg when <agent>/extensions/trust.ts answers "
+				                   "project_trust, and both print No packages installed. without it.")
 			elif title == FIXTURE_CASE:
 				entry["evidence"] = "tests/fixtures/update_models.py::update --models"
 				entry["reason"] = ("Rust `update --models` refreshes catalogs and prints `Model catalogs refreshed` "
@@ -326,6 +391,7 @@ def main() -> int:
 				entry["evidence"] = "tests/reference/package-command-paths.py::main"
 			elif status == "divergent":
 				failure = failure_text(row)
+				entry["evidence"] = "src/packages/self_update.rs::run"
 				entry["reason"] = rust_reason(title, failure)
 			else:
 				raise RuntimeError(f"unexpected status {status} for {title}")
@@ -380,6 +446,12 @@ def main() -> int:
 				"the production `pi-port config` TUI and asserts the same persisted settings.",
 				"Case 15's ModelRuntime.create spy is TS-only; the Rust `update --models` behavior is verified by "
 				"tests/fixtures/update_models.py against a local curl stand-in.",
+				"Case 9's projectTrustCalled flag cannot become true through the shim (the factory is ignored), "
+				"so the observable assertion is that update did not run the untrusted project's npm command.",
+				"All 11 self-update invocations exit 1 inside src/packages/self_update.rs::run at the missing "
+				"Cargo receipt check, before any cargo or network subprocess, so no live endpoint was used.",
+				f"The built checkout must include {MODEL_DATA}; the bare pinned source tree omits the "
+				"gitignored generated catalogs that packages/ai imports.",
 				"The pinned oracle fails exactly the two built-in selector cases at this revision; they are blocked "
 				"rather than claimed verified, while the equivalent Rust TUI transitions are recorded.",
 				"33 literal cases, no it.each-generated cases, no skips (numPendingTests=0); no live endpoint, "

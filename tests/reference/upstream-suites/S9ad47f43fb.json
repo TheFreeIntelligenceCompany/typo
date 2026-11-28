@@ -27,12 +27,12 @@
       "total": 33
     },
     "timings": {
-      "copy": 7.483,
-      "oracle": 6.663,
-      "rust_shim": 3.545,
-      "update_models_fixture": 0.446,
-      "config_tui": 2.378,
-      "total": 22.243
+      "copy": 7.569,
+      "oracle": 15.644,
+      "rust_shim": 7.28,
+      "update_models_fixture": 0.612,
+      "config_tui": 2.164,
+      "total": 35.878
     },
     "rust_version": "0.1.0",
     "pi_version": "1.0.0"
@@ -42,35 +42,35 @@
       "line": 191,
       "title": "should persist global relative local package paths relative to settings.json",
       "status": "verified",
-      "seconds": 0.029,
+      "seconds": 0.09,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 205,
       "title": "should remove local packages using a path with a trailing slash",
       "status": "verified",
-      "seconds": 0.039,
+      "seconds": 0.056,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 218,
       "title": "skips untrusted project package settings",
       "status": "verified",
-      "seconds": 0.014,
+      "seconds": 0.018,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 234,
       "title": "uses remembered project trust for list",
       "status": "verified",
-      "seconds": 0.015,
+      "seconds": 0.017,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 253,
       "title": "overrides remembered trust for list with --no-approve",
       "status": "verified",
-      "seconds": 0.015,
+      "seconds": 0.012,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
@@ -84,64 +84,71 @@
       "line": 289,
       "title": "uses default project trust for list",
       "status": "verified",
-      "seconds": 0.023,
+      "seconds": 0.014,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 308,
       "title": "uses project_trust extensions for package commands",
       "status": "ts-only",
-      "seconds": 0.022,
+      "seconds": 0.024,
       "rust_failure": "AssertionError: expected 'No packages installed.' to contain 'Project packages:'",
-      "reason": "The case passes extensionFactories through main()'s SDK-only options. The Rust package commands accept no in-process extension factories and do not load extensions for `list`, so this hook has no CLI/RPC equivalent."
+      "evidence": "tests/reference/package-command-paths.py::project_trust_extension_comparison",
+      "comparison": {
+        "pi-hook": "Project packages: |   npm:@project/pkg",
+        "pi-control": "No packages installed.",
+        "pi-port-hook": "Project packages: |   npm:@project/pkg",
+        "pi-port-control": "No packages installed."
+      },
+      "reason": "The case hands an in-process extensionFactories callback to main()'s programmatic options; neither executable has a CLI seam for in-process factories, so the literal call cannot reach Rust. The production user-extension path is compared instead: both `pi list` and `pi-port list` print Project packages: npm:@project/pkg when <agent>/extensions/trust.ts answers project_trust, and both print No packages installed. without it."
     },
     {
       "line": 334,
       "title": "does not prompt or ask extensions for project trust during update",
       "status": "verified",
-      "seconds": 0.022,
+      "seconds": 0.019,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 372,
       "title": "uses saved project trust during update",
       "status": "verified",
-      "seconds": 0.069,
+      "seconds": 0.079,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 397,
       "title": "lets trust.json override default project trust",
       "status": "verified",
-      "seconds": 0.012,
+      "seconds": 0.017,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 416,
       "title": "blocks local package changes when project is untrusted",
       "status": "verified",
-      "seconds": 0.015,
+      "seconds": 0.021,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 432,
       "title": "allows local package install to initialize fresh project settings",
       "status": "verified",
-      "seconds": 0.021,
+      "seconds": 0.053,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 443,
       "title": "shows install subcommand help",
       "status": "verified",
-      "seconds": 0.015,
+      "seconds": 0.014,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 461,
       "title": "refreshes only model catalogs with update --models",
       "status": "verified",
-      "seconds": 0.446,
+      "seconds": 0.612,
       "rust_failure": "AssertionError: expected \"create\" to be called with arguments: [ { \u2026(4) } ]",
       "evidence": "tests/fixtures/update_models.py::update --models",
       "reason": "Rust `update --models` refreshes catalogs and prints `Model catalogs refreshed` against a local curl stand-in; the upstream ModelRuntime.create spy is TS-only."
@@ -150,14 +157,14 @@
       "line": 485,
       "title": "rejects update --models combined with another update target",
       "status": "verified",
-      "seconds": 0.012,
+      "seconds": 0.022,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 498,
       "title": "cycles project package overrides in config local mode",
       "status": "verified",
-      "seconds": 0.801,
+      "seconds": 0.674,
       "evidence": "tests/reference/package-command-paths-config.py::cycles project package overrides in config local mode",
       "reason": "The production Rust config TUI writes the same three-state package override; three-state package cycle wrote -extensions/bar.ts, +extensions/bar.ts, then []."
     },
@@ -165,7 +172,7 @@
       "line": 529,
       "title": "toggles built-in extensions in config global mode",
       "status": "blocked",
-      "seconds": 0.768,
+      "seconds": 0.698,
       "rust_failure": "AssertionError: expected '> \\u001b[7m \\u001b[27m               \u2026' to contain 'Built-in'",
       "oracle_failure": "AssertionError: expected '> \\u001b[7m \\u001b[27m               \u2026' to contain 'Built-in'",
       "evidence": "tests/reference/package-command-paths-config.py::toggles built-in extensions in config global mode",
@@ -175,7 +182,7 @@
       "line": 559,
       "title": "cycles project built-in extension overrides in config local mode",
       "status": "blocked",
-      "seconds": 0.753,
+      "seconds": 0.714,
       "rust_failure": "AssertionError: expected undefined to deeply equal [ '+builtin:mcp' ]",
       "oracle_failure": "AssertionError: expected undefined to deeply equal [ '+builtin:mcp' ]",
       "evidence": "tests/reference/package-command-paths-config.py::cycles project built-in extension overrides in config local mode",
@@ -185,78 +192,86 @@
       "line": 590,
       "title": "shows a friendly error for unknown install options",
       "status": "verified",
-      "seconds": 0.014,
+      "seconds": 0.108,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 605,
       "title": "shows a friendly error for missing install source",
       "status": "verified",
-      "seconds": 0.011,
+      "seconds": 0.01,
       "evidence": "tests/reference/package-command-paths.py::main"
     },
     {
       "line": 621,
       "title": "allows explicit self-update checks when automatic version checks are disabled",
       "status": "divergent",
-      "seconds": 0.011,
+      "seconds": 0.012,
       "rust_failure": "AssertionError: expected \"vi.fn()\" to be called once, but got 0 times",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port has no pi.dev update-version request to intercept and uses Cargo-based self-update. Rust result: AssertionError: expected \"vi.fn()\" to be called once, but got 0 times"
     },
     {
       "line": 647,
       "title": "retries a transient self-update version check",
       "status": "divergent",
-      "seconds": 0.013,
+      "seconds": 0.018,
       "rust_failure": "AssertionError: expected \"vi.fn()\" to be called 3 times, but got 0 times",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port has no pi.dev update-version request to intercept and uses Cargo-based self-update. Rust result: AssertionError: expected \"vi.fn()\" to be called 3 times, but got 0 times"
     },
     {
       "line": 671,
       "title": "updates installer-managed Pi through a staged immutable release",
       "status": "divergent",
-      "seconds": 0.015,
+      "seconds": 0.026,
       "rust_failure": "AssertionError: expected '1.0.0\\n' to be '1.0.1\\n' // Object.is equality",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: AssertionError: expected '1.0.0\\n' to be '1.0.1\\n' // Object.is equality"
     },
     {
       "line": 700,
       "title": "rejects a concurrent managed update",
       "status": "divergent",
-      "seconds": 0.014,
+      "seconds": 0.019,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Another managed Pi update is already \u2026'",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Another managed Pi update is already \u2026'"
     },
     {
       "line": 723,
       "title": "rejects forced managed reinstalls",
       "status": "divergent",
-      "seconds": 0.015,
+      "seconds": 0.032,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Managed pi installations do not suppo\u2026'",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Managed pi installations do not suppo\u2026'"
     },
     {
       "line": 740,
       "title": "keeps the managed release active when its update fails",
       "status": "divergent",
-      "seconds": 0.015,
-      "rust_failure": "Error: ENOENT: no such file or directory, scandir '/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-package-commands-1795826134349-09t4oljb4fn5/agent/install/staging'",
-      "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: Error: ENOENT: no such file or directory, scandir '/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-package-commands-1795826134349-09t4oljb4fn5/agent/install/staging'"
+      "seconds": 0.018,
+      "rust_failure": "Error: ENOENT: no such file or directory, scandir '<tempdir>'",
+      "evidence": "src/packages/self_update.rs::run",
+      "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: Error: ENOENT: no such file or directory, scandir '<tempdir>'"
     },
     {
       "line": 757,
       "title": "keeps npm self-updates non-managed when the managed environment is inherited",
       "status": "divergent",
-      "seconds": 0.013,
+      "seconds": 0.018,
       "rust_failure": "AssertionError: expected 1 to be undefined",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 1 to be undefined"
     },
     {
       "line": 817,
       "title": "uses the current package name when the update check omits packageName",
       "status": "divergent",
-      "seconds": 0.012,
+      "seconds": 0.014,
       "rust_failure": "AssertionError: expected 1 to be undefined",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 1 to be undefined"
     },
     {
@@ -265,29 +280,32 @@
       "status": "divergent",
       "seconds": 0.015,
       "rust_failure": "AssertionError: expected 1 to be undefined",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 1 to be undefined"
     },
     {
       "line": 914,
       "title": "prints a pnpm metadata hint when self-update fails",
       "status": "divergent",
-      "seconds": 0.011,
+      "seconds": 0.016,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'"
     },
     {
       "line": 958,
       "title": "fails self-update when renamed npm package installation fails",
       "status": "divergent",
-      "seconds": 0.015,
+      "seconds": 0.018,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'",
+      "evidence": "src/packages/self_update.rs::run",
       "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'"
     },
     {
       "line": 1014,
       "title": "suggests the configured source when update input omits the npm prefix",
       "status": "verified",
-      "seconds": 0.011,
+      "seconds": 0.018,
       "evidence": "tests/reference/package-command-paths.py::main"
     }
   ],
@@ -299,6 +317,9 @@
     "The Rust product name is intentionally pi-port; shim output normalizes pi-port to pi so the pinned help/error assertions exercise the Rust text.",
     "Cases 17-19 construct the upstream TS ConfigSelectorComponent in memory; the Rust evidence drives the production `pi-port config` TUI and asserts the same persisted settings.",
     "Case 15's ModelRuntime.create spy is TS-only; the Rust `update --models` behavior is verified by tests/fixtures/update_models.py against a local curl stand-in.",
+    "Case 9's projectTrustCalled flag cannot become true through the shim (the factory is ignored), so the observable assertion is that update did not run the untrusted project's npm command.",
+    "All 11 self-update invocations exit 1 inside src/packages/self_update.rs::run at the missing Cargo receipt check, before any cargo or network subprocess, so no live endpoint was used.",
+    "The built checkout must include packages/ai/src/providers/data/.manifest.json; the bare pinned source tree omits the gitignored generated catalogs that packages/ai imports.",
     "The pinned oracle fails exactly the two built-in selector cases at this revision; they are blocked rather than claimed verified, while the equivalent Rust TUI transitions are recorded.",
     "33 literal cases, no it.each-generated cases, no skips (numPendingTests=0); no live endpoint, credential, or shared-tree write was used."
   ]

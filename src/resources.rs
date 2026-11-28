@@ -42,23 +42,19 @@ pub(crate) fn read_auth_config(
 ) -> Result<Value, Error> {
     // Pi first reloads the store synchronously. If another live writer holds
     // it, the credential operation retries using the asynchronous lock policy.
-    let _lock = match lock_json_with_timeout(
-        dir,
-        "auth.json",
-        "Lock wait cancelled",
-        SYNC_LOCK_TIMEOUT,
-        SYNC_STALE,
-        || cancel.aborted(),
-    ) {
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut) =>
-        {
-            lock_json(dir, "auth.json", "Lock wait cancelled", || cancel.aborted())?
-        }
-        result => result?,
-    };
+    let _lock =
+        match lock_json_with_timing(dir, "auth.json", "Lock wait cancelled", SYNC_LOCK, || {
+            cancel.aborted()
+        }) {
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut) =>
+            {
+                lock_json(dir, "auth.json", "Lock wait cancelled", || cancel.aborted())?
+            }
+            result => result?,
+        };
     auth_config(dir)
 }
 
@@ -334,15 +330,24 @@ pub fn update_json_if(
     update_json_with_indent(dir, name, || Ok((read()?, "  ".to_owned())), update)
 }
 
-/// Pi's `proper-lockfile` default: a lock directory whose mtime is this old is
-/// treated as abandoned by a crashed process.
-const SYNC_STALE: Duration = Duration::from_secs(10);
-const ASYNC_STALE: Duration = Duration::from_secs(30);
-/// Upper bound for waiting on another process. Pi's asynchronous credential
-/// path uses the same thirty-second deadline.
-const ASYNC_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
-/// Pi's synchronous `withLock` retries ten times at twenty milliseconds.
-const SYNC_LOCK_TIMEOUT: Duration = Duration::from_millis(180);
+#[derive(Clone, Copy)]
+struct LockTiming {
+    wait: Duration,
+    stale: Duration,
+    heartbeat: Option<Duration>,
+}
+
+// Pi's synchronous callback runs to completion without yielding to timers.
+const SYNC_LOCK: LockTiming = LockTiming {
+    wait: Duration::from_millis(180),
+    stale: Duration::from_secs(10),
+    heartbeat: None,
+};
+const ASYNC_LOCK: LockTiming = LockTiming {
+    wait: Duration::from_secs(30),
+    stale: Duration::from_secs(30),
+    heartbeat: Some(Duration::from_secs(15)),
+};
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
 fn lock_path(path: &Path) -> PathBuf {
@@ -361,7 +366,7 @@ pub(crate) struct JsonLock {
 }
 
 impl JsonLock {
-    fn acquire(path: PathBuf, stale: Duration) -> Result<Self, Error> {
+    fn acquire(path: PathBuf, timing: LockTiming) -> Result<Self, Error> {
         let handle = open_lock_dir(&path)?;
         let snapshot = snapshot_of(&handle)?;
         let held = Arc::new(HeldLock {
@@ -371,11 +376,10 @@ impl JsonLock {
             compromised: AtomicBool::new(false),
             serial: Mutex::new(()),
         });
-        let heartbeat = Heartbeat::start(Arc::clone(&held), stale / 2);
-        Ok(Self {
-            held,
-            heartbeat: Some(heartbeat),
-        })
+        let heartbeat = timing
+            .heartbeat
+            .map(|interval| Heartbeat::start(Arc::clone(&held), interval));
+        Ok(Self { held, heartbeat })
     }
 
     /// Refuse to write through a guard whose lock directory was replaced or
@@ -720,22 +724,14 @@ pub(crate) fn lock_json(
     cancelled: &str,
     cancel: impl FnMut() -> bool,
 ) -> Result<JsonLock, Error> {
-    lock_json_with_timeout(
-        dir,
-        name,
-        cancelled,
-        ASYNC_LOCK_TIMEOUT,
-        ASYNC_STALE,
-        cancel,
-    )
+    lock_json_with_timing(dir, name, cancelled, ASYNC_LOCK, cancel)
 }
 
-fn lock_json_with_timeout(
+fn lock_json_with_timing(
     dir: &Path,
     name: &str,
     cancelled: &str,
-    timeout: Duration,
-    stale: Duration,
+    timing: LockTiming,
     mut cancel: impl FnMut() -> bool,
 ) -> Result<JsonLock, Error> {
     fs::create_dir_all(dir)?;
@@ -746,7 +742,7 @@ fn lock_json_with_timeout(
             return Err(cancelled.into());
         }
         match fs::create_dir(&path) {
-            Ok(()) => return JsonLock::acquire(path, stale),
+            Ok(()) => return JsonLock::acquire(path, timing),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
@@ -756,13 +752,13 @@ fn lock_json_with_timeout(
             Err(error) => return Err(error.into()),
         };
         if snapshot.is_dir {
-            if is_stale(&snapshot, stale) && reclaim_observed_lock(&path, &snapshot)? {
+            if is_stale(&snapshot, timing.stale) && reclaim_observed_lock(&path, &snapshot)? {
                 continue;
             }
         } else if reclaim_legacy_lock_file(&path)? {
             continue;
         }
-        if start.elapsed() >= timeout {
+        if start.elapsed() >= timing.wait {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 format!(
@@ -805,14 +801,7 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let lock = lock_json_with_timeout(
-        dir,
-        name,
-        "Lock wait cancelled",
-        SYNC_LOCK_TIMEOUT,
-        SYNC_STALE,
-        || false,
-    )?;
+    let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
     let path = json_write_path(dir, name)?;
     update_json_with_indent_locked(&lock, &path, name, read, update)
 }

@@ -118,8 +118,9 @@ The reference script compares the parsed `auth.json`, the migrated marker, and
   A refreshing `auth check` can wait the full asynchronous lock interval.
   The Rust guard keeps a handle to the directory and
   records its filesystem identity; a heartbeat refreshes the held directory's
-  mtime halfway through the stale interval (15 seconds for a refresh) after verifying that the
-  literal path still has the same identity. Replacement or deletion marks the
+  mtime every 15 seconds during asynchronous operations after verifying that the
+  literal path still has the same identity. Short synchronous reads and writes
+  run without starting a heartbeat thread. Replacement or deletion marks the
   guard compromised, stops the heartbeat, prevents the credential write, and
   makes release leave the current path alone. Ownership is checked before the
   locked read and again immediately before the atomic credential rename, so a

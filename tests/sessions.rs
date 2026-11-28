@@ -1108,9 +1108,7 @@ fn resumes_conversation_with_authenticated_default_when_original_model_is_remove
     ]);
     let result = p.run(&["-c", "second prompt"]);
     assert!(result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains(
-        "Could not restore model openrouter/custom/removed. Using openrouter/moonshotai/kimi-k2.6"
-    ));
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("Could not restore model"));
     let wire = p.request();
     assert_eq!(wire["model"], "moonshotai/kimi-k2.6");
     assert_eq!(wire["messages"][1]["content"][0]["text"], "first prompt");

@@ -98,8 +98,11 @@ if verb == "GET":
     assert headers["accept"] == "text/event-stream"
     if headers.get("last-event-id") == "incomplete":
         print("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r")
-        print("data: " + Path("pending-response").read_text() + "\n", flush=True)
+        # The client can close curl as soon as it receives the matching reply.
+        # Record the resumed GET while the server still owns the response.
+        reply = Path("pending-response").read_text()
         Path("list-resumed").touch()
+        print("data: " + reply + "\n", flush=True)
         sys.exit()
     if not standalone:
         print("HTTP/1.1 405 Method Not Allowed\r\n\r")

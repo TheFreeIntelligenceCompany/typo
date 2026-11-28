@@ -79,6 +79,9 @@ top-level roots, inverting ranks 0–3 vs 4.
 - Self-update / install-method detection in upstream `config.test.ts`
   (`detectInstallMethod`, npm/pnpm/yarn/bun prefixes) is a distribution
   concern owned by the distribution assignment, not B15.
-- TypeScript-only `SettingsManager` class API (in-memory storage,
-  `set*`/`get*` methods) has no Rust class counterpart; the table above
-  maps only its observable file/CLI effects.
+- The public `SettingsManager` class is available from the extension-host
+  `@earendil-works/pi-coding-agent` module and backs the in-memory and
+  filesystem storage used by extensions and SDK packages. The native Rust
+  config paths remain authoritative for CLI and resource loading. Pi 1.0.0's
+  original 51-case settings-manager suite is run through the real extension
+  host in `tests/reference/upstream-suites/DF71-public-settings-manager.json`.

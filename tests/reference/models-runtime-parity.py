@@ -14,6 +14,8 @@ from reconcile_upstream_cases import extract_cases, PI_REVISION
 HERE = Path(__file__).resolve().parent
 SUITES = {
     "models-runtime": "S0083a13919",
+    "images-models": "S32214ed5e3",
+    "transcript-tool-changes": "S766ef22065",
     "anthropic-adaptive-thinking-models": "S2dbf17b8c5",
     "anthropic-temperature-compat": "S931f92bea0",
     "anthropic-force-adaptive-thinking": "S29acf8c09a",

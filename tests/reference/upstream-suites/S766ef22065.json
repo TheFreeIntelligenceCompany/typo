@@ -1,0 +1,85 @@
+{
+  "suite": "packages/ai/test/transcript-tool-changes.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "transcript-tool-changes"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite transcript-tool-changes",
+  "cases": [
+    {
+      "line": 82,
+      "title": "sends Anthropic updates and tool changes in native system messages",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 119,
+      "title": "sends the current Anthropic tool list when native tool changes cannot express the history",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 154,
+      "title": "folds Anthropic updates into the system prompt without native support",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 177,
+      "title": "requires both Anthropic capabilities for native tool changes",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 197,
+      "title": "anchors OpenAI additions at their developer message",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 222,
+      "title": "maps system-message additions into synthetic tool search",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 243,
+      "title": "folds OpenAI updates into the leading developer message without native support",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 262,
+      "title": "falls back to the complete current tool state when removals are unsupported",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 281,
+      "title": "anchors Kimi additions in tool-bearing system messages",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 304,
+      "title": "keeps Kimi K2 system text inline without dynamic tool messages",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 325,
+      "title": "folds OpenAI-compatible updates into the system prompt without native support",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

@@ -38,7 +38,7 @@ fn is_printable_ascii(text: &str) -> bool {
 }
 
 /// Pi `ansiCodeLength`: length of the CSI/OSC/APC sequence at `pos`, or 0.
-fn ansi_code_length(text: &str, pos: usize) -> usize {
+pub(crate) fn ansi_code_length(text: &str, pos: usize) -> usize {
     let bytes = text.as_bytes();
     if bytes.get(pos) != Some(&0x1b) {
         return 0;

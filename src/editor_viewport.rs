@@ -309,7 +309,7 @@ impl Viewport {
     }
 
     fn push(&mut self, prompt: bool, text: &str) {
-        let text = text.replace('\r', "").replace('\t', "    ");
+        let text = text.replace('\r', "");
         let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
         let index = self.messages.len();
         self.messages.push((prompt, text));
@@ -460,7 +460,9 @@ impl Viewport {
     }
 
     pub fn copy_selection(&mut self) -> bool {
-        let Some(text) = self.selection_text() else { return false; };
+        let Some(text) = self.selection_text() else {
+            return false;
+        };
         match crate::clipboard::copy(&text) {
             Ok(()) => self.flash("Copied!", FLASH_DURATION),
             Err(error) => self.flash(error.to_string(), std::time::Duration::from_secs(5)),
@@ -553,7 +555,7 @@ impl Viewport {
         } else {
             self.dirty = false;
             for (_, text) in &self.messages {
-                writeln!(out, "{text}")?;
+                writeln!(out, "{}", crate::width::normalize_terminal_text(text))?;
             }
         }
         Ok(self)
@@ -656,7 +658,7 @@ impl Viewport {
             write!(out, "\x1b[H\x1b[2J")?;
         }
         for (index, text) in screen.into_iter().enumerate() {
-            write!(out, "\x1b[{};1H{}", index + 1, text)?;
+            write!(out, "\x1b[{};1H{}", index + 1, crate::width::normalize_terminal_text(&text))?;
         }
         if !self.follow && self.rows.len() > height {
             self.paint_indicator(width, height, out)?;
@@ -765,7 +767,7 @@ impl Viewport {
                 "\x1b[{};{}H\x1b[7m{}\x1b[27m",
                 row + 1,
                 width.saturating_sub(cells) + 1,
-                text
+                crate::width::normalize_terminal_text(&text)
             )?;
         }
         Ok(())

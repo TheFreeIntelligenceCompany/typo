@@ -128,7 +128,7 @@ export function createKeybindings(bindings,matchesKey) {
 };
 }
 
-export function show({id,factory,options={},theme,terminal,signal,send,safeLine,bindings,matchesKey,truncateToWidth}) {
+export function show({id,factory,options={},theme,terminal,signal,send,bindings,matchesKey,truncateToWidth}) {
     return new Promise((resolve,reject)=>{
         const dimensions={...terminal};
         let component, overlay={}, bounds, hidden=false, removed=false, focused=true, closed=false, queued=false;
@@ -154,7 +154,7 @@ export function show({id,factory,options={},theme,terminal,signal,send,safeLine,
                 const width=Math.min(availableWidth,Math.max(1,integer(overlay.minWidth),size(overlay.width,columns,options.overlay ? 80 : columns)));
                 const visible=!removed && !hidden && (!overlay.visible || overlay.visible(columns,rows));
                 const lines=visible ? component.render(width).slice(0,Math.max(1,Math.min(availableHeight,size(overlay.maxHeight,rows,availableHeight))))
-                    .map(line=>truncateToWidth(safeLine(line.replace(/[\r\n\t]/g," ")),width,"",true)) : [];
+                    .map(line=>truncateToWidth(line.replace(/[\r\n]/g," "),width,"",true)) : [];
                 const height=lines.length;
                 const anchor=overlay.anchor ?? (options.overlay ? "center" : "bottom-left");
                 const locate=(val,room,start,end,margin,offset)=>{

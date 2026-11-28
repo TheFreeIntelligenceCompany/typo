@@ -34,7 +34,8 @@ pub(crate) fn printable(text: &str) -> String {
 fn script_preview(out: &mut impl Write, text: &str, limit: usize, width: usize) -> io::Result<()> {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
-    let text = printable(text.trim_end()).replace('\t', "    ");
+    let text = printable(text.trim_end());
+    let text = crate::width::normalize_terminal_text(&text);
     if text.is_empty() {
         return Ok(());
     }
@@ -110,7 +111,7 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
     match event["type"].as_str() {
         Some("entry_appended") => {
             if let Some(text) = crate::cache_warmer::entry_text(&event["entry"]) {
-                writeln!(out, "{text}")?;
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
             }
         }
         Some("extension_ui_request") if event["method"] == "setTitle" => {
@@ -119,12 +120,20 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
         Some("extension_ui_request") if event["method"] == "notify" => writeln!(
             out,
             "{}",
-            printable(event["message"].as_str().unwrap_or(""))
+            crate::width::normalize_terminal_text(&printable(
+                event["message"].as_str().unwrap_or("")
+            ))
         )?,
         Some("message_update") => {
             let update = &event["assistantMessageEvent"];
             if update["type"] == "text_delta" {
-                write!(out, "{}", printable(update["delta"].as_str().unwrap_or("")))?;
+                write!(
+                    out,
+                    "{}",
+                    crate::width::normalize_terminal_text(&printable(
+                        update["delta"].as_str().unwrap_or("")
+                    ))
+                )?;
             }
         }
         Some("message_end") if event["message"]["role"] == "assistant" => writeln!(out)?,
@@ -145,11 +154,13 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
                 writeln!(
                     out,
                     "{icon} {} {}",
-                    printable(call["name"].as_str().unwrap_or("")),
-                    printable(&crate::codemode::preview(
+                    crate::width::normalize_terminal_text(&printable(
+                        call["name"].as_str().unwrap_or("")
+                    )),
+                    crate::width::normalize_terminal_text(&printable(&crate::codemode::preview(
                         call["args"].as_str().unwrap_or(""),
                         80
-                    ))
+                    )))
                 )?;
             }
         }
@@ -173,18 +184,28 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
                 terminal_width(),
             )?;
             if let Some(path) = result["details"]["fullOutputPath"].as_str() {
-                writeln!(out, "Full output: {}", printable(path))?;
+                writeln!(
+                    out,
+                    "Full output: {}",
+                    crate::width::normalize_terminal_text(&printable(path))
+                )?;
             }
         }
         Some("tool_execution_start") => writeln!(
             out,
             "[{}]",
-            printable(event["toolName"].as_str().unwrap_or(""))
+            crate::width::normalize_terminal_text(&printable(
+                event["toolName"].as_str().unwrap_or("")
+            ))
         )?,
         Some("tool_execution_end") if event["isError"] == true => {
             for part in event["result"]["content"].members() {
                 if let Some(text) = part["text"].as_str() {
-                    writeln!(out, "{}", printable(text))?;
+                    writeln!(
+                        out,
+                        "{}",
+                        crate::width::normalize_terminal_text(&printable(text))
+                    )?;
                 }
             }
         }
@@ -1066,7 +1087,6 @@ fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
                 .map(|text| (false, text.clone())),
         )
         .chain(history_text(agent, fullscreen))
-        .map(|(prompt, text)| (prompt, text.replace('\t', "    ")))
         .collect()
 }
 
@@ -1140,11 +1160,11 @@ fn write_debug_log(
 fn show_document(agent: &Agent) {
     if let Some(header) = agent.extension_commands().terminal_header() {
         for line in header {
-            println!("{line}");
+            println!("{}", crate::width::normalize_terminal_text(&line));
         }
     }
     for (_, section) in startup::details(agent) {
-        println!("{section}");
+        println!("{}", crate::width::normalize_terminal_text(&section));
     }
     if let Some(notice) = &agent.settings.startup_changelog {
         println!("{notice}");
@@ -1183,7 +1203,7 @@ fn prepare_startup_changelog(agent: &mut Agent) {
 
 fn show_history(agent: &Agent, fullscreen: bool) {
     for (_, text) in history_text(agent, fullscreen) {
-        println!("{text}");
+        println!("{}", crate::width::normalize_terminal_text(&text));
     }
 }
 

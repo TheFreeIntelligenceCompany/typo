@@ -100,14 +100,26 @@ pub(super) fn bash_status(result: &Value) -> impl Iterator<Item = String> {
 }
 
 pub(crate) fn renderer_text(text: &str) -> String {
-    let mut result = String::new();
-    let mut start = 0;
-    for span in styles().find_iter(text) {
-        result.push_str(&printable(&text[start..span.start()]));
-        result.push_str(span.as_str());
-        start = span.end();
+    if !text.contains('\x1b') {
+        return printable(text);
     }
-    result.push_str(&printable(&text[start..]));
+    let mut result = String::with_capacity(text.len());
+    let mut pos = 0;
+    while pos < text.len() {
+        if text.as_bytes()[pos] == 0x1b {
+            let length = crate::wrap::ansi_code_length(text, pos);
+            if length > 0 {
+                result.push_str(&text[pos..pos + length]);
+                pos += length;
+                continue;
+            }
+        }
+        let character = text[pos..].chars().next().unwrap();
+        if character == '\n' || character == '\t' || !character.is_control() {
+            result.push(character);
+        }
+        pos += character.len_utf8();
+    }
     result
 }
 pub(crate) fn styles() -> &'static regex_lite::Regex {
@@ -484,7 +496,7 @@ impl StreamText {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
         }
-        let next = markdown.render(
+        let next = crate::width::normalize_terminal_text(&markdown.render(
             self.source.trim(),
             super::terminal_width(),
             if self.thinking {
@@ -493,7 +505,8 @@ impl StreamText {
                 "assistant"
             },
             streaming,
-        );
+        ))
+        .into_owned();
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
         if let Some(added) = next.strip_prefix(&self.displayed) {
@@ -589,9 +602,9 @@ impl Live {
             writeln!(
                 out,
                 "{}",
-                self.markdown.add_margin(&format!(
+                crate::width::normalize_terminal_text(&self.markdown.add_margin(&format!(
                     "Error: Retry failed after {attempt} attempts: {detail}"
-                ))
+                )))
             )?;
             if self.shown_error.is_none() {
                 self.shown_error = Some(detail.to_owned());
@@ -608,7 +621,7 @@ impl Live {
             )
         {
             if !text.is_empty() {
-                writeln!(out, "{text}")?;
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
             }
             return out.flush();
         }
@@ -688,7 +701,13 @@ impl Live {
                             self.stream.paint(&self.markdown, &mut out, true)?;
                         }
                     } else if first && !continuation {
-                        write!(out, "{}", self.markdown.add_margin(display.hidden_label()))?;
+                        write!(
+                            out,
+                            "{}",
+                            crate::width::normalize_terminal_text(
+                                &self.markdown.add_margin(display.hidden_label())
+                            )
+                        )?;
                     }
                 }
             }
@@ -701,7 +720,7 @@ impl Live {
                     &self.markdown,
                 ) && !text.is_empty()
                 {
-                    writeln!(out, "{text}")?;
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                 }
             }
             "message_end" if event["message"]["role"] == "assistant" => {
@@ -717,8 +736,12 @@ impl Live {
                     writeln!(
                         out,
                         "{}",
-                        self.markdown
-                            .render(text, super::terminal_width(), "assistant", false)
+                        crate::width::normalize_terminal_text(&self.markdown.render(
+                            text,
+                            super::terminal_width(),
+                            "assistant",
+                            false
+                        ))
                     )?;
                 }
                 let mut in_thinking_run = false;
@@ -738,11 +761,15 @@ impl Live {
                         &self.markdown,
                     ) && !text.is_empty()
                     {
-                        writeln!(out, "{text}")?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
                 }
                 if let Some(status) = message_status(message) {
-                    writeln!(out, "{}", self.markdown.add_margin(&status))?;
+                    writeln!(
+                        out,
+                        "{}",
+                        crate::width::normalize_terminal_text(&self.markdown.add_margin(&status))
+                    )?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
                 }
             }
@@ -794,11 +821,10 @@ impl Live {
                     )
                 } else {
                     text
-                }
-                .replace('\t', "    ");
+                };
                 if !text.is_empty() {
                     if is_end {
-                        writeln!(out, "{text}")?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     } else {
                         #[cfg(any(unix, windows))]
                         {
@@ -809,24 +835,36 @@ impl Live {
                                 if i > 0 {
                                     writeln!(out)?;
                                 }
-                                write!(out, "{}", row.text(&text))?;
+                                write!(
+                                    out,
+                                    "{}",
+                                    crate::width::normalize_terminal_text(row.text(&text))
+                                )?;
                             }
                             self.partial = Some((id.to_owned(), visible.len()));
                         }
                         #[cfg(not(any(unix, windows)))]
-                        writeln!(out, "{text}")?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
                 }
             }
-            "tool_execution_start" if generic_tool => {
-                writeln!(out, "{}", tool_header(&event["toolName"], &event["args"]))?
-            }
+            "tool_execution_start" if generic_tool => writeln!(
+                out,
+                "{}",
+                crate::width::normalize_terminal_text(&tool_header(
+                    &event["toolName"],
+                    &event["args"]
+                ))
+            )?,
             "tool_execution_update" if generic_tool => {
                 let snapshot = tool_text(&event["partialResult"]);
                 if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
                     let width = super::terminal_width().saturating_sub(1);
                     #[cfg(any(unix, windows))]
-                    let line = crate::session_picker::clipped(&line.replace('\t', "    "), width);
+                    let line = crate::session_picker::clipped(
+                        &crate::width::normalize_terminal_text(line),
+                        width,
+                    );
                     #[cfg(not(any(unix, windows)))]
                     let line = crate::codemode::preview(line, width);
                     write!(out, "{line}")?;
@@ -843,7 +881,7 @@ impl Live {
                     super::terminal_width(),
                 );
                 if !output.is_empty() {
-                    writeln!(out, "{output}")?;
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                 }
             }
             _ => return super::render(event, out),
@@ -1065,5 +1103,39 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod renderer_text_tests {
+    use super::{StreamText, renderer_text};
+    use crate::interactive::markdown::Markdown;
+
+    #[test]
+    fn streamed_markdown_normalizes_tabs_and_thai_lao_am() {
+        let mut stream = StreamText {
+            source: "OUT\tA ຳ".to_owned(),
+            ..StreamText::default()
+        };
+        let mut output = Vec::new();
+        stream
+            .paint(&Markdown::default(), &mut output, false)
+            .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("OUT   A ໍາ"), "{output:?}");
+    }
+
+    #[test]
+    fn preserves_complete_terminal_sequences_and_strips_other_controls() {
+        assert_eq!(
+            renderer_text("\x1b[31mred\x1b[0m\x07"),
+            "\x1b[31mred\x1b[0m"
+        );
+        let osc = "\x1b]8;;https://example.test/a\tb\x07LINK\x1b]8;;\x07";
+        assert_eq!(renderer_text(osc), osc);
+        let apc = "\x1b_payload\tdata\x1b\\APC";
+        assert_eq!(renderer_text(apc), apc);
+        // An incomplete ESC introducer is dropped like any other control.
+        assert_eq!(renderer_text("a\x1b_rest"), "a_rest");
     }
 }

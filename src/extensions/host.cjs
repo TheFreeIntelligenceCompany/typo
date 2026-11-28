@@ -102,16 +102,15 @@ function editorEvent(request){
     publishWidgets();
     return result;
 }
-const sgr=/\x1b\[[0-9;:]*m/g;
 function safeRendererLine(text) {
-    text=text.replace(/\t/g,"   ");
-    const strip=require("node:util").stripVTControlCharacters;
-    let out="", last=0;
-    for(const match of text.matchAll(sgr)) {
-        out+=strip(text.slice(last,match.index))+match[0];
-        last=match.index+match[0].length;
-    }
-    return out+strip(text.slice(last));
+    // Raw component lines are normalized by the terminal renderer. Leave tabs
+    // alone here so complete OSC/APC payloads stay byte-identical.
+    return text;
+}
+function textRendererLine(text) {
+    // Pi's Text component expands every tab, including tabs inside OSC/APC.
+    // Widget lines are wrapped in Text before reaching the terminal.
+    return text.replace(/\t/g,"   ");
 }
 
 const terminalInputListeners = new Set();
@@ -360,7 +359,7 @@ function publishWidgets() {
                 layout.editorCursor={row,col:Math.min(widgetTerminal.columns-1,componentTools.visibleWidth(line.slice(0,marker)))};
                 line=line.replace(componentTools.CURSOR_MARKER,"");
             }
-            return componentTools.truncateToWidth(safeRendererLine(line.replace(/[\r\n\t]/g," ")),widgetTerminal.columns,"");
+            return componentTools.truncateToWidth(safeRendererLine(line.replace(/[\r\n]/g," ")),widgetTerminal.columns,"");
         });
     }
     const argumentCommands=[...commands].filter(([,cmd])=>typeof cmd.getArgumentCompletions==="function").map(([key])=>key);
@@ -379,7 +378,7 @@ function publishWidgets() {
         if(!Array.isArray(rows)) continue;
         for(const line of rows) {
             if(layout[placement].length>=widgetTerminal.rows) break;
-            if(typeof line==="string") layout[placement].push(safeRendererLine(line));
+            if(typeof line==="string") layout[placement].push(textRendererLine(line));
         }
     }
     if (customHeader) {
@@ -391,7 +390,7 @@ function publishWidgets() {
             .slice(0,widgetTerminal.rows).filter(line=>typeof line==="string").map(safeRendererLine);
     } else if (terminalStatuses.size) {
         layout.status = [...terminalStatuses].sort(([a],[b])=>a.localeCompare(b))
-            .map(([,value])=>safeRendererLine(value.replace(/[\r\n\t]/g," ").replace(/ +/g," ").trim())).join(" ");
+            .map(([,value])=>textRendererLine(value.replace(/[\r\n\t]/g," ").replace(/ +/g," ").trim())).join(" ");
     }
     const encoded=JSON.stringify(layout);
     if(encoded!==lastWidgetRows) {
@@ -3433,7 +3432,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             }),
             custom:(factory,options)=>uiPrompt("custom",undefined,()=>data.mode==="tui"
                 ? customUi.show({id:randomUUID(),factory,options,theme:themeApi.theme,
-                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,safeLine:safeRendererLine,bindings:componentBindings,
+                    terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,bindings:componentBindings,
                     matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth})
                 : Promise.resolve()),
             notify:(message,notifyType)=>{if(rpc || data.mode==="tui") uiRequest("notify",{message,notifyType});},

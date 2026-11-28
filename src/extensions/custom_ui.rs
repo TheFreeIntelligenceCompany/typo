@@ -36,7 +36,11 @@ impl Views {
             if erase {
                 write!(terminal.output, "{:width$}", "")?;
             } else {
-                write!(terminal.output, "{}\x1b[0m", line.as_str().unwrap_or(""))?;
+                write!(
+                    terminal.output,
+                    "{}\x1b[0m",
+                    crate::width::normalize_terminal_text(line.as_str().unwrap_or(""))
+                )?;
             }
         }
         Ok(())

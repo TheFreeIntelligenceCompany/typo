@@ -36,8 +36,7 @@ impl Widgets {
                 .members()
                 .filter_map(|v| v.as_str())
                 .flat_map(|line| {
-                    let text =
-                        crate::interactive::transcript::renderer_text(line).replace('\t', "    ");
+                    let text = crate::interactive::transcript::renderer_text(line);
                     display_rows(&text, width.max(1))
                         .into_iter()
                         .map(|row| row.text(&text).to_owned())
@@ -339,16 +338,16 @@ impl Layout {
                 .max(1);
             let custom = &custom[..custom.len().min(budget)];
             for line in above {
-                write!(out, "{line}\r\n")?;
+                write!(out, "{}\r\n", crate::width::normalize_terminal_text(line))?;
             }
             for (i, line) in custom.iter().enumerate() {
                 if i > 0 {
                     write!(out, "\r\n")?;
                 }
-                write!(out, "{line}")?;
+                write!(out, "{}", crate::width::normalize_terminal_text(line))?;
             }
             for line in suggestions.iter().chain(below) {
-                write!(out, "\r\n{line}")?;
+                write!(out, "\r\n{}", crate::width::normalize_terminal_text(line))?;
             }
             let last_row = custom.len().saturating_sub(1);
             let cursor = widgets.editor_cursor.filter(|(row, _)| *row <= last_row);
@@ -373,7 +372,7 @@ impl Layout {
         let local = self.cursor_row - first;
         let (padding, content_width, _) = metrics(width, padding_x);
         for line in above {
-            write!(out, "{line}\r\n")?;
+            write!(out, "{}\r\n", crate::width::normalize_terminal_text(line))?;
         }
         let top = if first > 0 {
             scroll_border('↑', first, width)
@@ -416,7 +415,12 @@ impl Layout {
             };
             let fill = " ".repeat(content_width.saturating_sub(line_width));
             let right = " ".repeat(padding.saturating_sub(usize::from(cursor_in_padding)));
-            write!(out, "{}{display}{fill}{right}", " ".repeat(padding))?;
+            write!(
+                out,
+                "{}{}{fill}{right}",
+                " ".repeat(padding),
+                crate::width::normalize_terminal_text(&display)
+            )?;
         }
         let below_rows = self.rows.len() - (first + count);
         let bottom = if below_rows > 0 {
@@ -440,13 +444,14 @@ impl Layout {
             let fill = " ".repeat(content_width.saturating_sub(cells));
             write!(
                 out,
-                "\r\n{}{clipped}{fill}{}",
+                "\r\n{}{}{fill}{}",
                 " ".repeat(padding),
+                crate::width::normalize_terminal_text(&clipped),
                 " ".repeat(padding)
             )?;
         }
         for line in below {
-            write!(out, "\r\n{line}")?;
+            write!(out, "\r\n{}", crate::width::normalize_terminal_text(line))?;
         }
         let col =
             padding + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);

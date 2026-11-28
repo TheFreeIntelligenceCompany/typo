@@ -8,6 +8,7 @@
 //!   cells, not 1, so wrapping does not drift when the pair completes;
 //! - trailing terminal spacing marks that `unicode-width` scores as 0
 //!   (notably Myanmar vowel signs) still allocate a cell in terminals.
+use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -67,6 +68,56 @@ pub(crate) fn grapheme_width(segment: &str) -> usize {
         }
     }
     width
+}
+
+/// Normalize text at the drawing boundary, matching Pi `normalizeTerminalOutput`
+/// (`packages/tui/src/utils.ts`).
+///
+/// Thai and Lao AM are represented in some terminals as one precomposed vowel
+/// cell. Emit the canonical decomposed cluster instead so the row keeps the
+/// width `visible_width` measured. A visible tab occupies the three cells
+/// `visible_width` assigns it, but a terminal advances to its next 8-column
+/// stop, so expand each tab outside a complete CSI/OSC/APC sequence to three
+/// spaces. Tabs inside control payloads stay byte-identical.
+pub(crate) fn normalize_terminal_text(text: &str) -> Cow<'_, str> {
+    if !(text.contains('\u{0e33}') || text.contains('\u{0eb3}') || text.contains('\t')) {
+        return Cow::Borrowed(text);
+    }
+    let mut normalized = Cow::Borrowed(text);
+    if normalized.contains('\u{0e33}') || normalized.contains('\u{0eb3}') {
+        let mut decomposed = String::with_capacity(normalized.len());
+        for character in normalized.chars() {
+            match character {
+                '\u{0e33}' => decomposed.push_str("\u{0e4d}\u{0e32}"),
+                '\u{0eb3}' => decomposed.push_str("\u{0ecd}\u{0eb2}"),
+                other => decomposed.push(other),
+            }
+        }
+        normalized = Cow::Owned(decomposed);
+    }
+    if !normalized.contains('\t') {
+        return normalized;
+    }
+    let mut out = String::with_capacity(normalized.len());
+    let mut pos = 0;
+    while pos < normalized.len() {
+        if normalized.as_bytes()[pos] == 0x1b {
+            let length = crate::wrap::ansi_code_length(&normalized, pos);
+            if length > 0 {
+                out.push_str(&normalized[pos..pos + length]);
+                pos += length;
+                continue;
+            }
+        }
+        let character = normalized[pos..].chars().next().unwrap();
+        if character == '\t' {
+            out.push_str("   ");
+        } else {
+            out.push(character);
+        }
+        pos += character.len_utf8();
+    }
+    Cow::Owned(out)
 }
 
 /// Pi ignores complete CSI styling/cursor sequences and OSC/APC controls when measuring a line.
@@ -150,6 +201,58 @@ mod tests {
         ] {
             assert_eq!(visible_width(s), 2, "{s}");
         }
+    }
+
+    #[test]
+    fn thai_lao_am_decomposes_for_terminal_output_only() {
+        assert_eq!(normalize_terminal_text("ำ"), "\u{0e4d}\u{0e32}");
+        assert_eq!(normalize_terminal_text("ຳ"), "\u{0ecd}\u{0eb2}");
+        assert_eq!(normalize_terminal_text("กำ"), "\u{0e01}\u{0e4d}\u{0e32}");
+        assert_eq!(
+            normalize_terminal_text("\x1b]8;;a\tb\x07กำ\ttext"),
+            "\x1b]8;;a\tb\x07\u{0e01}\u{0e4d}\u{0e32}   text"
+        );
+        assert_eq!(
+            visible_width("ำabc"),
+            visible_width(&normalize_terminal_text("ำabc"))
+        );
+        assert_eq!(
+            visible_width("ຳabc"),
+            visible_width(&normalize_terminal_text("ຳabc"))
+        );
+    }
+
+    #[test]
+    fn tabs_expand_to_three_cells_but_control_payloads_stay_verbatim() {
+        assert_eq!(normalize_terminal_text("a\tb"), "a   b");
+        assert_eq!(normalize_terminal_text("\t\t"), "      ");
+        let osc = "\x1b]8;;https://example.test/a\tb\x07link\ttext\x1b]8;;\x07";
+        assert_eq!(
+            normalize_terminal_text(osc),
+            "\x1b]8;;https://example.test/a\tb\x07link   text\x1b]8;;\x07"
+        );
+        let apc = "\x1b_pi:c\tmarker\x07row\tcell";
+        assert_eq!(
+            normalize_terminal_text(apc),
+            "\x1b_pi:c\tmarker\x07row   cell"
+        );
+        // OSC and APC also end at the two-byte string terminator.
+        let osc_st = "\x1b]0;window\ttitle\x1b\\label\ttext";
+        assert_eq!(
+            normalize_terminal_text(osc_st),
+            "\x1b]0;window\ttitle\x1b\\label   text"
+        );
+        let apc_st = "\x1b_payload\tdata\x1b\\row\tcell";
+        assert_eq!(
+            normalize_terminal_text(apc_st),
+            "\x1b_payload\tdata\x1b\\row   cell"
+        );
+        assert_eq!(
+            normalize_terminal_text("\x1b[38;2;1;2;3m\t\x1b[0m"),
+            "\x1b[38;2;1;2;3m   \x1b[0m"
+        );
+        // An incomplete sequence is not treated as a control; its tab is visible.
+        assert_eq!(normalize_terminal_text("\x1b]8;;a\tb"), "\x1b]8;;a   b");
     }
 
     // Expected values are Pi 1.0.0 `visibleWidth` results, re-verified with

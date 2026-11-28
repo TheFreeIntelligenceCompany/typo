@@ -342,6 +342,8 @@ mod model_resolver_cases;
 mod stdin_buffer_cases;
 #[cfg(test)]
 mod resource_loader_cases;
+#[cfg(any(unix, windows))]
+mod keyboard_protocol;
 mod legacy_auth;
 mod shell;
 mod skills;

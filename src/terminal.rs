@@ -172,6 +172,9 @@ struct TerminalInput {
     priority_stdin: StdinBuffer,
     /// Already processed by terminal input listeners; dispatch before raw events.
     handled: VecDeque<InputEvent>,
+    /// Input replayed from a negotiation-prefix timeout. It has already been
+    /// inspected by the Kitty state machine and must bypass it on the way back.
+    negotiation: VecDeque<InputEvent>,
     /// Bytes of a split UTF-8 code point waiting for the rest of the chunk.
     utf8_pending: Vec<u8>,
     eof: bool,
@@ -184,6 +187,7 @@ impl TerminalInput {
             stdin: Terminal::input_buffer(),
             priority_stdin: Terminal::input_buffer(),
             handled: VecDeque::new(),
+            negotiation: VecDeque::new(),
             utf8_pending: Vec::new(),
             eof: false,
         }
@@ -242,6 +246,9 @@ impl TerminalInput {
     fn next(&mut self, now: u64) -> Option<NextInput> {
         if self.priority_stdin.deadline().is_some_and(|due| due <= now) {
             self.handled.extend(self.priority_stdin.flush_pending());
+        }
+        if let Some(event) = self.negotiation.pop_front() {
+            return Some(NextInput::Negotiation(event));
         }
         if let Some(event) = self.handled.pop_front() {
             return Some(NextInput::Handled(event));
@@ -321,11 +328,30 @@ pub(crate) struct BashInput {
 /// One result of waiting for transport input.
 enum NextInput {
     Raw(InputEvent),
+    /// Replayed negotiation-prefix input; bypasses the Kitty state machine.
+    Negotiation(InputEvent),
     Handled(InputEvent),
     Colors,
     Resize,
     Idle,
     Eof,
+}
+
+/// Result of inspecting one raw sequence for a Kitty protocol reply.
+enum ProtocolFeed {
+    /// Not a reply or pending prefix; deliver the sequence unchanged.
+    Unchanged,
+    /// Reply consumed (or a prefix buffered for a possible reply).
+    Consumed,
+    /// Deliver a reassembled/replayed sequence instead of the original.
+    Replaced(NextInput),
+}
+
+/// Events parked while waiting for terminal colours, restored in order.
+enum HeldInput {
+    Raw(InputEvent),
+    Negotiation(InputEvent),
+    Handled(InputEvent),
 }
 #[cfg(any(unix, windows))]
 impl BashInput {
@@ -681,6 +707,20 @@ impl Terminal {
         } else {
             write!(self.output, "\x1b[?2004h")?;
         }
+        if parent.is_none() {
+            // The outermost terminal owns the one physical console; nested
+            // dialogs reuse its negotiated state and must not query again.
+            let (writes, kitty_active) = {
+                let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
+                let writes = protocol.start();
+                (writes, protocol.kitty_active())
+            };
+            crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+            for write in writes {
+                self.output.write_all(write.as_bytes())?;
+            }
+            self.output.flush()?;
+        }
         Ok(())
     }
 
@@ -770,19 +810,20 @@ impl Terminal {
                     break;
                 }
                 NextInput::Resize => {}
-                NextInput::Raw(event) => held.push((false, event)),
-                NextInput::Handled(event) => held.push((true, event)),
+                NextInput::Raw(event) => held.push(HeldInput::Raw(event)),
+                NextInput::Negotiation(event) => held.push(HeldInput::Negotiation(event)),
+                NextInput::Handled(event) => held.push(HeldInput::Handled(event)),
             }
         }
         if !crate::terminal_palette::is_pending() {
             crate::terminal_palette::timeout_query(Instant::now());
         }
         let mut input = self.input.lock().unwrap();
-        for (handled, event) in held.into_iter().rev() {
-            if handled {
-                input.handled.push_front(event);
-            } else {
-                input.decoded.push_front(event);
+        for event in held.into_iter().rev() {
+            match event {
+                HeldInput::Raw(event) => input.decoded.push_front(event),
+                HeldInput::Negotiation(event) => input.negotiation.push_front(event),
+                HeldInput::Handled(event) => input.handled.push_front(event),
             }
         }
         Ok(())
@@ -800,7 +841,7 @@ impl Terminal {
                     return Ok(Some(Key::Edit(EditKey::App(EditorEvent::TerminalColors))));
                 }
                 NextInput::Handled(event) => event,
-                NextInput::Raw(event) => {
+                NextInput::Negotiation(event) | NextInput::Raw(event) => {
                     let host = INPUT_HOST
                         .lock()
                         .unwrap()
@@ -968,6 +1009,42 @@ impl Terminal {
             .accept(&chunk[..count], now_micros);
         Ok(())
     }
+    /// Feed one raw sequence through the Kitty negotiation state machine.
+    fn feed_keyboard_protocol(&mut self, data: &str) -> Result<ProtocolFeed, Error> {
+        let (feed, kitty_active) = {
+            let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
+            let feed = protocol.feed(data, Instant::now());
+            (feed, protocol.kitty_active())
+        };
+        crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+        if !feed.writes.is_empty() {
+            for write in &feed.writes {
+                self.output.write_all(write.as_bytes())?;
+            }
+            self.output.flush()?;
+        }
+        if feed.forward.is_empty() {
+            return Ok(ProtocolFeed::Consumed);
+        }
+        let mut forward = feed.forward.into_iter();
+        let first = forward.next().expect("non-empty forward list");
+        let extras: Vec<String> = forward.collect();
+        if !extras.is_empty() {
+            let mut input = self.input.lock().unwrap();
+            for sequence in extras.into_iter().rev() {
+                input
+                    .negotiation
+                    .push_front(InputEvent::Data(sequence));
+            }
+        }
+        if first == data {
+            Ok(ProtocolFeed::Unchanged)
+        } else {
+            Ok(ProtocolFeed::Replaced(NextInput::Negotiation(
+                InputEvent::Data(first),
+            )))
+        }
+    }
     /// Wait for the next decoded event, the next due reassembly flush, or the
     /// caller's timeout. A timeout of `None` waits until input or EOF.
     fn next_input_unit(&mut self, timeout: Option<Duration>) -> Result<NextInput, Error> {
@@ -982,24 +1059,57 @@ impl Terminal {
                 (self.width, self.height) = (width, height);
                 return Ok(NextInput::Resize);
             }
+            // A buffered reply prefix that never completed is ordinary input.
+            let timed_out = {
+                let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
+                let timed_out = protocol.flush_due(Instant::now());
+                let kitty_active = protocol.kitty_active();
+                drop(protocol);
+                crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+                timed_out
+            };
+            if let Some(sequence) = timed_out {
+                self.input
+                    .lock()
+                    .unwrap()
+                    .negotiation
+                    .push_back(InputEvent::Data(sequence));
+            }
             let now = Self::now_micros();
-            let (due, generation) = {
+            let (event, due, generation) = {
                 let focus = self.live_reader.then(|| FOCUS_GENERATION.lock().unwrap());
                 if focus.is_some() && crate::working_indicator::open_dialogs() > 0 {
                     return Ok(NextInput::Idle);
                 }
                 let mut input = self.input.lock().unwrap();
-                if let Some(event) = input.next(now) {
-                    if let NextInput::Raw(InputEvent::Data(data))
-                    | NextInput::Handled(InputEvent::Data(data)) = &event
-                        && crate::terminal_palette::consume(data)
-                    {
-                        return Ok(NextInput::Colors);
-                    }
-                    return Ok(event);
-                }
-                (input.deadline(), focus.map(|generation| *generation))
+                let event = input.next(now);
+                let due = if event.is_none() {
+                    input.deadline()
+                } else {
+                    None
+                };
+                (event, due, focus.map(|generation| *generation))
             };
+            if let Some(event) = event {
+                let event = match event {
+                    NextInput::Raw(InputEvent::Data(data)) => {
+                        match self.feed_keyboard_protocol(&data)? {
+                            ProtocolFeed::Unchanged => NextInput::Raw(InputEvent::Data(data)),
+                            ProtocolFeed::Consumed => continue,
+                            ProtocolFeed::Replaced(event) => event,
+                        }
+                    }
+                    event => event,
+                };
+                if let NextInput::Raw(InputEvent::Data(data))
+                | NextInput::Negotiation(InputEvent::Data(data))
+                | NextInput::Handled(InputEvent::Data(data)) = &event
+                    && crate::terminal_palette::consume(data)
+                {
+                    return Ok(NextInput::Colors);
+                }
+                return Ok(event);
+            }
             let mut wait = Duration::from_millis(100);
             let mut expired = false;
             if let Some(deadline) = deadline {
@@ -1011,6 +1121,13 @@ impl Terminal {
             }
             if let Some(at) = due {
                 wait = wait.min(Duration::from_micros(at.saturating_sub(Self::now_micros())));
+            }
+            if let Some(at) = crate::keyboard_protocol::global()
+                .lock()
+                .unwrap()
+                .deadline()
+            {
+                wait = wait.min(at.saturating_duration_since(Instant::now()));
             }
             // A zero timeout is still one non-blocking read, so `poll_key` can
             // consume already-available bytes before reporting no input.
@@ -1095,6 +1212,17 @@ impl Terminal {
 
 /// Decode the byte after ESC when it is not a CSI/SS3/OSC/DCS/APC introducer.
 fn decode_meta_key(byte: u8, mode: Mode) -> Key {
+    if crate::keyboard_protocol::is_kitty_protocol_active() {
+        // With Kitty active these byte forms are not the terminal's legacy
+        // Alt encoding; pinned `parseKey` only recognises the unambiguous
+        // Shift+Enter / Alt+Backspace mappings and the Ctrl+Alt symbols.
+        return match byte {
+            29 => Key::Edit(EditKey::JumpBackward),
+            8 | 127 => Key::WordErase,
+            13 => Key::Edit(EditKey::Newline),
+            _ => Key::Ignore,
+        };
+    }
     match byte {
         29 => Key::Edit(EditKey::JumpBackward),
         b'b' | b'B' => Key::Edit(EditKey::WordLeft),
@@ -1326,10 +1454,10 @@ fn control_key(byte: u8, mode: Mode) -> Key {
 }
 
 pub(crate) struct KittyKey {
-    code: u32,
-    shifted: Option<u32>,
-    base: Option<u32>,
-    modifiers: u32,
+    pub(crate) code: u32,
+    pub(crate) shifted: Option<u32>,
+    pub(crate) base: Option<u32>,
+    pub(crate) modifiers: u32,
 }
 
 impl KittyKey {
@@ -1361,7 +1489,7 @@ impl KittyKey {
         })
     }
 
-    fn parse_modify_other_keys(sequence: &[u8]) -> Option<Self> {
+    pub(crate) fn parse_modify_other_keys(sequence: &[u8]) -> Option<Self> {
         let (flags, code) = std::str::from_utf8(sequence)
             .ok()?
             .strip_prefix("27;")?
@@ -1532,6 +1660,18 @@ impl Terminal {
                 write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
             }
             let _ = write!(self.output, "\x1b[?25h{end}");
+            if parent.is_none() {
+                let (writes, kitty_active) = {
+                    let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
+                    let writes = protocol.stop();
+                    (writes, protocol.kitty_active())
+                };
+                crate::keyboard_protocol::set_kitty_protocol_active(kitty_active);
+                for write in writes {
+                    let _ = self.output.write_all(write.as_bytes());
+                }
+                let _ = self.output.flush();
+            }
             #[cfg(windows)]
             {
                 self.raw.take();
@@ -2036,5 +2176,20 @@ mod tests {
         assert_eq!(bytes, b"\x1b[<35");
         let (key, _) = next_key(&mut term, Duration::from_millis(80));
         assert!(key == Some(Key::Eof));
+    }
+
+    #[test]
+    fn printable_kitty_and_modify_other_keys_sequences_match_upstream() {
+        use crate::keyboard_protocol::decode_printable_key;
+        assert_eq!(decode_printable_key(b"\x1b[27;2;69~").as_deref(), Some("E"));
+        assert_eq!(decode_printable_key(b"\x1b[27;2;196~").as_deref(), Some("\u{c4}"));
+        assert_eq!(decode_printable_key(b"\x1b[27;2;32~").as_deref(), Some(" "));
+        // Shift+Return and Ctrl+Shift+E are not printable in the pinned helper.
+        assert_eq!(decode_printable_key(b"\x1b[27;2;13~"), None);
+        assert_eq!(decode_printable_key(b"\x1b[27;6;69~"), None);
+        // Kitty forms use the shifted/base codepoint and reject other modifiers.
+        assert_eq!(decode_printable_key(b"\x1b[69;2u").as_deref(), Some("E"));
+        assert_eq!(decode_printable_key(b"\x1b[97;1u").as_deref(), Some("a"));
+        assert_eq!(decode_printable_key(b"\x1b[97;5u"), None);
     }
 }

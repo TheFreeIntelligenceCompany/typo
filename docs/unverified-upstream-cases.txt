@@ -3076,32 +3076,6 @@ packages/ai/test/tokens.test.ts:260 :: should include token stats when aborted m
 packages/ai/test/tokens.test.ts:270 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:280 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:290 :: should include token stats when aborted mid-stream
-packages/ai/test/tool-call-without-result.test.ts:101 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:114 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:122 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:132 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:140 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:148 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:156 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:164 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:172 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:180 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:188 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:196 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:204 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:212 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:220 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:228 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:236 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:244 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:252 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:260 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:268 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:276 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:284 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:292 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:300 :: should filter out tool calls without corresponding tool results
-packages/ai/test/tool-call-without-result.test.ts:308 :: should filter out tool calls without corresponding tool results
 packages/ai/test/transcript-tool-changes.test.ts:82 :: sends Anthropic updates and tool changes in native system messages
 packages/ai/test/transcript-tool-changes.test.ts:119 :: sends the current Anthropic tool list when native tool changes cannot express the history
 packages/ai/test/transcript-tool-changes.test.ts:154 :: folds Anthropic updates into the system prompt without native support

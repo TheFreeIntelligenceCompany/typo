@@ -4647,7 +4647,37 @@ Cases in `packages/ai/test/tokens.test.ts`:
 Cases in `packages/ai/test/tool-call-id-normalization.test.ts`:
 
 
-| `tool-call-without-result.test.ts` | 26 | RUST | 0/0/0/0/26 |
+| `tool-call-without-result.test.ts` | 26 | RUST | 26/0/0/0/0 |
+
+Cases in `packages/ai/test/tool-call-without-result.test.ts`:
+
+- L101 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L114 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L122 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L132 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L140 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L148 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L156 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L164 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L172 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L180 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L188 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L196 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L204 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L212 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L220 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L228 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L236 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L244 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L252 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L260 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L268 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L276 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L284 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L292 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L300 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+- L308 `should filter out tool calls without corresponding tool results` → **REVIEWED** tests/reference/tool-call-without-result-suite.py::main
+
 | `total-tokens.test.ts` | 31 | DIFF | 31/0/0/0/0 |
 
 Cases in `packages/ai/test/total-tokens.test.ts`:
@@ -5438,10 +5468,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1202
+- REVIEWED: 1228
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3577
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3842 entries)
+- UNVERIFIED: 3551
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3816 entries)
 

@@ -1,0 +1,226 @@
+{
+  "suite": "packages/ai/test/tool-call-without-result.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "seconds": 13.83,
+  "summary": {
+    "literal_cases": 26,
+    "registered_cases": 30,
+    "generated_cases": 4,
+    "statuses": {
+      "verified": 30
+    },
+    "scope": "Both original `complete` turns and all assertions run against a synthetic loopback. No live provider is contacted. The unmodified credential-free Vitest run skips all 30 registrations (26 literals and 4 generated OAuth rows).",
+    "credential_free_vitest": {
+      "skipped": 30,
+      "literal_skips": 26,
+      "generated_skips": 4
+    },
+    "live_endpoint_assertions": {
+      "status": "none",
+      "reason": "Request repair and response handling are compared through the loopback. Live provider acceptance was not exercised."
+    },
+    "wire_requests": {
+      "pi": 60,
+      "rust": 60
+    }
+  },
+  "cases": [
+    {
+      "line": 101,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 114,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 122,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 132,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 140,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 148,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 156,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 164,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 172,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 180,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 188,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 196,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 204,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 212,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 220,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 228,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 236,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 244,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 252,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 260,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 268,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 276,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 284,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 292,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 300,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    },
+    {
+      "line": 308,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 320,
+      "title": "should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main",
+      "fullName": "Tool Call Without Result Tests Anthropic OAuth Provider should filter out tool calls without corresponding tool results"
+    },
+    {
+      "line": 330,
+      "title": "claude-haiku-4.5 - should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main",
+      "fullName": "Tool Call Without Result Tests GitHub Copilot Provider claude-haiku-4.5 - should filter out tool calls without corresponding tool results"
+    },
+    {
+      "line": 339,
+      "title": "claude-sonnet-4 - should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main",
+      "fullName": "Tool Call Without Result Tests GitHub Copilot Provider claude-sonnet-4 - should filter out tool calls without corresponding tool results"
+    },
+    {
+      "line": 350,
+      "title": "gpt-5.5 - should filter out tool calls without corresponding tool results",
+      "status": "verified",
+      "evidence": "tests/reference/tool-call-without-result-suite.py::main",
+      "fullName": "Tool Call Without Result Tests OpenAI Codex Provider gpt-5.5 - should filter out tool calls without corresponding tool results"
+    }
+  ],
+  "command": "{python} tests/reference/tool-call-without-result-suite.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "argv": [
+    "{python}",
+    "tests/reference/tool-call-without-result-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ]
+}

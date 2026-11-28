@@ -55,6 +55,7 @@ class Recorder(BaseHTTPRequestHandler):
 
 
 def bin_args(path):
+    path = str(Path(path).resolve(strict=True))
     return ("node", [path]) if path.endswith(".js") else (path, [])
 
 

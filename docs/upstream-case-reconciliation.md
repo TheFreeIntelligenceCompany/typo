@@ -4031,16 +4031,16 @@ Cases in `packages/ai/test/faux-provider.test.ts`:
 - L566 `supports aborting mid-toolcall stream when paced` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)
 - L607 `unregisters the provider` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::registerFauxProvider().unregister -> unregisterApiProviders; captured cores keep Rust registration state)
 
-| `fetch-option.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
+| `fetch-option.test.ts` | 6 | PARTIAL | 6/0/0/0/0 |
 
 Cases in `packages/ai/test/fetch-option.test.ts`:
 
-- L63 `passes fetch through streamSimple to the Anthropic SDK` → **UNVERIFIED** —
-- L73 `passes fetch through streamSimple to OpenAI SDK adapters` → **UNVERIFIED** —
-- L103 `uses fetch for Mistral, Codex SSE, and pi-messages HTTP requests` → **UNVERIFIED** —
-- L124 `rejects custom fetch for Google adapters instead of silently bypassing it` → **UNVERIFIED** —
-- L142 `allows Google adapters to receive globalThis.fetch explicitly` → **UNVERIFIED** —
-- L161 `uses fetch for image generation` → **UNVERIFIED** —
+- L63 `passes fetch through streamSimple to the Anthropic SDK` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L73 `passes fetch through streamSimple to OpenAI SDK adapters` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L103 `uses fetch for Mistral, Codex SSE, and pi-messages HTTP requests` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L124 `rejects custom fetch for Google adapters instead of silently bypassing it` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L142 `allows Google adapters to receive globalThis.fetch explicitly` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L161 `uses fetch for image generation` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `fireworks-model-generation.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
@@ -6176,10 +6176,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2048
+- REVIEWED: 2054
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 2754
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2996 entries)
+- UNVERIFIED: 2748
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2990 entries)
 

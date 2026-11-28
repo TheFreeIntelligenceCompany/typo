@@ -1955,12 +1955,6 @@ packages/ai/test/error-body.test.ts:186 :: surfaces status and body without a pr
 packages/ai/test/error-body.test.ts:201 :: applies a provider prefix with status and body
 packages/ai/test/error-body.test.ts:214 :: preserves the message (with prefix + status) when it already carries the body
 packages/ai/test/error-body.test.ts:221 :: returns the bare message for a non-Error value
-packages/ai/test/fetch-option.test.ts:63 :: passes fetch through streamSimple to the Anthropic SDK
-packages/ai/test/fetch-option.test.ts:73 :: passes fetch through streamSimple to OpenAI SDK adapters
-packages/ai/test/fetch-option.test.ts:103 :: uses fetch for Mistral, Codex SSE, and pi-messages HTTP requests
-packages/ai/test/fetch-option.test.ts:124 :: rejects custom fetch for Google adapters instead of silently bypassing it
-packages/ai/test/fetch-option.test.ts:142 :: allows Google adapters to receive globalThis.fetch explicitly
-packages/ai/test/fetch-option.test.ts:161 :: uses fetch for image generation
 packages/ai/test/fireworks-model-generation.test.ts:68 :: combines upstream effort and toggle metadata with narrow corrections
 packages/ai/test/fireworks-model-generation.test.ts:108 :: automatically sends native effort for newly cataloged Messages models
 packages/ai/test/fireworks-model-generation.test.ts:129 :: does not infer adaptive thinking from toggle, budget, or missing metadata

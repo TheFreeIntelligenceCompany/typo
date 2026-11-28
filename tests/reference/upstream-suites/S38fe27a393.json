@@ -1,0 +1,55 @@
+{
+  "suite": "packages/ai/test/fetch-option.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "fetch-option"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite fetch-option",
+  "cases": [
+    {
+      "line": 63,
+      "title": "passes fetch through streamSimple to the Anthropic SDK",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 73,
+      "title": "passes fetch through streamSimple to OpenAI SDK adapters",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 103,
+      "title": "uses fetch for Mistral, Codex SSE, and pi-messages HTTP requests",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 124,
+      "title": "rejects custom fetch for Google adapters instead of silently bypassing it",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 142,
+      "title": "allows Google adapters to receive globalThis.fetch explicitly",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 161,
+      "title": "uses fetch for image generation",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

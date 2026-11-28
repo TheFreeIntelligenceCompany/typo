@@ -13,6 +13,7 @@ from reconcile_upstream_cases import extract_cases, PI_REVISION
 
 HERE = Path(__file__).resolve().parent
 SUITES = {
+    "fetch-option": "S38fe27a393",
     "sampling-options": "S79d734f442",
     "classifier-models": "S66c9026129",
     "mistral-http-transport": "Scf7c01360b",
@@ -99,6 +100,55 @@ MISTRAL_PAYLOAD_MUTATION = """
     }).result();
     expect(sentBody.top_p).toBe(0.625);
     expect(sentBody).not.toHaveProperty("topP");
+}
+"""
+
+IMAGE_REGISTRY = """
+import * as rootImageSdk from "@earendil-works/pi-ai";
+import * as imageSdk from "@earendil-works/pi-ai/compat";
+{
+    for (const key of ["registerImagesApiProvider", "getImagesApiProvider", "generateImages",
+            "generateImagesOpenRouter", "registerBuiltInImagesApiProviders"]) {
+        expect(rootImageSdk[key]).toBe(imageSdk[key]);
+        expect(typeof imageSdk[key]).toBe("function");
+    }
+    const api = "test-extension-image-provider";
+    const model = {api};
+    const context = {};
+    const options = {};
+    const result = {};
+    imageSdk.registerImagesApiProvider({api, generateImages:(m, c, o) => {
+        expect(m).toBe(model); expect(c).toBe(context); expect(o).toBe(options);
+        return Promise.resolve(result);
+    }}, "extension");
+    const provider = imageSdk.getImagesApiProvider(api);
+    expect(provider.api).toBe(api);
+    expect(await imageSdk.generateImages(model, context, options)).toBe(result);
+    expect(() => provider.generateImages({api:"else"}, context, options)).toThrow("Mismatched api: else expected " + api);
+    expect(imageSdk.getImagesApiProvider("missing")).toBeUndefined();
+    await expect(imageSdk.generateImages({api:"missing"}, context)).rejects.toThrow("No API provider registered for api: missing");
+    const oldBuiltin = imageSdk.getImagesApiProvider("openrouter-images");
+    imageSdk.registerBuiltInImagesApiProviders();
+    expect(imageSdk.getImagesApiProvider("openrouter-images")).not.toBe(oldBuiltin);
+    expect(imageSdk.getImagesApiProvider(api)).toBe(provider);
+}
+"""
+
+OPENAI_HEADER_PAYLOAD = """
+{
+    let sent;
+    const m = {...model, compat:{supportsExplicitPromptCacheMode:true}};
+    await streamOpenAIResponses(m, context, {
+        headers:{Authorization:"Bearer gateway-supplied"},
+        temperature:0.25, maxTokens:90, cacheRetention:"long",
+        fetch:async (_url, init) => {
+            sent = JSON.parse(init.body);
+            return new Response("fixture", {status:400});
+        }
+    }).result();
+    expect(sent.temperature).toBe(0.25);
+    expect(sent.max_output_tokens).toBe(90);
+    expect(sent.prompt_cache_options).toEqual({ttl:"30m"});
 }
 """
 
@@ -205,9 +255,27 @@ def main():
                                 'import { streamMistral } from "@earendil-works/pi-ai/compat";')
     original = original.replace('import { stream as streamOpenAIResponses } from "../src/api/openai-responses.ts";',
                                 'import { streamOpenAIResponses } from "@earendil-works/pi-ai/compat";')
+    if args.suite == "fetch-option":
+        for api, factory in {
+            "anthropic-messages": "anthropicMessagesApi", "azure-openai-responses": "azureOpenAIResponsesApi",
+            "google-generative-ai": "googleGenerativeAIApi", "google-vertex": "googleVertexApi",
+            "mistral-conversations": "mistralConversationsApi", "openai-codex-responses": "openAICodexResponsesApi",
+            "openai-completions": "openAICompletionsApi", "openai-responses": "openAIResponsesApi",
+            "pi-messages": "piMessagesApi",
+        }.items():
+            original, count = re.subn(r'import \{ streamSimple as (\w+) \} from "\.\./src/api/' + api + r'\.ts";',
+                                       lambda m: f'import {{ {factory} }} from "{ROOT}/compat";\n'
+                                                 f'const {{ streamSimple: {m[1]} }} = {factory}();', original)
+            if count != 1:
+                raise SystemExit(f"Missing streamSimple import for {api}")
+        original = original.replace('from "../src/api/openrouter-images.ts"', f'from "{ROOT}/compat"')
     original = re.sub(r'from "\.\./src/([\w/-]+)\.ts"', public_module, original)
     identity = STREAM_IDENTITY if args.suite == "models-runtime" else ""
     supplement = MISTRAL_PAYLOAD_MUTATION if args.suite == "mistral-http-transport" else ""
+    if args.suite == "fetch-option":
+        supplement = IMAGE_REGISTRY
+    if args.suite == "openai-responses-chatgpt-sign-in":
+        supplement = OPENAI_HEADER_PAYLOAD
     extension = REGISTER + identity + original + supplement + sdk["EXECUTE"]
     if args.suite == "mistral-http-transport":
         # Node and Bun may exit with an unresolved top-level await when the SDK

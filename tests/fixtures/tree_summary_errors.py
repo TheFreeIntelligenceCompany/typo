@@ -36,21 +36,21 @@ def run_scenario(root: Path, mode: str, expected: bytes) -> None:
     (root / "reply").write_text("data: " + json.dumps({"choices": [chunk]}) + "\n\n")
     curl.write_text("""#!/bin/sh
 set -eu
-request=$(mktemp ./curl-request.XXXXXX)
-cat > "$request"
-if grep -q 'data-binary.*<conversation>' "$request"; then
-    mv "$request" summary-request
-else
-    rm "$request"
-fi
-cat reply
+request=$(cat)
+case "$request" in
+    *data-binary*"<conversation>"*)
+        printf '%s\\n' "$request" > summary-request
+        cat reply
+        ;;
+    *) exit 1 ;;
+esac
 """)
     curl.chmod(0o700)
     master, slave = pty.openpty()
     env = dict(os.environ, PI_CODING_AGENT_DIR=str(root),
                PATH=str(root) + os.pathsep + os.environ["PATH"],
                OPENROUTER_API_KEY="fixture")
-    proc = subprocess.Popen([sys.argv[1], "--session", str(path)], env=env,
+    proc = subprocess.Popen([sys.argv[1], "--offline", "--session", str(path)], env=env,
                             cwd=root, stdin=slave, stdout=slave, stderr=slave)
 
     def wait(marker: bytes, timeout=30):

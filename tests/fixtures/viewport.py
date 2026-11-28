@@ -59,13 +59,14 @@ with tempfile.TemporaryDirectory() as tmp:
             assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(screen,proc.poll())
             screen.extend(os.read(master,32768))
         return bytes(screen)
-    def frame(keys, first, last):
+    def frame(keys, first, last, header=False):
         if keys:
             while select.select([master],[],[],0)[0]:
                 os.read(master,32768)
             os.write(master,keys)
         screen=collect_redraw()
         rows=screen.split(b"\x1b[H\x1b[2J")[-1]
+        assert (b"pi-port 0." in rows) == header, rows
         assert f"row-{first:02}".encode() in rows and f"row-{last:02}".encode() in rows,rows
         if first: assert f"row-{first-1:02}".encode() not in rows,rows
         if last<17: assert f"row-{last+1:02}".encode() not in rows,rows
@@ -89,23 +90,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "│".encode() not in hidden_rows and "┃".encode() not in hidden_rows,hidden_rows
         assert b"Jump to latest message" in hidden_rows,hidden_rows
         assert b"row-10" in hidden_rows and b"row-15" in hidden_rows,hidden_rows
-        frame(b"\x1b[H",0,5)
-        frame(b"\x1b[17~",3,8)
-        frame(b"\x1b[18~",4,9)
-        frame(b"\x1b[19~",3,8)
-        frame(b"\x1b[6^",4,9)
-        frame(b"\x1b[5^",3,8)
-        frame(b"\x1b[57418;5u",4,9)
-        frame(b"\x1b[27;2;88~",3,8)
-        frame(b"\x1b[57418;5u",4,9)
-        frame(b"\x1b[57417;5u",3,8)
-        frame(b"\x08",4,9)
-        frame(b"\x1b\x08",3,8)
-        frame(b"\x1b[1;5A",2,7)
-        frame(b"\x1bOb",4,9)
-        frame(b"\x1bOa",2,7)
-        frame(b"\x1b[1;6B",4,9)
-        frame(b"\x1b[6~",6,11)
+        frame(b"\x1b[H",0,4,header=True)
+        frame(b"\x1b[17~",2,7)
+        frame(b"\x1b[18~",3,8)
+        frame(b"\x1b[19~",2,7)
+        frame(b"\x1b[6^",3,8)
+        frame(b"\x1b[5^",2,7)
+        frame(b"\x1b[57418;5u",3,8)
+        frame(b"\x1b[27;2;88~",2,7)
+        frame(b"\x1b[57418;5u",3,8)
+        frame(b"\x1b[57417;5u",2,7)
+        frame(b"\x08",3,8)
+        frame(b"\x1b\x08",2,7)
+        frame(b"\x1b[1;5A",0,5)
+        frame(b"\x1bOb",2,7)
+        frame(b"\x1bOa",0,5)
+        frame(b"\x1b[1;6B",2,7)
+        frame(b"\x1b[6~",4,9)
         frame(b"\x1b[F",12,17)
         resize(9,32)
         frame(b"",14,17)

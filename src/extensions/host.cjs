@@ -1759,7 +1759,7 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
         const operation = {id,name,sdkProvider,args:[model,context,settings]};
         if (hooks) operation.hooks = hooks;
         const message = JSON.stringify({requestId,modelOperation:operation});
-        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId,callbacks});
+        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId,callbacks,api:model?.api});
         signal?.addEventListener("abort",abort,{once:true});
         write(message+"\n");
     });
@@ -1782,23 +1782,34 @@ async function runModelHook(request) {
         const result = await extensionContext.run({requestId:operation.requestId}, async () => {
             if (request.hook === "fetch") {
                 const fetchImpl = operation.callbacks.fetch ?? globalThis.fetch;
+                const timeoutIncludesBody = request.stream && operation.api === "mistral-conversations";
                 if (request.timeoutMs !== undefined) {
                     timeoutController = new AbortController();
                     timeoutTimer = setTimeout(() => {
                         timedOut = true;
-                        timeoutController.abort(new DOMException("The operation was aborted due to timeout","AbortError"));
+                        timeoutController.abort(new DOMException("The operation was aborted due to timeout",
+                            timeoutIncludesBody ? "TimeoutError" : "AbortError"));
                     }, request.timeoutMs);
                 }
                 const signal = timeoutController ? AbortSignal.any([controller.signal, timeoutController.signal])
                     : request.signal === true ? controller.signal : undefined;
                 const response = await fetchImpl(request.url,{...request.init,signal});
-                if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+                if (!timeoutIncludesBody) clearTimeout(timeoutTimer);
                 const headers = {};
                 response.headers.forEach((value,name) => {headers[name] = value;});
                 if (request.stream === true) {
                     let reader;
+                    const bodyTimer = timeoutIncludesBody ? timeoutTimer : undefined;
+                    const timeoutSignal = timeoutIncludesBody ? timeoutController?.signal : undefined;
                     const header = {operationId:request.operationId, hookId:request.hookId};
+                    const onBodyTimeout = () => {
+                        write(JSON.stringify({...header, op:"model_operation_hook_stream_error",
+                            error:{name:"TimeoutError",message:timeoutSignal.reason.message}})+"\n");
+                        controller.abort(timeoutSignal.reason);
+                    };
                     const close = () => {
+                        clearTimeout(bodyTimer);
+                        timeoutSignal?.removeEventListener("abort", onBodyTimeout);
                         modelHookStreams.delete(request.hookId);
                         controller.signal.removeEventListener("abort", abort);
                         reader?.releaseLock();
@@ -1817,6 +1828,7 @@ async function runModelHook(request) {
                                 if (reader) {
                                     for (;;) {
                                         const {done,value} = await reader.read();
+                                        if (timeoutSignal?.aborted) return;
                                         if (done) break;
                                         if (!value.byteLength) continue;
                                         write(JSON.stringify({...header, op:"model_operation_hook_chunk",
@@ -1826,6 +1838,7 @@ async function runModelHook(request) {
                                 }
                                 write(JSON.stringify({...header, op:"model_operation_hook_stream_end"})+"\n");
                             } catch (error) {
+                                if (timeoutSignal?.aborted) return;
                                 write(JSON.stringify({...header, op:"model_operation_hook_stream_error",
                                     error:{name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code}
                                 })+"\n");
@@ -1833,6 +1846,11 @@ async function runModelHook(request) {
                             close();
                         }),
                     });
+                    if (timeoutIncludesBody) {
+                        timeoutTimer = undefined; // The body now owns the request timer.
+                        if (timeoutSignal?.aborted) onBodyTimeout();
+                        else timeoutSignal?.addEventListener("abort", onBodyTimeout, {once:true});
+                    }
                     return {status:response.status,statusText:response.statusText,headers,stream:true};
                 }
                 return {status:response.status,statusText:response.statusText,headers,body:await response.text()};

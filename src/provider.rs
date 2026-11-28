@@ -1123,11 +1123,11 @@ fn complete_inner(
             sink,
         )?;
     }
-    if model["api"] == "mistral-conversations" {
-        crate::mistral::wire(&mut request);
-    }
     if let Some(hooks) = options.sdk_hooks.filter(|hooks| hooks.has_payload()) {
         request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
+    }
+    if model["api"] == "mistral-conversations" {
+        crate::mistral::wire(&mut request);
     }
     if crate::google::uses_api(model)
         && (request["contents"].is_null()

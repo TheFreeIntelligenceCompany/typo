@@ -502,7 +502,11 @@ pub(crate) fn chat(
             model["api"].as_str(),
             Some("openai-completions" | "openai-responses" | "azure-openai-responses")
         );
-    if options["temperature"].is_number()
+    if accepts_sampling_params && model["api"] == "openai-responses" {
+        // A ChatGPT sign-in request omits the top-level temperature. Explicit
+        // samplingParams are merged after credential-specific defaults.
+        connection.sdk_temperature = options["temperature"].as_f64();
+    } else if options["temperature"].is_number()
         && (!accepts_sampling_params || !model["samplingParams"].has_key("temperature"))
     {
         connection.descriptor["samplingParams"]["temperature"] = options["temperature"].clone();
@@ -544,6 +548,8 @@ pub(crate) fn chat(
     }
     if let Some(timeout) = options["timeoutMs"].as_u64() {
         connection.http_timeouts.provider = Some(timeout);
+    } else if connection.stream_host.is_none() && model["api"] == "mistral-conversations" {
+        connection.http_timeouts.provider = Some(60_000);
     }
     let transcript = &context["messages"];
     if !transcript.is_array() {

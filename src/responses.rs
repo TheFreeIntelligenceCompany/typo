@@ -457,6 +457,9 @@ pub(super) fn request(
     if conn.provider == "xai" && model["reasoning"] == true {
         body["include"] = vec!["reasoning.encrypted_content"].into();
     }
+    if !direct_chatgpt && let Some(temperature) = conn.sdk_temperature {
+        body["temperature"] = temperature.into();
+    }
     for (key, value) in model["samplingParams"].entries() {
         body[key] = value.clone();
     }

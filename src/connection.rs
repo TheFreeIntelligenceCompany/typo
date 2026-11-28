@@ -1136,7 +1136,7 @@ impl Connection {
         }
         if self.descriptor["api"] == "mistral-conversations" {
             headers.push("Accept: text/event-stream".into());
-            headers.push(concat!("User-Agent: pi-port/", env!("CARGO_PKG_VERSION")).into());
+            headers.push(format!("User-Agent: {}", crate::mistral::user_agent()));
             if let Some(id) = session.filter(|s| !s.is_empty()) {
                 headers.push(format!("x-affinity: {id}"));
             }

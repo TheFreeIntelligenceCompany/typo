@@ -806,6 +806,14 @@ def main():
     results = {"pi": scenario(PI), "rust": scenario(RUST)}
     failed = False
     for label in ("pi", "rust"):
+        rpc = results[label]["rpc"]
+        if rpc["code"] != 0 or not rpc["done"] or not rpc["hasCommand"]:
+            print("FAIL", label, "SDK fixture did not finish", rpc)
+            failed = True
+        for scenario_name in sys.argv[3:]:
+            if scenario_name not in results[label]["records"]:
+                print("FAIL", label, "missing SDK scenario", scenario_name)
+                failed = True
         for name, ok in results[label]["checks"].items():
             print(("PASS " if ok else "FAIL ") + label + " " + name)
             failed = failed or not ok

@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1144 normalized keys
+- Rust tests indexed: 1153 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3510,7 +3510,34 @@ Cases in `packages/ai/test/event-stream.test.ts`:
 - L61 `drains buffered events after end and resolves the explicit result` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 - L79 `wakes all waiting consumers when ended without a result` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
-| `faux-provider.test.ts` | 23 | PARTIAL | 0/0/0/0/23 |
+| `faux-provider.test.ts` | 23 | PARTIAL | 23/0/0/0/0 |
+
+Cases in `packages/ai/test/faux-provider.test.ts`:
+
+- L31 `registers a custom provider and estimates usage` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxRegistry::register and with_usage_estimate)
+- L49 `supports helper blocks for text, thinking, and tool calls` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::next_event)
+- L70 `supports multiple models with per-model reasoning and model-aware factories` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxProvider::from_options and resolve_factory)
+- L99 `rewrites api, provider, and model on returned messages` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::clone_message)
+- L117 `consumes queued responses in order and errors when exhausted` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime synchronous pendingResponses.shift and FauxRegistry::start)
+- L138 `can replace and append queued responses` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime setResponses and appendResponses)
+- L161 `supports async response factories` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime resolveResponse and FauxRegistry::start)
+- L175 `emits an error when a response factory throws` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime factory_error and FauxRegistry::start)
+- L196 `rejects a queued response without a terminal stop reason` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::finish_end)
+- L214 `estimates prompt and output tokens from serialized context` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::serialize_context and with_usage_estimate)
+- L266 `does not share cache across sessions or requests without sessionId` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::with_usage_estimate)
+- L299 `simulates prompt caching per sessionId` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::with_usage_estimate)
+- L327 `does not simulate caching when cacheRetention is none` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::with_usage_estimate)
+- L347 `streams thinking, text, and partial tool call deltas` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::split_by_token_size and FauxStream::start_block)
+- L382 `streams an exact event order for fixed-size chunks` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::next_event)
+- L411 `streams multiple tool calls in one message` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::start_block)
+- L432 `streams an explicit assistant error message as a terminal error` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::finish_end)
+- L457 `streams an explicit assistant aborted message as a terminal error` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::finish_end)
+- L482 `supports aborting before the first chunk` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::abort and FauxStream::next_event)
+- L505 `supports aborting mid-text stream when paced` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)
+- L533 `supports aborting mid-thinking stream when paced` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)
+- L566 `supports aborting mid-toolcall stream when paced` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)
+- L607 `unregisters the provider` → **REVIEWED** src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::registerFauxProvider().unregister -> unregisterApiProviders; captured cores keep Rust registration state)
+
 | `fetch-option.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
 
 Cases in `packages/ai/test/fetch-option.test.ts`:
@@ -5468,10 +5495,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1313
+- REVIEWED: 1336
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3466
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3731 entries)
+- UNVERIFIED: 3443
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3708 entries)
 

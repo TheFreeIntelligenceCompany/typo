@@ -2444,29 +2444,6 @@ packages/ai/test/error-body.test.ts:186 :: surfaces status and body without a pr
 packages/ai/test/error-body.test.ts:201 :: applies a provider prefix with status and body
 packages/ai/test/error-body.test.ts:214 :: preserves the message (with prefix + status) when it already carries the body
 packages/ai/test/error-body.test.ts:221 :: returns the bare message for a non-Error value
-packages/ai/test/faux-provider.test.ts:31 :: registers a custom provider and estimates usage
-packages/ai/test/faux-provider.test.ts:49 :: supports helper blocks for text, thinking, and tool calls
-packages/ai/test/faux-provider.test.ts:70 :: supports multiple models with per-model reasoning and model-aware factories
-packages/ai/test/faux-provider.test.ts:99 :: rewrites api, provider, and model on returned messages
-packages/ai/test/faux-provider.test.ts:117 :: consumes queued responses in order and errors when exhausted
-packages/ai/test/faux-provider.test.ts:138 :: can replace and append queued responses
-packages/ai/test/faux-provider.test.ts:161 :: supports async response factories
-packages/ai/test/faux-provider.test.ts:175 :: emits an error when a response factory throws
-packages/ai/test/faux-provider.test.ts:196 :: rejects a queued response without a terminal stop reason
-packages/ai/test/faux-provider.test.ts:214 :: estimates prompt and output tokens from serialized context
-packages/ai/test/faux-provider.test.ts:266 :: does not share cache across sessions or requests without sessionId
-packages/ai/test/faux-provider.test.ts:299 :: simulates prompt caching per sessionId
-packages/ai/test/faux-provider.test.ts:327 :: does not simulate caching when cacheRetention is none
-packages/ai/test/faux-provider.test.ts:347 :: streams thinking, text, and partial tool call deltas
-packages/ai/test/faux-provider.test.ts:382 :: streams an exact event order for fixed-size chunks
-packages/ai/test/faux-provider.test.ts:411 :: streams multiple tool calls in one message
-packages/ai/test/faux-provider.test.ts:432 :: streams an explicit assistant error message as a terminal error
-packages/ai/test/faux-provider.test.ts:457 :: streams an explicit assistant aborted message as a terminal error
-packages/ai/test/faux-provider.test.ts:482 :: supports aborting before the first chunk
-packages/ai/test/faux-provider.test.ts:505 :: supports aborting mid-text stream when paced
-packages/ai/test/faux-provider.test.ts:533 :: supports aborting mid-thinking stream when paced
-packages/ai/test/faux-provider.test.ts:566 :: supports aborting mid-toolcall stream when paced
-packages/ai/test/faux-provider.test.ts:607 :: unregisters the provider
 packages/ai/test/fetch-option.test.ts:63 :: passes fetch through streamSimple to the Anthropic SDK
 packages/ai/test/fetch-option.test.ts:73 :: passes fetch through streamSimple to OpenAI SDK adapters
 packages/ai/test/fetch-option.test.ts:103 :: uses fetch for Mistral, Codex SSE, and pi-messages HTTP requests

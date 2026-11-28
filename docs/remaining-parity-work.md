@@ -90,3 +90,5 @@ One validation case remains open. With JavaScript's global `Function` constructo
 The live Morph dogfood suite passed 24/24 on macOS arm64 at `e6b340f` with a dedicated tmux socket. A simultaneous run on the shared socket missed five terminal cases. All 1,058 Rust tests passed on this revision, with seven ignored.
 
 OpenAI-compatible chat still bypasses an extension's custom `fetch` and `onResponse` callbacks. In a loopback comparison the official extension received the text from its custom fetch and saw the response callback. Rust contacted the local HTTP server and returned its different text. Image and classifier callback comparisons exercise separate code paths.
+
+The faux provider extension replay covers all 23 pinned cases and compares registration lifetime, deferred responses, chunk boundaries, partial-message identity, and cancellation. A signal before streaming consumes zero random chunk draws. Cancelling in the first block leaves later blocks untouched. An explicitly supplied aborted message preserves its own error and timestamp. See [faux-provider-observables.py](../tests/reference/faux-provider-observables.py).

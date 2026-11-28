@@ -28,6 +28,25 @@ async function waitForFiles(paths, signal) {
 }
 
 export default pi => {
+  const releaseByCall = new Map();
+  const completed = new Set();
+  pi.on("tool_execution_end", event => {
+    const release = releaseByCall.get(event.toolCallId);
+    if (release) {
+      completed.add(release);
+      releaseByCall.delete(event.toolCallId);
+    }
+  });
+
+  async function waitForEnd(release, signal) {
+    const deadline = Date.now() + 10000;
+    while (!completed.has(release)) {
+      if (signal.aborted) throw Error("stress aborted");
+      if (Date.now() >= deadline) throw Error("missing tool_execution_end for " + release);
+      await wait(10);
+    }
+  }
+
   pi.on("tool_call", async event => {
     const marker = event.input?.prep;
     if (!marker) return;
@@ -49,8 +68,8 @@ export default pi => {
         releases: {type: "array", items: {type: "string"}},
         mode: {type: "string"},
         delay: {type: "number"},
-        gatePauseMs: {type: "number"},
-        settleMs: {type: "number"},
+        awaitEachEnd: {type: "boolean"},
+        awaitAllEnds: {type: "boolean"},
         holdAbort: {type: "boolean"},
         announceStart: {type: "boolean"},
         prep: {type: "string"},
@@ -64,14 +83,17 @@ export default pi => {
         await waitForFiles(args.waitFor || [], signal);
         for (const path of args.releases || []) {
           writeFileSync(path, "");
-          if (args.gatePauseMs) await wait(args.gatePauseMs);
+          if (args.awaitEachEnd) await waitForEnd(path, signal);
           if (signal.aborted) throw Error("stress aborted");
         }
-        if (args.settleMs) await wait(args.settleMs);
+        if (args.awaitAllEnds) {
+          for (const path of args.releases) await waitForEnd(path, signal);
+        }
         if (args.holdAbort) await aborted(signal);
         return {content: [{type: "text", text: "gate"}], details: {}};
       }
 
+      if (args.release) releaseByCall.set(id, args.release);
       if (args.ready) writeFileSync(args.ready, "");
       if (args.announceStart !== false) {
         await update({content: [{type: "text", text: "started:" + args.label}]});

@@ -50,13 +50,13 @@ def worker(root, label, *, release=True, mode=None, delay=10, announce_start=Fal
     }
 
 
-def gate(root, labels, releases, *, pause=0, settle=120, hold_abort=False):
+def gate(root, labels, releases, *, each_end=False, all_ends=False, hold_abort=False):
     return {
         "label": "gate",
         "waitFor": [str(root / f"ready-{label}") for label in labels],
         "releases": [str(root / f"release-{label}") for label in releases],
-        "gatePauseMs": pause,
-        "settleMs": settle,
+        "awaitEachEnd": each_end,
+        "awaitAllEnds": all_ends,
         "holdAbort": hold_abort,
     }
 
@@ -65,12 +65,12 @@ def json_case(root, scenario):
     labels = [f"w{i}" for i in range(12)]
     if scenario == "many-out-of-order":
         order = ["w9", "w2", "w11", "w0", "w5", "w8", "w1", "w10", "w3", "w7", "w4", "w6"]
-        calls = [call(0, "gate", gate(root, labels, order, pause=120, settle=180))]
+        calls = [call(0, "gate", gate(root, labels, order, each_end=True))]
         calls += [call(i + 1, label, worker(root, label)) for i, label in enumerate(labels)]
         return calls, order, set()
     if scenario == "error-out-of-order":
         order = ["w4", "w9", "w1", "w11", "w7", "w0", "w10", "w3", "w6", "w2", "w8", "w5"]
-        calls = [call(0, "gate", gate(root, labels, order, pause=90, settle=160))]
+        calls = [call(0, "gate", gate(root, labels, order, each_end=True))]
         calls += [
             call(i + 1, label, worker(root, label, mode="error" if label in ERRORS else None, delay=15))
             for i, label in enumerate(labels)
@@ -78,7 +78,7 @@ def json_case(root, scenario):
         return calls, order, ERRORS
     if scenario == "simultaneous-errors":
         labels = [f"w{i}" for i in range(10)]
-        calls = [call(0, "gate", gate(root, labels, labels, settle=300))]
+        calls = [call(0, "gate", gate(root, labels, labels, all_ends=True))]
         calls += [call(i + 1, label, worker(root, label, mode="error", delay=0)) for i, label in enumerate(labels)]
         return calls, labels, set(labels)
     raise ValueError(scenario)
@@ -217,7 +217,7 @@ def run_json(binary, scenario):
 def rpc_calls(root, scenario):
     labels = [f"w{i}" for i in range(8)]
     if scenario == "cancel-after-start":
-        calls = [call(0, "gate", gate(root, labels, [], settle=0, hold_abort=True))]
+        calls = [call(0, "gate", gate(root, labels, [], hold_abort=True))]
         calls += [call(i + 1, label, worker(root, label, release=False, announce_start=True))
                   for i, label in enumerate(labels)]
         return calls, labels
@@ -232,7 +232,7 @@ def rpc_calls(root, scenario):
             calls.append(call(index, label, worker(root, label, release=False)))
         return calls, labels
     if scenario == "cancel-after-partial":
-        calls = [call(0, "gate", gate(root, labels, ["w2", "w5"], pause=100, settle=0, hold_abort=True))]
+        calls = [call(0, "gate", gate(root, labels, ["w2", "w5"], each_end=True, hold_abort=True))]
         calls += [call(i + 1, label, worker(root, label, announce_start=True))
                   for i, label in enumerate(labels)]
         return calls, labels

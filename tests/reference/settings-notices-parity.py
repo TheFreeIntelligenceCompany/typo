@@ -335,14 +335,11 @@ def toggle_warning_control(binary, root, mode, model):
 
 def run_turns(pty, mode, *, wait_for_notice):
     pty.send(b"first\r")
-    pty.settle(0.8, 30)
+    assert wait_text(pty, mode, "↓1"), "First turn never reported its output token"
     first_notice = has_text(pty, mode, "Cache miss")
     pty.send(b"second\r")
-    if wait_for_notice:
-        found = wait_text(pty, mode, "Cache miss", 20)
-    else:
-        pty.settle(0.8, 30)
-        found = has_text(pty, mode, "Cache miss")
+    assert wait_text(pty, mode, "↓2"), "Second turn never reported its output token"
+    found = wait_text(pty, mode, "Cache miss") if wait_for_notice else has_text(pty, mode, "Cache miss")
     return first_notice, found
 
 

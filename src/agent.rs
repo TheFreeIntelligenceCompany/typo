@@ -1648,7 +1648,7 @@ impl Agent {
     }
     pub(crate) fn collect_cache_misses(
         &self,
-    ) -> std::collections::HashMap<String, crate::cache_stats::CacheMiss> {
+    ) -> std::collections::HashMap<*const Value, crate::cache_stats::CacheMiss> {
         self.session.as_ref().map_or_else(Default::default, |session| {
             crate::cache_stats::collect(&session.transcript, |provider, model| {
                 self.model_cache_read_price(provider, model)

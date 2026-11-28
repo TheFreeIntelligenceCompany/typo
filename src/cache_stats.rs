@@ -30,7 +30,10 @@ struct PreviousRequest {
 }
 
 fn number(value: &Value) -> f64 {
-    value.as_f64().filter(|value| value.is_finite()).unwrap_or(0.)
+    value
+        .as_f64()
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.)
 }
 
 fn metric(value: &Value) -> u64 {
@@ -41,7 +44,11 @@ fn timestamp(value: &Value) -> i64 {
     value
         .as_i64()
         .or_else(|| value.as_u64().and_then(|value| value.try_into().ok()))
-        .or_else(|| value.as_str().and_then(crate::session::parse_signed_timestamp))
+        .or_else(|| {
+            value
+                .as_str()
+                .and_then(crate::session::parse_signed_timestamp)
+        })
         .unwrap_or(0)
 }
 
@@ -54,7 +61,9 @@ fn model_key(provider: &Value, model: &Value) -> String {
 }
 
 fn prompt_tokens(usage: &Value) -> u64 {
-    metric(&usage["input"]).saturating_add(metric(&usage["cacheRead"])).saturating_add(metric(&usage["cacheWrite"]))
+    metric(&usage["input"])
+        .saturating_add(metric(&usage["cacheRead"]))
+        .saturating_add(metric(&usage["cacheWrite"]))
 }
 
 fn as_previous(message: &Value, reported_cache: bool) -> Option<PreviousRequest> {
@@ -68,7 +77,8 @@ fn as_previous(message: &Value, reported_cache: bool) -> Option<PreviousRequest>
         model_key: model_key(&message["provider"], &message["model"]),
         timestamp: timestamp(&message["timestamp"]),
         reported_cache: reported_cache
-            || metric(&usage["cacheRead"]) > 0 || metric(&usage["cacheWrite"]) > 0,
+            || metric(&usage["cacheRead"]) > 0
+            || metric(&usage["cacheWrite"]) > 0,
     })
 }
 
@@ -107,7 +117,9 @@ fn detect_miss(
     Some(CacheMiss {
         missed_tokens,
         missed_cost: missed_tokens as f64 * (paid_per_token - read_per_token).max(0.),
-        idle_ms: timestamp(&message["timestamp"]).saturating_sub(previous.timestamp).max(0),
+        idle_ms: timestamp(&message["timestamp"])
+            .saturating_sub(previous.timestamp)
+            .max(0),
         model_changed: model_key(&message["provider"], &message["model"]) != previous.model_key,
     })
 }
@@ -142,21 +154,29 @@ impl CacheHistory {
         }
     }
 
-    pub(crate) fn miss(&self, message: &Value, price: &impl Fn(&str, &str) -> f64) -> Option<CacheMiss> {
+    pub(crate) fn miss(
+        &self,
+        message: &Value,
+        price: &impl Fn(&str, &str) -> f64,
+    ) -> Option<CacheMiss> {
         detect_miss(self.previous.as_ref(), message, price)
     }
 }
 
-/// Rebuild the notices for persisted assistant entries.
-pub(crate) fn collect(entries: &[Value], price: impl Fn(&str, &str) -> f64) -> HashMap<String, CacheMiss> {
+/// Associate notices with the message in the immutable transcript. Entry IDs may
+/// repeat in imported history. The addresses are only compared, never dereferenced.
+pub(crate) fn collect(
+    entries: &[Value],
+    price: impl Fn(&str, &str) -> f64,
+) -> HashMap<*const Value, CacheMiss> {
     let mut history = CacheHistory::default();
     let mut misses = HashMap::new();
     for entry in entries {
-        if entry["type"] == "message" && entry["message"]["role"] == "assistant"
-            && let Some(id) = entry["id"].as_str()
+        if entry["type"] == "message"
+            && entry["message"]["role"] == "assistant"
             && let Some(miss) = history.miss(&entry["message"], &price)
         {
-            misses.insert(id.to_owned(), miss);
+            misses.insert(std::ptr::from_ref(&entry["message"]), miss);
         }
         history.observe(entry);
     }
@@ -164,7 +184,11 @@ pub(crate) fn collect(entries: &[Value], price: impl Fn(&str, &str) -> f64) -> H
 }
 
 /// Detect a miss on a completed message before it is persisted.
-pub(crate) fn detect(entries: &[Value], message: &Value, price: impl Fn(&str, &str) -> f64) -> Option<CacheMiss> {
+pub(crate) fn detect(
+    entries: &[Value],
+    message: &Value,
+    price: impl Fn(&str, &str) -> f64,
+) -> Option<CacheMiss> {
     let mut history = CacheHistory::default();
     for entry in entries {
         history.observe(entry);
@@ -205,7 +229,10 @@ pub(crate) fn notice(miss: &CacheMiss) -> Option<String> {
     let label = if miss.model_changed {
         "Cache miss after model switch".to_owned()
     } else if miss.idle_ms >= CACHE_TTL_MS {
-        format!("Cache miss after {}m idle", (miss.idle_ms as f64 / 60_000.).round())
+        format!(
+            "Cache miss after {}m idle",
+            (miss.idle_ms as f64 / 60_000.).round()
+        )
     } else {
         "Cache miss".to_owned()
     };
@@ -213,9 +240,12 @@ pub(crate) fn notice(miss: &CacheMiss) -> Option<String> {
 }
 
 #[cfg(test)]
+mod upstream_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use json::{object, JsonValue as Value};
+    use json::{JsonValue as Value, object};
 
     fn assistant(id: &str, input: u64, read: u64, write: u64, timestamp: u64) -> Value {
         object! {
@@ -251,7 +281,7 @@ mod tests {
             assistant("two", 20_000, 0, 0, 2_000),
         ];
         let misses = collect(&entries, price);
-        let miss = &misses["two"];
+        let miss = &misses[&std::ptr::from_ref(&entries[1]["message"])];
         assert_eq!(miss.missed_tokens, 20_000);
         assert!((miss.missed_cost - 0.018).abs() < 1e-9);
         assert!(!miss.model_changed);
@@ -273,7 +303,7 @@ mod tests {
             assistant("one", 0, 0, 30_000, 1_000),
             assistant("two", 20_000, 0, 0, 6 * 60_000),
         ];
-        let miss = &collect(&entries, price)["two"];
+        let miss = &collect(&entries, price)[&std::ptr::from_ref(&entries[1]["message"])];
         assert!(miss.idle_ms >= CACHE_TTL_MS);
         assert_eq!(
             notice(miss).as_deref(),
@@ -286,9 +316,13 @@ mod tests {
         let mut second = assistant("two", 20_000, 0, 0, 2_000);
         second["message"]["model"] = "b".into();
         let entries = vec![assistant("one", 0, 0, 20_000, 1_000), second];
-        let miss = &collect(&entries, price)["two"];
+        let miss = &collect(&entries, price)[&std::ptr::from_ref(&entries[1]["message"])];
         assert!(miss.model_changed);
-        assert!(notice(miss).unwrap().starts_with("Cache miss after model switch:"));
+        assert!(
+            notice(miss)
+                .unwrap()
+                .starts_with("Cache miss after model switch:")
+        );
         let entries = vec![
             assistant("one", 0, 0, 20_000, 1_000),
             object! {type:"compaction", id:"c"},

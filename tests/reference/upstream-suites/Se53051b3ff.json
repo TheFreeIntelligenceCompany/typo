@@ -1,0 +1,115 @@
+{
+  "suite": "packages/coding-agent/test/cache-stats.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/Se53051b3ff.json",
+    "{rust_tests}",
+    "cache_stats::upstream_tests"
+  ],
+  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/Se53051b3ff.json {rust_tests} cache_stats::upstream_tests",
+  "summary": {
+    "literal_cases": 11,
+    "generated_cases": 0,
+    "registered_cases": 11,
+    "scope": "Eleven pinned Vitest assertions paired with production session accounting, persisted transcript lookup and live cache-miss detection.",
+    "statuses": {
+      "verified": 11
+    },
+    "oracle": {
+      "runner": "Vitest on the pinned Pi 1.0.0 tree",
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0
+    },
+    "rust": {
+      "tests": 11,
+      "passed": 11,
+      "failed": 0
+    },
+    "comparison": "Matches all eleven runtime titles against the corresponding native assertions."
+  },
+  "cases": [
+    {
+      "line": 80,
+      "title": "accumulates missed tokens and cost across turns",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::accumulates_missed_tokens_and_cost",
+      "reason": "Totals count 105,000 tokens and 0.36225 in cost to upstream precision."
+    },
+    {
+      "line": 89,
+      "title": "counts nothing for healthy sessions",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::counts_nothing_for_healthy_sessions",
+      "reason": "Both accumulated totals equal zero."
+    },
+    {
+      "line": 95,
+      "title": "skips the turn after a compaction reset",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::skips_turn_after_compaction",
+      "reason": "The first message after compaction contributes no rebilled tokens."
+    },
+    {
+      "line": 102,
+      "title": "counts misses caused by model switches",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::counts_model_switches",
+      "reason": "Both the 100,000-token total and one miss match."
+    },
+    {
+      "line": 109,
+      "title": "skips providers that report no cache activity",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::ignores_providers_without_cache_activity",
+      "reason": "Input-only usage never produces a miss."
+    },
+    {
+      "line": 118,
+      "title": "maps counted misses to their assistant messages by reference",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::associates_miss_with_its_message",
+      "reason": "All three entries share one ID. Only the address of the third assistant message retrieves the 105,000-token miss."
+    },
+    {
+      "line": 127,
+      "title": "detects a miss on a just-completed message with idle time",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::detects_completed_message_with_idle_time",
+      "reason": "The live miss reports the expected token count, cost, 540,000 ms idle and unchanged model."
+    },
+    {
+      "line": 138,
+      "title": "flags model switches on detected misses",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::flags_switch_on_live_miss",
+      "reason": "Switching models sets modelChanged and counts 105,000 tokens."
+    },
+    {
+      "line": 150,
+      "title": "uses only cache-warm usage entries as cache refreshes",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::only_cache_warm_usage_refreshes_cache",
+      "reason": "Cache warming refreshes the clock to 500 seconds. An unrelated usage entry leaves the clock at zero."
+    },
+    {
+      "line": 164,
+      "title": "returns undefined for healthy turns",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::healthy_live_turn_has_no_miss",
+      "reason": "The healthy continuation has no reported miss."
+    },
+    {
+      "line": 174,
+      "title": "returns undefined for the first turn of a session",
+      "status": "verified",
+      "evidence": "src/cache_stats/upstream_tests.rs::first_turn_has_no_miss",
+      "reason": "The first prompt has no reported miss."
+    }
+  ],
+  "generated_cases": [],
+  "rust_test_count": 11
+}

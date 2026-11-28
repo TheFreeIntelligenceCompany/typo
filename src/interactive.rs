@@ -982,9 +982,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             output.push(item);
             if message["role"] == "assistant"
                 && !matches!(message["stopReason"].as_str(), Some("aborted" | "error"))
-                && let Some(miss) = entry["id"]
-                    .as_str()
-                    .and_then(|id| misses.get(id))
+                && let Some(miss) = misses.get(&std::ptr::from_ref(message))
                 && let Some(text) = crate::cache_stats::notice(miss)
             {
                 output.push((false, notice_text(&markdown, &text)));

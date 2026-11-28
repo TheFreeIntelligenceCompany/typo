@@ -2376,7 +2376,7 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts`:
 - L163 `adds the listening port to a callback URL without one` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 - L175 `uses credentials from pi mcp login on the next turn` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 
-| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 25/0/0/0/11 |
+| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 27/0/0/0/9 |
 
 Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
 
@@ -2389,10 +2389,10 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
 - L440 `applies per-tool exposure overrides` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::override checks exposure in the wire request, tool description and script
 - L453 `describes the server with its configured description and returns its instructions to scripts` → **REVIEWED** src/mcp/registry.rs::script_tools order/declaration -> configured description, instructions, server order
 - L494 `lists servers by the first line of their instructions without a configured description` → **UNVERIFIED** —
-- L505 `does not activate codemode when autoEnableCodemode is false` → **UNVERIFIED** —
+- L505 `does not activate codemode when autoEnableCodemode is false` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::auto_false checks the RPC warning and empty active tools; a model-only tool lists and calls the nested MCP search.
 - L517 `treats codemode MCP tools as reachable through an active tool_search` → **REVIEWED** src/mcp/registry.rs::activate/search -> tool_search load then direct call succeeds
 - L536 `reaches deferred MCP tools through codemode when tool_search is not available` → **REVIEWED** src/mcp/registry.rs::script_tools -> deferred tools callable through codemode without tool_search
-- L549 `warns when deferred MCP tools have neither tool_search nor codemode` → **UNVERIFIED** —
+- L549 `warns when deferred MCP tools have neither tool_search nor codemode` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::warn_neither checks the RPC warning count, severity, text and empty final active tool list.
 - L560 `does not activate another extension's tool named codemode` → **REVIEWED** src/extensions/host.cjs::mcpReplacement -> another extension's defaultActive:false codemode is not activated
 - L617 `does not hold the first prompt for codemode servers that are still connecting` → **REVIEWED** src/mcp/registry.rs::load starts background handshakes; the first request is emitted while initialize is held, and a failing handshake does not block it
 - L629 `keeps the codemode description unchanged when the server connects` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::slow_description captures the declared description while initialize is held and after a successful nested call
@@ -6176,10 +6176,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2069
+- REVIEWED: 2071
 - RUST: 2
 - DIFF: 204
 - TS-ONLY: 29
-- UNVERIFIED: 2740
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2975 entries)
+- UNVERIFIED: 2738
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2973 entries)
 

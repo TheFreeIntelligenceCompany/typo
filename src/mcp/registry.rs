@@ -115,6 +115,7 @@ struct ExtensionServers {
     configured: HashSet<String>,
     current: HashMap<String, Value>,
     auto_script: bool,
+    script_disabled_by_config: bool,
     auto_search: bool,
     only_mode: bool,
 }
@@ -168,6 +169,8 @@ pub struct Registry {
     connect_sender: Option<mpsc::Sender<CompletedConnection>>,
     startup_waited: bool,
     startup_timed_out: bool,
+    discovery_changed: bool,
+    warned_unreachable: bool,
     /// Servers whose transport dropped, with their resources capability.
     /// Like Pi, the next call reconnects instead of failing forever.
     disconnected: HashMap<String, bool>,
@@ -418,7 +421,7 @@ impl Registry {
             .retain(|entry| entry.server.name != name);
         self.activate_discovery(std::iter::once(&server), definitions, model_only);
         let mut errors = Vec::new();
-        self.connect_servers(vec![(order, server)], definitions, &mut errors, true, false);
+        self.connect_servers(vec![(order, server)], definitions, &mut errors, false);
         self.register_resources(definitions);
         Ok(errors.into_iter().next().map(|error| ("error", error)))
     }
@@ -558,7 +561,7 @@ impl Registry {
                 self.status_entries
                     .retain(|entry| entry.server.name != name);
                 let mut errors = Vec::new();
-                self.connect_servers(vec![(order, config)], definitions, &mut errors, true, false);
+                self.connect_servers(vec![(order, config)], definitions, &mut errors, false);
                 self.register_resources(definitions);
                 if let Some(error) = errors.first() {
                     Some(("error", error.clone()))
@@ -859,6 +862,7 @@ impl Registry {
                     && extension("builtin:codemode")
                     && !args.exclude_tools.iter().any(|n| n == "codemode"),
                 auto_search: defaults && search_allowed,
+                script_disabled_by_config: auto == Some(false) && extension("builtin:codemode"),
                 only_mode: resources.setting("codemode")["mode"] == "only",
             });
         }
@@ -898,7 +902,6 @@ impl Registry {
             servers.into_iter().enumerate().collect(),
             definitions,
             &mut errors,
-            false,
             true,
         );
         registry.register_resources(definitions);
@@ -914,7 +917,6 @@ impl Registry {
         servers: Vec<(usize, list::Server)>,
         definitions: &mut Value,
         errors: &mut Vec<String>,
-        force_connect: bool,
         background: bool,
     ) {
         self.status_entries
@@ -931,25 +933,13 @@ impl Registry {
                     oauth_url: oauth_url(&server.config),
                 }
             }));
-        let selected_names = &self.selection.explicit;
-        let resource_selected = ResourceTool::ALL
-            .iter()
-            .any(|kind| selected_names.iter().any(|n| n == kind.name()));
-
-        let selected = servers
+        // Pi connects enabled servers even when their tools are only reachable
+        // from an extension through the nested tool API.
+        let selected: Vec<_> = servers
             .into_iter()
-            .filter(|(_, server)| {
-                let prefix = sanitized(&server.name, "");
-                let selected = selected_names.iter().any(|n| n.starts_with(&prefix))
-                    || resource_selected && server.config["exposure"] != "hidden";
-                server.config["enabled"] != false
-                    && (force_connect
-                        || self.codemode
-                        || self.search_enabled
-                        || selected
-                        || uses(&server.config, "direct"))
-            })
-            .collect::<Vec<_>>();
+            .filter(|(_, server)| server.config["enabled"] != false)
+            .collect();
+        self.discovery_changed |= !selected.is_empty();
         if background {
             for (config_order, server) in selected {
                 // Pi lists an indirect server as soon as it knows about it,
@@ -1321,7 +1311,7 @@ impl Registry {
         self.status_entries
             .retain(|status| !removed.contains(&status.server.name));
         let mut errors = Vec::new();
-        self.connect_servers(added, definitions, &mut errors, false, true);
+        self.connect_servers(added, definitions, &mut errors, true);
         for e in errors {
             eprintln!("Warning: MCP: {e}");
         }
@@ -1450,9 +1440,6 @@ impl Registry {
                     items.retain(|d| d["function"]["name"] != name.as_str());
                 }
             }
-            if !active && !explicit && !self.codemode && !self.search_enabled {
-                continue;
-            }
             let definition = kind.definition();
             let document = search::Document::new(&definition["function"], "", "", "");
             entries.push((
@@ -1507,10 +1494,6 @@ impl Registry {
                 continue;
             }
             let catalog_only = exposure == "hidden"
-                || exposure != "direct"
-                    && !self.search_enabled
-                    && !self.codemode
-                    && !self.selection.explicit.contains(&name)
                 || exposure == "direct"
                     && self.selection.allowlist
                     && !self.selection.explicit.contains(&name);
@@ -1764,6 +1747,39 @@ impl Registry {
             sections["mcp_servers"] = format!("<mcp_servers>\n{section}\n</mcp_servers>").into();
         }
     }
+    pub fn take_discovery_warning(
+        &mut self,
+        definitions: &Value,
+        replaced: &HashSet<String>,
+    ) -> Option<String> {
+        if !std::mem::take(&mut self.discovery_changed) || self.warned_unreachable {
+            return None;
+        }
+        let active = |name: &str| {
+            !replaced.contains(name) && definitions.members().any(|d| d["function"]["name"] == name)
+        };
+        if active("codemode") || active(search::NAME) {
+            return None;
+        }
+        let mut script = false;
+        let mut search = false;
+        for entry in self.status_entries.iter().filter(|entry| !entry.disabled) {
+            script |= needs_script(&entry.server.config);
+            search |= uses(&entry.server.config, "deferred");
+        }
+        if !script && !search {
+            return None;
+        }
+        let state = self.extension_servers.as_ref()?;
+        let reason = if script && state.script_disabled_by_config && !replaced.contains("codemode") {
+            " (autoEnableCodemode is false)"
+        } else {
+            ""
+        };
+        self.warned_unreachable = true;
+        Some(format!("MCP tools are only reachable from the codemode or tool_search tool, but neither is active{reason}; they cannot be called."))
+    }
+
     pub fn take_startup_timeout(&mut self) -> bool {
         std::mem::take(&mut self.startup_timed_out)
     }
@@ -2562,7 +2578,6 @@ mod tests {
             vec![(0, docs), (1, other)],
             &mut definitions,
             &mut errors,
-            false,
             true,
         );
         let cancel = Cancellation::default();
@@ -2638,7 +2653,6 @@ mod tests {
             vec![(0, failed), (1, ready)],
             &mut definitions,
             &mut errors,
-            false,
             true,
         );
         let cancel = Cancellation::default();
@@ -2682,7 +2696,6 @@ mod tests {
             vec![(0, direct), (1, script)],
             &mut definitions,
             &mut errors,
-            false,
             true,
         );
         release(&direct_gate);

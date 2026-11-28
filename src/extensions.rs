@@ -2885,3 +2885,52 @@ mod execution_mode_tests {
         assert!(!take_sequential_mode(&mut function));
     }
 }
+
+/// Test-only bridge for the pinned `extensions-discovery.test.ts` suite. The
+/// upstream assertions run unchanged in Vitest against this single batch
+/// process; it exercises the same `discover` and host initialization path as
+/// the CLI without exposing a production command.
+#[cfg(test)]
+mod upstream_suite_adapter {
+    use super::*;
+    use std::path::Path;
+
+    fn strings(value: &Value) -> Vec<String> {
+        value
+            .members()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn run_request(request: &Value) -> Result<Value, Error> {
+        let cwd = request["cwd"].as_str().ok_or("Missing cwd")?;
+        let load_only = request["mode"].as_str() == Some("load");
+        let args = pi_port::Args {
+            extension: strings(&request["configured"]),
+            no_extensions: load_only,
+            project_trust_override: Some(true),
+            ..Default::default()
+        };
+        let resources = crate::resources::Resources::for_session(Path::new(cwd), &args)?;
+        let (host, _) = Extensions::initialize(&resources, &args, std::iter::empty(), &[])?;
+        match host {
+            Some(host) => host.request(
+                object! {op:"report_extensions", registrations:true},
+                &Cancellation::default(),
+                |_| Ok(()),
+            ),
+            None => Ok(object! {extensions:[],errors:[]}),
+        }
+    }
+
+    #[test]
+    #[ignore = "invoked with fixture input by extensions-discovery-suite.py"]
+    fn run() {
+        let request_path = std::env::var("PI_EXTENSIONS_DISCOVERY_REQUEST").unwrap();
+        let request = json::parse(&fs::read_to_string(&request_path).unwrap()).unwrap();
+        let output = request["output"].as_str().unwrap();
+        let result = run_request(&request).unwrap();
+        fs::write(output, result.dump()).unwrap();
+    }
+}

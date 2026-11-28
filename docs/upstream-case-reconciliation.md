@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1167 normalized keys
+- Rust tests indexed: 1168 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -749,7 +749,42 @@ Cases in `packages/coding-agent/test/export-jsonl-share.test.ts`:
 
 - L24 `adds presentation data without changing conversation IDs or links` → **UNVERIFIED** —
 
-| `extensions-discovery.test.ts` | 31 | PARTIAL | 0/0/0/0/31 |
+| `extensions-discovery.test.ts` | 31 | PARTIAL | 31/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/extensions-discovery.test.ts`:
+
+- L43 `discovers direct .ts files in extensions/` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L54 `loads the coding-agent entrypoint without rewriting pi-ai provider subpaths` → **REVIEWED** src/extensions/host.cjs::registerHooks.resolve/load (virtual module map + TypeScript loader)
+- L72 `does not infer package ownership from ancestor manifests` → **REVIEWED** src/extensions/host.cjs::registerHooks.resolve (physical next() before virtual fallback)
+- L107 `keeps the type-only pi-ai OAuth compatibility barrel resolvable` → **REVIEWED** src/extensions/host.cjs::registerHooks.resolve/load (virtual module map + TypeScript loader)
+- L125 `discovers direct .js files in extensions/` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L135 `discovers subdirectory with index.ts` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L148 `discovers subdirectory with index.js` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L160 `prefers index.ts over index.js` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L173 `discovers subdirectory with package.json pi field` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L197 `keeps package.json pi extension entries with leading tilde package-relative` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L222 `package.json can declare multiple extensions` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L243 `package.json with pi field takes precedence over index.ts` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L268 `ignores package.json without pi field, falls back to index.ts` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L287 `ignores subdirectory without index or package.json` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L299 `does not recurse beyond one level` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L313 `handles mixed direct files and subdirectories` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L334 `skips non-existent paths declared in package.json` → **REVIEWED** src/extensions.rs::package/discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L354 `loads extensions and registers commands` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L364 `loads extensions and registers tools` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L374 `reports errors for invalid extension code` → **REVIEWED** src/extensions/host.cjs::initialize (rememberExtensionError); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L384 `handles explicitly configured paths` → **REVIEWED** src/resource_paths.rs::roots + src/extensions.rs::discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L396 `resolves dependencies from extension's own node_modules` → **REVIEWED** src/resource_paths.rs::roots + src/extensions.rs::discover; adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L409 `registers message and entry renderers` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L434 `reports error when extension throws during initialization` → **REVIEWED** src/extensions/host.cjs::initialize (rememberExtensionError); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L449 `reports error when extension has no default export` → **REVIEWED** src/extensions/host.cjs::initialize (rememberExtensionError); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L464 `allows multiple extensions to register different tools` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L483 `loads extension with event handlers` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L502 `loads extension with shortcuts` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L520 `loads extension with flags` → **REVIEWED** src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs
+- L538 `loadExtensions only loads explicit paths without discovery` → **REVIEWED** src/resource_paths.rs::roots (no_extensions + explicit CLI roots) + src/extensions.rs::discover
+- L556 `loadExtensions with no paths loads nothing` → **REVIEWED** src/resource_paths.rs::roots (no_extensions + explicit CLI roots) + src/extensions.rs::discover
+
 | `extensions-input-event.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
 
 Cases in `packages/coding-agent/test/extensions-input-event.test.ts`:
@@ -5592,10 +5627,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1442
+- REVIEWED: 1473
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3337
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3602 entries)
+- UNVERIFIED: 3306
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3571 entries)
 

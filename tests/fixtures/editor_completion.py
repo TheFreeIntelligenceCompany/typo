@@ -45,7 +45,7 @@ export default pi => {
                     return {prefix,items:[{value:"wrong",label:"Stale suggestion"}]};
                 }
                 if(prefix==="#delegate") return base.getSuggestions(["/greet-l"],0,8,opts);
-                if(prefix) return {prefix,items:[{value:"a",label:"Alpha"},{value:"b",label:"Beta",extra:"β"}]};
+                if(prefix) return {prefix,items:[{value:"a",label:"Alpha " + prefix},{value:"b",label:"Beta",extra:"β"}]};
                 if(opts.force) return {prefix:before,items:[{label:"Forced",value:"forced"}]};
                 return base.getSuggestions(lines,line,col,opts);
             },
@@ -126,7 +126,9 @@ export default pi => {
                 if select.select([master],[],[],0.02)[0]:
                     buf.extend(os.read(master,32768))
             send(b"x")
-            expect("→ Alpha")
+            # Earlier prefixes also produce suggestions. Wait for the response
+            # to the edit that cancels the pending "#wait" request.
+            expect("→ Alpha #waitx")
             assert (root/"aborted").exists()
             send(choose_next)
             expect("→ Beta")

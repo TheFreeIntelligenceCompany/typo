@@ -755,10 +755,18 @@ impl Bindings {
         }
     }
     pub fn menu_action(&self, bytes: &[u8]) -> Option<Key> {
-        let normalized = bytes
-            .strip_prefix(b"\x1b[")
-            .and_then(crate::terminal::KittyKey::parse_shortcut)
-            .map(|k| k.shortcut_encoding());
+        let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
+            crate::terminal::KittyKey::parse_shortcut(seq)
+                .map(|k| k.shortcut_encoding())
+                .or_else(|| {
+                    crate::terminal::normalize_kitty_csi(seq).map(|norm| {
+                        let mut out = Vec::with_capacity(2 + norm.len());
+                        out.extend_from_slice(b"\x1b[");
+                        out.extend_from_slice(&norm);
+                        out
+                    })
+                })
+        });
         self.menu_keys
             .get(bytes)
             .or_else(|| self.menu_keys.get(normalized.as_deref()?))
@@ -817,10 +825,18 @@ impl Bindings {
                 })
                 .map_or(Key::Ignore, |(_, key)| *key);
         }
-        let normalized = bytes
-            .strip_prefix(b"\x1b[")
-            .and_then(crate::terminal::KittyKey::parse_shortcut)
-            .map(|key| key.shortcut_encoding());
+        let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
+            crate::terminal::KittyKey::parse_shortcut(seq)
+                .map(|key| key.shortcut_encoding())
+                .or_else(|| {
+                    crate::terminal::normalize_kitty_csi(seq).map(|norm| {
+                        let mut out = Vec::with_capacity(2 + norm.len());
+                        out.extend_from_slice(b"\x1b[");
+                        out.extend_from_slice(&norm);
+                        out
+                    })
+                })
+        });
         let lookup = |bindings: &HashMap<Vec<u8>, usize>| {
             bindings
                 .get(bytes)

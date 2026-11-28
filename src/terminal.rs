@@ -1256,6 +1256,46 @@ fn decode_meta_key(byte: u8, mode: Mode) -> Key {
     }
 }
 
+/// Normalize Kitty keyboard protocol CSI functional sequences such as
+/// `1;1:1A` (Up press), `1;1:2B` (Down repeat), `1;129:1B` (NumLock+Down),
+/// `1;3:1D` (Alt+Left), or `5;1:1~` (PageUp) into their standard CSI forms
+/// (`A`, `B`, `1;3D`, `5~`). Release events (`:3`) are left untouched so the
+/// caller maps them to `Key::Release`.
+pub(crate) fn normalize_kitty_csi(sequence: &[u8]) -> Option<Vec<u8>> {
+    let (&final_byte, body) = sequence.split_last()?;
+    if !matches!(final_byte, b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'~') {
+        return None;
+    }
+    let body = std::str::from_utf8(body).ok()?;
+    let (num, rest) = body.split_once(';')?;
+    if rest.contains(';') {
+        return None;
+    }
+    let (mods_str, event_str) = rest.split_once(':').unwrap_or((rest, "1"));
+    if !matches!(event_str, "1" | "2") {
+        return None;
+    }
+    let mods = if mods_str.is_empty() {
+        0
+    } else {
+        mods_str.parse::<u32>().ok()?.checked_sub(1)?
+    };
+    let effective_mods = (mods & !(64 | 128)) + 1;
+    if effective_mods == 1 {
+        if final_byte == b'~' {
+            (!num.is_empty()).then(|| format!("{num}~").into_bytes())
+        } else if num.is_empty() || num == "1" {
+            Some(vec![final_byte])
+        } else {
+            None
+        }
+    } else {
+        let mut out = format!("{num};{effective_mods}").into_bytes();
+        out.push(final_byte);
+        Some(out)
+    }
+}
+
 /// Decode a sequence that begins with ESC, using the same table as the live
 /// reader. `bytes` is the complete (or timed-out partial) sequence.
 pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
@@ -1295,10 +1335,16 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
             rest => rest,
         };
     }
-    let sequence = match (csi, sequence) {
-        (false, b"d") => b"1;5D",
-        (false, b"c") => b"1;5C",
-        (_, sequence) => sequence,
+    let normalized_csi = if csi {
+        normalize_kitty_csi(sequence)
+    } else {
+        None
+    };
+    let sequence = match (csi, normalized_csi.as_deref(), sequence) {
+        (false, _, b"d") => b"1;5D",
+        (false, _, b"c") => b"1;5C",
+        (true, Some(norm), _) => norm,
+        (_, _, sequence) => sequence,
     };
     match sequence {
         [
@@ -2229,5 +2275,42 @@ mod tests {
         assert_eq!(decode_printable_key(b"\x1b[69;2u").as_deref(), Some("E"));
         assert_eq!(decode_printable_key(b"\x1b[97;1u").as_deref(), Some("a"));
         assert_eq!(decode_printable_key(b"\x1b[97;5u"), None);
+    }
+
+    #[test]
+    fn kitty_csi_arrows_and_navigation_sequences_decode_in_selectors_and_editor() {
+        use super::{Key, Mode, decode_escape_sequence};
+        for mode in [Mode::Selector, Mode::FullscreenEditor, Mode::InlineEditor] {
+            for up in [
+                &b"\x1b[A"[..],
+                b"\x1bOA",
+                b"\x1b[1;1A",
+                b"\x1b[1;1:1A",
+                b"\x1b[1;1:2A",
+                b"\x1b[1;:1A",
+                b"\x1b[1;65:1A",
+                b"\x1b[1;129:1A",
+            ] {
+                assert!(decode_escape_sequence(up, mode) == Key::Up, "{up:?}");
+            }
+            for down in [
+                &b"\x1b[B"[..],
+                b"\x1bOB",
+                b"\x1b[1;1B",
+                b"\x1b[1;1:1B",
+                b"\x1b[1;1:2B",
+                b"\x1b[1;129:2B",
+            ] {
+                assert!(decode_escape_sequence(down, mode) == Key::Down, "{down:?}");
+            }
+            assert!(decode_escape_sequence(b"\x1b[1;1:1C", mode) == Key::Right);
+            assert!(decode_escape_sequence(b"\x1b[1;1:1D", mode) == Key::Left);
+            assert!(decode_escape_sequence(b"\x1b[1;1:1H", mode) == Key::Home);
+            assert!(decode_escape_sequence(b"\x1b[1;1:1F", mode) == Key::End);
+            assert!(decode_escape_sequence(b"\x1b[5;1:1~", mode) == Key::PageUp);
+            assert!(decode_escape_sequence(b"\x1b[6;1:2~", mode) == Key::PageDown);
+            assert!(decode_escape_sequence(b"\x1b[1;1:3A", mode) == Key::Release);
+            assert!(decode_escape_sequence(b"\x1b[1;1:3B", mode) == Key::Release);
+        }
     }
 }

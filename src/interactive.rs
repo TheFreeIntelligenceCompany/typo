@@ -1175,7 +1175,7 @@ fn builtin_header(agent: &Agent) -> String {
             )
         );
     }
-    let width = cols.clamp(52, 88);
+    let width = cols;
     let inner = width.saturating_sub(4);
     let top = crate::canvas::border_accent(&format!("╭{}╮", "─".repeat(width - 2)));
     let bottom = crate::canvas::border_accent(&format!("╰{}╯", "─".repeat(width - 2)));

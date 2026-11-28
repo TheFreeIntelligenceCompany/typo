@@ -620,13 +620,20 @@ pub(super) fn onboarding_picker(
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
             }
-            Key::Up => {
+            Key::Up | Key::Text('k') => {
                 selected = (selected + items.len() - 1) % items.len();
                 preview_theme(agent, &items[selected].value, &available);
             }
-            Key::Down => {
+            Key::Down | Key::Text('j') => {
                 selected = (selected + 1) % items.len();
                 preview_theme(agent, &items[selected].value, &available);
+            }
+            Key::Text(ch @ '1'..='9') => {
+                let idx = (ch as usize) - ('1' as usize);
+                if idx < items.len() {
+                    selected = idx;
+                    preview_theme(agent, &items[selected].value, &available);
+                }
             }
             Key::Enter => {
                 let choice = items[selected].value.clone();

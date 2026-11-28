@@ -1,0 +1,174 @@
+{
+  "suite": "packages/coding-agent/test/clipboard-image.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/Scfd2f008d7.json",
+    "{rust_tests}",
+    "clipboard_image::upstream_tests"
+  ],
+  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/Scfd2f008d7.json {rust_tests} clipboard_image::upstream_tests",
+  "seconds": 1.466,
+  "summary": {
+    "literal_cases": 5,
+    "generated_cases": 19,
+    "registered_cases": 24,
+    "verified": 24,
+    "blocked": 0
+  },
+  "cases": [
+    {
+      "line": 47,
+      "title": "X11 does not probe image types when TARGETS fails",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::x11_does_not_probe_image_types_when_targets_fails"
+    },
+    {
+      "line": 62,
+      "title": "X11 does not probe unadvertised image types",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::x11_does_not_probe_unadvertised_image_types"
+    },
+    {
+      "line": 97,
+      "title": "WSL: tries PowerShell before a broken native X11 bridge",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::wsl_tries_powershell_before_a_broken_native_x11_bridge"
+    },
+    {
+      "line": 134,
+      "title": "returns null without a native helper",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::returns_null_without_a_native_helper"
+    },
+    {
+      "line": 156,
+      "title": "Termux does not read image clipboards",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::termux_does_not_read_image_clipboards"
+    }
+  ],
+  "generated_cases": [
+    {
+      "title": "wayland: command image present=true stops fallback",
+      "fullName": "readClipboardImage wayland: command image present=true stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::wayland_command_image_present_true_stops_fallback"
+    },
+    {
+      "title": "wayland: command image present=false stops fallback",
+      "fullName": "readClipboardImage wayland: command image present=false stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::wayland_command_image_present_false_stops_fallback"
+    },
+    {
+      "title": "x11: command image present=true stops fallback",
+      "fullName": "readClipboardImage x11: command image present=true stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::x11_command_image_present_true_stops_fallback"
+    },
+    {
+      "title": "x11: command image present=false stops fallback",
+      "fullName": "readClipboardImage x11: command image present=false stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::x11_command_image_present_false_stops_fallback"
+    },
+    {
+      "title": "native X11 result {\"type\":\"Buffer\",\"data\":[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]} stops fallback",
+      "fullName": "readClipboardImage native X11 result {\"type\":\"Buffer\",\"data\":[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]} stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::native_x11_buffer_stops_fallback"
+    },
+    {
+      "title": "native X11 result null stops fallback",
+      "fullName": "readClipboardImage native X11 result null stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::native_x11_null_stops_fallback"
+    },
+    {
+      "title": "native X11 result {} stops fallback",
+      "fullName": "readClipboardImage native X11 result {} stops fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::native_x11_empty_stops_fallback"
+    },
+    {
+      "title": "Wayland: falls back to X11 after missing module",
+      "fullName": "readClipboardImage Wayland: falls back to X11 after missing module",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::wayland_falls_back_to_x11_after_missing_module"
+    },
+    {
+      "title": "Wayland: falls back to X11 after unavailable display",
+      "fullName": "readClipboardImage Wayland: falls back to X11 after unavailable display",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::wayland_falls_back_to_x11_after_unavailable_display"
+    },
+    {
+      "title": "darwin: reads native image {\"type\":\"Buffer\",\"data\":[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]} once",
+      "fullName": "readClipboardImage darwin: reads native image {\"type\":\"Buffer\",\"data\":[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]} once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::darwin_reads_native_image_buffer_once"
+    },
+    {
+      "title": "darwin: reads native image null once",
+      "fullName": "readClipboardImage darwin: reads native image null once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::darwin_reads_native_image_null_once"
+    },
+    {
+      "title": "darwin: reads native image {} once",
+      "fullName": "readClipboardImage darwin: reads native image {} once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::darwin_reads_native_image_empty_once"
+    },
+    {
+      "title": "darwin: reads native image undefined once",
+      "fullName": "readClipboardImage darwin: reads native image undefined once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::darwin_reads_native_image_unavailable_once"
+    },
+    {
+      "title": "win32: reads native image {\"type\":\"Buffer\",\"data\":[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]} once",
+      "fullName": "readClipboardImage win32: reads native image {\"type\":\"Buffer\",\"data\":[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]} once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::win32_reads_native_image_buffer_once"
+    },
+    {
+      "title": "win32: reads native image null once",
+      "fullName": "readClipboardImage win32: reads native image null once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::win32_reads_native_image_null_once"
+    },
+    {
+      "title": "win32: reads native image {} once",
+      "fullName": "readClipboardImage win32: reads native image {} once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::win32_reads_native_image_empty_once"
+    },
+    {
+      "title": "win32: reads native image undefined once",
+      "fullName": "readClipboardImage win32: reads native image undefined once",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::win32_reads_native_image_unavailable_once"
+    },
+    {
+      "title": "linux: propagates native transfer errors without fallback",
+      "fullName": "readClipboardImage linux: propagates native transfer errors without fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::linux_propagates_native_transfer_errors_without_fallback"
+    },
+    {
+      "title": "win32: propagates native transfer errors without fallback",
+      "fullName": "readClipboardImage win32: propagates native transfer errors without fallback",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::win32_propagates_native_transfer_errors_without_fallback"
+    }
+  ],
+  "notes": [
+    "The 24 upstream cases run as focused Rust tests against the in-process ClipboardBackend; platform adapter calls, fallback order, empty-versus-failed distinctions, the WSL PowerShell route, and Termux suppression are asserted directly.",
+    "Real macOS AppKit/JXA and Windows PowerShell clipboard transfers are not executed; the public PTY fixture replaces those helpers so automated tests never read or write the developer clipboard.",
+    "Unsupported native-image conversion is exercised with a real BMP payload and PNG encoding."
+  ]
+}

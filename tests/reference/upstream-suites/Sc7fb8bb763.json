@@ -1,0 +1,36 @@
+{
+  "suite": "packages/coding-agent/test/clipboard-image-native-errors.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/Sc7fb8bb763.json",
+    "{rust_tests}",
+    "clipboard_image::upstream_tests"
+  ],
+  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/Sc7fb8bb763.json {rust_tests} clipboard_image::upstream_tests",
+  "seconds": 9.745,
+  "summary": {
+    "literal_cases": 1,
+    "generated_cases": 0,
+    "registered_cases": 1,
+    "verified": 1,
+    "blocked": 0
+  },
+  "cases": [
+    {
+      "line": 22,
+      "title": "native image errors abort paste without reading text or changing the editor",
+      "status": "verified",
+      "evidence": "src/clipboard_image/upstream_tests.rs::native_image_errors_abort_paste_without_reading_text_or_changing_the_editor",
+      "reason": "The focused Rust unit regression proves text is not read and no editor change is queued; tests/fixtures/clipboard_image.py additionally proves the public TUI shows the exact error and keeps the prior draft."
+    }
+  ],
+  "generated_cases": [],
+  "notes": [
+    "The focused Rust regression mirrors upstream's mocked native getImage() failure: it returns the exact error, does not read text, and queues no editor change.",
+    "The public PTY fixture additionally asserts that the TUI prints 'Failed to paste from clipboard: Native clipboard operation failed' and preserves the prior draft.",
+    "No real OS clipboard is touched; real AppKit/PowerShell failure integration remains a native-platform gap."
+  ]
+}

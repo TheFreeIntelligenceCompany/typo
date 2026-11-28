@@ -13,6 +13,8 @@ mod chat_reasoning;
 mod chatgpt_oauth;
 mod classifier;
 mod clipboard;
+mod clipboard_command;
+mod clipboard_image;
 mod cloudflare;
 mod codemode;
 mod codex_oauth;

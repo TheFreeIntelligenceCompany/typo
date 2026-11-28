@@ -8,7 +8,7 @@ where, and whether the run was native or emulated. Historical results from
 
 ## Managed update and MCP integration at `1bc189c`
 
-On macOS arm64 the full default Rust suite passed 1,367 tests. On native Linux x86-64 it passed 1,368. Both runs ignored 16 tests. The Linux arm64 suite at the earlier `9b7dbe5` revision passed 1,358 tests with 16 ignored.
+On macOS arm64 the full default Rust suite passed 1,367 tests. On native Linux x86-64 and Linux arm64 it passed 1,368 on each. All three runs ignored 16 tests.
 
 The macOS managed-update checks passed 13 Rust fixture cases and five original managed-update assertions. Linux x86-64 installed and ran a genuine 198-file package through a controlled HTTP endpoint. The six live MCP catalog comparisons and eight replacement comparisons passed on macOS. Four upstream-suite drivers reproduced their recorded outcomes across 100 reviewed literal cases. Native Windows verification and the two MCP registry differences documented in the catalog report remain open. [Linux package result](../tests/reference/managed-self-update-linux-x86_64.json) · [MCP catalog behavior](mcp-catalog-visibility.md)
 

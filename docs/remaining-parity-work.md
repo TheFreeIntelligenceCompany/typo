@@ -277,13 +277,19 @@ At `eaf589b`, all 30 cases from Pi's `packages/ai/test/providers.test.ts`
 passed in both the official and Rust extension hosts. Extensions can now
 import `envApiKeyAuth` from the SDK root and compatibility entry points.
 The Rust package and resource tests also passed (9 and 72 tests).
-The ledger now has **1,606 of 5,044 cases reviewed**, with **3,438 open**.
+All 56 suites reviewed at that revision passed together on macOS, covering 1,337 literal upstream cases.
 [Provider suite comparison](../tests/reference/providers-suite.py)
+
+### Credential locking and packaged changelogs
+
+Published revision `fdb2b38` passed 1,146 Rust tests on macOS arm64 and 1,147 on Linux arm64. Each run ignored ten. The Windows x86-64 GNU/LLVM cross-build succeeded. Native Windows and Linux x86-64 execution remain open.
+
+Credential printing and `auth check` were compared with Pi on macOS and Linux arm64 using fresh and stale locks. The full Linux run during integration exposed a separate contention issue when eight clients tried to migrate one legacy MCP credential. The fixed build passed the competing-accounts regression 80 consecutive times. Five additional runs held a local writer past the cross-process retry window and verified that the next local writer could finish.
+
+The distribution includes both changelogs and records Pi's release version in shared settings. Eleven startup scenarios matched on macOS, including read-only settings. Both pinned changelog URL cases passed. The ledger covers **1,608 of 5,044 cases**, with **3,436 open**.
 
 ### Work awaiting integration
 
-- Credential locking has a [review branch](https://github.com/dennisonbertram/pi-port/tree/review/auth-input-cache). The paired macOS and Linux arm64 comparisons exercised credential printing and `auth check` with fresh and stale locks. The full suites on the combined revision are running.
-- The [release-note branch](https://github.com/dennisonbertram/pi-port/tree/review/package-changelog-startup) ships both changelogs and uses Pi's release version for its shared settings marker. Eleven startup scenarios matched on macOS, including read-only settings. Both pinned changelog URL cases passed.
 - The [compaction dispatch branch](https://github.com/dennisonbertram/pi-port/tree/review/compaction-dispatch-current) fixes a synchronous dispatch race. On macOS, 12 of 18 differential scenarios matched. The six open comparisons are multiple synchronous follow-ups in JSON, delayed originals and delayed follow-ups in both RPC and JSON, and transformed RPC input. Run `tests/reference/agent-loop-followups.py` for all scenarios. The separate compaction retry cancellation difference above also remains open.
 
 The [case ledger](upstream-case-reconciliation.md) and

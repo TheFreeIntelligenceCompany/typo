@@ -871,6 +871,13 @@ fn builtin_mcp_reconnect_restarts_the_live_stdio_peer() {
         )
         .unwrap();
     });
+    // A prompt waits for directly exposed tools before calling the model. Reconnect
+    // an established peer so this test measures replacement during a live session.
+    client.send(object! {"type":"prompt",message:"inspect the catalog"});
+    client.until("type", "agent_settled");
+    let starts = client.dir.join("peer-starts");
+    assert_eq!(fs::read_to_string(&starts).unwrap(), "started\n");
+    let messages = client.cmd("get_state")["data"]["messageCount"].clone();
     client.send(object! {"type":"prompt",id:"reconnect",message:"/mcp reconnect docs"});
     let notification = client.until("type", "extension_ui_request");
     assert_eq!(notification["notifyType"], "info", "{notification}");
@@ -885,10 +892,10 @@ fn builtin_mcp_reconnect_restarts_the_live_stdio_peer() {
         "handled"
     );
     assert_eq!(
-        fs::read_to_string(client.dir.join("peer-starts")).unwrap(),
+        fs::read_to_string(&starts).unwrap(),
         "started\nstarted\n"
     );
-    assert_eq!(client.cmd("get_state")["data"]["messageCount"], 0);
+    assert_eq!(client.cmd("get_state")["data"]["messageCount"], messages);
 }
 
 #[test]

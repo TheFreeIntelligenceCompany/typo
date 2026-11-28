@@ -4413,7 +4413,41 @@ Cases in `packages/ai/test/provider-retry.test.ts`:
 - L49 `allows disabling the provider-requested retry delay cap` → **UNVERIFIED** —
 - L65 `aborts a provider-requested retry delay` → **UNVERIFIED** —
 
-| `providers.test.ts` | 30 | PARTIAL | 0/0/0/0/30 |
+| `providers.test.ts` | 30 | PARTIAL | 30/0/0/0/0 |
+
+Cases in `packages/ai/test/providers.test.ts`:
+
+- L56 `builtinModels registers every builtin provider with models` → **REVIEWED** tests/reference/providers-suite.py::main
+- L79 `returns empty results for unknown provider ids` → **REVIEWED** tests/reference/providers-suite.py::main
+- L94 `stores native constrained-sampling capabilities in model metadata` → **REVIEWED** tests/reference/providers-suite.py::main
+- L105 `keeps the conservative resize profile on every vision model` → **REVIEWED** tests/reference/providers-suite.py::main
+- L115 `records known direct-provider image request limits` → **REVIEWED** tests/reference/providers-suite.py::main
+- L134 `does not infer image limits from gateway API compatibility` → **REVIEWED** tests/reference/providers-suite.py::main
+- L139 `uses models.dev effort levels for Google thinking models` → **REVIEWED** tests/reference/providers-suite.py::main
+- L162 `enables mid-conversation system messages only for verified models` → **REVIEWED** tests/reference/providers-suite.py::main
+- L221 `routes proxied tool changes through verified transports only` → **REVIEWED** tests/reference/providers-suite.py::main
+- L263 `uses official Kimi K3 pricing for Moonshot providers` → **REVIEWED** tests/reference/providers-suite.py::main
+- L275 `uses API-equivalent implied pricing for Kimi Coding subscription models` → **REVIEWED** tests/reference/providers-suite.py::main
+- L287 `resolves Anthropic bearer auth from env with auth token precedence` → **REVIEWED** tests/reference/providers-suite.py::main
+- L303 `preserves Anthropic OAuth token precedence over the API key` → **REVIEWED** tests/reference/providers-suite.py::main
+- L314 `runs provider-owned Bedrock bearer token and AWS profile login flows` → **REVIEWED** tests/reference/providers-suite.py::main
+- L349 `reports bedrock as configured from ambient AWS credentials without an api key` → **REVIEWED** tests/reference/providers-suite.py::main
+- L363 `requires Cloudflare Workers AI account config and returns scoped env` → **REVIEWED** tests/reference/providers-suite.py::main
+- L378 `requires Cloudflare AI Gateway account and gateway config and returns scoped env headers` → **REVIEWED** tests/reference/providers-suite.py::main
+- L408 `runs provider-owned Vertex API key and ADC login flows` → **REVIEWED** tests/reference/providers-suite.py::main
+- L452 `resolves vertex via ADC file plus project and location` → **REVIEWED** tests/reference/providers-suite.py::main
+- L477 `prefers the stored credential key and falls back through env vars in order` → **REVIEWED** tests/reference/providers-suite.py::main
+- L495 `login prompts for a secret and returns an api-key credential` → **REVIEWED** tests/reference/providers-suite.py::main
+- L538 `lazily exposes only declared deferred capabilities` → **REVIEWED** tests/reference/providers-suite.py::main
+- L563 `dispatches on model.api for mixed-API providers` → **REVIEWED** tests/reference/providers-suite.py::main
+- L579 `merges provider-resolved env into stream options` → **REVIEWED** tests/reference/providers-suite.py::main
+- L620 `applies resolved request options to deferred fetch and cancellation` → **REVIEWED** tests/reference/providers-suite.py::main
+- L695 `produces a stream error for a model whose api has no implementation` → **REVIEWED** tests/reference/providers-suite.py::main
+- L707 `lets a newer dynamic refresh bypass and supersede older network work` → **REVIEWED** tests/reference/providers-suite.py::main
+- L755 `streams queued responses through a Models collection` → **REVIEWED** tests/reference/providers-suite.py::main
+- L768 `submits, polls, and redeems deferred responses` → **REVIEWED** tests/reference/providers-suite.py::main
+- L801 `records cancellation and returns deferred fetch failures in-band` → **REVIEWED** tests/reference/providers-suite.py::main
+
 | `qwen-token-plan-models.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/ai/test/qwen-token-plan-models.test.ts`:
@@ -5726,10 +5760,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1578
+- REVIEWED: 1608
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3224
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3466 entries)
+- UNVERIFIED: 3194
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3436 entries)
 

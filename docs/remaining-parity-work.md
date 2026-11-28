@@ -260,5 +260,12 @@ These two suites bring the ledger to **1,576 of 5,044** reviewed, with
 3,468 cases remaining. The 36 public Input cases exercise the JavaScript
 extension API provided by the Rust CLI.
 
+At `cc5906b`, the full Rust suite passed 1,124 tests on macOS arm64 and
+1,125 on Linux arm64. Each run ignored ten tests. All 55 reviewed upstream
+suites passed together on macOS at `14ad128`, covering 1,307 literal cases.
+The subsequent changes stabilized terminal and shell test fixtures. The
+Windows x86-64 GNU/LLVM build passed at `4ec029f`. Native Windows and Linux
+x86-64 runs remain open.
+
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

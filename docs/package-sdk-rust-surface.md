@@ -167,7 +167,24 @@ the extension registry. Consequently:
   excludes extension-owned entries.
 
 Each call to `builtinModels()` constructs an independent mutable collection.
-The root and compat extension imports expose `createModels`, `createProvider`, `ModelsError`, `InMemoryCredentialStore`, and `InMemoryModelsStore` from the same MIT-licensed Pi 1.0.0 bundle. The [models runtime comparison](../tests/reference/models-runtime-parity.py) runs all 40 upstream cases in Vitest and through both extension hosts. They exercise model listing, dynamic refresh, cancellation, credential ownership, OAuth refresh and stream dispatch using synthetic providers.
+The root and compat extension imports expose `createModels`, `createProvider`,
+`ModelsError`, `InMemoryCredentialStore`, and `InMemoryModelsStore` from the
+same MIT-licensed Pi 1.0.0 bundle, and `envApiKeyAuth` is the same function
+object the built-in provider auth objects use. The [models runtime comparison](../tests/reference/models-runtime-parity.py) runs all 40 upstream cases in Vitest and through both extension hosts. They exercise model listing, dynamic refresh, cancellation, credential ownership, OAuth refresh and stream dispatch using synthetic providers.
+
+The [built-in provider comparison](../tests/reference/providers-suite.py) runs all
+30 cases of the pinned `packages/ai/test/providers.test.ts` unchanged in both
+hosts: catalog contents, constrained-sampling and image-limit metadata, thinking
+levels, mid-conversation system messages, proxied tool changes, pricing, the
+Anthropic/Bedrock/Vertex/Cloudflare auth and login matrices, `envApiKeyAuth`
+ordering, `createProvider` mixed-API dispatch and deferred
+fetch/cancel options, dynamic refresh supersession, and the faux streaming and
+deferred-response lifecycle. The suite's five individual provider imports
+(`amazonBedrockProvider`, `anthropicProvider`, `cloudflareAIGatewayProvider`,
+`cloudflareWorkersAIProvider`, and `googleVertexProvider`) are not virtual
+modules in either host; they bind to the real provider objects returned by
+`builtinProviders()` from `@earendil-works/pi-ai/providers/all`, which the Rust
+catalog constructs with the same implementations.
 
 Extensions can use the same `EventStream` and `AssistantMessageEventStream` constructors to identify streams from the SDK factories, lazy providers, and the session model registry. The [chat route comparison](../tests/reference/chat-model-route.py) checks this on five local HTTP requests and an unknown-provider error on both binaries.
 Built-in providers implement the same observable callbacks as Pi 1.0.0:
@@ -313,6 +330,7 @@ Focused checks run in this worktree (macOS arm64, Rust 1.92):
 | `python3 tests/reference/package-sdk-surface.py <official-pi> target/debug/pi-port` | **PASS** |
 | `python3 tests/reference/package-sdk-provider-callbacks.py <official-pi> target/debug/pi-port` | **PASS** |
 | `python3 tests/reference/package-sdk-oauth-login.py <official-pi> target/debug/pi-port` | **PASS** |
+| `python3 tests/reference/providers-suite.py --upstream <built-pi> --pi <official-pi> --rust target/debug/pi-port` | 30/30 in both hosts |
 | `cargo test --locked --offline --test resources` | 67 passed |
 | `cargo test --locked --offline --test packages` | 9 passed |
 
@@ -327,11 +345,13 @@ same class and functions. New agents use the host's default compatibility stream
   or JavaScript object graph. Use CLI or RPC; the TS class identity,
   constructor options, and in-process callback subscriptions remain TS-only.
 - **Broader `pi-ai` runtime**: root/`compat` provide the registry, core
-  transcript/validation helpers, built-in stream factories, and catalog
-  getters. Pi's auth, image, faux, environment, and model-runtime registries
-  are not complete. `pi-ai/models`, `./api/*`, `./utils/*`,
-  `./bedrock-provider`, and `./bun-oauth` are not extension virtual modules
-  in Pi either, so extensions cannot rely on them here.
+  transcript/validation helpers, built-in stream factories, catalog getters,
+  the faux provider, and `envApiKeyAuth`. Pi's per-provider subpath modules
+  (`pi-ai/providers/anthropic` and the other 40-odd factories),
+  `pi-ai/providers/faux`, `pi-ai/models`, `./api/*`, `./utils/*`,
+  `./bedrock-provider`, and `./bun-oauth` are not extension virtual modules in
+  Pi either, so extensions cannot rely on them here; the provider behaviour
+  itself is reachable through `pi-ai/providers/all`.
 - **OAuth `login` on catalog providers**: API-key login, interactive
   browser/device OAuth login, stored OAuth resolution, and OAuth refresh work.
   `auth.oauth.login` accepts Pi's interaction callbacks and returns the same

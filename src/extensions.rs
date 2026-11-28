@@ -153,7 +153,7 @@ pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
         .into_iter()
         .collect()
 }
-fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
+pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for root in resource_paths::roots(resources, "extensions", args.no_extensions, &[]) {
@@ -2005,6 +2005,7 @@ pub(crate) struct ExtensionSettings {
 pub struct Commands {
     settings: Option<Arc<Mutex<ExtensionSettings>>>,
     host: Option<Arc<Host>>,
+    warnings: Vec<Value>,
     pub entries: Vec<Value>,
     pub(crate) llama_command: Option<String>,
     #[cfg(any(unix, windows))]
@@ -2078,14 +2079,16 @@ impl Commands {
     }
 
     pub(crate) fn report_extensions(&self) -> Result<Value, Error> {
-        match &self.host {
+        let mut report = match &self.host {
             Some(host) => host.request(
                 object! {op:"report_extensions"},
                 &Cancellation::default(),
                 |_| Ok(()),
-            ),
-            None => Ok(object! {extensions:[],errors:[]}),
-        }
+            )?,
+            None => object! {extensions:[],errors:[]},
+        };
+        report["warnings"] = self.warnings.clone().into();
+        Ok(report)
     }
 
     #[cfg(any(unix, windows))]
@@ -2570,15 +2573,39 @@ fn take_sequential_mode(function: &mut Value) -> bool {
 }
 
 impl Extensions {
+    fn unknown_builtin_errors(resources: &Resources) -> Vec<String> {
+        const BUILTINS: [&str; 4] = [
+            "builtin:codemode",
+            "builtin:llama.cpp",
+            "builtin:mcp",
+            "builtin:tool-search",
+        ];
+        resources
+            .extension_sources
+            .iter()
+            .filter(|source| source.starts_with("builtin:") && !BUILTINS.contains(&source.as_str()))
+            .map(|source| {
+                format!(
+                    "Failed to load extension \"{source}\": Unknown built-in extension: {source}"
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn initialize<'a>(
         resources: &Resources,
         args: &Args,
         resource_commands: impl Iterator<Item = &'a Value>,
         scope: &[crate::model_scope::ScopedModel],
     ) -> Result<(Option<Arc<Host>>, Value), Error> {
+        let builtin_errors = Self::unknown_builtin_errors(resources);
         let paths = discover(resources, args);
         if paths.is_empty() {
-            return Ok((None, Value::new_object()));
+            let mut all = Value::new_object();
+            if !builtin_errors.is_empty() {
+                all["errors"] = builtin_errors.into_iter().map(Value::from).collect::<Vec<_>>().into();
+            }
+            return Ok((None, all));
         }
         let host = match &resources.bootstrap_host {
             Some(host) => Arc::clone(host),
@@ -2617,10 +2644,9 @@ impl Extensions {
             builtinMcp:resources.builtin_extension_enabled("builtin:mcp"),
             namespaceBuiltinLlama:args.mode.as_deref() == Some("rpc") && resources.providers().llama
         };
-        request["componentBindings"] =
-            crate::keybinding_config::load(&crate::resources::agent_dir()?)
-                .ok()
-                .unwrap_or(Value::Null);
+        request["componentBindings"] = crate::keybinding_config::load(&resources.agent)
+            .ok()
+            .unwrap_or(Value::Null);
         let fullscreen = args.mode.is_none()
             && args.tui_mode.as_deref().map_or_else(
                 || *resources.setting("tuiMode") != "regular",
@@ -2631,13 +2657,15 @@ impl Extensions {
         );
         request["themes"] = crate::export::extension_themes(resources, args);
         request["themeSetting"] = resources.initial_theme(args).into();
-        request["themeAssetsDir"] = crate::resources::agent_dir()?
+        request["themeAssetsDir"] = resources
+            .agent
             .join("cache/themes/v1.0.0")
             .to_string_lossy()
             .as_ref()
             .into();
         if resources.bootstrap_host.is_none() {
-            request["agentDir"] = crate::resources::agent_dir()?
+            request["agentDir"] = resources
+                .agent
                 .to_string_lossy()
                 .as_ref()
                 .into();
@@ -2651,7 +2679,16 @@ impl Extensions {
                 )))
                 .into();
         }
-        let all = host.request(request, &Cancellation::default(), |_| Ok(()))?;
+        let mut all = host.request(request, &Cancellation::default(), |_| Ok(()))?;
+        all["warnings"] = crate::package_resources::extension_warnings(resources).into();
+        if !builtin_errors.is_empty() {
+            if !all["errors"].is_array() {
+                all["errors"] = Value::new_array();
+            }
+            for error in builtin_errors {
+                all["errors"].push(error).ok();
+            }
+        }
         // Factory registrations are queued until the runtime is bound, as in
         // Pi's ExtensionRunner.bindCore(). Invalid providers become extension
         // errors at this point instead of failing discovery/loading.
@@ -2889,6 +2926,7 @@ impl Extensions {
             commands: Commands {
                 settings,
                 host: Some(host.clone()),
+                warnings: all["warnings"].members().cloned().collect(),
                 llama_command: all["llamaCommand"].as_str().map(str::to_owned),
                 transforms_markdown: all["transformsMarkdown"] == true,
                 message_renderers: all["messageRenderers"]

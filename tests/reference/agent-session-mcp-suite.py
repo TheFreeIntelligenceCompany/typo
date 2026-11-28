@@ -228,16 +228,29 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
             process = subprocess.Popen(argv, cwd=cwd or root, env=env, stdin=subprocess.PIPE if rpc else subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=errors, text=True, start_new_session=True)
             lines = []
-            if rpc:
+            prompt_at = None
+            def submit_prompt():
+                nonlocal prompt_at
                 (prompt,) = spec["prompts"]
+                prompt_at = time.monotonic() - began
                 process.stdin.write(json.dumps({"type": "prompt", "id": "request", "message": prompt}) + "\n")
                 process.stdin.flush()
+            if rpc:
+                if spec.get("wait_for_rpc_ready"):
+                    process.stdin.write('{"type":"get_state","id":"ready"}\n')
+                    process.stdin.flush()
+                else:
+                    submit_prompt()
             def collect_stdout():
                 with process.stdout:
                     for line in process.stdout:
                         lines.append((time.monotonic() - began, line))
-                        if rpc and json.loads(line).get("type") == "agent_end":
-                            process.stdin.close()
+                        if rpc:
+                            event = json.loads(line)
+                            if event.get("id") == "ready" and event.get("success"):
+                                submit_prompt()
+                            elif event["type"] == "agent_end":
+                                process.stdin.close()
             reader = threading.Thread(target=collect_stdout)
             reader.start()
             try:
@@ -272,6 +285,11 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
         observed = [json.loads(line) for line in observe.read_text().splitlines() if line.strip()] if observe.exists() else []
         assistant_at = next((round(t, 2) for t, line in lines
                              if '"role":"assistant"' in line or '"role": "assistant"' in line), None)
+        startup_notice_delay = None
+        if spec.get("wait_for_rpc_ready") and prompt_at is not None:
+            startup_notice_delay = next((t - prompt_at for (t, _), event in zip(lines, events)
+                                         if event.get("method") == "notify" and event.get("message", "")
+                                         .startswith("MCP servers are still connecting")), None)
         saved = []
         if session.exists():
             for line in session.read_text().splitlines():
@@ -283,8 +301,8 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
         return {"anchored": anchored, "session": session.read_text() if session.exists() else None,
                 "saved": saved, "results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
                 "systems": systems, "calls": calls, "observed": observed,
-                "stderr": stderr[-3000:], "assistant_at": assistant_at,
-                "events": events, "exited": finished, "request_count": len(requests),
+                "stderr": stderr[-3000:], "assistant_at": assistant_at, "startup_notice_delay": startup_notice_delay,
+                "events": events, "exited": finished, "returncode": process.returncode, "request_count": len(requests),
                 "gated_requests": gated_requests,
                 "seconds": round(time.monotonic() - began, 3)}
     finally:
@@ -804,15 +822,18 @@ def slow_direct_hold():
 
 @check("startup_wait")
 def startup_wait():
-    spec = scenario("startup-wait", "direct", init_gate=True, release_after_request=1,
-                    timeout=20, settings={}, requests=((),))
+    spec = scenario("startup-wait", "direct", init_gate=True,
+                    timeout=30, settings={}, requests=((),))
     spec["args"] += ["--no-builtin-tools"]
+    spec["wait_for_rpc_ready"] = True
     pi, rust = pair("startup_wait", spec, rpc=True)
     def matches(observed):
-        return (observed["exited"] and observed["request_count"] == 1
+        return (observed["exited"] and observed["returncode"] == 0 and observed["request_count"] == 1
                 and observed["gated_requests"] == [1]
                 and observed["assistant_at"] is not None
-                and 9.5 <= observed["assistant_at"] <= 12.5
+                and observed["startup_notice_delay"] is not None
+                and 9.5 <= observed["startup_notice_delay"] <= 12.5
+                and [row["active"] for row in observed["observed"] if row["label"] == "agent_end"] == [[]]
                 and observed["declared"] == [[]]
                 and [text(event["message"]) for event in observed["events"] if event["type"] == "message_end"
                      and event["message"]["role"] == "assistant"] == ["done"]
@@ -825,7 +846,7 @@ def startup_wait():
           and event_types(pi) == event_types(rust))
     if not ok:
         for name, observed in (("Pi", pi), ("Rust", rust)):
-            details = {k: observed[k] for k in ("exited", "assistant_at", "gated_requests", "declared", "request_count")}
+            details = {k: observed[k] for k in ("exited", "assistant_at", "startup_notice_delay", "gated_requests", "declared", "request_count")}
             print("MCP startup wait", name, details, event_types(observed), ui_notices(observed),
                   [text(e["message"]) for e in observed["events"] if e["type"] == "message_end" and e["message"]["role"] == "assistant"],
                   section(observed["systems"][0]) if observed["systems"] else None, flush=True)

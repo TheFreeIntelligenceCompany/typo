@@ -2582,15 +2582,14 @@ impl Agent {
         sink: &Events,
         already_started: bool,
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
-        let single_script =
-            calls.len() == 1 && calls[0]["function"]["name"] == "codemode" && self.mcp.codemode;
-        // Extension tools run through the batch even when they are alone in it, so their
-        // `ctx.executeTool()` calls reach the scheduler that owns the nested calls.
-        let single_extension = calls.len() == 1
-            && calls[0]["function"]["name"]
-                .as_str()
-                .is_some_and(|name| self.extensions.contains(name));
-        if stop == "length" || (calls.len() < 2 && !single_script && !single_extension) {
+        // A single extension or script may start nested calls. A single MCP call
+        // can receive a catalog notification while its own response is still open.
+        let scheduled_single = calls.len() == 1 && calls[0]["function"]["name"]
+            .as_str()
+            .is_some_and(|name| (name == "codemode" && self.mcp.codemode)
+                || self.extensions.contains(name)
+                || self.mcp.supports_parallel_call(name));
+        if stop == "length" || (calls.len() < 2 && !scheduled_single) {
             return Ok(None);
         }
         self.sync_rpc_selection();

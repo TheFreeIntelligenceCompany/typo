@@ -68,4 +68,9 @@ if (pi && rust && python) {
     const driver = fileURLToPath(new URL("../package-manager-cli.py", import.meta.url));
     const result = spawnSync(python, [driver, "--pi", pi, "--rust", rust], {stdio: "inherit"});
     assert.equal(result.status, 0, "Package-manager CLI comparison failed");
+    const sdkDriver = fileURLToPath(new URL("../package-manager-sdk.py", import.meta.url));
+    const sdkCases = cases.filter(row => row.status === "verified" && row.sdk_scenario);
+    const sdk = spawnSync(python, [sdkDriver, pi, rust, ...sdkCases.map(row => row.sdk_scenario)],
+        {stdio: "inherit"});
+    assert.equal(sdk.status, 0, "Package-manager public SDK comparison failed");
 }

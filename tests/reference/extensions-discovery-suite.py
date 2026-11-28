@@ -128,10 +128,19 @@ def main():
         rust_report_path = directory / "rust.json"
         trace_path = directory / "adapter-invocations.log"
         test_path = suite_path.relative_to(package_root).as_posix()
-        oracle, oracle_seconds, _ = run_vitest(vitest, package_root, test_path, oracle_report_path)
+        oracle, oracle_seconds, oracle_process = run_vitest(vitest, package_root, test_path, oracle_report_path)
         oracle_rows = assertions(oracle)
         oracle_titles = [row["title"] for row in oracle_rows]
-        if oracle.get("numTotalTests") != 31 or oracle.get("numFailedTests") or oracle.get("numPendingTests"):
+        if (oracle_process.returncode or oracle.get("numPassedTests") != 31
+                or oracle.get("numTotalTests") != 31 or oracle.get("numPendingTests")):
+            for row in oracle_rows:
+                if row["status"] != "passed":
+                    print(row["fullName"], row["status"], *row.get("failureMessages", []), sep="\n", file=sys.stderr)
+            for result in oracle.get("testResults", []):
+                if result.get("message"):
+                    print(result["message"], file=sys.stderr)
+            if oracle_process.stderr:
+                print(oracle_process.stderr, file=sys.stderr)
             raise SystemExit(
                 f"oracle is not 31 passed: total={oracle.get('numTotalTests')} "
                 f"failed={oracle.get('numFailedTests')} pending={oracle.get('numPendingTests')}"

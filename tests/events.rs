@@ -5023,7 +5023,7 @@ esac
     );
     for (id, api, path) in [
         ("big-pickle", "openai-completions", "v1/chat/completions"),
-        ("claude-fable-5", "anthropic-messages", "v1/messages"),
+        ("claude-fable-5", "anthropic-messages", "v1/messages?beta=true"),
         ("gpt-5", "openai-responses", "v1/responses"),
         (
             "gemini-3-flash",
@@ -5193,7 +5193,7 @@ esac
         (
             "cloudflare-ai-gateway",
             "claude-fable-5",
-            "https://gateway.ai.cloudflare.com/v1/stored-account/staging/anthropic/v1/messages",
+            "https://gateway.ai.cloudflare.com/v1/stored-account/staging/anthropic/v1/messages?beta=true",
         ),
         (
             "cloudflare-ai-gateway",

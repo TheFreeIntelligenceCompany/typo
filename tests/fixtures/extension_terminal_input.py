@@ -37,7 +37,8 @@ module.exports = pi => {
     });
     pi.registerCommand("dialog",{handler:async(_,ctx)=>{
         const result=await ctx.ui.input("Listener fixture dialog","value");
-        fs.writeFileSync("dialog-result",JSON.stringify(result));
+        fs.writeFileSync("dialog-result.tmp",JSON.stringify(result));
+        fs.renameSync("dialog-result.tmp","dialog-result");
     }});
     pi.registerCommand("probe",{description:"Collect argument",handler:async(args)=>{
         fs.appendFileSync("answers",JSON.stringify(args)+"\\n");

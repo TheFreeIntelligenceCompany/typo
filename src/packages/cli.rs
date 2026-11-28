@@ -7,12 +7,12 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         s => s,
     };
     let usage = match command {
-        "install" => "pi-port install <source> [-l] [--approve|--no-approve]",
-        "remove" => "pi-port remove <source> [-l] [--approve|--no-approve]",
+        "install" => "typo install <source> [-l] [--approve|--no-approve]",
+        "remove" => "typo remove <source> [-l] [--approve|--no-approve]",
         "update" => {
-            "pi-port update [source|self|pi] [--self|--extensions|--models|--all] [--extension <source>] [--approve|--no-approve] [--force]"
+            "typo update [source|self|pi] [--self|--extensions|--models|--all] [--extension <source>] [--approve|--no-approve] [--force]"
         }
-        _ => "pi-port list [--approve|--no-approve]",
+        _ => "typo list [--approve|--no-approve]",
     };
     let usage_error = |message: &str| format!("{message}\nUsage: {usage}");
     if args
@@ -25,10 +25,10 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 "Install a package and save its source. Source examples:\n  npm:@scope/name\n  git:github.com/owner/repo\n  git:git@github.com:owner/repo\n  https://github.com/owner/repo\n  ssh://git@github.com/owner/repo\n  ./local/path"
             }
             "remove" => {
-                "Remove a package and its source from settings.\nAlias: pi-port uninstall <source> [-l]"
+                "Remove a package and its source from settings.\nAlias: typo uninstall <source> [-l]"
             }
             "update" => {
-                "Update pi-port, installed packages, or model catalogs.\n\n  --self                  Update pi-port only (the default)\n  --extensions            Update installed packages only\n  --models                Refresh model catalogs only\n  --all                   Update pi-port and installed packages\n  --extension <source>    Update one package only\n  --force                 Reinstall pi-port even if the current version is latest"
+                "Update typo, installed packages, or model catalogs.\n\n  --self                  Update typo only (the default)\n  --extensions            Update installed packages only\n  --models                Refresh model catalogs only\n  --all                   Update typo and installed packages\n  --extension <source>    Update one package only\n  --force                 Reinstall typo even if the current version is latest"
             }
             _ => "List packages configured in user and trusted project settings.",
         };
@@ -88,7 +88,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
     }
     if let Some(arg) = invalid_option {
         return Err(format!(
-            "Unknown option {arg} for \"{command}\".\nUse \"pi-port --help\" or \"{usage}\"."
+            "Unknown option {arg} for \"{command}\".\nUse \"typo --help\" or \"{usage}\"."
         )
         .into());
     }
@@ -233,7 +233,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             if all || this || self_source || (!extensions && target.is_none()) {
                 if !(this || self_source || all || extensions) {
                     println!(
-                        "Extensions are skipped. Run pi-port update --extensions to update extensions."
+                        "Extensions are skipped. Run typo update --extensions to update extensions."
                     );
                 }
                 self_update::run(force)?;

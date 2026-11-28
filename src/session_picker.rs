@@ -5,7 +5,7 @@ use crate::{
     session::Session,
     session_list::{Item, clean, scan},
 };
-use pi_port::Args;
+use typo::Args;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -372,7 +372,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             )
         } else {
             format!(
-                "\x1b[H\x1b[2JTrust project folder?\r\n{}\r\n\r\nTrust allows pi-port to load project settings and execute project extensions.\r\n",
+                "\x1b[H\x1b[2JTrust project folder?\r\n{}\r\n\r\nTrust allows typo to load project settings and execute project extensions.\r\n",
                 clipped(&cwd.to_string_lossy(), term.width)
             )
         };

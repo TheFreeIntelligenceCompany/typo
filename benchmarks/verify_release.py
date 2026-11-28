@@ -2,7 +2,7 @@
 """Reusable release gate: bind native artifacts to a source revision.
 
 Usage:
-  python3 benchmarks/verify_release.py /path/to/pi /path/to/pi-port \
+  python3 benchmarks/verify_release.py /path/to/pi /path/to/typo \
       --candidate-revision <full-sha-that-built-candidate> \
       [--strict] [--json /tmp/release-manifest.json]
 

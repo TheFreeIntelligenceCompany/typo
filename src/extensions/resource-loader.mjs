@@ -12,9 +12,9 @@ const CONFIG_DIR_NAME = ".pi";
 const BUILTIN_PATH_PREFIX = "builtin:";
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
-const packageManagerModule = globalThis[Symbol.for("pi-port.package-manager")];
+const packageManagerModule = globalThis[Symbol.for("typo.package-manager")];
 const DefaultPackageManager = packageManagerModule?.DefaultPackageManager;
-const coreApiModule = globalThis[Symbol.for("pi-port.core-api")];
+const coreApiModule = globalThis[Symbol.for("typo.core-api")];
 const SettingsManager = coreApiModule?.SettingsManager;
 const createIgnoreMatcher = packageManagerModule?.createIgnoreMatcher;
 const addIgnoreRules = packageManagerModule?.addIgnoreRules;

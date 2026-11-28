@@ -20,7 +20,7 @@ from pty_helpers import drain_wait
 PLUGIN = r'''
 import fs from "node:fs";
 import {Editor, getKeybindings} from "@earendil-works/pi-tui";
-const nativeEditorInput=Symbol.for("pi-port.native-editor-input");
+const nativeEditorInput=Symbol.for("typo.native-editor-input");
 export default pi=>{
     let installed;
     function factory(tui,theme){

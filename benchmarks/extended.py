@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extended release workloads: large-session RPC resume and loopback agent run.
 
-Usage: python3 benchmarks/extended.py /path/to/pi /path/to/pi-port [--runs N]
+Usage: python3 benchmarks/extended.py /path/to/pi /path/to/typo [--runs N]
 
 Both workloads are offline and deterministic apart from wall time. The resume
 workload writes a 20,000-message Pi v3 session, opens it over RPC, and reads

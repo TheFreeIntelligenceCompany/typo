@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Clean-install verification for one staged pi-port archive.
+"""Clean-install verification for one staged typo archive.
 
 Usage:
-  python3 scripts/verify_installed.py dist/pi-port-0.1.0-<target>.tar.gz \
+  python3 scripts/verify_installed.py dist/typo-0.1.0-<target>.tar.gz \
     [--reference /path/to/pi-v1.0.0] [--keep]
 
 Extracts to a fresh temp dir (no prior profile), then from the installed
@@ -71,7 +71,7 @@ def docs_body(s):
     return d[len("<docs>\n"):-len("\n</docs>")]
 def normalize(text, pkg):
     for v in {str(pkg), os.path.realpath(pkg)}: text = text.replace(v, "$PKG")
-    return text.replace("operating inside pi-port,", "operating inside pi,")
+    return text.replace("operating inside Typo,", "operating inside pi,")
 def login_help(out):
     i = out.find("No API key found for local."); assert i >= 0, out[-800:]
     return out[i:].splitlines()[3:5]
@@ -94,7 +94,7 @@ def main():
     if sidecar.is_file():
         want = sidecar.read_text().split()[0]
         check("archive sha256 matches .sha256", sha256_file(archive) == want, want)
-    # manifest is named after the archive stem (pi-port-<v>-<target>.manifest.json)
+    # manifest is named after the archive stem (typo-<v>-<target>.manifest.json)
     stem = archive.name[:-len(".tar.gz")] if archive.name.endswith(".tar.gz") else archive.stem
     manifest_path = archive.parent / (stem + ".manifest.json")
     manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else None
@@ -109,10 +109,10 @@ def main():
         roots = [p for p in tmp.iterdir() if p.is_dir()]
         assert len(roots) == 1, roots
         pkg = roots[0]
-        exe_name = "pi-port.exe" if (pkg / "bin/pi-port.exe").exists() else "pi-port"
+        exe_name = "typo.exe" if (pkg / "bin/typo.exe").exists() else "typo"
         binary = pkg / "bin" / exe_name
         check("installed binary exists", binary.is_file(), str(binary))
-        for rel in ("LICENSE", "LICENSE.pi", "LICENSE.get-east-asian-width", "NOTICE", "README.md", "README.pi-port.md", "CHANGELOG.md", "CHANGELOG.pi-port.md", "docs", "examples"):
+        for rel in ("LICENSE", "LICENSE.pi", "LICENSE.get-east-asian-width", "NOTICE", "README.md", "README.typo.md", "CHANGELOG.md", "CHANGELOG.typo.md", "docs", "examples"):
             check(f"staged {rel}", (pkg / rel).exists(), rel)
         notice = (pkg / "NOTICE").read_text() if (pkg / "NOTICE").is_file() else ""
         check("NOTICE ownership", "dennisonbertram" in notice and "Mario Zechner" in notice, "NOTICE")

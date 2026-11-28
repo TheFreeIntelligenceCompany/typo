@@ -14,7 +14,7 @@ use crate::{
     templates::Templates,
 };
 use json::JsonValue as Value;
-use pi_port::Args;
+use typo::Args;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -1042,7 +1042,7 @@ fn unknown_explicit_builtin_extension_is_reported() {
     assert!(error.contains(
         "Failed to load extension \"builtin:missing\": Unknown built-in extension: builtin:missing"
     ));
-    assert!(error.contains("pi-port -ne"));
+    assert!(error.contains("typo -ne"));
 }
 
 #[test]

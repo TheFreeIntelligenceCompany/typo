@@ -69,15 +69,15 @@ fn map_servers<T: Send, R: Send>(servers: Vec<T>, check: impl Fn(T) -> R + Sync)
 }
 
 const HELP: &str = r#"Usage:
-  pi-port mcp add <server> [options] -- <command> [args...]
-  pi-port mcp add <server> [options] --url <url>
-  pi-port mcp remove <server> [-l]
-  pi-port mcp list [--json]
-  pi-port mcp login <server> [--timeout <seconds>]
-  pi-port mcp logout <server>
+  typo mcp add <server> [options] -- <command> [args...]
+  typo mcp add <server> [options] --url <url>
+  typo mcp remove <server> [-l]
+  typo mcp list [--json]
+  typo mcp login <server> [--timeout <seconds>]
+  typo mcp logout <server>
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
-Reads ~/.pi-port/agent/mcp.json and, in trusted projects, .pi/mcp.json.
+Reads ~/.typo/agent/mcp.json and, in trusted projects, .pi/mcp.json.
 
 Commands:
   add <server>            Add or replace a server in mcp.json
@@ -110,7 +110,7 @@ Other options:
   --json                  Print the list as JSON
   --timeout <seconds>     How long login waits for the browser (default: 300)"#;
 
-const HINT: &str = "Use \"pi-port mcp --help\" for usage.";
+const HINT: &str = "Use \"typo mcp --help\" for usage.";
 
 #[derive(Default)]
 struct Options<'a> {
@@ -158,7 +158,7 @@ impl<'a> Options<'a> {
     fn name(&self, usage: &str) -> Result<&'a str, Error> {
         match self.positional.as_slice() {
             [name] if !name.is_empty() => Ok(name),
-            _ => Err(format!("Usage: pi-port mcp {usage}\n{HINT}").into()),
+            _ => Err(format!("Usage: typo mcp {usage}\n{HINT}").into()),
         }
     }
     fn pairs(&self, key: &str) -> Result<Value, Error> {
@@ -228,7 +228,7 @@ fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
     let mut may_need_login = false;
     let name = if add {
         let usage = format!(
-            "Usage: pi-port mcp add <server> [options] (--url <url> | -- <command> [args...])\n{HINT}"
+            "Usage: typo mcp add <server> [options] (--url <url> | -- <command> [args...])\n{HINT}"
         );
         let (&name, command) = opts.positional.split_first().ok_or_else(|| usage.clone())?;
         let url = opts.value("url");
@@ -312,18 +312,18 @@ fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
             .is_some_and(|(_, trusted)| trusted)
         {
             println!(
-                "The project is not trusted, so {} is ignored until you start pi-port in the project and trust it.",
+                "The project is not trusted, so {} is ignored until you start typo in the project and trust it.",
                 dir.join("mcp.json").display()
             );
         }
     }
     if add {
         let hint = if may_need_login {
-            format!(". If it requires sign-in: pi-port mcp login {name}")
+            format!(". If it requires sign-in: typo mcp login {name}")
         } else {
             String::new()
         };
-        println!("Check it with: pi-port mcp list{hint}");
+        println!("Check it with: typo mcp list{hint}");
     }
     Ok(())
 }

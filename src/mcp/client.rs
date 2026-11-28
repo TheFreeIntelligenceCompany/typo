@@ -653,7 +653,7 @@ impl Client {
         cancel: Option<&crate::provider::Cancellation>,
     ) -> Result<Value, Error> {
         let result = self.request_with_cancel("initialize",object!{
-            protocolVersion:"2025-11-25",capabilities:{roots:{}},clientInfo:{name:"pi-port",version:env!("CARGO_PKG_VERSION")}
+            protocolVersion:"2025-11-25",capabilities:{roots:{}},clientInfo:{name:"typo",version:env!("CARGO_PKG_VERSION")}
         }, cancel)?;
         if !result["protocolVersion"].is_string()
             || !result["capabilities"].is_object()

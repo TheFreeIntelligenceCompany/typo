@@ -7,9 +7,9 @@ use json::{JsonValue as Value, object};
 use std::process::ExitCode;
 
 const HELP: &str = "Usage:
-  pi-port auth print-api-key [--provider <provider>] [--model <model>]
-  pi-port auth print-bearer-token [--provider <provider>] [--model <model>] [--min-expiry <duration>]
-  pi-port auth check [--provider <provider>] [--model <model>] [--json] [--credentials] [--no-refresh]
+  typo auth print-api-key [--provider <provider>] [--model <model>]
+  typo auth print-bearer-token [--provider <provider>] [--model <model>] [--min-expiry <duration>]
+  typo auth check [--provider <provider>] [--model <model>] [--json] [--credentials] [--no-refresh]
 
 Auth commands require at least one of --provider or --model. Checks refresh expired OAuth credentials by default; --no-refresh prevents this. --credentials emits the credential, or includes it in JSON output.";
 
@@ -74,7 +74,7 @@ impl Options {
             "check" => Kind::Check,
             "print-api-key" => Kind::Key,
             "print-bearer-token" => Kind::Bearer,
-            _ => return Err(format!("Unknown auth command \"{name}\". Use \"pi-port auth print-api-key\", \"pi-port auth print-bearer-token\", or \"pi-port auth check\".").into()),
+            _ => return Err(format!("Unknown auth command \"{name}\". Use \"typo auth print-api-key\", \"typo auth print-bearer-token\", or \"typo auth check\".").into()),
         };
         let mut options = Self {
             kind,
@@ -115,7 +115,7 @@ impl Options {
                 _ => rest.push(arg.clone()),
             }
         }
-        let parsed = pi_port::parse_args(rest);
+        let parsed = typo::parse_args(rest);
         if let Some(option) = parsed.flag_order.first() {
             let suffix = match kind {
                 Kind::Check => " [--json] [--credentials] [--no-refresh]",
@@ -123,7 +123,7 @@ impl Options {
                 Kind::Bearer => " [--model <model>] [--min-expiry <duration>]",
             };
             return Err(UsageError {
-                message: format!("Unknown option --{option} for \"auth {name}\".\nUse \"pi-port --help\" or \"pi-port auth {name} --provider <provider>{suffix}\"."),
+                message: format!("Unknown option --{option} for \"auth {name}\".\nUse \"typo --help\" or \"typo auth {name} --provider <provider>{suffix}\"."),
                 show_prefix: false,
             }.into());
         }

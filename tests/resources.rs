@@ -11,7 +11,7 @@ struct Project {
 impl Project {
     fn new(label: &str) -> Self {
         let dir =
-            std::env::temp_dir().join(format!("pi-port-resources-{label}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("typo-resources-{label}-{}", std::process::id()));
         let agent = dir.join("agent");
         let cwd = dir.join("project/nested");
         fs::create_dir_all(&agent).unwrap();
@@ -29,7 +29,7 @@ impl Project {
         std::os::unix::fs::symlink(node, self.dir.join("node")).unwrap();
     }
     fn run(&self, args: &[&str]) -> std::process::Output {
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--no-session", "-p"])
             .args(args)
             .env("HOME", &self.dir)
@@ -64,7 +64,7 @@ impl Project {
         self.payload("request")
     }
     fn rpc(&self, args: &[&str], command: &str) -> (json::JsonValue, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--mode", "rpc", "--no-session"])
             .args(args)
             .env("HOME", &self.dir)
@@ -373,7 +373,7 @@ fn sdk_and_registry_stream_the_model_supplied_by_the_extension() {
         Command::new("python3")
             .args([
                 concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/chat-model-route.py"),
-                env!("CARGO_BIN_EXE_pi-port"),
+                env!("CARGO_BIN_EXE_typo"),
             ])
             .status()
             .unwrap()
@@ -536,7 +536,7 @@ export default pi => pi.on('message_update', ({message, assistantMessageEvent}) 
         } else {
             vec!["--no-session"]
         };
-        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(session_args)
             .args([
                 "--mode",
@@ -686,7 +686,7 @@ fn extension_provider_registration_selects_and_updates_a_native_transport() {
         "fixture":{"api":"openai-completions","baseUrl":"http://fixture.invalid/restored","apiKey":"disk","models":[{"id":"disk-only"}]},
         "inherited-model":{"apiKey":"disk","models":[{"id":"seed","api":"anthropic-messages","baseUrl":"https://seed.fixture.invalid"}]}
     }}"#).unwrap();
-    let list = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let list = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["-e", ext.to_str().unwrap(), "--list-models", "fixture"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("OPENROUTER_API_KEY", "fixture")
@@ -895,7 +895,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"content_filter","delta":{"c
     )
     .unwrap();
     let session = p.cwd.join("run.jsonl");
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["-p", "-e"])
         .arg(ext)
         .arg("--session")
@@ -1482,7 +1482,7 @@ fn optional_search_tools_execute_through_provider_loop() {
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args([
             "--mode",
             "json",
@@ -1577,7 +1577,7 @@ fn ignore_files_apply_to_templates_and_nested_skills() {
 fn mcp_shell_preserves_command_arguments_and_reports_scope_and_option_errors() {
     let p = Project::new("mcp-shell-options");
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("mcp")
             .args(args)
             .env("PI_CODING_AGENT_DIR", &p.agent)
@@ -1600,7 +1600,7 @@ fn mcp_shell_preserves_command_arguments_and_reports_scope_and_option_errors() {
     assert!(out.status.success(), "{out:?}");
     assert!(
         String::from_utf8_lossy(&out.stdout)
-            .contains("If it requires sign-in: pi-port mcp login srv")
+            .contains("If it requires sign-in: typo mcp login srv")
     );
     let path = p.agent.join("mcp.json");
     let doc = json::parse(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -1677,7 +1677,7 @@ for line in sys.stdin:
     let b = p.dir.join("second").display().to_string();
     let cfg = json::object! {mcpServers:{zulu:{command:"python3",exposure:"direct",args:["-c",script,a.as_str(),b.as_str()]},paused:{enabled:false,command:"none"},alpha:{command:"python3",exposure:"direct",args:["-c",script,b.as_str(),a.as_str()]}}};
     fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
@@ -1712,7 +1712,7 @@ for line in sys.stdin:
 fn mcp_shell_edits_selected_scope_without_starting_session() {
     let p = Project::new("mcp-shell");
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("mcp")
             .args(args)
             .env("PI_CODING_AGENT_DIR", &p.agent)
@@ -1806,7 +1806,7 @@ fn mcp_list_discovers_stdio_tools_and_respects_project_trust() {
     fs::write(p.agent.join("mcp.json"), global.dump()).unwrap();
     fs::write(p.cwd.join(".pi/mcp.json"),r#"{"mcpServers":{"fixture":{"command":"missing-command","enabled":false},"bad":{"type":"sse","url":"https://example.invalid"}}}"#).unwrap();
     let list = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "list", "--json"])
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .current_dir(&p.cwd)
@@ -1845,7 +1845,7 @@ fn mcp_list_reports_timed_out_and_missing_servers() {
     let p = Project::new("mcp-timeout");
     fs::write(p.agent.join("mcp.json"),r#"{"mcpServers":{"silent":{"command":"sleep","args":["15"],"timeout":0.1},"missing":{"command":"/missing/mcp/fixture"},"noisy":{"command":"python3","args":["-c","import sys; print('start' + 'X'*70000 + ' last diagnostic', file=sys.stderr)"]}}}"#).unwrap();
     let start = std::time::Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
@@ -1923,7 +1923,7 @@ for line in sys.stdin:
         json::object! {mcpServers:servers}.dump(),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
@@ -1958,7 +1958,7 @@ for line in sys.stdin:
 "#).unwrap();
     let config = json::object! {mcpServers:{peer:{command:"python3",args:[script.to_str().unwrap(),marker.to_str().unwrap()],timeout:0.5}}};
     fs::write(p.agent.join("mcp.json"), config.dump()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .current_dir(&p.cwd)
         .env("PI_CODING_AGENT_DIR", &p.agent)
@@ -2192,7 +2192,7 @@ fn check_deferred_search(label: &str, anchored: bool) {
     fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
     let path = p.dir.join("session.jsonl");
     for (prompt, expected) in [("find a tool", "success"), ("resume check", "restored")] {
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args([
                 "-p",
                 "--no-builtin-tools",
@@ -2432,7 +2432,7 @@ fn mcp_list_distinguishes_sign_in_challenges_and_invalid_provider_auth() {
     )
     .unwrap();
     fs::write(p.agent.join("mcp.json"),r#"{"mcpServers":{"challenge":{"url":"https://mcp.invalid/challenge"},"fixed":{"url":"https://mcp.invalid/challenge","headers":{"Authorization":"Bearer fixture"}},"invalid":{"url":"http://localhost.example/challenge","auth":{"provider":"openrouter"},"enabled":false}}}"#).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
@@ -2471,7 +2471,7 @@ fn mcp_oauth_legacy_state_is_claimed_once_and_logout_is_scoped() {
     let path = p.agent.join("mcp-auth.json");
     fs::write(&path, states.dump()).unwrap();
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("mcp")
             .args(args)
             .env("PI_CODING_AGENT_DIR", &p.agent)
@@ -2595,7 +2595,7 @@ fn mcp_oauth_discards_only_credentials_rejected_by_the_issuer() {
             format!("{}\n{status}", json::object! {error:code}.dump()),
         )
         .unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "list", "--json"])
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
@@ -2693,7 +2693,7 @@ fn mcp_oauth_discovers_and_validates_the_token_issuer() {
         let path = p.agent.join("mcp-auth.json");
         fs::write(&path, states.dump()).unwrap();
         fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "list", "--json"])
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
@@ -2858,7 +2858,7 @@ fn command_registry_is_available_after_extension_initialization() {
         "export default pi => pi.getCommands();",
     )
     .unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let result = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--no-session", "-p", "hello"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
@@ -2872,7 +2872,7 @@ fn command_registry_is_available_after_extension_initialization() {
         error.contains("Extension runtime not initialized"),
         "{error}"
     );
-    assert!(error.contains("pi-port -ne"));
+    assert!(error.contains("typo -ne"));
     assert!(!p.cwd.join("request").exists());
     assert_eq!(
         p.request(&["-ne", "hello"])["messages"][1]["content"][0]["text"],
@@ -2895,7 +2895,7 @@ fn mcp_list_reports_invalid_entries_without_discarding_valid_neighbors() {
     }}"#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
@@ -3029,7 +3029,7 @@ fn extension_trust_decision_controls_project_flags_in_help() {
         r#"export default pi => pi.registerFlag("project-flag",{type:"boolean"});"#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--help", "-e"])
         .arg(policy)
         .current_dir(&p.cwd)
@@ -3123,7 +3123,7 @@ fn skill_metadata_warnings_preserve_usable_skills_and_skip_plain_markdown() {
         format!("---\nname: BAD--name-\ndescription: {description}\n---\nRetained"),
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--mode", "rpc", "--no-session"])
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("HOME", &p.dir)
@@ -3302,7 +3302,7 @@ fn skills_match_reference_expectations() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/reference/skills-parity.py"
             ),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
         .unwrap();
@@ -3316,7 +3316,7 @@ fn prepares_missing_packages_and_preserves_trust_and_offline_mode() {
         .args([
             "-c",
             include_str!("fixtures/package_startup.py"),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
         .unwrap();
@@ -3331,7 +3331,7 @@ fn packages_supply_scoped_extensions_prompts_skills_and_export_themes() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/package_resources.py"
             ),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
             concat!(env!("CARGO_MANIFEST_DIR"), "/assets/export/dark.css"),
         ])
         .status()
@@ -3349,8 +3349,8 @@ fn config_resource_precedence_matches_pi_ranking() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/reference/config-resource-precedence.py"
             ),
-            env!("CARGO_BIN_EXE_pi-port"),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
         .unwrap();
@@ -3364,7 +3364,7 @@ fn update_models_waits_for_catalogs_and_preserves_cached_models_on_failure() {
         .args([
             "-c",
             include_str!("fixtures/update_models.py"),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
         .unwrap();
@@ -3572,7 +3572,7 @@ fi
     fs::remove_file(p.agent.join("models-store.json")).unwrap();
     fs::remove_file(p.cwd.join("catalog-requests")).unwrap();
     fs::remove_file(p.cwd.join("revalidate")).unwrap();
-    let mut rpc = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let mut rpc = Command::new(env!("CARGO_BIN_EXE_typo"))
         .env_clear()
         .env("HOME", &p.dir)
         .env("PI_CODING_AGENT_DIR", &p.agent)
@@ -3793,7 +3793,7 @@ fn rpc_starts_with_a_damaged_settings_scope_and_preserves_its_contents() {
             b"\xef\xbb\xbf{\"compaction\":{\"enabled\":false},\"theme\":\"invalid-utf8-\xff\"}",
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--offline", "--mode", "rpc", "--approve", "--no-extensions"])
             .current_dir(&p.cwd)
             .env("HOME", &p.dir)
@@ -3835,7 +3835,7 @@ fn virtual_model_keeps_selection_and_routes_physical_requests_across_restart() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/virtual_models.py"
             ),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .output()
         .unwrap();

@@ -132,7 +132,7 @@ module.exports = pi => {
         assert (root / "trusted-loaded").read_text() == "yes"
         assert not (root / "trust.json").exists()
         directory = os.fsencode(root.name)
-        title = b"\x1b]0;pi-port - "
+        title = b"\x1b]0;typo - "
         assert title + directory + b"\x07" in opening, opening
         assert b"terminal answer" in opening
         assert opening.count(b"\x1b]9;4;3\x07") >= 2, opening

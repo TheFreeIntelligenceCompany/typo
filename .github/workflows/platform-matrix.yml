@@ -75,16 +75,16 @@ jobs:
 
       - name: Run release binary (macOS and Linux)
         if: runner.os != 'Windows'
-        run: ./target/release/pi-port --version
+        run: ./target/release/typo --version
 
       - name: Run release binary (Windows)
         if: runner.os == 'Windows'
-        run: ./target/release/pi-port.exe --version
+        run: ./target/release/typo.exe --version
 
       - name: Verify first-use search downloads and offline cache reuse
         shell: bash
         run: |
-          binary=target/release/pi-port
+          binary=target/release/typo
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python tests/reference/managed-search.py "$binary"
 

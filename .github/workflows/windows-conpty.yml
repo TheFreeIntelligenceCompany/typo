@@ -1,7 +1,7 @@
 name: windows-conpty
 
 # Manual native-Windows ConPTY gate for the Rust port's interactive terminal.
-# This workflow runs the Python ConPTY driver against pi-port.exe, including
+# This workflow runs the Python ConPTY driver against typo.exe, including
 # console-mode restoration observed through a child process on the same
 # pseudoconsole. Physical keyboard/clipboard/window-drag checks still require a
 # person at a real console and are reported as pending by the driver.
@@ -44,7 +44,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build release pi-port.exe
+      - name: Build release typo.exe
         run: cargo build --locked --release
 
       - name: ConPTY driver self-test
@@ -75,7 +75,7 @@ jobs:
         run: |
           $arguments = @(
             "tests/windows/conpty_driver.py",
-            "--exe", "target/release/pi-port.exe",
+            "--exe", "target/release/typo.exe",
             "--report", "artifacts/conpty-report.json",
             "--log-dir", "artifacts/conpty-logs",
             "--timeout", "45",
@@ -87,7 +87,7 @@ jobs:
         if: ${{ !cancelled() && steps.reference.outcome == 'success' }}
         env:
           PYTHONUTF8: "1"
-        run: python tests/reference/session-storage.py "$env:PI_REFERENCE_EXE" target/release/pi-port.exe
+        run: python tests/reference/session-storage.py "$env:PI_REFERENCE_EXE" target/release/typo.exe
         shell: pwsh
 
       - name: Compare legacy credential migrations against Pi
@@ -95,7 +95,7 @@ jobs:
         shell: pwsh
         env:
           PYTHONUTF8: "1"
-        run: python tests/reference/credential-lifecycle.py "$env:PI_REFERENCE_EXE" target/release/pi-port.exe --migrations-only
+        run: python tests/reference/credential-lifecycle.py "$env:PI_REFERENCE_EXE" target/release/typo.exe --migrations-only
 
       - name: Upload ConPTY report and raw logs
         if: always()

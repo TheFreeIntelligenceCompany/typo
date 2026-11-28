@@ -344,7 +344,7 @@ fn configured() -> Result<Config, Error> {
     let mut note = None;
     if !trusted && project_file.exists() {
         note = Some(format!(
-            "{} is ignored because the project is not trusted. Start pi-port in the project to trust it.",
+            "{} is ignored because the project is not trusted. Start typo in the project to trust it.",
             project_file.display()
         ));
     }
@@ -431,7 +431,7 @@ pub fn logout(args: &[String]) -> Result<(), Error> {
 pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
     let parsed = super::Options::parse(args, &["json"], &[], usize::MAX)?;
     if !parsed.positional.is_empty() {
-        return Err(format!("Usage: pi-port mcp list [--json]\n{}", super::HINT).into());
+        return Err(format!("Usage: typo mcp list [--json]\n{}", super::HINT).into());
     }
     let Config {
         agent,
@@ -495,7 +495,7 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
                 );
             }
             if r["state"] == "needs-auth" {
-                println!("  sign in with: pi-port mcp login {}", r["name"]);
+                println!("  sign in with: typo mcp login {}", r["name"]);
             }
             if let Some(err) = r["error"].as_str() {
                 println!("  {}", err.replace('\n', "\n  "));

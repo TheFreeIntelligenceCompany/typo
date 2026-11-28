@@ -30,22 +30,22 @@ jobs:
             os: macos-15
             arch: ARM64
             target: aarch64-apple-darwin
-            binary: pi-port
+            binary: typo
           - label: linux-arm64
             os: ubuntu-24.04-arm
             arch: ARM64
             target: aarch64-unknown-linux-gnu
-            binary: pi-port
+            binary: typo
           - label: linux-x86-64
             os: ubuntu-24.04
             arch: X64
             target: x86_64-unknown-linux-gnu
-            binary: pi-port
+            binary: typo
           - label: windows-x86-64
             os: windows-2025
             arch: X64
             target: x86_64-pc-windows-msvc
-            binary: pi-port.exe
+            binary: typo.exe
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,7 +99,7 @@ jobs:
         run: python3 scripts/verify_installed.py dist/*.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: pi-port-${{ matrix.target }}
+          name: typo-${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.zip

@@ -159,18 +159,23 @@ fn migrate_settings(settings: &mut Value) {
 }
 
 pub(crate) fn offline(cli: bool) -> bool {
-    cli || std::env::var("PI_OFFLINE").is_ok_and(|value| {
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    cli || ["TYPO_OFFLINE", "PI_OFFLINE"].into_iter().any(|name| {
+        std::env::var(name).is_ok_and(|value| {
+            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+        })
     })
 }
 
 pub fn agent_dir() -> Result<PathBuf, Error> {
-    if let Some(dir) = env::var_os("PI_CODING_AGENT_DIR").filter(|dir| !dir.is_empty()) {
-        // Pi's expandTildePath (normalizePath) also resolves file:// URLs.
+    if let Some(dir) = env::var_os("TYPO_AGENT_DIR")
+        .filter(|dir| !dir.is_empty())
+        .or_else(|| env::var_os("PI_CODING_AGENT_DIR").filter(|dir| !dir.is_empty()))
+    {
+        // expandTildePath (normalizePath) also resolves file:// URLs.
         return crate::path_input::normalize(&dir.to_string_lossy());
     }
     crate::path_input::home_dir()
-        .map(|home| home.join(".pi-port/agent"))
+        .map(|home| home.join(".typo/agent"))
         .ok_or_else(|| "Missing agent directory".into())
 }
 
@@ -700,10 +705,10 @@ fn restore_displaced(tombstone: &Path, path: &Path) -> Result<(), Error> {
     }
 }
 
-/// Reclaim a plain file at the lock path. Older pi-port builds used an advisory
-/// `flock` on that file while Pi and current pi-port use a directory. Waiting
+/// Reclaim a plain file at the lock path. Older typo builds used an advisory
+/// `flock` on that file while Pi and current typo use a directory. Waiting
 /// for the old flock keeps mixed-version profiles safe, and removing a released
-/// file lets Pi and current pi-port acquire the lock afterwards.
+/// file lets Pi and current typo acquire the lock afterwards.
 fn reclaim_legacy_lock_file(path: &Path) -> Result<bool, Error> {
     let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => file,
@@ -1102,7 +1107,7 @@ impl Resources {
         registry
     }
 
-    pub fn initial_theme<'a>(&'a self, args: &'a pi_port::Args) -> Option<&'a str> {
+    pub fn initial_theme<'a>(&'a self, args: &'a typo::Args) -> Option<&'a str> {
         use std::io::IsTerminal;
         if args.is_interactive(
             std::io::stdin().is_terminal(),
@@ -1121,7 +1126,7 @@ impl Resources {
         self.merged_settings.as_ref().unwrap_or(&self.user_settings)
     }
 
-    pub fn initial_tool_names(&self, args: &pi_port::Args) -> Vec<String> {
+    pub fn initial_tool_names(&self, args: &typo::Args) -> Vec<String> {
         if args.tool_allowlist || args.no_tools || args.no_builtin_tools {
             return args.tools.clone();
         }
@@ -1178,7 +1183,7 @@ impl Resources {
         agent: &Path,
         home: &Path,
         decision: Option<bool>,
-        args: &pi_port::Args,
+        args: &typo::Args,
     ) -> Result<Self, Error> {
         let mut resources =
             Self::resolve(cwd, decision, false, Some(args), false, None, Some(agent))?;
@@ -1186,13 +1191,13 @@ impl Resources {
         Ok(resources)
     }
 
-    pub fn for_session(cwd: &Path, args: &pi_port::Args) -> Result<Self, Error> {
+    pub fn for_session(cwd: &Path, args: &typo::Args) -> Result<Self, Error> {
         Self::session_settings(cwd, args, None)
     }
 
     pub fn session_settings(
         cwd: &Path,
-        args: &pi_port::Args,
+        args: &typo::Args,
         previous: Option<(&Value, &Value)>,
     ) -> Result<Self, Error> {
         use std::io::IsTerminal;
@@ -1218,7 +1223,7 @@ impl Resources {
         use std::io::IsTerminal;
         let interactive =
             cfg!(unix) && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-        let args = pi_port::Args {
+        let args = typo::Args {
             project_trust_override: approval,
             ..Default::default()
         };
@@ -1229,7 +1234,7 @@ impl Resources {
         cwd: &Path,
         decision: Option<bool>,
         interactive: bool,
-        args: Option<&pi_port::Args>,
+        args: Option<&typo::Args>,
         activate_packages: bool,
         previous: Option<(&Value, &Value)>,
         agent_override: Option<&Path>,
@@ -1460,7 +1465,7 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
             .unwrap_or_else(|| Yaml::Hash(Default::default()));
         return Ok((
             fields,
-            body.trim_matches(pi_port::ecmascript_whitespace).to_owned(),
+            body.trim_matches(typo::ecmascript_whitespace).to_owned(),
         ));
     }
     Ok((Yaml::Hash(Default::default()), text))

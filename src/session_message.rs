@@ -314,7 +314,7 @@ pub fn last_assistant_text<'a>(
         .filter(|part| part["type"] == "text")
         .filter_map(|part| part["text"].as_str())
         .collect();
-    let text = text.trim_matches(pi_port::ecmascript_whitespace);
+    let text = text.trim_matches(typo::ecmascript_whitespace);
     (!text.is_empty()).then(|| text.to_owned())
 }
 

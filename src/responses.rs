@@ -64,7 +64,7 @@ impl<'a> GrammarTool<'a> {
             .find_map(|(syntax, key)| {
                 config["variants"][key]
                     .as_str()
-                    .filter(|s| !s.trim_matches(pi_port::ecmascript_whitespace).is_empty())
+                    .filter(|s| !s.trim_matches(typo::ecmascript_whitespace).is_empty())
                     .map(|s| (syntax, s))
             })
             .ok_or_else(|| invalid("no supported grammar variant was provided"))?;
@@ -331,7 +331,7 @@ fn replay_input(
                         }
                         Some("thinking") if !same && block["redacted"] != true => {
                             if let Some(text) = block["thinking"].as_str()
-                                && !text.trim_matches(pi_port::ecmascript_whitespace).is_empty()
+                                && !text.trim_matches(typo::ecmascript_whitespace).is_empty()
                             {
                                 input.push(replay_text(
                                     &block["thinking"],

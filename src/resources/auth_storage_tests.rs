@@ -17,7 +17,7 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "pi-port-auth-storage-{}-{label}-{}",
+        "typo-auth-storage-{}-{label}-{}",
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -473,7 +473,7 @@ fn waits_for_a_legacy_advisory_lock_then_reclaims_it() {
 
     assert!(
         rx.recv_timeout(Duration::from_millis(80)).is_err(),
-        "an older pi-port process still holds the advisory lock"
+        "an older typo process still holds the advisory lock"
     );
     drop(held);
     rx.recv_timeout(Duration::from_secs(2))

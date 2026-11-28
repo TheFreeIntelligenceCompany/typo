@@ -83,7 +83,7 @@ fn is_printable_ascii(text: &str) -> bool {
 }
 
 fn is_whitespace(segment: &str) -> bool {
-    !segment.is_empty() && segment.chars().all(pi_port::ecmascript_whitespace)
+    !segment.is_empty() && segment.chars().all(typo::ecmascript_whitespace)
 }
 
 fn push_separator(corpus: &mut SearchCorpus) {
@@ -186,7 +186,7 @@ fn normalize_search_query(query: &str) -> String {
     let mut normalized = String::with_capacity(query.len());
     let mut pending_separator = false;
     for character in query.chars() {
-        if pi_port::ecmascript_whitespace(character) {
+        if typo::ecmascript_whitespace(character) {
             pending_separator = true;
             continue;
         }

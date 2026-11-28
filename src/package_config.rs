@@ -14,7 +14,7 @@ use std::{
 
 use settings::State;
 
-const USAGE: &str = "pi-port config [-l] [--approve|--no-approve]";
+const USAGE: &str = "typo config [-l] [--approve|--no-approve]";
 #[derive(Clone)]
 struct Item {
     path: PathBuf,
@@ -231,7 +231,7 @@ pub fn run(arguments: Vec<String>) -> Result<ExitCode, Error> {
             "-na" | "--no-approve" => trust = Some(false),
             _ if arg.starts_with('-') => {
                 return Err(format!(
-                    "Unknown option {arg} for \"config\".\nUse \"pi-port --help\" or \"{USAGE}\"."
+                    "Unknown option {arg} for \"config\".\nUse \"typo --help\" or \"{USAGE}\"."
                 )
                 .into());
             }
@@ -249,7 +249,7 @@ pub fn run(arguments: Vec<String>) -> Result<ExitCode, Error> {
     {
         let mut global = Resources::load(&cwd, Some(false))?;
         let mut preparation = crate::package_startup::Preparation::default();
-        let args = pi_port::Args::default();
+        let args = typo::Args::default();
         preparation.run(&mut global, &args)?;
         resources.unavailable_packages = global.unavailable_packages.clone();
         preparation.run(&mut resources, &args)?;

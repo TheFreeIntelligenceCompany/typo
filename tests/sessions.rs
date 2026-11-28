@@ -11,7 +11,7 @@ use std::{
 struct Project(PathBuf);
 impl Project {
     fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("pi-port-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("typo-{label}-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let curl = dir.join("curl");
         fs::write(&curl,r#"#!/bin/sh
@@ -23,7 +23,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"response"},"finish_reaso
         Self(dir)
     }
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_typo"));
         command
             .arg("-p")
             .env("PATH", format!("{}:/bin:/usr/bin", self.0.display()))
@@ -343,7 +343,7 @@ fn cross_project_session_confirmation_routes_the_question_to_stderr() {
     let input_path = project.0.join("input");
     fs::write(&input_path, "{\"id\":\"probe\",\"type\":\"get_state\"}\n").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--offline", "--mode", "rpc", "--session", "source-session"])
         .env("PI_CODING_AGENT_DIR", project.0.join("agent"))
         .env("PI_CODING_AGENT_SESSION_DIR", &session_dir)
@@ -1238,7 +1238,7 @@ fn exported_html_uses_terminal_appearance_and_explicit_palettes() {
         ("0;7", Some("light/dark"), "#7459b4", "#efeeee"),
         ("15;0", Some("light"), "#7459b4", "#efeeee"),
     ] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
         cmd.current_dir(&p.0).env("COLORFGBG", background).args([
             "--export",
             "session.jsonl",

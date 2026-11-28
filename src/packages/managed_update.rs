@@ -21,14 +21,15 @@ use std::{
 
 const MARKER_FILE: &str = "managed-install.json";
 const GITHUB_RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/download");
-const LATEST_RELEASE: &str = "https://api.github.com/repos/dennisonbertram/pi-port/releases/latest";
+const LATEST_RELEASE: &str =
+    "https://api.github.com/repos/TheFreeIntelligenceCompany/typo/releases/latest";
 const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 /// The download always lands on this fixed name inside the private staging
 /// directory. The archive URL (and any redirect or query it carries) must never
 /// choose a local path name.
 const STAGED_ARCHIVE: &str = "archive";
-const USER_AGENT: &str = concat!("pi-port/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("typo/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug)]
 pub(super) struct ManagedInstall {
@@ -216,7 +217,7 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
     let binary = stage.payload.join(&artifact.binary);
     if !binary.is_file() {
         return Err(format!(
-            "Managed pi-port release {latest} does not contain {}.",
+            "Managed typo release {latest} does not contain {}.",
             artifact.binary.display()
         )
         .into());
@@ -225,7 +226,7 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
 
     lock.ensure_owned()?;
     fs::rename(&stage.payload, &release_dir)
-        .map_err(|error| format!("Could not activate managed pi-port release {latest}: {error}"))?;
+        .map_err(|error| format!("Could not activate managed typo release {latest}: {error}"))?;
     lock.ensure_owned()?;
     if let Err(error) = activate(&install.root, &latest) {
         // The new release never became active. Remove it so a retry starts from
@@ -291,14 +292,14 @@ fn latest_version() -> Result<String, Error> {
         match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
             Ok(body) => {
                 let body = std::str::from_utf8(&body)
-                    .map_err(|_| "The latest pi-port version response is not UTF-8")?;
+                    .map_err(|_| "The latest typo version response is not UTF-8")?;
                 let payload = json::parse(body)?;
                 let version = payload["version"]
                     .as_str()
                     .or_else(|| payload["tag_name"].as_str()?.strip_prefix('v'))
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
-                    .ok_or("The latest pi-port version response has no version")?;
+                    .ok_or("The latest typo version response has no version")?;
                 Version::parse(version).map_err(|error| {
                     format!("Invalid managed release version {version:?}: {error}")
                 })?;
@@ -313,7 +314,7 @@ fn latest_version() -> Result<String, Error> {
         }
     }
     Err(format!(
-        "Could not determine the latest pi-port version: {}",
+        "Could not determine the latest typo version: {}",
         last_error.unwrap_or_else(|| "unknown error".into())
     )
     .into())
@@ -351,7 +352,7 @@ fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
     let target = env!("PI_PORT_TARGET");
     let urls = [
         format!("{release_base}/manifest.json"),
-        format!("{release_base}/pi-port-{version}-{target}.manifest.json"),
+        format!("{release_base}/typo-{version}-{target}.manifest.json"),
     ];
 
     let mut errors = Vec::new();
@@ -368,7 +369,7 @@ fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
         }
     }
     Err(format!(
-        "No Rust-managed pi-port release manifest is available for {version} ({target}): {}",
+        "No Rust-managed typo release manifest is available for {version} ({target}): {}",
         errors.join("; ")
     )
     .into())
@@ -388,13 +389,13 @@ fn parse_manifest(
     let aggregate = manifest["artifacts"].is_object();
     if aggregate
         && let Some(kind) = manifest["kind"].as_str()
-        && kind != "pi-port-managed-release"
+        && kind != "typo-managed-release"
     {
         return Err(format!("Unsupported managed release manifest kind {kind:?}").into());
     }
     if aggregate {
         if let Some(product) = manifest["product"].as_str()
-            && product != "pi-port"
+            && product != "typo"
         {
             return Err(format!("Managed release manifest is for product {product:?}").into());
         }
@@ -539,9 +540,9 @@ fn resolve_archive_url(release_base: &str, archive: &str) -> Result<String, Erro
 
 fn expected_binary(target: &str) -> &'static str {
     if target.split('-').any(|component| component == "windows") {
-        "bin/pi-port.exe"
+        "bin/typo.exe"
     } else {
-        "bin/pi-port"
+        "bin/typo"
     }
 }
 
@@ -679,7 +680,7 @@ fn verify_release(release: &Path, version: &str) -> Result<(), Error> {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(format!(
-                "Managed pi-port release {version} is missing {}",
+                "Managed typo release {version} is missing {}",
                 binary.display()
             )
             .into());
@@ -695,7 +696,7 @@ fn verify_release(release: &Path, version: &str) -> Result<(), Error> {
     }
     if !binary_metadata.is_file() {
         return Err(format!(
-            "Managed pi-port release {version} is missing {}",
+            "Managed typo release {version} is missing {}",
             binary.display()
         )
         .into());
@@ -708,12 +709,12 @@ fn verify_binary(binary: &Path, version: &str) -> Result<(), Error> {
     command.arg("--version");
     let output =
         connection::bounded_command(command, Duration::from_secs(15)).map_err(|error| {
-            format!("Managed pi-port release {version} failed its executable check: {error}")
+            format!("Managed typo release {version} failed its executable check: {error}")
         })?;
     let actual = output.trim();
     if actual != version {
         return Err(format!(
-            "Managed pi-port smoke test returned version {actual}; expected {version}."
+            "Managed typo smoke test returned version {actual}; expected {version}."
         )
         .into());
     }
@@ -730,7 +731,7 @@ fn activate(root: &Path, version: &str) -> Result<(), Error> {
     if let Err(error) = fs::rename(&temporary, &current) {
         let _ = fs::remove_file(&temporary);
         return Err(
-            format!("Could not activate managed pi-port release {version}: {error}").into(),
+            format!("Could not activate managed typo release {version}: {error}").into(),
         );
     }
     Ok(())
@@ -849,11 +850,11 @@ mod tests {
     #[test]
     fn artifact_paths_cannot_escape_the_release() {
         assert_eq!(
-            safe_relative_path("bin/pi-port"),
-            Some(PathBuf::from("bin/pi-port"))
+            safe_relative_path("bin/typo"),
+            Some(PathBuf::from("bin/typo"))
         );
-        assert!(safe_relative_path("../pi-port").is_none());
-        assert!(safe_relative_path("/bin/pi-port").is_none());
+        assert!(safe_relative_path("../typo").is_none());
+        assert!(safe_relative_path("/bin/typo").is_none());
         assert!(safe_relative_path("").is_none());
     }
 
@@ -862,11 +863,11 @@ mod tests {
         let artifact = parse_manifest(
             &manifest(
                 r#"{
-                    "name":"pi-port-0.1.0-aarch64-apple-darwin",
+                    "name":"typo-0.1.0-aarch64-apple-darwin",
                     "version":"0.1.0",
                     "target":"aarch64-apple-darwin",
-                    "binary":"bin/pi-port",
-                    "archive":"pi-port-0.1.0-aarch64-apple-darwin.tar.gz",
+                    "binary":"bin/typo",
+                    "archive":"typo-0.1.0-aarch64-apple-darwin.tar.gz",
                     "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "size_bytes":12
                 }"#,
@@ -878,9 +879,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             artifact.archive_url,
-            "https://example.test/releases/0.1.0/pi-port-0.1.0-aarch64-apple-darwin.tar.gz"
+            "https://example.test/releases/0.1.0/typo-0.1.0-aarch64-apple-darwin.tar.gz"
         );
-        assert_eq!(artifact.binary, PathBuf::from("bin/pi-port"));
+        assert_eq!(artifact.binary, PathBuf::from("bin/typo"));
         assert_eq!(artifact.size_bytes, Some(12));
     }
 
@@ -891,7 +892,7 @@ mod tests {
                 r#"{
                     "version":"0.1.0",
                     "target":"aarch64-apple-darwin",
-                    "archive":"pi-port-0.1.0-aarch64-apple-darwin.tar.gz",
+                    "archive":"typo-0.1.0-aarch64-apple-darwin.tar.gz",
                     "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "binary":"node_modules/.bin/pi"
                 }"#,
@@ -901,25 +902,25 @@ mod tests {
             "https://example.test/releases/0.1.0",
         )
         .unwrap_err();
-        assert!(error.to_string().contains("binary must be bin/pi-port"));
+        assert!(error.to_string().contains("binary must be bin/typo"));
     }
 
     #[test]
     fn archive_kind_follows_the_manifest_archive_name() {
         assert_eq!(
-            archive_kind("pi-port-1.2.3-aarch64-apple-darwin.tar.gz"),
+            archive_kind("typo-1.2.3-aarch64-apple-darwin.tar.gz"),
             Some(ArchiveKind::TarGz)
         );
         assert_eq!(
-            archive_kind("pi-port-1.2.3-aarch64-apple-darwin.tgz"),
+            archive_kind("typo-1.2.3-aarch64-apple-darwin.tgz"),
             Some(ArchiveKind::Tgz)
         );
         assert_eq!(
-            archive_kind("pi-port-1.2.3-x86_64-pc-windows-msvc.zip"),
+            archive_kind("typo-1.2.3-x86_64-pc-windows-msvc.zip"),
             Some(ArchiveKind::Zip)
         );
         assert_eq!(
-            archive_kind("pi-port-1.2.3-x86_64-unknown-linux-gnu.tar"),
+            archive_kind("typo-1.2.3-x86_64-unknown-linux-gnu.tar"),
             Some(ArchiveKind::Tar)
         );
         assert_eq!(
@@ -927,7 +928,7 @@ mod tests {
             Some(ArchiveKind::Tgz)
         );
         assert_eq!(archive_kind("https://example.test/objects/abc123"), None);
-        assert_eq!(archive_kind("pi-port-1.2.3.payload"), None);
+        assert_eq!(archive_kind("typo-1.2.3.payload"), None);
     }
 
     #[test]
@@ -943,7 +944,7 @@ mod tests {
     fn release_urls_select_the_project_and_preserve_custom_layouts() {
         assert_eq!(
             release_base("1.2.3", None).unwrap(),
-            "https://github.com/dennisonbertram/pi-port/releases/download/v1.2.3"
+            "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v1.2.3"
         );
         assert_eq!(
             release_base("1.2.3", Some("https://example.test/artifacts/")).unwrap(),
@@ -962,7 +963,7 @@ mod tests {
     #[test]
     fn stale_locks_are_recoverable_but_live_locks_are_not() {
         let root = env::temp_dir().join(format!(
-            "pi-port-managed-lock-{}-{}",
+            "typo-managed-lock-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -995,7 +996,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let root = env::temp_dir().join(format!(
-            "pi-port-managed-reuse-{}-{}",
+            "typo-managed-reuse-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1007,7 +1008,7 @@ mod tests {
 
         let payload = root.join("outside");
         fs::create_dir_all(payload.join("bin")).unwrap();
-        let binary = payload.join("bin/pi-port");
+        let binary = payload.join("bin/typo");
         fs::write(&binary, "#!/bin/sh\nprintf '%s\\n' 1.2.4\n").unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1018,12 +1019,12 @@ mod tests {
         fs::remove_file(releases.join("1.2.3")).unwrap();
         let release = releases.join("1.2.4");
         fs::create_dir_all(release.join("bin")).unwrap();
-        symlink(&binary, release.join("bin/pi-port")).unwrap();
+        symlink(&binary, release.join("bin/typo")).unwrap();
         let error = reusable_release(&releases, "1.2.4").unwrap_err();
         assert!(error.to_string().contains("is a symlink"), "{error}");
 
-        fs::remove_file(release.join("bin/pi-port")).unwrap();
-        fs::copy(&binary, release.join("bin/pi-port")).unwrap();
+        fs::remove_file(release.join("bin/typo")).unwrap();
+        fs::copy(&binary, release.join("bin/typo")).unwrap();
         assert_eq!(
             reusable_release(&releases, "1.2.4").unwrap(),
             Some(release.clone())

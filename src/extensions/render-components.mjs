@@ -70,7 +70,7 @@ const selectKeys = {
 };
 
 function matchesSelectAction(data, action) {
-    const configured = globalThis[Symbol.for("pi-port.select-keybindings")];
+    const configured = globalThis[Symbol.for("typo.select-keybindings")];
     return configured ? configured.matches(data, action) : selectKeys[action].some(key => matchesKey(data, key));
 }
 
@@ -196,7 +196,7 @@ export class CustomEditor extends Editor {
         this.keybindings=keybindings;
         this.actionHandlers=new Map();
     }
-    handleInput(){this[Symbol.for("pi-port.native-editor-input")]=true;}
+    handleInput(){this[Symbol.for("typo.native-editor-input")]=true;}
     onAction(action,handler){this.actionHandlers.set(action,handler);}
 }
 
@@ -465,10 +465,10 @@ const fallbackKeybindings = {
     matches(data, action) { return this.getKeys(action).some(key => matchesKey(data, key)); },
 };
 export function getKeybindings() {
-    return globalThis[Symbol.for("pi-port.select-keybindings")] ?? fallbackKeybindings;
+    return globalThis[Symbol.for("typo.select-keybindings")] ?? fallbackKeybindings;
 }
 export function setKeybindings(manager) {
-    globalThis[Symbol.for("pi-port.select-keybindings")] = manager;
+    globalThis[Symbol.for("typo.select-keybindings")] = manager;
 }
 
 export class Input {

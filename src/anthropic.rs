@@ -451,7 +451,7 @@ pub fn request(
         if role == "user"
             && let Some(text) = msg["content"].as_str()
         {
-            if !text.trim_matches(pi_port::ecmascript_whitespace).is_empty() {
+            if !text.trim_matches(typo::ecmascript_whitespace).is_empty() {
                 messages.push(object! {role:"user",content:text});
             }
             continue;
@@ -527,7 +527,7 @@ pub fn request(
                     parts.retain(|block| {
                         block["type"] != "text"
                             || block["text"].as_str().is_some_and(|text| {
-                                !text.trim_matches(pi_port::ecmascript_whitespace).is_empty()
+                                !text.trim_matches(typo::ecmascript_whitespace).is_empty()
                             })
                     });
                     parts

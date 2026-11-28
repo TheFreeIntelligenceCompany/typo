@@ -380,7 +380,7 @@ fn authorize(
                     .as_str()
                     .unwrap_or(fallback.as_str()),
             )?;
-            let mut registration = object! {client_name:settings["clientName"].as_str().unwrap_or("pi-port"),redirect_uris:[redirect.as_str()],grant_types:["authorization_code","refresh_token"],response_types:["code"],token_endpoint_auth_method:"none"};
+            let mut registration = object! {client_name:settings["clientName"].as_str().unwrap_or("typo"),redirect_uris:[redirect.as_str()],grant_types:["authorization_code","refresh_token"],response_types:["code"],token_endpoint_auth_method:"none"};
             if !scope.is_empty() {
                 registration["scope"] = scope.as_str().into();
             }

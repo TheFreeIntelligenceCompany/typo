@@ -1,13 +1,13 @@
 [package]
-name = "pi-port"
+name = "typo"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["dennisonbertram"]
-description = "Independent Rust implementation of the Pi coding agent harness"
+description = "Fast, standalone Rust coding-agent harness (originally based on Pi 1.0.0)"
 license = "MIT"
-repository = "https://github.com/dennisonbertram/pi-port"
-homepage = "https://github.com/dennisonbertram/pi-port"
+repository = "https://github.com/TheFreeIntelligenceCompany/typo"
+homepage = "https://github.com/TheFreeIntelligenceCompany/typo"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -107,7 +107,7 @@ mod tests {
 
     fn staging(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "pi-port-package-docs-{label}-{}",
+            "typo-package-docs-{label}-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -117,13 +117,13 @@ mod tests {
 
     #[test]
     fn env_override_wins_and_is_made_absolute() {
-        let exe = Path::new("/anywhere/bin/pi-port");
+        let exe = Path::new("/anywhere/bin/typo");
         let dir = package_dir_from(Some(PathBuf::from("relative/pkg")), exe);
         assert!(dir.is_absolute());
         assert!(dir.ends_with("relative/pkg"));
         // An empty override is ignored, like an unset one.
         assert_eq!(
-            package_dir_from(Some(PathBuf::new()), Path::new("/nope/pi-port")),
+            package_dir_from(Some(PathBuf::new()), Path::new("/nope/typo")),
             PathBuf::from("/nope")
         );
     }
@@ -135,11 +135,11 @@ mod tests {
         fs::create_dir_all(root.join("examples")).unwrap();
         fs::write(root.join("README.md"), "readme").unwrap();
         // Binary shipped next to the docs (official Pi layout).
-        assert_eq!(package_dir_from(None, &root.join("pi-port")), root.clone());
+        assert_eq!(package_dir_from(None, &root.join("typo")), root.clone());
         // Binary under bin/ of the package root (cargo-dist style layout).
         fs::create_dir_all(root.join("bin")).unwrap();
         assert_eq!(
-            package_dir_from(None, &root.join("bin/pi-port")),
+            package_dir_from(None, &root.join("bin/typo")),
             root.clone()
         );
         let found = lookup_from(&root);
@@ -154,7 +154,7 @@ mod tests {
         let root = staging("empty");
         // A docs directory alone may belong to an unrelated installation.
         fs::create_dir(root.join("docs")).unwrap();
-        assert_eq!(package_dir_from(None, &root.join("pi-port")), root);
+        assert_eq!(package_dir_from(None, &root.join("typo")), root);
         let body = docs_section_body_for(&lookup_from(&root));
         assert!(body.contains(&format!(
             "- Additional docs: {}",

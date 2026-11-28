@@ -290,7 +290,7 @@ async function commandExists(command) {
 async function resolveManagedTool(name, systemNames) {
     // The host owns the only updater: provisioning must land in the same
     // agent `bin/` cache the native tools use.
-    const bridge = globalThis[Symbol.for("pi-port.managed-tools")];
+    const bridge = globalThis[Symbol.for("typo.managed-tools")];
     if (bridge) {
         const resolved = await bridge.ensure(name);
         if (resolved !== undefined) return resolved;
@@ -395,7 +395,7 @@ async function detectMime(filePath) {
 }
 function textComponent(component) {
     if (!component) return null;
-    const tui = globalThis[Symbol.for("pi-port.editor-components")];
+    const tui = globalThis[Symbol.for("typo.editor-components")];
     const Text = tui?.Text;
     return Text ? new Text(component, 0, 0) : {text: component, render() { return component.split("\n"); }, setText(value) { this.text = value; }, invalidate() {}};
 }
@@ -692,7 +692,7 @@ function waitForChildProcess(child) {
 
 // Extension reloads can create several instances of this module in one host.
 function trackedShellChildren() {
-    const key = Symbol.for("pi-port.extension-shell-children");
+    const key = Symbol.for("typo.extension-shell-children");
     if (!globalThis[key]) {
         const children = new Set();
         process.once("exit", () => {
@@ -1893,7 +1893,7 @@ export function createAllTools(cwd, options) {
 
 export class BorderedLoader {
     constructor(tui, theme, message = "Loading...", options = {}) {
-        const tuiApi = globalThis[Symbol.for("pi-port.editor-components")] ?? {};
+        const tuiApi = globalThis[Symbol.for("typo.editor-components")] ?? {};
         const Container = tuiApi.Container ?? class {
             constructor() { this.children = []; }
             addChild(child) { this.children.push(child); }
@@ -1925,7 +1925,7 @@ export class BorderedLoader {
                 constructor(text) { this.text = text; }
                 render() { return [this.text]; }
             };
-            const bindings = globalThis[Symbol.for("pi-port.select-keybindings")];
+            const bindings = globalThis[Symbol.for("typo.select-keybindings")];
             const keys = bindings?.getKeys?.("tui.select.cancel") ?? ["escape"];
             const keyText = theme?.fg?.("dim", keys.join("/")) ?? keys.join("/");
             const keyDescription = theme?.fg?.("muted", " cancel") ?? " cancel";

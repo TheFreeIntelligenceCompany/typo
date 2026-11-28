@@ -1,6 +1,6 @@
 use crate::{Error, session_message};
 use json::{JsonValue as Value, object};
-use pi_port::Args;
+use typo::Args;
 use std::{
     collections::{BinaryHeap, HashMap, HashSet},
     env,
@@ -544,7 +544,7 @@ pub(crate) struct RunJournal {
 }
 
 pub(crate) fn trim_name(name: &str) -> &str {
-    name.trim_matches(pi_port::ecmascript_whitespace)
+    name.trim_matches(typo::ecmascript_whitespace)
 }
 
 pub struct Session {
@@ -944,8 +944,14 @@ impl Session {
         Ok(
             if let Some(d) = args.session_dir.as_deref().filter(|d| !d.is_empty()) {
                 crate::path_input::normalize(d)?
-            } else if let Ok(d) = env::var("PI_CODING_AGENT_SESSION_DIR")
-                && !d.is_empty()
+            } else if let Some(d) = env::var("TYPO_SESSION_DIR")
+                .ok()
+                .filter(|d| !d.is_empty())
+                .or_else(|| {
+                    env::var("PI_CODING_AGENT_SESSION_DIR")
+                        .ok()
+                        .filter(|d| !d.is_empty())
+                })
             {
                 crate::path_input::normalize(&d)?
             } else {

@@ -54,7 +54,7 @@ fn word_bytes(text: &str, backward: bool) -> usize {
     };
     let mut bytes = 0;
     for (segment, word_like) in parts.by_ref() {
-        if segment.chars().any(pi_port::ecmascript_whitespace) {
+        if segment.chars().any(typo::ecmascript_whitespace) {
             bytes += segment.len();
             continue;
         }
@@ -69,7 +69,7 @@ fn word_bytes(text: &str, backward: bool) -> usize {
             bytes += segment.len()
                 + parts
                     .take_while(|(segment, word_like)| {
-                        !word_like && !segment.chars().any(pi_port::ecmascript_whitespace)
+                        !word_like && !segment.chars().any(typo::ecmascript_whitespace)
                     })
                     .map(|(segment, _)| segment.len())
                     .sum::<usize>();
@@ -200,7 +200,7 @@ impl Pastes {
                 if plain.is_empty()
                     || (word
                         && !plain.contains('\n')
-                        && plain.chars().all(pi_port::ecmascript_whitespace))
+                        && plain.chars().all(typo::ecmascript_whitespace))
                 {
                     return plain.len() + marker.len();
                 }
@@ -339,7 +339,7 @@ fn external_edit(command: &str, content: &str) -> Result<String, Error> {
         let path = directory.join("prompt.md");
         fs::write(&path, content)?;
         println!(
-            "Launching external editor: {command}\npi-port will resume when the editor exits."
+            "Launching external editor: {command}\ntypo will resume when the editor exits."
         );
         let status = run_external_editor(command, &path)?;
         if !status.success() {

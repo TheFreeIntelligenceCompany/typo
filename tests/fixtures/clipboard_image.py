@@ -15,7 +15,7 @@ from pty_cells import Pty, base_env
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
-name = "pi-port-test-" + uuid.uuid4().hex
+name = "typo-test-" + uuid.uuid4().hex
 board = "$.NSPasteboard.pasteboardWithName(" + json.dumps(name) + ")"
 
 

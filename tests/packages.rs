@@ -23,7 +23,7 @@ impl Fixture {
         Self { dir, agent, work }
     }
     fn command(&self) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_typo"));
         c.current_dir(&self.work)
             .env("PI_CODING_AGENT_DIR", &self.agent)
             .env("HOME", &self.dir)
@@ -76,7 +76,7 @@ fn package_argument_errors_report_usage_before_reading_settings() {
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
-            stderr.starts_with(&format!("{message}\nUsage: pi-port ")),
+            stderr.starts_with(&format!("{message}\nUsage: typo ")),
             "{stderr}"
         );
     }
@@ -312,7 +312,7 @@ fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
     fs::write(source.join("src/main.rs"), r#"#[cfg(not(feature="fixture"))] compile_error!("lost original feature"); fn main(){println!("{}",env!("CARGO_PKG_VERSION"));}"#).unwrap();
     let manifest = |version: &str| {
         format!(
-            "[package]\nname='pi-port'\nversion='{version}'\nedition='2021'\n[features]\nfixture=[]\n"
+            "[package]\nname='typo'\nversion='{version}'\nedition='2021'\n[features]\nfixture=[]\n"
         )
     };
     let current = env!("CARGO_PKG_VERSION");
@@ -325,11 +325,11 @@ fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
             .arg(&root)
             .env("CARGO_TARGET_DIR", f.dir.join("target")),
     );
-    let installed = root.join("bin/pi-port");
+    let installed = root.join("bin/typo");
     let restore = || {
         // Replace the inode so macOS validates the restored executable's own signature.
         let staged = installed.with_extension("restored");
-        fs::copy(env!("CARGO_BIN_EXE_pi-port"), &staged).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_typo"), &staged).unwrap();
         fs::rename(staged, &installed).unwrap();
     };
     let update = |args: &[&str]| {
@@ -346,11 +346,11 @@ fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
     restore();
     assert_eq!(
         update(&["update", "--self"]),
-        format!("pi-port is already up to date (v{current})\n")
+        format!("typo is already up to date (v{current})\n")
     );
     assert!(
         update(&["update", "self", "--force"])
-            .contains(&format!("Updated pi-port from {current} to {current}"))
+            .contains(&format!("Updated typo from {current} to {current}"))
     );
     assert_eq!(update(&["--version"]).trim(), current);
     restore();
@@ -361,7 +361,7 @@ fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
             .current_dir(&source),
     );
     assert!(
-        update(&["update", "--self"]).contains(&format!("Updated pi-port from {current} to 9.0.0"))
+        update(&["update", "--self"]).contains(&format!("Updated typo from {current} to 9.0.0"))
     );
     assert_eq!(update(&["--version"]).trim(), "9.0.0");
 }

@@ -23,7 +23,7 @@ await esbuild.build({
         setup(build) {
             build.onResolve({ filter: /^\.\.\/theme\/theme\.ts$/ }, () => ({ path: "theme", namespace: "host" }));
             build.onLoad({ filter: /^theme$/, namespace: "host" }, () => ({
-                contents: 'export const {theme} = globalThis[Symbol.for("pi-port.extension-themes")];',
+                contents: 'export const {theme} = globalThis[Symbol.for("typo.extension-themes")];',
             }));
         },
     }],

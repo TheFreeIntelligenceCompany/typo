@@ -462,7 +462,7 @@ mod tests {
         let mut random = [0; 8];
         getrandom::getrandom(&mut random).unwrap();
         let path = std::env::temp_dir().join(format!(
-            "pi-port-concurrent-edit-{:016x}",
+            "typo-concurrent-edit-{:016x}",
             u64::from_be_bytes(random)
         ));
         let before = (0..12)

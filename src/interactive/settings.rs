@@ -218,7 +218,7 @@ const SETTINGS: &[Setting] = &[
         id: "install-telemetry",
         path: &["enableInstallTelemetry"],
         label: "Install telemetry",
-        description: "Send an anonymous version/update ping after changelog-detected updates (no-op in pi-port)",
+        description: "Send an anonymous version/update ping after changelog-detected updates (no-op in typo)",
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },

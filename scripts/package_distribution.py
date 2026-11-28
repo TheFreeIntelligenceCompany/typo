@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Stage and archive one installable pi-port distribution artifact.
+"""Stage and archive one installable typo distribution artifact.
 
 Usage:
   python3 scripts/package_distribution.py \
-    --binary target/release/pi-port --target aarch64-apple-darwin \
+    --binary target/release/typo --target aarch64-apple-darwin \
     --pinned-coding-agent /path/to/pi-v1.0.0/packages/coding-agent \
     --pinned-root /path/to/pi-v1.0.0 --out-dir dist
 
 The staged layout is the one `src/package_docs.rs` discovers:
-  <name>/bin/pi-port[.exe]  <name>/README.md  <name>/docs/  <name>/examples/
-  <name>/LICENSE  <name>/LICENSE.pi  <name>/NOTICE  <name>/README.pi-port.md
+  <name>/bin/typo[.exe]  <name>/README.md  <name>/docs/  <name>/examples/
+  <name>/LICENSE  <name>/LICENSE.pi  <name>/NOTICE  <name>/README.typo.md
 Archives are reproducible: sorted entries, pinned mtime/uid/gid, and the
 archive's own SHA-256 is written to <archive>.sha256 plus a JSON manifest.
 No network, no build: the caller supplies an already-built release binary.
@@ -53,14 +53,14 @@ def check_pinned(coding_agent, pinned_root):
 
 def notice_text(version, target):
     return (
-        f"pi-port {version} ({target})\n"
-        "pi-port is an independent Rust project owned by dennisonbertram (MIT, LICENSE).\n"
+        f"typo {version} ({target})\n"
+        "typo is an independent Rust project owned by dennisonbertram (MIT, LICENSE).\n"
         "The README.md, CHANGELOG.md, docs/, and examples/ in this archive are from\n"
         "Pi 1.0.0 (MIT, Mario Zechner and the Pi contributors, LICENSE.pi):\n"
         "https://github.com/earendil-works/pi/tree/v1.0.0\n"
         "Embedded extension helpers include Pi code (LICENSE.pi), TypeBox (LICENSE.typebox),\n"
         "and partial-json (LICENSE.partial-json).\n"
-        "Project README is shipped as README.pi-port.md so the prompt-advertised\n"
+        "Project README is shipped as README.typo.md so the prompt-advertised\n"
         "README.md resolves to the Pi documentation the model is told to read.\n")
 
 def stage(binary, name, target, coding_agent, pinned_root, root, out_dir):
@@ -68,7 +68,7 @@ def stage(binary, name, target, coding_agent, pinned_root, root, out_dir):
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     (stage_dir / "bin").mkdir(parents=True)
-    exe = "pi-port.exe" if target.endswith("windows-gnu") or "windows" in target else "pi-port"
+    exe = "typo.exe" if target.endswith("windows-gnu") or "windows" in target else "typo"
     dest = stage_dir / "bin" / exe
     shutil.copy2(binary, dest)
     if os.name != "nt":
@@ -83,9 +83,9 @@ def stage(binary, name, target, coding_agent, pinned_root, root, out_dir):
     shutil.copy2(root / "vendor/typebox/LICENSE", stage_dir / "LICENSE.typebox")
     upstream_license = (pinned_root / "LICENSE") if pinned_root else (coding_agent / "../../LICENSE")
     shutil.copy2(upstream_license, stage_dir / "LICENSE.pi")
-    shutil.copy2(root / "README.md", stage_dir / "README.pi-port.md")
+    shutil.copy2(root / "README.md", stage_dir / "README.typo.md")
     if (root / "CHANGELOG.md").is_file():
-        shutil.copy2(root / "CHANGELOG.md", stage_dir / "CHANGELOG.pi-port.md")
+        shutil.copy2(root / "CHANGELOG.md", stage_dir / "CHANGELOG.typo.md")
     (stage_dir / "NOTICE").write_text(notice_text(cargo_version(root), target), encoding="utf-8")
     missing = [p for p in ADVERTISED if not (stage_dir / p).exists()]
     if missing:
@@ -107,7 +107,7 @@ def write_archive(stage_dir, name, target, out_dir):
                 arc = (Path(name) / path.relative_to(stage_dir)).as_posix()
                 info = zipfile.ZipInfo(arc, date_time=(2000, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = (0o755 if path.name.startswith("pi-port") else 0o644) << 16
+                info.external_attr = (0o755 if path.name.startswith("typo") else 0o644) << 16
                 z.writestr(info, path.read_bytes())
     else:
         import gzip
@@ -120,7 +120,7 @@ def write_archive(stage_dir, name, target, out_dir):
                 data = path.read_bytes()
                 info.size, info.mtime, info.uid, info.gid = len(data), EPOCH, 0, 0
                 info.uname = info.gname = ""
-                info.mode = 0o755 if path.name.startswith("pi-port") else 0o644
+                info.mode = 0o755 if path.name.startswith("typo") else 0o644
                 import io; t.addfile(info, io.BytesIO(data))
     return archive
 
@@ -144,14 +144,14 @@ def main():
         raise SystemExit(f"binary not found: {args.binary}")
     check_pinned(args.pinned_coding_agent, args.pinned_root)
     version = cargo_version(root)
-    name = f"pi-port-{version}-{args.target}"
+    name = f"typo-{version}-{args.target}"
     stage_dir = stage(args.binary, name, args.target, args.pinned_coding_agent,
                       args.pinned_root, root, out)
     archive = write_archive(stage_dir, name, args.target, out)
     digest = sha256_file(archive)
     (out / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
     manifest = {"name": name, "version": version, "target": args.target,
-                "binary": "bin/pi-port.exe" if "windows" in args.target else "bin/pi-port",
+                "binary": "bin/typo.exe" if "windows" in args.target else "bin/typo",
                 "archive": archive.name, "sha256": digest,
                 "size_bytes": archive.stat().st_size,
                 "source_revision": args.source_revision,

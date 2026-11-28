@@ -3,7 +3,7 @@ use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 #[test]
 fn openrouter_tool_round_trip() {
-    let dir = std::env::temp_dir().join(format!("pi-port-round-trip-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("typo-round-trip-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let curl = dir.join("curl");
     fs::write(&curl,r#"#!/bin/sh
@@ -17,7 +17,7 @@ else
 fi
 "#).unwrap();
     fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let result = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args([
             "-p",
             "--provider",
@@ -64,7 +64,7 @@ fi
 #[test]
 fn attachments_and_stdin_only_accompany_the_first_turn() {
     use std::{io::Write, process::Stdio};
-    let dir = std::env::temp_dir().join(format!("pi-port-multiple-turns-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("typo-multiple-turns-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("notes"), b"\xef\xbb\xbfnotes").unwrap();
     fs::write(dir.join("empty"), []).unwrap();
@@ -99,7 +99,7 @@ printf 'data: {"choices":[{"delta":{"content":"%s"},"finish_reason":"stop"}]}\n\
     )
     .unwrap();
     fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args([
             "-p",
             "--model",

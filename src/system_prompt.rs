@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const DEFAULT_PREAMBLE: &str = "You are an expert coding assistant operating inside pi-port, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.";
+pub(crate) const DEFAULT_PREAMBLE: &str = "You are an expert coding assistant operating inside Typo, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.";
 
 fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')

@@ -171,7 +171,7 @@ for mode in ("regular", "fullscreen"):
             expect(b"\x1b[7m \x1b[0m")
             submit('!for ((n=1; n<=2005; n++)); do printf "line-%d\\n" "$n"; done')
             expect(b"Output truncated. Full output: ")
-            full_output, = root.glob("pi-port-bash-*.log")
+            full_output, = root.glob("typo-bash-*.log")
             expect(str(full_output).encode())
             assert full_output.read_text().splitlines() == [f"line-{n}" for n in range(1, 2006)]
             expect(b"\x1b[7m \x1b[0m")

@@ -23,7 +23,7 @@ impl Profile {
         fs::write(self.agent().join(name), contents).unwrap();
     }
     fn run_with(&self, args: &[&str], env: &[(&str, &str)], code: i32) -> (String, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_typo"));
         command
             .args(args)
             .env_clear()
@@ -515,7 +515,7 @@ printf '%s\n200' '{{"access_token":"{token}","refresh_token":"rotated","expires_
 #[test]
 fn legacy_migration_spreads_strings_and_arrays_like_javascript() {
     let startup = |p: &Profile| {
-        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--help", "--offline"])
             .env_clear()
             .env("HOME", &p.0)

@@ -1,13 +1,14 @@
-pi-port — Rust coding assistant by dennisonbertram, based on Pi 1.0
+typo — Fast, standalone Rust coding-agent harness by dennisonbertram
+(originally based on Pi 1.0 as a port to Rust)
 
-Usage: pi-port [options] [@file ...] [message ...]
-       pi-port --export session.jsonl [output.html]
-       pi-port auth --help
-       pi-port mcp --help
-       pi-port install|remove|list|update --help
-       pi-port config [-l] [--approve|--no-approve]
+Usage: typo [options] [@file ...] [message ...]
+       typo --export session.jsonl [output.html]
+       typo auth --help
+       typo mcp --help
+       typo install|remove|list|update --help
+       typo config [-l] [--approve|--no-approve]
 
-Start an interactive conversation by running pi-port in a terminal. Each message
+Start an interactive conversation by running typo in a terminal. Each message
 argument starts a turn. Piped text and @file attachments go into the first turn.
 
 Output
@@ -17,7 +18,7 @@ Output
       --verbose               Show expanded startup details in the terminal
       --offline               Skip startup network checks and use installed packages
   -h, --help                  Show this help
-  -v, --version               Show the pi-port version
+  -v, --version               Show the typo version
 
 Models
       --provider NAME         Choose the model provider
@@ -63,10 +64,12 @@ Tools and instructions
       --                      Treat the remaining arguments as messages or @files
 
 Examples
-  pi-port -p --provider openrouter --model openai/gpt-4o-mini 'Explain this repo'
-  pi-port --mode json --no-session @README.md 'Summarize the setup steps'
-  pi-port --mode rpc
-  pi-port --continue -p
+  typo -p --provider openrouter --model openai/gpt-4o-mini 'Explain this repo'
+  typo --mode json --no-session @README.md 'Summarize the setup steps'
+  typo --mode rpc
+  typo --continue -p
 
-Set OPENROUTER_API_KEY for OpenRouter. PI_CODING_AGENT_DIR selects the agent
-configuration directory. PI_CODING_AGENT_SESSION_DIR selects session storage.
+Set OPENROUTER_API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY).
+TYPO_AGENT_DIR selects the agent configuration directory (defaults to ~/.typo/agent;
+falls back to PI_CODING_AGENT_DIR). TYPO_SESSION_DIR selects session storage
+(falls back to PI_CODING_AGENT_SESSION_DIR).

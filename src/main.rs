@@ -134,7 +134,7 @@ mod session_picker {
                 if trusted { "trusted" } else { "untrusted" }
             );
         }
-        eprintln!("Trust allows pi-port to load project settings and execute project extensions.");
+        eprintln!("Trust allows typo to load project settings and execute project extensions.");
         let mut options = vec![(Some(cwd.as_path()), true, "Trust".to_owned())];
         if let Some(parent) = cwd.parent() {
             options.push((
@@ -265,7 +265,7 @@ mod session_picker {
         choose("Select model", labels, &indices, current, true)
     }
     pub fn select(
-        args: &pi_port::Args,
+        args: &typo::Args,
         _: Option<&mut crate::agent::Agent>,
     ) -> Result<Option<std::path::PathBuf>, crate::Error> {
         let scope = ["Current folder".into(), "All folders".into()];
@@ -372,7 +372,7 @@ mod windows_console;
 #[cfg(any(unix, windows))]
 mod working_indicator;
 mod wrap;
-use pi_port::{Args, parse_args};
+use typo::{Args, parse_args};
 use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
 
@@ -403,7 +403,7 @@ fn run(mut args: Args) -> Result<(), Error> {
     }
     session::Session::validate(&args).map_err(|error| format!("Error: {error}"))?;
     if let Some(name) = &args.name
-        && pi_port::normalize_session_name(name).is_none()
+        && typo::normalize_session_name(name).is_none()
     {
         return Err("Error: --name requires a non-empty value".into());
     }
@@ -453,7 +453,7 @@ fn run(mut args: Args) -> Result<(), Error> {
     }
     let (file_text, mut images) = input::attachments(&args.file_args)?;
     let prompts = input::prompts(
-        String::from_utf8_lossy(&stdin).trim_matches(pi_port::ecmascript_whitespace),
+        String::from_utf8_lossy(&stdin).trim_matches(typo::ecmascript_whitespace),
         &file_text,
         std::mem::take(&mut args.messages),
     );

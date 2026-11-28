@@ -229,13 +229,13 @@ pub(crate) fn js_number(value: &Value) -> f64 {
     if value.is_object() {
         f64::NAN
     } else if value.is_array() {
-        pi_port::js_number_text(&js_string(value))
+        typo::js_number_text(&js_string(value))
     } else if value.is_null() || value == false {
         0.0
     } else if value == true {
         1.0
     } else if let Some(text) = value.as_str() {
-        pi_port::js_number_text(text)
+        typo::js_number_text(text)
     } else {
         value.as_f64().unwrap_or(f64::NAN)
     }

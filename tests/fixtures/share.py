@@ -23,7 +23,7 @@ p=pathlib.Path(os.environ["HOME"])
 if sys.argv[1:]==["auth","status"]: sys.exit(0)
 assert sys.argv[1:4]==["gist","create","--public=false"]
 file=pathlib.Path(sys.argv[4])
-assert file.name=="session.html" and "pi-port by dennisonbertram" in file.read_text()
+assert file.name=="session.html" and "typo by dennisonbertram" in file.read_text()
 (p/"gist-path").write_text(str(file.parent))
 if (p/"cancel").exists(): time.sleep(30)
 print("https://gist.github.com/fixture/id123")

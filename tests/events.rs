@@ -30,7 +30,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new(label: &str, script: &str) -> Self {
         let dir =
-            std::env::temp_dir().join(format!("pi-port-events-{label}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("typo-events-{label}-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("curl");
         fs::write(&path, script).unwrap();
@@ -45,7 +45,7 @@ impl Fixture {
         std::os::unix::fs::symlink(node, self.0.join("node")).unwrap();
     }
     fn command(&self) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_typo"));
         c.args([
             "--mode",
             "json",
@@ -1662,7 +1662,7 @@ fi
     );
     fs::create_dir(f.0.join("transcripts")).unwrap();
     let run = |prompt: &str| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .args([
                 "--mode",
                 "json",
@@ -5166,7 +5166,7 @@ esac
 "#,
     );
     fs::write(f.0.join("auth.json"), r#"{"cloudflare-workers-ai":{"type":"api_key","env":{"CLOUDFLARE_ACCOUNT_ID":"worker-account"}},"cloudflare-ai-gateway":{"type":"api_key","key":"gateway-fixture","env":{"CLOUDFLARE_ACCOUNT_ID":"stored-account"}}}"#).unwrap();
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"));
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_typo"));
     command
         .env("PI_CODING_AGENT_DIR", &f.0)
         .env("CLOUDFLARE_API_KEY", "ambient-key")
@@ -5811,7 +5811,7 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
 }});
 "#).unwrap();
     for (mode, flags) in [("print", vec!["-p"]), ("json", vec!["--mode", "json"])] {
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .env_clear()
             .env("HOME", &f.0)
             .env("PI_CODING_AGENT_DIR", &f.0)
@@ -5878,7 +5878,7 @@ export default pi => pi.registerCommand("inspect", {handler:(args,{sessionManage
 "#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .env_clear()
         .env("HOME", &f.0)
         .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
@@ -5981,7 +5981,7 @@ export default pi=>{
     )
     .unwrap();
     let run = |command: &str, output: &str| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .env_clear()
             .env("HOME", &f.0)
             .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
@@ -6181,7 +6181,7 @@ export default pi=>{
     )
     .unwrap();
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .env_clear()
             .env("HOME", &f.0)
             .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
@@ -8057,7 +8057,7 @@ printf 'HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"mess
     )
     .unwrap();
     let run = |vars: &[(&str, &str)]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
             .env_clear()
             .env("HOME", &f.0)
             .env("PI_CODING_AGENT_DIR", &f.0)
@@ -8492,7 +8492,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"stop","delta":{"content":"c
 "#,
     );
     fs::write(fixture.0.join("auth.json"),r#"{"github-copilot":{"type":"oauth","access":"tid=fixture;proxy-ep=proxy.business.example;","expires":9999999999999,"refresh":"fixture","availableModelIds":["gemini-3.5-flash"]}}"#).unwrap();
-    let list = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let list = Command::new(env!("CARGO_BIN_EXE_typo"))
         .env_clear()
         .env("HOME", &fixture.0)
         .env("PI_CODING_AGENT_DIR", &fixture.0)
@@ -8636,7 +8636,7 @@ fn native_http_idle_deadlines_distinguish_progress_stalls_and_abort() {
     let status = std::process::Command::new("python3")
         .args([
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/http_idle.py"),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
         .unwrap();
@@ -8996,7 +8996,7 @@ export default pi => {
     }
 };
 "#).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let result = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args([
             "--mode",
             "json",
@@ -9103,7 +9103,7 @@ export default function(pi) {
     fs::write(f.0.join("models.json"),r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
     fs::create_dir(f.0.join("work")).unwrap();
     let run = |message: &str| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .env_clear()
             .env("HOME", &f.0)
             .env("PI_CODING_AGENT_DIR", &f.0)
@@ -9209,7 +9209,7 @@ export default function(pi) {{
     .unwrap();
     fs::write(f.0.join("models.json"),r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
     fs::create_dir(f.0.join("work")).unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
     cmd.env_clear()
         .env("HOME", &f.0)
         .env("PI_CODING_AGENT_DIR", &f.0)
@@ -9228,7 +9228,7 @@ export default function(pi) {{
     let seed = cmd.arg("seed fixture history").output().unwrap();
     assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
     // The seed run already consumed its argument; rebuild for the real run.
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
     cmd.env_clear()
         .env("HOME", &f.0)
         .env("PI_CODING_AGENT_DIR", &f.0)
@@ -9361,7 +9361,7 @@ export default function(pi) {
 "#).unwrap();
     fs::write(f.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
     fs::create_dir(f.0.join("work")).unwrap();
-    let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_pi-port")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).output().unwrap();
+    let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_typo")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).output().unwrap();
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = run("seed fixture history");
     assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
@@ -9425,7 +9425,7 @@ export default function(pi) {
 "#).unwrap();
     fs::write(f.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
     fs::create_dir(f.0.join("work")).unwrap();
-    let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_pi-port")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output().unwrap();
+    let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_typo")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output().unwrap();
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = run("seed fixture history");
     assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
@@ -9433,7 +9433,7 @@ export default function(pi) {
         let _ = fs::remove_file(f.0.join(path));
     }
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", "original RPC prompt"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", "original RPC prompt"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
     let mut boundaries = Vec::new();
     let mut released_hook = false;
@@ -9548,7 +9548,7 @@ export default function(pi) {{
     fs::write(f.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":20000,"maxTokens":1024}]}}}"#).unwrap();
     fs::create_dir(f.0.join("work")).unwrap();
     let run = |msg: &str| {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .env_clear()
             .env("HOME", &f.0)
             .env("PI_CODING_AGENT_DIR", &f.0)
@@ -9576,7 +9576,7 @@ export default function(pi) {{
         fs::write(f.0.join("hold-turn"), "").unwrap();
     }
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
         .env_clear()
         .env("HOME", &f.0)
         .env("PI_CODING_AGENT_DIR", &f.0)

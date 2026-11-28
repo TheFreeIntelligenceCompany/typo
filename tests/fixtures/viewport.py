@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as tmp:
             os.write(master,keys)
         screen=collect_redraw()
         rows=screen.split(b"\x1b[H\x1b[2J")[-1]
-        assert (b"pi-port 0." in rows) == header, rows
+        assert (b"typo 0." in rows) == header, rows
         assert f"row-{first:02}".encode() in rows and f"row-{last:02}".encode() in rows,rows
         if first: assert f"row-{first-1:02}".encode() not in rows,rows
         if last<17: assert f"row-{last+1:02}".encode() not in rows,rows

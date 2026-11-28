@@ -1,4 +1,4 @@
-//! Command-line argument parsing used by the `pi-port` binary.
+//! Command-line argument parsing used by the `typo` binary.
 //!
 //! Pi 1.0.0's SDK (`createAgentSession`, `AgentSession`, session/model
 //! managers) is an in-process TypeScript API. This crate is not a drop-in

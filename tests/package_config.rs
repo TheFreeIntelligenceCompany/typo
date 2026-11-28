@@ -2,7 +2,7 @@ use std::process::Command;
 
 #[test]
 fn config_help_and_errors_follow_the_subcommand_parser() {
-    let bin = env!("CARGO_BIN_EXE_pi-port");
+    let bin = env!("CARGO_BIN_EXE_typo");
     for (args, ok, message) in [
         (vec!["config", "--unknown", "-h"], true, "Press Tab"),
         (
@@ -49,7 +49,7 @@ fn config_toggles_package_and_discovered_resources_across_scopes() {
         .args([
             "-c",
             include_str!("fixtures/package_config.py"),
-            env!("CARGO_BIN_EXE_pi-port"),
+            env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
         .unwrap();

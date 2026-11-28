@@ -488,7 +488,7 @@ fn wrap_single_line(line: &str, width: usize) -> Vec<String> {
     for token in tokens {
         let token_width = crate::width::visible_width(&token);
         let is_whitespace = token
-            .trim_matches(pi_port::ecmascript_whitespace)
+            .trim_matches(typo::ecmascript_whitespace)
             .is_empty();
 
         // Token itself is too long - break it character by character.
@@ -507,7 +507,7 @@ fn wrap_single_line(line: &str, width: usize) -> Vec<String> {
 
         if current_visible_length + token_width > width && current_visible_length > 0 {
             let mut line_to_wrap = current_line
-                .trim_end_matches(pi_port::ecmascript_whitespace)
+                .trim_end_matches(typo::ecmascript_whitespace)
                 .to_owned();
             line_to_wrap.push_str(&tracker.line_end_reset());
             wrapped.push(line_to_wrap);
@@ -538,7 +538,7 @@ fn wrap_single_line(line: &str, width: usize) -> Vec<String> {
     wrapped
         .into_iter()
         .map(|line| {
-            line.trim_end_matches(pi_port::ecmascript_whitespace)
+            line.trim_end_matches(typo::ecmascript_whitespace)
                 .to_owned()
         })
         .collect()

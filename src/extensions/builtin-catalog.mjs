@@ -85,14 +85,14 @@ function allModelsOf(provider, types = TYPES) {
 }
 
 function registryChat(name, model, context, options) {
-    return globalThis[Symbol.for("pi-port.registry-chat")]?.(name, model, context, options, true);
+    return globalThis[Symbol.for("typo.registry-chat")]?.(name, model, context, options, true);
 }
 
 // Native one-shot operations (images, classifiers, OAuth refresh). The request
 // itself stays in Rust so catalog callbacks and the CLI share transports.
 function nativeOperation(name, model, context, options) {
-    const operation = globalThis[Symbol.for("pi-port.registry-operation")];
-    if (!operation) throw new Error("The pi-port extension host does not expose model operations");
+    const operation = globalThis[Symbol.for("typo.registry-operation")];
+    if (!operation) throw new Error("The typo extension host does not expose model operations");
     return operation(name, model, context, options);
 }
 

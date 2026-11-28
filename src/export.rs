@@ -46,7 +46,7 @@ fn publish(
     }
     let mut random = [0; 16];
     getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
-    let tmp = path.with_file_name(format!(".pi-port-{:032x}.tmp", u128::from_be_bytes(random)));
+    let tmp = path.with_file_name(format!(".typo-{:032x}.tmp", u128::from_be_bytes(random)));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -72,7 +72,7 @@ pub(crate) type ThemeFiles = std::collections::BTreeMap<String, PathBuf>;
 
 pub(crate) fn theme_files(
     resources: &crate::resources::Resources,
-    args: &pi_port::Args,
+    args: &typo::Args,
 ) -> ThemeFiles {
     let mut files = ThemeFiles::new();
     for root in crate::resource_paths::roots(resources, "themes", args.no_themes, &args.theme) {
@@ -174,7 +174,7 @@ pub(crate) fn discovered_themes(path: &Path) -> Vec<(String, PathBuf, Value)> {
 
 pub(crate) fn extension_themes(
     resources: &crate::resources::Resources,
-    args: &pi_port::Args,
+    args: &typo::Args,
 ) -> Value {
     let files = theme_files(resources, args);
     let terminal = std::env::var("COLORFGBG").ok();
@@ -215,7 +215,7 @@ pub(crate) fn extension_themes(
     themes
 }
 
-pub fn file(input: &str, output: Option<&str>, args: &pi_port::Args) -> Result<PathBuf, Error> {
+pub fn file(input: &str, output: Option<&str>, args: &typo::Args) -> Result<PathBuf, Error> {
     let path = resolve(input)?;
     if !path.exists() {
         return Err(format!("File not found: {}", path.display()).into());
@@ -536,7 +536,7 @@ pub fn html(
             remaining = after;
         }
         out.write_all(remaining.as_bytes())?;
-        out.write_all(b"\n<!-- pi-port by dennisonbertram. Viewer from Pi v1.0.0.\n")?;
+        out.write_all(b"\n<!-- typo by dennisonbertram. Viewer from Pi v1.0.0.\n")?;
         for license in [
             include_str!("../tests/reference/LICENSE"),
             include_str!("../assets/export/vendor/marked.LICENSE"),

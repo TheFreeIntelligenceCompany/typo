@@ -28,7 +28,7 @@ function addUsageToTotals(totals, usage) {
 }
 
 // host:theme
-var { theme } = globalThis[/* @__PURE__ */ Symbol.for("pi-port.extension-themes")];
+var { theme } = globalThis[/* @__PURE__ */ Symbol.for("typo.extension-themes")];
 
 // packages/coding-agent/src/modes/interactive/components/footer.ts
 function sanitizeStatusText(text) {

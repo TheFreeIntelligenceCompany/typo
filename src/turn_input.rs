@@ -499,7 +499,7 @@ impl LiveTurn {
 }
 
 pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
-    if current.trim_matches(pi_port::ecmascript_whitespace).is_empty() {
+    if current.trim_matches(typo::ecmascript_whitespace).is_empty() {
         queued
     } else {
         format!("{queued}\n\n{current}")

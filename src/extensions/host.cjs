@@ -49,7 +49,7 @@ function updateEmbeddedWorking(state) {
     }
     scheduleWidgets();
 }
-const nativeEditorInput=Symbol.for("pi-port.native-editor-input");
+const nativeEditorInput=Symbol.for("typo.native-editor-input");
 function replaceEditor(factory,data) {
     resizeWidgets(data.terminalSize?.columns,data.terminalSize?.rows);
     const text=editorComponent?.getText() ?? (data.editorDraft ? data.editorDraft.before+data.editorDraft.after : "");
@@ -784,7 +784,7 @@ export default exports_value;
             findEnvKeys, getEnvApiKey, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV,
             ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_ORGANIZATION_ID_ENV, ANTHROPIC_SERVICE_ACCOUNT_ID_ENV,
             ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, ANTHROPIC_WORKSPACE_ID_ENV}
-            = globalThis[Symbol.for("pi-port.builtin-catalog")];
+            = globalThis[Symbol.for("typo.builtin-catalog")];
         export function StringEnum(values, options) {
             return Type.Unsafe({type:"string", enum:values,
                 ...(options?.description && {description:options.description}),
@@ -829,11 +829,11 @@ export default exports_value;
         // Faux provider, adapted from Pi 1.0.0 packages/ai/src/providers/faux.ts (MIT).
         // Public registration, model catalog and JavaScript response factories
         // live here; streaming, usage estimates and the prompt cache run in the
-        // Rust production bridge through pi-port.faux-rpc.
-        const fauxRequest = globalThis[Symbol.for("pi-port.faux-rpc")];
+        // Rust production bridge through typo.faux-rpc.
+        const fauxRequest = globalThis[Symbol.for("typo.faux-rpc")];
         function requireFauxBridge() {
             if (typeof fauxRequest !== "function")
-                throw new Error("pi-port faux provider bridge is unavailable");
+                throw new Error("typo faux provider bridge is unavailable");
             return fauxRequest;
         }
         function fauxRandomId(prefix) {
@@ -1301,7 +1301,7 @@ export default exports_value;
         export async function generateImagesOpenRouter(model, context, options) {
             const timestamp = Date.now();
             try {
-                return await globalThis[Symbol.for("pi-port.registry-operation")]("models.generateImages", model, context, options);
+                return await globalThis[Symbol.for("typo.registry-operation")]("models.generateImages", model, context, options);
             } catch (error) {
                 return {api:model.api, provider:model.provider, model:model.id, output:[], timestamp,
                     stopReason:options?.signal?.aborted ? "aborted" : "error",
@@ -1312,10 +1312,10 @@ export default exports_value;
             registerImagesApiProvider({api:"openrouter-images", generateImages:generateImagesOpenRouter});
         }
         registerBuiltInImagesApiProviders();
-        const hostRegistryChat = globalThis[Symbol.for("pi-port.registry-chat")];
+        const hostRegistryChat = globalThis[Symbol.for("typo.registry-chat")];
         function hostStream(simple, model, context, options) {
             if (typeof hostRegistryChat !== "function")
-                throw new Error("pi-port provider streaming is only available inside the extension host");
+                throw new Error("typo provider streaming is only available inside the extension host");
             return hostRegistryChat(simple ? "models.streamSimple" : "models.stream", model, context, options, true);
         }
         function builtinApi(api) {
@@ -1388,7 +1388,7 @@ export default exports_value;
             const hasKey = typeof options?.apiKey === "string" && options.apiKey.trim().length > 0;
             if (model.provider.startsWith("cloudflare-") && provider === builtinApiProviderInstances.get(model.api)
                     && !hasKey && typeof options?.headers?.["cf-aig-authorization"] !== "string") {
-                const catalog = globalThis[Symbol.for("pi-port.builtin-catalog")];
+                const catalog = globalThis[Symbol.for("typo.builtin-catalog")];
                 if (catalog.builtinModelsOfType("chat", model.provider).some(item => item.api === model.api)) {
                     compatModels ??= catalog.builtinModels();
                     return compatModels[method](model, transcript, options);
@@ -1418,7 +1418,7 @@ export default exports_value;
     const providersAll = `
         // The pinned built-in package catalog, independent of the runtime model
         // registry: extension providers and virtual models never appear here.
-        const builtin = globalThis[Symbol.for("pi-port.builtin-catalog")];
+        const builtin = globalThis[Symbol.for("typo.builtin-catalog")];
         const requireBuiltin = () => {
             if (!builtin) throw new Error("built-in package catalog is unavailable");
             return builtin;
@@ -1442,7 +1442,7 @@ export default exports_value;
     // the last snapshot; the stream pair is the same compat facade the root
     // entrypoint exports.
     const codexResponsesApi = `
-        const debug = globalThis[Symbol.for("pi-port.codex-websocket-debug")];
+        const debug = globalThis[Symbol.for("typo.codex-websocket-debug")];
         export {
             streamOpenAICodexResponses as stream,
             streamSimpleOpenAICodexResponses as streamSimple,
@@ -1468,14 +1468,14 @@ export default exports_value;
         ["@earendil-works/pi-tui", tuiExports],
         ["@earendil-works/pi-agent-core", request.agentCore],
         ["@mariozechner/pi-agent-core", `export * from "@earendil-works/pi-agent-core";`],
-        ["pi-port:footer-component", request.footerComponent],
+        ["typo:footer-component", request.footerComponent],
         ["@earendil-works/pi-coding-agent", `
-            export {FooterComponent} from "pi-port:footer-component";
-            export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
-            export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
-            const coreApi=globalThis[Symbol.for("pi-port.core-api")];
-            const packageManager=globalThis[Symbol.for("pi-port.package-manager")];
-            const resourceLoader=globalThis[Symbol.for("pi-port.resource-loader")];
+            export {FooterComponent} from "typo:footer-component";
+            export const {Theme,theme}=globalThis[Symbol.for("typo.extension-themes")];
+            export const {CustomEditor}=globalThis[Symbol.for("typo.editor-components")];
+            const coreApi=globalThis[Symbol.for("typo.core-api")];
+            const packageManager=globalThis[Symbol.for("typo.package-manager")];
+            const resourceLoader=globalThis[Symbol.for("typo.resource-loader")];
             export const DefaultPackageManager=packageManager.DefaultPackageManager;
             export const {
                 DefaultResourceLoader, ExtensionRunner,
@@ -1537,7 +1537,7 @@ export default exports_value;
                     const label = process.platform === "darwin" && part.toLowerCase() === "alt" ? "option" : part;
                     return capitalize ? label.charAt(0).toUpperCase() + label.slice(1) : label;
                 }).join("+")).join("/");
-            const boundKeys = action => globalThis[Symbol.for("pi-port.select-keybindings")].getKeys(action).join("/");
+            const boundKeys = action => globalThis[Symbol.for("typo.select-keybindings")].getKeys(action).join("/");
             export const keyText = action => formatKeyText(boundKeys(action));
             export const keyDisplayText = action => formatKeyText(boundKeys(action), true);
             export const keyHint = (action, description) => theme.fg("dim", keyText(action)) + theme.fg("muted", " " + description);
@@ -1563,7 +1563,7 @@ export default exports_value;
         ["@earendil-works/pi-ai/api/llama-cpp-classify",
             `export const {answerFromProbabilities, classify, labelProbabilities,
                 llamaServerRoot, peakConfidence, renderQuestion}
-                = globalThis[Symbol.for("pi-port.llama-classify")];`],
+                = globalThis[Symbol.for("typo.llama-classify")];`],
         ["@mariozechner/pi-ai/api/llama-cpp-classify",
             `export * from "@earendil-works/pi-ai/api/llama-cpp-classify";`],
         ["@earendil-works/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
@@ -2786,12 +2786,12 @@ function ensureManagedTool(name) {
         write(JSON.stringify({requestId,ensureTool:{id,name}})+"\n");
     });
 }
-globalThis[Symbol.for("pi-port.managed-tools")] = {ensure:ensureManagedTool};
+globalThis[Symbol.for("typo.managed-tools")] = {ensure:ensureManagedTool};
 // The public Codex WebSocket debug accessors are synchronous, so the host keeps
 // the most recent counters published by the native transport. Reset and close
 // have side effects that only Rust can perform and are forwarded.
 const codexWebSocketDebugStats = new Map();
-globalThis[Symbol.for("pi-port.codex-websocket-debug")] = {
+globalThis[Symbol.for("typo.codex-websocket-debug")] = {
     get(sessionId) {
         if (typeof sessionId !== "string" || !sessionId) return undefined;
         const stats = codexWebSocketDebugStats.get(sessionId);
@@ -2912,43 +2912,43 @@ function mcpServerApi(path, local) {
 
 async function initialize(request) {
     if (request.terminalCapabilities) {
-        globalThis[Symbol.for("pi-port.terminal-capabilities")] = request.terminalCapabilities;
+        globalThis[Symbol.for("typo.terminal-capabilities")] = request.terminalCapabilities;
     }
-    if (request.agentDir) globalThis[Symbol.for("pi-port.agent-dir")]=request.agentDir;
+    if (request.agentDir) globalThis[Symbol.for("typo.agent-dir")]=request.agentDir;
     if (!modulesInstalled) {
         const sources = require("node:zlib").inflateRawSync(Buffer.from(request.modules, "base64"));
         Object.assign(request, JSON.parse(sources.toString("utf8")));
         themeApi=await import("data:text/javascript;base64,"+Buffer.from(request.themeApi).toString("base64"));
-        globalThis[Symbol.for("pi-port.extension-themes")]=themeApi;
+        globalThis[Symbol.for("typo.extension-themes")]=themeApi;
         const coreApi=await import("data:text/javascript;base64,"+Buffer.from(request.coreApi).toString("base64"));
-        globalThis[Symbol.for("pi-port.core-api")]=coreApi;
+        globalThis[Symbol.for("typo.core-api")]=coreApi;
         const packageManager=await import("data:text/javascript;base64,"+Buffer.from(request.packageManager).toString("base64"));
-        globalThis[Symbol.for("pi-port.package-manager")]=packageManager;
+        globalThis[Symbol.for("typo.package-manager")]=packageManager;
         const resourceLoader=await import("data:text/javascript;base64,"+Buffer.from(request.resourceLoader).toString("base64"));
-        globalThis[Symbol.for("pi-port.resource-loader")]=resourceLoader;
+        globalThis[Symbol.for("typo.resource-loader")]=resourceLoader;
         const transcriptUrl="data:text/javascript;base64,"+Buffer.from(request.transcriptHelpers).toString("base64");
         transcriptApi=await import(transcriptUrl);
         modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));
         validationUrl="data:text/javascript;base64,"+Buffer.from(request.toolValidation).toString("base64");
         builtinCatalogApi=await import("data:text/javascript;base64,"+Buffer.from(request.builtinCatalog).toString("base64"));
-        globalThis[Symbol.for("pi-port.builtin-catalog")]=builtinCatalogApi;
-        globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
-        globalThis[Symbol.for("pi-port.faux-rpc")]=fauxRequest;
-        globalThis[Symbol.for("pi-port.registry-operation")] = (name, model, context, options) =>
+        globalThis[Symbol.for("typo.builtin-catalog")]=builtinCatalogApi;
+        globalThis[Symbol.for("typo.registry-chat")]=registryChat;
+        globalThis[Symbol.for("typo.faux-rpc")]=fauxRequest;
+        globalThis[Symbol.for("typo.registry-operation")] = (name, model, context, options) =>
             registryOperation(name, model, context, options, undefined, true);
         const llamaClassifyUrl = "data:text/javascript;base64," + Buffer.from(request.llamaClassify).toString("base64");
-        globalThis[Symbol.for("pi-port.llama-classify")] = await import(llamaClassifyUrl);
+        globalThis[Symbol.for("typo.llama-classify")] = await import(llamaClassifyUrl);
         const tuiUrl = "data:text/javascript;base64," + Buffer.from(request.renderComponents).toString("base64");
         installModuleHooks(request, transcriptUrl, tuiUrl);
         customUi=await import("data:text/javascript;base64,"+Buffer.from(request.customUi).toString("base64"));
         componentTools=await import(tuiUrl);
-        globalThis[Symbol.for("pi-port.editor-components")]=componentTools;
+        globalThis[Symbol.for("typo.editor-components")]=componentTools;
         modulesInstalled = true;
     }
     componentTools.setKittyProtocolActive(request.kittyProtocolActive === true);
     componentTools?.setHostTerminalCapabilities?.(request.terminalCapabilities);
     componentBindings=request.componentBindings;
-    globalThis[Symbol.for("pi-port.select-keybindings")] =
+    globalThis[Symbol.for("typo.select-keybindings")] =
         customUi.createKeybindings(componentBindings,componentTools.matchesKey);
     themeApi.configureThemes(request.themes,request.themeSetting,request.themeAssetsDir,(name,persist)=>{
         if (persist && runtimeState?.settings) {
@@ -4154,7 +4154,7 @@ async function handle(request) {
     }
     if (request.op === "add_themes") { themeApi.addThemes(request.themes); return; }
     if (request.op === "terminal_capabilities") {
-        globalThis[Symbol.for("pi-port.terminal-capabilities")] = request.capabilities;
+        globalThis[Symbol.for("typo.terminal-capabilities")] = request.capabilities;
         componentTools?.setHostTerminalCapabilities?.(request.capabilities);
         return;
     }

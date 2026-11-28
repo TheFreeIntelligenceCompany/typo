@@ -24,7 +24,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "pi-port-history-args-{}-{}",
+            "typo-history-args-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -55,7 +55,7 @@ fi
     }
 
     fn execute(&self, args: &[&str]) -> Vec<JsonValue> {
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
             .env(
                 "PATH",

@@ -558,7 +558,7 @@ function setHostTerminalCapabilities(capabilities) {
   });
 }
 
-const __piHostCapabilities = globalThis[Symbol.for("pi-port.terminal-capabilities")];
+const __piHostCapabilities = globalThis[Symbol.for("typo.terminal-capabilities")];
 if (__piHostCapabilities) setHostTerminalCapabilities(__piHostCapabilities);
 
 export {

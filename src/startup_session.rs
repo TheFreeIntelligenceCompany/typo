@@ -31,8 +31,14 @@ fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error>
         let configured = if let Some(dir) = args.session_dir.as_ref().filter(|dir| !dir.is_empty())
         {
             Some(dir.clone())
-        } else if let Ok(dir) = std::env::var("PI_CODING_AGENT_SESSION_DIR")
-            && !dir.is_empty()
+        } else if let Some(dir) = std::env::var("TYPO_SESSION_DIR")
+            .ok()
+            .filter(|dir| !dir.is_empty())
+            .or_else(|| {
+                std::env::var("PI_CODING_AGENT_SESSION_DIR")
+                    .ok()
+                    .filter(|dir| !dir.is_empty())
+            })
         {
             Some(dir)
         } else {
@@ -167,7 +173,7 @@ pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
         session
             .as_mut()
             .expect("initialized session")
-            .rename(pi_port::normalize_session_name(name).ok_or("Empty session name")?)?;
+            .rename(typo::normalize_session_name(name).ok_or("Empty session name")?)?;
     }
     resources::initialize_auth_storage();
     Agent::load_in(args, session, &runtime_cwd).map(Some)

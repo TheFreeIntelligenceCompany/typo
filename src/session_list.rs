@@ -1,6 +1,6 @@
 //! Read and sort session summaries for the terminal session selectors.
 use crate::{Error, session::Session};
-use pi_port::Args;
+use typo::Args;
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader},
@@ -113,6 +113,7 @@ pub(crate) fn scan(args: &Args, all: bool) -> Result<Vec<Item>, Error> {
 
 pub(crate) fn custom_directory(args: &Args) -> bool {
     args.session_dir.as_deref().is_some_and(|d| !d.is_empty())
+        || std::env::var_os("TYPO_SESSION_DIR").is_some_and(|d| !d.is_empty())
         || std::env::var_os("PI_CODING_AGENT_SESSION_DIR").is_some_and(|d| !d.is_empty())
 }
 

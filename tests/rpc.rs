@@ -48,7 +48,7 @@ impl Client {
         args: &[&str],
         authenticated: bool,
     ) -> Self {
-        let dir = std::env::temp_dir().join(format!("pi-port-rpc-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("typo-rpc-{label}-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("fixture-sessions")).unwrap();
         setup(&dir);
@@ -62,7 +62,7 @@ impl Client {
         };
         fs::write(&curl, script).unwrap();
         fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pi-port"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_typo"));
         command.env_clear();
         if authenticated {
             command.env("OPENROUTER_API_KEY", "dummy");
@@ -1202,12 +1202,12 @@ fn collect_until_id(c: &mut Client, id: &str) -> Vec<Value> {
 
 #[test]
 fn rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line() {
-    let dir = std::env::temp_dir().join(format!("pi-port-rpc-eof-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("typo-rpc-eof-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let script = format!("#!/bin/sh\nset -eu\ncat > request\n{ANSWER}\n");
     fs::write(dir.join("curl"), script).unwrap();
     fs::set_permissions(dir.join("curl"), fs::Permissions::from_mode(0o700)).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args([
             "--offline",
             "--mode",
@@ -2160,7 +2160,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert os.get_blocking(server.fileno())
             finally:
                 p.kill()
-"#, env!("CARGO_BIN_EXE_pi-port")]).status().unwrap();
+"#, env!("CARGO_BIN_EXE_typo")]).status().unwrap();
     assert!(status.success());
 }
 
@@ -3271,7 +3271,7 @@ printf 'data: {"error":{"message":"503 unavailable"}}\n\n'
     assert_eq!(persisted["retry"]["maxRetries"], 1);
     assert_eq!(persisted["other"], "keep");
 
-    let fresh = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let fresh = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["-p", "--no-session", "after restart"])
         .env("PI_CODING_AGENT_DIR", &client.dir)
         .env("OPENROUTER_API_KEY", "fixture")

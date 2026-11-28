@@ -9,7 +9,7 @@ impl Profile {
         Self(dir)
     }
     fn run(&self, args: &[&str], code: i32) -> (String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("auth")
             .args(args)
             .env_clear()
@@ -78,7 +78,7 @@ fn check_is_read_only_and_distinguishes_invalid_missing_and_unknown() {
     assert!(
         stdout.is_empty()
             && stderr.starts_with("Unknown option --credentails")
-            && stderr.contains("pi-port --help")
+            && stderr.contains("typo --help")
     );
     p.write("models.json", "{invalid");
     assert_eq!(
@@ -260,7 +260,7 @@ fn startup_consolidates_legacy_credentials_and_keeps_existing_auth() {
         r#"{"apiKeys":{"shared":"ignored","openai":"fixture-key","invalid":false},"theme":"dark"}"#,
     );
     let startup = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--help", "--offline"])
             .env("PI_CODING_AGENT_DIR", p.0.join("agent"))
             .current_dir(&p.0)
@@ -299,7 +299,7 @@ fn startup_initializes_private_empty_auth_storage() {
     let p = Profile::new("initialize");
     let agent = p.0.join("agent");
     let path = agent.join("auth.json");
-    let invalid_session = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let invalid_session = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--offline", "--mode", "rpc", "--session", "missing-session"])
         .env("PI_CODING_AGENT_DIR", &agent)
         .current_dir(&p.0)
@@ -309,7 +309,7 @@ fn startup_initializes_private_empty_auth_storage() {
     assert!(!path.exists());
 
     for args in [["--version", "--offline"], ["--help", "--offline"]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
             .env("PI_CODING_AGENT_DIR", &agent)
             .current_dir(&p.0)

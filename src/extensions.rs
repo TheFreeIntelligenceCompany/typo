@@ -5,7 +5,7 @@ mod custom_ui;
 pub(crate) mod oauth;
 use crate::{Error, events::Events, provider::Cancellation, resource_paths, resources::Resources};
 use json::{JsonValue as Value, object};
-use pi_port::Args;
+use typo::Args;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -2926,7 +2926,7 @@ impl Extensions {
             errors.push(format!("Error: Unknown {noun}: {}", unknown.join(", ")));
         }
         if load_failed {
-            errors.push("Hint: Start without extensions using \"pi-port -ne\".".into());
+            errors.push("Hint: Start without extensions using \"typo -ne\".".into());
         }
         if !errors.is_empty() {
             return Err(errors.join("\n").into());
@@ -3406,7 +3406,7 @@ mod upstream_suite_adapter {
     fn run_request(request: &Value) -> Result<Value, Error> {
         let cwd = request["cwd"].as_str().ok_or("Missing cwd")?;
         let load_only = request["mode"].as_str() == Some("load");
-        let args = pi_port::Args {
+        let args = typo::Args {
             extension: strings(&request["configured"]),
             no_extensions: load_only,
             project_trust_override: Some(true),

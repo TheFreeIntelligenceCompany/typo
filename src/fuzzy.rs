@@ -68,8 +68,8 @@ pub fn score_word(text: &str, word: &str) -> Option<i64> {
 /// with already-lowercased text to reproduce `fuzzyFilter`'s filtering.
 pub fn tokens(query: &str) -> Vec<String> {
     query
-        .trim_matches(pi_port::ecmascript_whitespace)
-        .split(|c: char| pi_port::ecmascript_whitespace(c) || c == '/')
+        .trim_matches(typo::ecmascript_whitespace)
+        .split(|c: char| typo::ecmascript_whitespace(c) || c == '/')
         .filter(|token| !token.is_empty())
         .map(str::to_lowercase)
         .collect()

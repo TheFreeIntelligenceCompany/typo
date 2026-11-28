@@ -1,5 +1,5 @@
 // Adapted from Pi v1.0.0 args.test.ts. See reference/LICENSE.
-use pi_port::{normalize_session_name, parse_args};
+use typo::{normalize_session_name, parse_args};
 #[test]
 fn parses_version_flag_1() {
     let a = parse_args(["--version"].map(str::to_owned));
@@ -664,7 +664,7 @@ fn empty_provider_and_model_values_are_treated_as_absent_for_truthiness_parity()
 #[test]
 fn help_and_version_are_available_without_provider_or_filesystem_setup() {
     let run = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
             .env_clear()
             .env("PI_CODING_AGENT_DIR", "/dev/null/unreadable")
@@ -694,7 +694,7 @@ fn help_and_version_are_available_without_provider_or_filesystem_setup() {
 
 #[test]
 fn startup_reports_all_argument_diagnostics_in_command_line_order() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--mode", "bogus", "--thinking", "wrong", "--name"])
         .output()
         .unwrap();
@@ -765,7 +765,7 @@ fn end_of_options_stops_option_parsing_while_retaining_file_handling_89() {
 fn stable_entrypoint_treats_server_as_a_message_so_version_wins_90() {
     // Upstream experimental-cli-entry.test.ts: stable entry does not
     // dispatch the experimental server/client commands.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["server", "--server-id", "invalid", "--version"])
         .output()
         .unwrap();
@@ -780,13 +780,13 @@ fn stable_entrypoint_treats_server_as_a_message_so_version_wins_90() {
 #[test]
 fn session_and_export_errors_match_the_reference_messages() {
     // Upstream session-file-invalid.test.ts and the --export CLI path.
-    let dir = std::env::temp_dir().join(format!("pi-port-cli-args-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("typo-cli-args-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let invalid = dir.join("not-a-session.log");
     std::fs::write(&invalid, "{\"type\":\"event\",\"data\":\"not a session\"}\n").unwrap();
     let run = |args: &[String]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
             .env("PI_CODING_AGENT_DIR", dir.join("agent"))
             .env("PI_OFFLINE", "1")
@@ -876,7 +876,7 @@ fn rejects_invalid_session_options_before_startup() {
             "Error: Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character\n",
         ),
     ] {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
             .output()
             .unwrap();

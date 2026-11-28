@@ -16,7 +16,7 @@ pub(crate) fn output_file(kind: &str) -> io::Result<(PathBuf, File)> {
     let mut bytes = [0; 12];
     getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     let path = std::env::temp_dir().join(format!(
-        "pi-port-{kind}-{}.log",
+        "typo-{kind}-{}.log",
         bytes.map(|b| format!("{b:02x}")).concat()
     ));
     let mut options = OpenOptions::new();

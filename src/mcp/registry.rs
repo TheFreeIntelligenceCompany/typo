@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{Error, provider::Cancellation, resources::Resources};
 use json::{JsonValue as Value, object};
-use pi_port::Args;
+use typo::Args;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -2640,7 +2640,7 @@ mod tests {
 
     fn lifecycle_state(test: &str) -> std::path::PathBuf {
         let state = std::env::temp_dir().join(format!(
-            "pi-port-mcp-lifecycle-{test}-{}",
+            "typo-mcp-lifecycle-{test}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&state);

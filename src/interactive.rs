@@ -20,7 +20,7 @@ pub(crate) mod transcript;
 mod tree;
 use crate::{Error, agent::Agent, events::Events, session::Session};
 use json::JsonValue as Value;
-use pi_port::Args;
+use typo::Args;
 #[cfg(not(any(unix, windows)))]
 use std::io::BufRead;
 use std::io::{self, Write};
@@ -575,7 +575,7 @@ fn command(
             {
                 decisions.insert(agent.settings.shell.cwd.clone(), current);
                 println!(
-                    "Saved trust decision: {}. Restart pi-port for this to take effect.",
+                    "Saved trust decision: {}. Restart typo for this to take effect.",
                     if trusted { "trusted" } else { "untrusted" }
                 );
             }
@@ -1114,7 +1114,7 @@ fn show_model_config_error() -> Result<(), Error> {
 
 fn builtin_header(agent: &Agent) -> String {
     format!(
-        "pi-port {}   {}",
+        "typo {}   {}",
         env!("CARGO_PKG_VERSION"),
         agent.connection.as_ref().map_or_else(
             || "No model selected".into(),
@@ -1873,7 +1873,7 @@ pub fn run(
         // panic. The editor's own output already reports live write errors.
         let _ = writeln!(
             io::stdout(),
-            "To resume this session: pi-port --session '{}'",
+            "To resume this session: typo --session '{}'",
             printable(&quoted)
         );
     }

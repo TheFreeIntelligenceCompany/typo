@@ -80,7 +80,7 @@ fn wrap_plain_display(rows: &mut Vec<Range<usize>>, line: &str, offset: usize, w
         return;
     }
     let mut push = |start: usize, end: usize| {
-        let text = line[start..end].trim_end_matches(pi_port::ecmascript_whitespace);
+        let text = line[start..end].trim_end_matches(typo::ecmascript_whitespace);
         rows.push(offset + start..offset + start + text.len());
     };
     let mut segments = line.grapheme_indices(true).peekable();
@@ -98,7 +98,7 @@ fn wrap_plain_display(rows: &mut Vec<Range<usize>>, line: &str, offset: usize, w
         }
         let token_end = segments.peek().map_or(line.len(), |&(i, _)| i);
         let token = &line[at..token_end];
-        let whitespace = token.chars().all(pi_port::ecmascript_whitespace);
+        let whitespace = token.chars().all(typo::ecmascript_whitespace);
         if token_cells > width && !whitespace {
             if start < end {
                 push(start, end);

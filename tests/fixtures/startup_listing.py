@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
             while b"\x1b[7m \x1b[0m" not in output:
                 assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], output
                 output.extend(os.read(master, 32768))
-            assert b"pi-port " in output, output
+            assert b"typo " in output, output
             if quiet == "header":
                 for label in (b"Model scope:", b"[Context]", b"[Prompts]", b"[Extensions]"):
                     assert label not in output, output

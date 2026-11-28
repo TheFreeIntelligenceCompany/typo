@@ -513,7 +513,7 @@ impl StdinBuffer {
 /// SSH session defaults to 100 ms, and everything else uses 10 ms.
 pub(crate) fn resolve_escape_timeout_ms(lookup: impl Fn(&str) -> Option<String>) -> u64 {
     if let Some(value) = lookup("PI_TUI_ESC_TIMEOUT") {
-        let configured = pi_port::js_number_text(&value);
+        let configured = typo::js_number_text(&value);
         if configured.is_finite() && configured > 0.0 {
             // Node truncates fractional delays and schedules out-of-range
             // timeouts on its next one-millisecond tick.

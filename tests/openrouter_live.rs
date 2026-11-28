@@ -11,10 +11,10 @@ use std::{
 fn real_openrouter_text_completion() {
     let key = std::env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY is required");
     assert!(!key.is_empty(), "OPENROUTER_API_KEY must be nonempty");
-    let sandbox = std::env::temp_dir().join(format!("pi-port-live-{}", std::process::id()));
+    let sandbox = std::env::temp_dir().join(format!("typo-live-{}", std::process::id()));
     std::fs::create_dir(&sandbox).unwrap();
     let model = std::env::var("PI_PORT_LIVE_MODEL").unwrap_or_else(|_| "openai/gpt-4o-mini".into());
-    let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+    let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .current_dir(&sandbox)
         .env("PI_CODING_AGENT_DIR", sandbox.join("agent"))
         .args([
@@ -54,14 +54,14 @@ fn real_openrouter_streams_a_tool_round_trip_and_resumes() {
         std::env::var("OPENROUTER_API_KEY").is_ok_and(|key| !key.is_empty()),
         "OPENROUTER_API_KEY is required"
     );
-    let path = std::env::temp_dir().join(format!("pi-port-live-tool-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("typo-live-tool-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let workspace = Workspace(path);
     let marker = "lumen-68453";
     fs::write(workspace.0.join("marker.txt"), marker).unwrap();
     let model = std::env::var("PI_PORT_LIVE_MODEL").unwrap_or_else(|_| "openai/gpt-4o-mini".into());
     let run = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
             .current_dir(&workspace.0)
             .env("PI_CODING_AGENT_DIR", workspace.0.join("agent"))
             .env("PI_CODING_AGENT_SESSION_DIR", workspace.0.join("sessions"))

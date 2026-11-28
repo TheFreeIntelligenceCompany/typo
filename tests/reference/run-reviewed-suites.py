@@ -20,15 +20,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def cargo_binary(command, repo=ROOT):
     output = subprocess.check_output(
-        ["cargo", *command, "--locked", "--bin", "pi-port", "--message-format=json"],
+        ["cargo", *command, "--locked", "--bin", "typo", "--message-format=json"],
         cwd=repo, text=True,
     )
     for line in output.splitlines():
         item = json.loads(line)
         if (item["reason"] == "compiler-artifact" and item.get("executable")
-                and item["target"]["name"] == "pi-port" and item["target"]["kind"] == ["bin"]):
+                and item["target"]["name"] == "typo" and item["target"]["kind"] == ["bin"]):
             return item["executable"]
-    raise RuntimeError("Cargo did not emit the requested pi-port executable")
+    raise RuntimeError("Cargo did not emit the requested typo executable")
 
 
 def main():

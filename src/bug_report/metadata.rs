@@ -117,7 +117,7 @@ fn environment() -> Value {
         "x86" => "ia32",
         v => v,
     };
-    object! {version:env!("CARGO_PKG_VERSION"), userAgent:concat!("pi-port/", env!("CARGO_PKG_VERSION")),runtime:"rust",platform:platform,arch:arch,osRelease:uname("-r"),osVersion:uname("-v"),shell:var("SHELL").and_then(|s|s.rsplit(['/', '\\']).next().filter(|s|!s.is_empty()).map(str::to_owned)),terminal:{
+    object! {version:env!("CARGO_PKG_VERSION"), userAgent:concat!("typo/", env!("CARGO_PKG_VERSION")),runtime:"rust",platform:platform,arch:arch,osRelease:uname("-r"),osVersion:uname("-v"),shell:var("SHELL").and_then(|s|s.rsplit(['/', '\\']).next().filter(|s|!s.is_empty()).map(str::to_owned)),terminal:{
         term:var("TERM"),program:var("TERM_PROGRAM"),programVersion:var("TERM_PROGRAM_VERSION"),colorterm:var("COLORTERM"),tmux:var("TMUX").is_some(),ssh:["SSH_CONNECTION","SSH_CLIENT","SSH_TTY"].iter().any(|s|var(s).is_some()),ci:var("CI").is_some()
     },piEnvironmentVariables:names}
 }

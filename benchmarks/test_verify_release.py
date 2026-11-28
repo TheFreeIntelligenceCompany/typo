@@ -50,7 +50,7 @@ class CargoMetadataTest(unittest.TestCase):
     def test_real_cargo_toml(self):
         root = Path(__file__).resolve().parent.parent
         metadata = gate.cargo_metadata(root)
-        self.assertEqual(metadata["name"], "pi-port")
+        self.assertEqual(metadata["name"], "typo")
         self.assertEqual(metadata["license"], "MIT")
         self.assertTrue(metadata["version"])
 

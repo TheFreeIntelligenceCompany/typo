@@ -248,7 +248,7 @@ mod tests {
         let source = include_str!("../../assets/themes/dark.json")
             .replace(r#""text": "text""#, r#""text": """#)
             .replace(r#""selectedBg": "blueBg""#, r#""selectedBg": """#);
-        let path = std::env::temp_dir().join(format!("pi-port-theme-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("typo-theme-{}.json", std::process::id()));
         fs::write(&path, source).unwrap();
         let terminal = crate::terminal_palette::TerminalColors {
             foreground: Some(crate::terminal_palette::Rgb::new(1, 2, 3)),

@@ -1,6 +1,6 @@
 // Public classifier helpers adapted from Pi 1.0.0, copyright 2025 Mario Zechner (MIT).
 const nativeClassify = (model, context, options = {}) =>
-	globalThis[Symbol.for("pi-port.registry-operation")](
+	globalThis[Symbol.for("typo.registry-operation")](
 		"models.classify",
 		model,
 		context,

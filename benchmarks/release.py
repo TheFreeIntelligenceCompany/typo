@@ -2,7 +2,7 @@
 """Unified release benchmark: official Pi vs the release candidate.
 
 Usage:
-  python3 benchmarks/release.py /path/to/pi-v1.0.0 /path/to/pi-port \
+  python3 benchmarks/release.py /path/to/pi-v1.0.0 /path/to/typo \
       --candidate-revision "$(git rev-parse HEAD)" \
       --json /tmp/pi-release-benchmark.json
 

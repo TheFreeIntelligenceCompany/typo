@@ -16,7 +16,7 @@ struct Project {
 
 impl Project {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("pi-port-login-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("typo-login-{name}-{}", std::process::id()));
         let cwd = dir.join("project");
         let agent = dir.join("agent");
         fs::create_dir_all(cwd.join(".pi")).unwrap();
@@ -36,7 +36,7 @@ impl Project {
     }
 
     fn login(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_pi-port"))
+        Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "login"])
             .args(args)
             .env_clear()
@@ -97,7 +97,7 @@ fn login_validates_options_and_reports_configuration_before_timeout_errors() {
         provider:{url:"https://mcp.invalid/docs",auth:{provider:"openrouter"}}
     });
     for args in [vec![], vec![""], vec!["docs", "extra"]] {
-        project.fails(&args, "Usage: pi-port mcp login <server>\n");
+        project.fails(&args, "Usage: typo mcp login <server>\n");
     }
     project.fails(&["docs", "--timeout"], "--timeout needs a value.");
     project.fails(&["--unknown", "docs"], "Unknown option --unknown.");

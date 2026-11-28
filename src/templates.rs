@@ -16,7 +16,7 @@ pub fn parse_args(input: &str) -> Vec<String> {
             if c == q { quote = None } else { token.push(c) }
         } else if matches!(c, '\'' | '"') {
             quote = Some(c)
-        } else if pi_port::ecmascript_whitespace(c) {
+        } else if typo::ecmascript_whitespace(c) {
             if !token.is_empty() {
                 result.push(std::mem::take(&mut token))
             }
@@ -232,7 +232,7 @@ impl Templates {
                     .unwrap_or_else(|| {
                         let line = body
                             .lines()
-                            .find(|line| !line.trim_matches(pi_port::ecmascript_whitespace).is_empty())
+                            .find(|line| !line.trim_matches(typo::ecmascript_whitespace).is_empty())
                             .unwrap_or("");
                         let units: Vec<_> = line.encode_utf16().take(61).collect();
                         if units.len() > 60 {
@@ -253,7 +253,7 @@ impl Templates {
     pub fn expand(&self, text: String) -> String {
         if let Some(command) = text.strip_prefix('/') {
             let (name, args) = command
-                .split_once(pi_port::ecmascript_whitespace)
+                .split_once(typo::ecmascript_whitespace)
                 .unwrap_or((command, ""));
             if let Some(template) = self.bodies.get(name) {
                 return substitute(template, &parse_args(args));

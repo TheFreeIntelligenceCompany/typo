@@ -870,7 +870,7 @@ print("data: " + json.dumps({"choices":[{"delta":message,"finish_reason":"tool_c
     assert_eq!(turns[2][2], false);
     assert_eq!(
         req["messages"].members().last().unwrap()["content"],
-        "one more turn"
+        json::array![json::object! {type:"text",text:"one more turn"}]
     );
 }
 #[test]
@@ -961,7 +961,7 @@ fn extension_before_settle_projects_drafts_and_continues_once() {
     let request = p.request(&["-e", ext.to_str().unwrap(), "original question"]);
     let messages = &request["messages"];
     assert_eq!(messages[1]["content"], "revised question");
-    assert_eq!(messages[messages.len() - 1]["content"], "review once");
+    assert_eq!(messages[messages.len() - 1]["content"], json::array![json::object! {type:"text",text:"review once"}]);
     let events = fs::read_to_string(p.cwd.join("boundary-events")).unwrap();
     let events = events
         .lines()

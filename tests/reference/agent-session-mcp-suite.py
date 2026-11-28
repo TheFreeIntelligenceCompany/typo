@@ -131,7 +131,7 @@ def scenario(name, exposure="direct", *, requests=((),), timeout=10, args=(), ex
             "release_after_request": release_after_request, "wait_ready": wait_ready}
 
 
-def run(binary, spec):
+def run(binary, spec, *, rpc=False, save_session=False):
     temporary = tempfile.TemporaryDirectory(prefix="mcp-suite-")
     root = pathlib.Path(temporary.name)
     agent = root / "agent"
@@ -209,20 +209,30 @@ def run(binary, spec):
             env["MCP_WAIT_READY"] = str(ready)
         env["MCP_FIXTURE_URL"] = f"http://127.0.0.1:{server.server_port}/unavailable"
         env.update(spec["env_extra"])
-        argv = [binary, "--mode", "json", "--provider", "local", "--model", "test", "--no-session"]
+        session = root / "session.jsonl"
+        argv = [binary, "--mode", "rpc" if rpc else "json", "--provider", "local", "--model", "test"]
+        argv += ["--session", str(session)] if save_session else ["--no-session"]
         if spec["nbt"]:
             argv.append("-nbt")
         for extension in spec["extensions"]:
             argv += ["-e", extension]
-        argv += spec["args"] + spec["prompts"]
+        argv += spec["args"]
+        if not rpc:
+            argv += spec["prompts"]
         with tempfile.TemporaryFile(mode="w+") as errors:
-            process = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+            process = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE if rpc else subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=errors, text=True, start_new_session=True)
             lines = []
+            if rpc:
+                (prompt,) = spec["prompts"]
+                process.stdin.write(json.dumps({"type": "prompt", "id": "request", "message": prompt}) + "\n")
+                process.stdin.flush()
             def collect_stdout():
                 with process.stdout:
                     for line in process.stdout:
                         lines.append((time.monotonic() - began, line))
+                        if rpc and json.loads(line).get("type") == "agent_end":
+                            process.stdin.close()
             reader = threading.Thread(target=collect_stdout)
             reader.start()
             try:
@@ -257,7 +267,13 @@ def run(binary, spec):
         observed = [json.loads(line) for line in observe.read_text().splitlines() if line.strip()] if observe.exists() else []
         assistant_at = next((round(t, 2) for t, line in lines
                              if '"role":"assistant"' in line or '"role": "assistant"' in line), None)
-        return {"results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
+        saved = []
+        if session.exists():
+            for line in session.read_text().splitlines():
+                entry = json.loads(line)
+                if entry.get("type") == "message":
+                    saved.append(entry["message"])
+        return {"saved": saved, "results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
                 "systems": systems, "calls": calls, "observed": observed,
                 "stderr": stderr[-3000:], "assistant_at": assistant_at,
                 "events": events, "exited": finished, "request_count": len(requests),
@@ -303,9 +319,9 @@ PI = RUST = None
 CACHE = {}
 
 
-def pair(key, spec):
+def pair(key, spec, **options):
     if key not in CACHE:
-        CACHE[key] = (run(PI, spec), run(RUST, spec))
+        CACHE[key] = (run(PI, spec, **options), run(RUST, spec, **options))
     return CACHE[key]
 
 
@@ -567,13 +583,15 @@ def slow_never():
     # The provider releases initialize only after it sees the first wire
     # request, so a request while the gate is held proves Pi did not wait.
     spec = scenario("slow-never", "codemode", init_gate=True, release_after_request=1,
-                    timeout=12, settings={}, requests=((),))
+                    timeout=12, settings={"defaultTools": ["codemode"]}, requests=((),))
     pi, rust = pair("slow_never", spec)
     def matches(observed):
         return (observed["exited"] and observed["request_count"] == 1
                 and observed["gated_requests"] == [1]
                 and observed["assistant_at"] is not None
-                and not any(name.startswith("mcp__docs") for name in observed["declared"][0])
+                and observed["declared"] == [["codemode"]]
+                and [text(event["message"]) for event in observed["events"] if event["type"] == "message_end"
+                     and event["message"]["role"] == "assistant"] == ["done"]
                 and event_types(observed) == event_types(pi if observed is rust else rust))
     broken = scenario("slow-never-fail", "codemode", init_gate=True, release_after_request=1,
                       timeout=12, settings={}, requests=((),),
@@ -607,12 +625,16 @@ def slow_section():
     spec = scenario("slow-section", "codemode", init_gate=True, release_after_request=1,
                     timeout=15, instructions="Slow docs.\nMore.", settings={},
                     prompts=("one", "two"), requests=((), ()), wait_ready=True)
-    pi, rust = pair("slow_section", spec)
+    pi, rust = pair("slow_section", spec, save_session=True)
     def matches(observed):
         if len(observed["systems"]) < 2 or observed["gated_requests"] != [1]:
             return False
         first, second = section(observed["systems"][0]), section(observed["systems"][1])
+        saved = observed["saved"]
         return (observed["exited"]
+                and [message["role"] for message in saved] == ["system", "user", "assistant", "system", "user", "assistant"]
+                and saved[0]["sections"]["mcp_servers"] == first
+                and saved[3]["sections"] == {"mcp_servers": second}
                 and "- mcp__docs (codemode)" in first and "Slow docs." not in first
                 and "- mcp__docs (codemode): Slow docs." in second
                 and observed["declared"][0] == observed["declared"][1]
@@ -711,13 +733,19 @@ def slow_direct_hold():
 def startup_wait():
     spec = scenario("startup-wait", "direct", init_gate=True, release_after_request=1,
                     timeout=20, settings={}, requests=((),))
-    pi, rust = pair("startup_wait", spec)
+    spec["args"] += ["--no-builtin-tools"]
+    pi, rust = pair("startup_wait", spec, rpc=True)
     def matches(observed):
         return (observed["exited"] and observed["request_count"] == 1
                 and observed["gated_requests"] == [1]
                 and observed["assistant_at"] is not None
                 and 9.5 <= observed["assistant_at"] <= 12.5
-                and not any(name.startswith("mcp__docs") for name in observed["declared"][0]))
+                and observed["declared"] == [[]]
+                and [text(event["message"]) for event in observed["events"] if event["type"] == "message_end"
+                     and event["message"]["role"] == "assistant"] == ["done"]
+                and [(event.get("notifyType"), event.get("message")) for event in observed["events"]
+                     if event.get("method") == "notify"] == [
+                         ("info", "MCP servers are still connecting; their tools become available once connected.")])
     ok = (matches(pi) and matches(rust)
           and pi["declared"] == rust["declared"]
           and section(pi["systems"][0]) == section(rust["systems"][0])
@@ -758,6 +786,31 @@ def search_tools():
              and observed["calls"] == ['search:{"query":"found"}'] for observed in (pi, rust))
     return ("verified" if ok else "divergent",
             "tests/reference/agent-session-mcp-suite.py::search_tools compares the result and exact server call in both CLIs")
+
+
+def check_startup_declarations():
+    for delayed in ("zulu", "alpha"):
+        names = ["zulu", "alpha"]
+        servers = {name: scenario(name, "direct", init_delay=.6 if name == delayed else 0)["cfg"]
+                   for name in names}
+        spec = scenario("completion-order", extra={"mcpServers": servers}, extensions=())
+        expected = [f"mcp__{name}__{tool}" for name in sorted(names, key=lambda name: name == delayed)
+                    for tool in ("search", "fail", "shot")]
+        for observed in pair(("completion-order", delayed), spec):
+            assert observed["wire_order"] == [expected], observed["wire_order"]
+
+    for exposure in ("direct", "deferred", "codemode"):
+        indirect = exposure != "direct"
+        spec = scenario("selected-resource", exposure, resources=True, settings={},
+                        args=("--tools", "read_mcp_resource"), prompts=("one", "two"),
+                        init_gate=indirect, release_after_request=1 if indirect else None,
+                        wait_ready=True, turn_delay=120)
+        for observed in pair(("selected-resource", exposure), spec):
+            declared = [] if indirect else ["read_mcp_resource"]
+            assert observed["wire_order"] == [declared, declared], observed["wire_order"]
+            assert "read_mcp_resource" in tool_names(observed["observed"]), observed["observed"]
+            if indirect:
+                assert observed["gated_requests"] == [1], observed["gated_requests"]
 
 
 def check_script_catalog():
@@ -973,6 +1026,7 @@ def main():
         assert oracle["numPassedTests"] == len(CASES) == 44 and not oracle["numPendingTests"] and not oracle["numTodoTests"]
     subprocess.run([sys.executable,HERE/"mcp-unhandled.py",PI,RUST],check=True)
     check_script_catalog()
+    check_startup_declarations()
     rows, results = [], {}
     pending = {
         "reachable":"The upstream case also checks UI notifications during discovery.",

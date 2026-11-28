@@ -167,6 +167,7 @@ pub struct Registry {
     connect_results: Option<mpsc::Receiver<CompletedConnection>>,
     connect_sender: Option<mpsc::Sender<CompletedConnection>>,
     startup_waited: bool,
+    startup_timed_out: bool,
     /// Servers whose transport dropped, with their resources capability.
     /// Like Pi, the next call reconnects instead of failing forever.
     disconnected: HashMap<String, bool>,
@@ -1441,7 +1442,7 @@ impl Registry {
             let name = kind.name().to_owned();
             let explicit = self.selection.explicit.contains(&name);
             if self.selection.excluded.contains(&name)
-                || direct && self.selection.allowlist && !explicit
+                || self.selection.allowlist && !explicit
             {
                 continue;
             }
@@ -1449,14 +1450,14 @@ impl Registry {
             if previous.is_some_and(|t| t.direct == direct) {
                 continue;
             }
-            let active = direct || explicit || previous.is_some_and(|t| t.active);
+            let active = direct;
             if previous.is_some() {
                 self.searchable.retain(|n| n != &name);
                 if let Value::Array(items) = definitions {
                     items.retain(|d| d["function"]["name"] != name.as_str());
                 }
             }
-            if !active && !self.codemode && !self.search_enabled {
+            if !active && !explicit && !self.codemode && !self.search_enabled {
                 continue;
             }
             let definition = kind.definition();
@@ -1624,6 +1625,8 @@ impl Registry {
                 Some(Instant::now() + Duration::from_millis(DEFAULT_STARTUP_WAIT_MS)),
                 cancel,
             );
+            self.startup_timed_out = !cancel.aborted()
+                && self.pending.iter().any(|entry| uses(&entry.server.config, "direct"));
         }
         self.drain_completed(definitions, &mut next);
         let mut disconnected = Vec::new();
@@ -1767,6 +1770,10 @@ impl Registry {
             sections["mcp_servers"] = format!("<mcp_servers>\n{section}\n</mcp_servers>").into();
         }
     }
+    pub fn take_startup_timeout(&mut self) -> bool {
+        std::mem::take(&mut self.startup_timed_out)
+    }
+
     pub fn take_section_change(&mut self) -> bool {
         std::mem::take(&mut self.section_changed)
     }

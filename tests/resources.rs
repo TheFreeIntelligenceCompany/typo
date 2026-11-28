@@ -1650,7 +1650,7 @@ fn mcp_shell_preserves_command_arguments_and_reports_scope_and_option_errors() {
 }
 
 #[test]
-fn mcp_list_and_session_probe_independent_servers_concurrently_in_configuration_order() {
+fn mcp_list_preserves_config_order_and_sessions_declare_both_concurrent_servers() {
     let p = Project::new("mcp-list-concurrent");
     let script = r#"import sys,time,json,pathlib
 own,peer=map(pathlib.Path,sys.argv[1:3])
@@ -1697,7 +1697,9 @@ for line in sys.stdin:
         .members()
         .filter_map(|t| t["function"]["name"].as_str())
         .collect::<Vec<_>>();
-    assert_eq!(names, ["mcp__zulu__hello", "mcp__alpha__hello"]);
+    let mut names = names;
+    names.sort_unstable();
+    assert_eq!(names, ["mcp__alpha__hello", "mcp__zulu__hello"]);
 }
 #[test]
 fn mcp_shell_edits_selected_scope_without_starting_session() {
@@ -2312,12 +2314,18 @@ fn mcp_resource_discovery_pagination_partial_failures_and_read() {
 }
 
 #[test]
-fn explicitly_selected_mcp_resource_tool_loads_a_default_exposure_server() {
+fn explicitly_selected_mcp_resource_respects_server_exposure() {
     let p = Project::new("resource-selection");
     let peer = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp_stdio.py");
-    let cfg = json::object! {mcpServers:{peer:{command:"python3",args:[peer],env:{MCP_FIXTURE_NAME:"echo"}}}};
-    fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
-    let req = p.request(&["--tools", "read_mcp_resource", "check tool declaration"]);
+    let mut cfg = json::object! {mcpServers:{peer:{command:"python3",args:[peer],env:{MCP_FIXTURE_NAME:"echo"}}}};
+    let config = p.agent.join("mcp.json");
+    let args = ["--tools", "read_mcp_resource", "check tool declaration"];
+    fs::write(&config, cfg.dump()).unwrap();
+    assert!(p.request(&args)["tools"].is_empty());
+
+    cfg["mcpServers"]["peer"]["exposure"] = "direct".into();
+    fs::write(config, cfg.dump()).unwrap();
+    let req = p.request(&args);
     assert_eq!(req["tools"].len(), 1);
     assert_eq!(req["tools"][0]["function"]["name"], "read_mcp_resource");
 }

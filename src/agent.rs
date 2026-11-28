@@ -3854,14 +3854,24 @@ impl Agent {
         )
     }
     fn refresh_mcp_tools(&mut self, sink: &Events) -> Result<bool, Error> {
+        self.refresh_mcp_registry(sink)?;
+        self.apply_pending_loadout()
+    }
+    fn refresh_mcp_registry(&mut self, sink: &Events) -> Result<(), Error> {
         let next = self.mcp.refresh(
             &self.definitions,
             &sink.cancel,
             self.extensions.take_mcp_servers(),
             |name| self.extensions.model_only(name),
         );
-        self.apply_mcp_changes(next, sink)?;
-        self.apply_pending_loadout()
+        if self.mcp.take_startup_timeout() && matches!(sink.mode(), "rpc" | "tui") {
+            sink.emit(object! {
+                "type": "extension_ui_request", id:session::uuid()?, method:"notify",
+                message:"MCP servers are still connecting; their tools become available once connected.",
+                notifyType:"info"
+            })?;
+        }
+        self.apply_mcp_changes(next, sink)
     }
     fn apply_mcp_changes(&mut self, next: Option<Value>, sink: &Events) -> Result<(), Error> {
         if self.mcp.take_catalog_change() {
@@ -5404,6 +5414,7 @@ impl Agent {
         {
             return Ok(Some(self.hook_stash.take().unwrap().1));
         }
+        self.refresh_mcp_registry(sink)?;
         if !self.extensions.listens("before_agent_start") {
             // With no hook of our own, a follow-up queued during preflight
             // still owns the next inference: run it as a preflight turn and

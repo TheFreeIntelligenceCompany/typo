@@ -81,7 +81,10 @@ with tempfile.TemporaryDirectory() as tmp:
         until(b"\x1b[7m \x1b[0m")
         time.sleep(0.2)
         os.write(master, b"ab\x1b[[5~cd\x1b[[6~ef\x1b[a\x1b[2$\x1b[2^gh\r")
-        until(b"fixture answer")
+        # The reply can render while the turn still owns the keyboard. The
+        # idle footer includes the first completed request's output token.
+        until("↓1 ".encode())
+        assert b"fixture answer" in output
         line = (root / "request").read_text().splitlines()[-1]
         payload = json.loads(json.loads(line.removeprefix("data-binary = ")))
         observed = payload["messages"][-1]["content"][0]["text"]

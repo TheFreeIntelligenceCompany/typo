@@ -1,0 +1,677 @@
+{
+  "pi": {
+    "heldOnResponse": {
+      "reserved": [
+        1,
+        1
+      ],
+      "whileHeld": [
+        2,
+        0
+      ],
+      "second": "second",
+      "first": "first"
+    },
+    "rejectingOnResponse": {
+      "message": "denied",
+      "stopReason": "error",
+      "after": [
+        1,
+        0
+      ],
+      "later": "No more faux responses queued"
+    },
+    "parallelStreams": {
+      "answers": [
+        "one",
+        "two",
+        "three"
+      ],
+      "state": [
+        3,
+        0
+      ]
+    },
+    "unregisterRetainsCapturedCore": {
+      "first": "inflight",
+      "second": "captured",
+      "pending": 0
+    },
+    "sameApiReplacement": {
+      "replacement": "new",
+      "captured": "old",
+      "state": [
+        1,
+        1,
+        0,
+        1
+      ]
+    },
+    "cancelDuringPreparation": {
+      "stopReason": "aborted",
+      "errorMessage": "Request was aborted",
+      "content": []
+    },
+    "factoryAndStreamDisposal": {
+      "called": 1,
+      "exhausted": "No more faux responses queued",
+      "kept": "kept",
+      "aborted": "error",
+      "afterAbort": "after-abort",
+      "pending": 0
+    },
+    "nonfixedChunkSizes": {
+      "joined": "abcdefghijklmnopqrstuvwxyz0123456789",
+      "count": 3,
+      "minimum": 12,
+      "maximum": 12,
+      "withinBounds": true
+    },
+    "utf16Boundaries": {
+      "textDeltas": [
+        "abcd",
+        "efg\ud83d",
+        "\ude00hij",
+        "klmn",
+        "op"
+      ],
+      "toolDeltas": [
+        "{\"te",
+        "xt\":",
+        "\"abc",
+        "defg",
+        "\ud83d\ude00hi",
+        "jklm",
+        "nop\"",
+        "}"
+      ],
+      "textJoined": "abcdefg\ud83d\ude00hijklmnop",
+      "textPartialFinal": "abcdefg\ud83d\ude00hijklmnop",
+      "textPartialSnapshots": [
+        "abcdefg\ud83d\ude00hij",
+        "abcdefg\ud83d\ude00hijklmn",
+        "abcdefg\ud83d\ude00hijklmnop",
+        "abcdefg\ud83d\ude00hijklmnop",
+        "abcdefg\ud83d\ude00hijklmnop"
+      ],
+      "toolJoined": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}",
+      "toolExpected": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}"
+    },
+    "toolJsonEscaping": {
+      "joined": "{\"slash\":\"a/b\",\"newline\":\"line\\nbreak\",\"tab\":\"\\t\",\"quote\":\"\\\"\",\"backslash\":\"\\\\\",\"unicode\":\"caf\u00e9\ud83d\ude00\",\"control\":\"\\u0001\",\"float\":1.5,\"boolean\":true,\"nothing\":null,\"array\":[1,\"x\"]}",
+      "expected": "{\"slash\":\"a/b\",\"newline\":\"line\\nbreak\",\"tab\":\"\\t\",\"quote\":\"\\\"\",\"backslash\":\"\\\\\",\"unicode\":\"caf\u00e9\ud83d\ude00\",\"control\":\"\\u0001\",\"float\":1.5,\"boolean\":true,\"nothing\":null,\"array\":[1,\"x\"]}",
+      "ended": {
+        "slash": "a/b",
+        "newline": "line\nbreak",
+        "tab": "\t",
+        "quote": "\"",
+        "backslash": "\\",
+        "unicode": "caf\u00e9\ud83d\ude00",
+        "control": "\u0001",
+        "float": 1.5,
+        "boolean": true,
+        "nothing": null,
+        "array": [
+          1,
+          "x"
+        ]
+      },
+      "usage": {
+        "input": 0,
+        "output": 46,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 46,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0
+        }
+      }
+    },
+    "deferredFetchAndCancel": {
+      "initial": {
+        "stopReason": "deferred",
+        "content": [],
+        "handle": {
+          "provider": "faux",
+          "modelId": "faux-1",
+          "api": "probe-deferred",
+          "id": "deferred:<id>",
+          "pollAfterMs": 25
+        }
+      },
+      "counts": [
+        0,
+        1,
+        5
+      ],
+      "cancelResponse": true,
+      "first": {
+        "stopReason": "deferred",
+        "content": [],
+        "deferred": {
+          "provider": "faux",
+          "modelId": "faux-1",
+          "api": "probe-deferred",
+          "id": "deferred:<id>",
+          "pollAfterMs": 25
+        }
+      },
+      "second": {
+        "text": "ready",
+        "usage": {
+          "input": 0,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 2,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "deferredPresent": false
+      },
+      "third": {
+        "text": "ready",
+        "usage": {
+          "input": 0,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 2,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "deferredPresent": false
+      },
+      "unknown": "Unknown faux deferred response: <missing>",
+      "cancelled": "Faux deferred response was cancelled: <id>",
+      "cancelledHandles": [
+        {
+          "provider": "faux",
+          "modelId": "faux-1",
+          "api": "probe-deferred",
+          "id": "deferred:<id>",
+          "pollAfterMs": 25
+        }
+      ]
+    },
+    "providerDispatch": {
+      "types": [
+        "error"
+      ],
+      "reason": "error",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "probe-dispatch",
+        "provider": "faux",
+        "model": "foreign",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "No more faux responses queued"
+      },
+      "fetch": {
+        "role": "assistant",
+        "content": [],
+        "api": "probe-dispatch",
+        "provider": "faux",
+        "model": "foreign",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "Unknown faux deferred response: missing"
+      }
+    },
+    "publicExports": {
+      "createFauxCore": "function",
+      "fauxProvider": "function",
+      "coreKeys": [
+        "api",
+        "provider",
+        "models",
+        "stream",
+        "streamSimple",
+        "fetchDeferred",
+        "cancelDeferred",
+        "getModel",
+        "state",
+        "setResponses",
+        "appendResponses",
+        "getPendingResponseCount"
+      ],
+      "providerKeys": [
+        "id",
+        "name",
+        "baseUrl",
+        "headers",
+        "auth",
+        "getModels",
+        "getAllModels",
+        "refreshModels",
+        "filterModels",
+        "filterAllModels",
+        "stream",
+        "streamSimple",
+        "fetchDeferred",
+        "cancelDeferred"
+      ],
+      "handleKeys": [
+        "provider",
+        "api",
+        "models",
+        "getModel",
+        "state",
+        "setResponses",
+        "appendResponses",
+        "getPendingResponseCount"
+      ],
+      "registrationKeys": [
+        "api",
+        "models",
+        "getModel",
+        "state",
+        "setResponses",
+        "appendResponses",
+        "getPendingResponseCount",
+        "unregister"
+      ],
+      "providerModels": 1,
+      "allModels": 1,
+      "auth": {
+        "auth": {}
+      },
+      "sameModel": true,
+      "fetchDeferred": [
+        "function",
+        "function"
+      ],
+      "coreResult": "core",
+      "providerResult": "provider"
+    }
+  },
+  "rust": {
+    "heldOnResponse": {
+      "reserved": [
+        1,
+        1
+      ],
+      "whileHeld": [
+        2,
+        0
+      ],
+      "second": "second",
+      "first": "first"
+    },
+    "rejectingOnResponse": {
+      "message": "denied",
+      "stopReason": "error",
+      "after": [
+        1,
+        0
+      ],
+      "later": "No more faux responses queued"
+    },
+    "parallelStreams": {
+      "answers": [
+        "one",
+        "two",
+        "three"
+      ],
+      "state": [
+        3,
+        0
+      ]
+    },
+    "unregisterRetainsCapturedCore": {
+      "first": "inflight",
+      "second": "captured",
+      "pending": 0
+    },
+    "sameApiReplacement": {
+      "replacement": "new",
+      "captured": "old",
+      "state": [
+        1,
+        1,
+        0,
+        1
+      ]
+    },
+    "cancelDuringPreparation": {
+      "stopReason": "aborted",
+      "errorMessage": "Request was aborted",
+      "content": []
+    },
+    "factoryAndStreamDisposal": {
+      "called": 1,
+      "exhausted": "No more faux responses queued",
+      "kept": "kept",
+      "aborted": "error",
+      "afterAbort": "after-abort",
+      "pending": 0
+    },
+    "nonfixedChunkSizes": {
+      "joined": "abcdefghijklmnopqrstuvwxyz0123456789",
+      "count": 5,
+      "minimum": 4,
+      "maximum": 12,
+      "withinBounds": true
+    },
+    "utf16Boundaries": {
+      "textDeltas": [
+        "abcd",
+        "efg\ud83d",
+        "\ude00hij",
+        "klmn",
+        "op"
+      ],
+      "toolDeltas": [
+        "{\"te",
+        "xt\":",
+        "\"abc",
+        "defg",
+        "\ud83d\ude00hi",
+        "jklm",
+        "nop\"",
+        "}"
+      ],
+      "textJoined": "abcdefg\ud83d\ude00hijklmnop",
+      "textPartialFinal": "abcdefg\ud83d\ude00hijklmnop",
+      "textPartialSnapshots": [
+        "abcd",
+        "abcdefg\ud83d",
+        "abcdefg\ud83d\ude00hij",
+        "abcdefg\ud83d\ude00hijklmn",
+        "abcdefg\ud83d\ude00hijklmnop"
+      ],
+      "toolJoined": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}",
+      "toolExpected": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}"
+    },
+    "toolJsonEscaping": {
+      "joined": "{\"slash\":\"a/b\",\"newline\":\"line\\nbreak\",\"tab\":\"\\t\",\"quote\":\"\\\"\",\"backslash\":\"\\\\\",\"unicode\":\"caf\u00e9\ud83d\ude00\",\"control\":\"\\u0001\",\"float\":1.5,\"boolean\":true,\"nothing\":null,\"array\":[1,\"x\"]}",
+      "expected": "{\"slash\":\"a/b\",\"newline\":\"line\\nbreak\",\"tab\":\"\\t\",\"quote\":\"\\\"\",\"backslash\":\"\\\\\",\"unicode\":\"caf\u00e9\ud83d\ude00\",\"control\":\"\\u0001\",\"float\":1.5,\"boolean\":true,\"nothing\":null,\"array\":[1,\"x\"]}",
+      "ended": {
+        "slash": "a/b",
+        "newline": "line\nbreak",
+        "tab": "\t",
+        "quote": "\"",
+        "backslash": "\\",
+        "unicode": "caf\u00e9\ud83d\ude00",
+        "control": "\u0001",
+        "float": 1.5,
+        "boolean": true,
+        "nothing": null,
+        "array": [
+          1,
+          "x"
+        ]
+      },
+      "usage": {
+        "input": 0,
+        "output": 46,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 46,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0
+        }
+      }
+    },
+    "deferredFetchAndCancel": {
+      "initial": {
+        "stopReason": "deferred",
+        "content": [],
+        "handle": {
+          "provider": "faux",
+          "modelId": "faux-1",
+          "api": "probe-deferred",
+          "id": "deferred:<id>",
+          "pollAfterMs": 25
+        }
+      },
+      "counts": [
+        0,
+        1,
+        5
+      ],
+      "cancelResponse": true,
+      "first": {
+        "stopReason": "deferred",
+        "content": [],
+        "deferred": {
+          "provider": "faux",
+          "modelId": "faux-1",
+          "api": "probe-deferred",
+          "id": "deferred:<id>",
+          "pollAfterMs": 25
+        }
+      },
+      "second": {
+        "text": "ready",
+        "usage": {
+          "input": 0,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 2,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "deferredPresent": false
+      },
+      "third": {
+        "text": "ready",
+        "usage": {
+          "input": 0,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 2,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "deferredPresent": false
+      },
+      "unknown": "Unknown faux deferred response: <missing>",
+      "cancelled": "Faux deferred response was cancelled: <id>",
+      "cancelledHandles": [
+        {
+          "provider": "faux",
+          "modelId": "faux-1",
+          "api": "probe-deferred",
+          "id": "deferred:<id>",
+          "pollAfterMs": 25
+        }
+      ]
+    },
+    "providerDispatch": {
+      "types": [
+        "error"
+      ],
+      "reason": "error",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "probe-dispatch",
+        "provider": "faux",
+        "model": "foreign",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "No more faux responses queued"
+      },
+      "fetch": {
+        "role": "assistant",
+        "content": [],
+        "api": "probe-dispatch",
+        "provider": "faux",
+        "model": "foreign",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "Unknown faux deferred response: missing"
+      }
+    },
+    "publicExports": {
+      "createFauxCore": "function",
+      "fauxProvider": "function",
+      "coreKeys": [
+        "api",
+        "provider",
+        "models",
+        "stream",
+        "streamSimple",
+        "fetchDeferred",
+        "cancelDeferred",
+        "getModel",
+        "state",
+        "setResponses",
+        "appendResponses",
+        "getPendingResponseCount"
+      ],
+      "providerKeys": [
+        "id",
+        "name",
+        "baseUrl",
+        "headers",
+        "auth",
+        "getModels",
+        "getAllModels",
+        "refreshModels",
+        "filterModels",
+        "filterAllModels",
+        "stream",
+        "streamSimple",
+        "fetchDeferred",
+        "cancelDeferred"
+      ],
+      "handleKeys": [
+        "provider",
+        "api",
+        "models",
+        "getModel",
+        "state",
+        "setResponses",
+        "appendResponses",
+        "getPendingResponseCount"
+      ],
+      "registrationKeys": [
+        "api",
+        "models",
+        "getModel",
+        "state",
+        "setResponses",
+        "appendResponses",
+        "getPendingResponseCount",
+        "unregister"
+      ],
+      "providerModels": 1,
+      "allModels": 1,
+      "auth": {
+        "auth": {}
+      },
+      "sameModel": true,
+      "fetchDeferred": [
+        "function",
+        "function"
+      ],
+      "coreResult": "core",
+      "providerResult": "provider"
+    }
+  },
+  "ignored_paths": [
+    [
+      "nonfixedChunkSizes",
+      "count"
+    ],
+    [
+      "nonfixedChunkSizes",
+      "maximum"
+    ],
+    [
+      "nonfixedChunkSizes",
+      "minimum"
+    ],
+    [
+      "utf16Boundaries",
+      "textPartialSnapshots"
+    ]
+  ],
+  "differences": []
+}

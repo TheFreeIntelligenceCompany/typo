@@ -2,9 +2,9 @@
 
 The extractor indexes literal test titles. Parameterized and generated cases need a separate review. REVIEWED identifies cases checked against specific Rust assertions. A matching Rust name, a file-level differential, or a TypeScript exclusion is a review lead. The pending list includes every extracted case without a reviewed mapping here. Other parity documents may already contain evidence.
 
-- Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
+- Upstream tree: `/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-v100-test-runner-o_rgp526/upstream` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1062 normalized keys
+- Rust tests indexed: 1068 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1869,7 +1869,38 @@ Cases in `packages/coding-agent/test/suite/agent-session-compaction-model-overri
 - L136 `uses the newly selected model without changing ordinary settings` → **DIFF** [tests/sessions.rs::startup_ignores_saved_model_metadata_until_a_session_has_messages](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
 - L177 `captures model identity before awaiting summarization auth` → **DIFF** [tests/sessions.rs::startup_ignores_saved_model_metadata_until_a_session_has_messages](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
 
-| `suite/agent-session-compaction.test.ts` | 27 | RUST | 0/0/27/0/0 |
+| `suite/agent-session-compaction.test.ts` | 27 | RUST | 0/1/26/0/0 |
+
+Cases in `packages/coding-agent/test/suite/agent-session-compaction.test.ts`:
+
+- L136 `manually compacts using an extension-provided summary` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L189 `checkpoints the replayed system state and folds summarized and retained system patches into it` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L238 `allows a queued prompt to start when manual compaction ends` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L274 `throws when compacting without a model` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L282 `throws when compacting without configured auth` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L291 `manually compacts with a custom streamFn when registry auth is absent` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L303 `manually compacts with provider-resolved bearer auth` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L337 `uses the standalone compaction request context` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L366 `persists usage from pi-generated manual compaction` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L382 `auto-compacts with a custom streamFn when registry auth is absent` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L398 `notifies extensions when auto-compaction fails` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L442 `compacts and resumes after a length stop below the desired output limit` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L552 `includes steering queued during compaction in the resumed assistant request` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L617 `does not compact after a terminating tool result` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L662 `does not compact when a length stop reaches the desired output limit` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L675 `stops after one compact-and-retry when a second response is also truncated` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L707 `keeps overflow wording when a repeated length stop fills the context window` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L735 `cancels in-progress manual compaction when abortCompaction is called` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L748 `aborts an in-progress manual compaction and waits until the session is idle` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L770 `resumes after threshold compaction when only agent-level queued messages exist` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L805 `does not retry overflow recovery more than once` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L831 `compacts successful overflow responses without retrying` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L862 `ignores stale pre-compaction assistant usage on pre-prompt checks` → **RUST** tests/rpc.rs::ignores_stale_pre_compaction_assistant_usage_on_pre_prompt_checks
+- L900 `triggers threshold compaction for error messages using the last successful usage` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L928 `does not trigger threshold compaction for error messages when no prior usage exists` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L949 `does not trigger threshold compaction when only kept pre-compaction usage exists` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+- L994 `does not trigger threshold compaction below the threshold or when disabled` → **DIFF** [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
+
 | `suite/agent-session-mcp-oauth.test.ts` | 6 | RUST | 0/0/6/0/0 |
 
 Cases in `packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts`:
@@ -3249,7 +3280,115 @@ Cases in `packages/ai/test/context-estimate.test.ts`:
 Cases in `packages/ai/test/cross-provider-handoff.test.ts`:
 
 
-| `empty.test.ts` | 104 | PARTIAL | 0/0/0/0/104 |
+| `empty.test.ts` | 104 | DIFF | 104/0/0/0/0 |
+
+Cases in `packages/ai/test/empty.test.ts`:
+
+- L150 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Google Provider Empty Messages
+- L154 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Google Provider Empty Messages
+- L158 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Google Provider Empty Messages
+- L162 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Google Provider Empty Messages
+- L170 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages
+- L174 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages
+- L178 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages
+- L182 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages
+- L190 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages
+- L194 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages
+- L198 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages
+- L202 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages
+- L212 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages
+- L216 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages
+- L220 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages
+- L224 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages
+- L232 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages
+- L236 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages
+- L240 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages
+- L244 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages
+- L252 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::xAI Provider Empty Messages
+- L256 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::xAI Provider Empty Messages
+- L260 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::xAI Provider Empty Messages
+- L264 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::xAI Provider Empty Messages
+- L272 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Groq Provider Empty Messages
+- L276 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Groq Provider Empty Messages
+- L280 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Groq Provider Empty Messages
+- L284 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Groq Provider Empty Messages
+- L292 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages
+- L296 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages
+- L300 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages
+- L304 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages
+- L312 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages
+- L316 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages
+- L320 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages
+- L324 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages
+- L332 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages
+- L336 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages
+- L340 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages
+- L344 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages
+- L352 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages
+- L356 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages
+- L360 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages
+- L364 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages
+- L372 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Together AI Provider Empty Messages
+- L376 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Together AI Provider Empty Messages
+- L380 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Together AI Provider Empty Messages
+- L384 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Together AI Provider Empty Messages
+- L393 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Baseten Provider Empty Messages
+- L397 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Baseten Provider Empty Messages
+- L401 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Baseten Provider Empty Messages
+- L405 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Baseten Provider Empty Messages
+- L413 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::zAI Provider Empty Messages
+- L417 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::zAI Provider Empty Messages
+- L421 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::zAI Provider Empty Messages
+- L425 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::zAI Provider Empty Messages
+- L433 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Mistral Provider Empty Messages
+- L437 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Mistral Provider Empty Messages
+- L441 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Mistral Provider Empty Messages
+- L445 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Mistral Provider Empty Messages
+- L453 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages
+- L457 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages
+- L461 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages
+- L465 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages
+- L473 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages
+- L477 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages
+- L481 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages
+- L485 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages
+- L495 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages
+- L499 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages
+- L503 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages
+- L507 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages
+- L518 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages
+- L522 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages
+- L526 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages
+- L530 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages
+- L541 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages
+- L545 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages
+- L549 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages
+- L553 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages
+- L562 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages
+- L566 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages
+- L570 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages
+- L574 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages
+- L582 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages
+- L586 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages
+- L590 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages
+- L594 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages
+- L602 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages
+- L606 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages
+- L610 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages
+- L614 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages
+- L622 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages
+- L626 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages
+- L630 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages
+- L634 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages
+- L642 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages
+- L646 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages
+- L650 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages
+- L654 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages
+- L662 `should handle empty content array` → **REVIEWED** tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages
+- L666 `should handle empty string content` → **REVIEWED** tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages
+- L670 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages
+- L674 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages
+
 | `env-api-keys.test.ts` | 7 | PARTIAL | 0/0/0/0/7 |
 
 Cases in `packages/ai/test/env-api-keys.test.ts`:
@@ -4932,10 +5071,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 801
-- RUST: 0
-- DIFF: 272
+- REVIEWED: 905
+- RUST: 1
+- DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3934
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4243 entries)
+- UNVERIFIED: 3830
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4139 entries)
 

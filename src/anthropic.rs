@@ -219,6 +219,14 @@ pub fn request(
     let managed = model["compat"]["supportsMidConvoEffort"] == true;
     for (index, msg) in history.members().enumerate() {
         let role = msg["role"].as_str().unwrap_or("");
+        if role == "user"
+            && let Some(text) = msg["content"].as_str()
+        {
+            if !text.trim_matches(pi_port::ecmascript_whitespace).is_empty() {
+                messages.push(object! {role:"user",content:text});
+            }
+            continue;
+        }
         let mut blocks = match role {
             "system" => {
                 let mut content = content_blocks(&msg["content"])?;
@@ -281,12 +289,18 @@ pub fn request(
                     options.block_images,
                     role == "tool",
                 );
-                let parts = content_blocks(&c)?;
+                let mut parts = content_blocks(&c)?;
                 if role == "tool" {
                     vec![
                         object! {"type":"tool_result",tool_use_id:msg["tool_call_id"].clone(),content:parts,is_error:msg["is_error"].as_bool().unwrap_or(false)},
                     ]
                 } else {
+                    parts.retain(|block| {
+                        block["type"] != "text"
+                            || block["text"].as_str().is_some_and(|text| {
+                                !text.trim_matches(pi_port::ecmascript_whitespace).is_empty()
+                            })
+                    });
                     parts
                 }
             }
@@ -315,9 +329,12 @@ pub fn request(
         if let Some(m) = messages
             .last_mut()
             .filter(|m| m["role"] == "user" || m["role"] == "system")
-            && let Some(b) = m["content"].members_mut().last()
         {
-            b["cache_control"] = cache.clone();
+            if let Some(text) = m["content"].as_str() {
+                m["content"] = json::array![object! {type:"text",text:text,cache_control:cache.clone()}];
+            } else if let Some(block) = m["content"].members_mut().last() {
+                block["cache_control"] = cache.clone();
+            }
         }
     }
     if managed {

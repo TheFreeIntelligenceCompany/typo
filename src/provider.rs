@@ -1093,6 +1093,12 @@ fn complete_inner(
     if let Some(hooks) = options.payload_hook.filter(|hooks| hooks.has_payload()) {
         request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
     }
+    if crate::google::uses_api(model)
+        && (request["contents"].is_null()
+            || (request["contents"].is_array() && request["contents"].is_empty()))
+    {
+        return Err("contents are required".into());
+    }
     let response_hook = observer.filter(|h| h.listens("after_provider_response"));
     let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));
     let headers =

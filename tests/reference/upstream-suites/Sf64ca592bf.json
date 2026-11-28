@@ -1,0 +1,737 @@
+{
+  "suite": "packages/ai/test/empty.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/empty-message-suite.py",
+    "--upstream",
+    "{upstream}",
+    "{pi}",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/empty-message-suite.py --upstream {upstream} {pi} {rust}",
+  "cases": [
+    {
+      "line": 150,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Google Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 154,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Google Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 158,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Google Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 162,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Google Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 170,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 174,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 178,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 182,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Completions Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 190,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 194,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 198,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 202,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 212,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 216,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 220,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 224,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Azure OpenAI Responses Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 232,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 236,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 240,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 244,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 252,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::xAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 256,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::xAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 260,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::xAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 264,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::xAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 272,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Groq Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 276,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Groq Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 280,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Groq Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 284,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Groq Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 292,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 296,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 300,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 304,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Cerebras Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 312,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 316,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 320,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 324,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare Workers AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 332,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 336,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 340,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 344,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Cloudflare AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 352,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 356,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 360,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 364,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Hugging Face Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 372,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Together AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 376,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Together AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 380,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Together AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 384,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Together AI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 393,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Baseten Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 397,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Baseten Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 401,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Baseten Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 405,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Baseten Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 413,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::zAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 417,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::zAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 421,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::zAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 425,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::zAI Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 433,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Mistral Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 437,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Mistral Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 441,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Mistral Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 445,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Mistral Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 453,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 457,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 461,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 465,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::MiniMax Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 473,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 477,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 481,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 485,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo (API billing) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 495,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 499,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 503,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 507,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 518,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 522,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 526,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 530,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 541,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 545,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 549,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 553,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 562,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 566,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 570,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 574,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 582,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 586,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 590,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 594,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan Individual Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 602,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 606,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 610,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 614,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Qwen Token Plan (CN) Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 622,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 626,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 630,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 634,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Kimi For Coding Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 642,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 646,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 650,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 654,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Vercel AI Gateway Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 662,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 666,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 670,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 674,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages",
+      "status": "verified"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 686,
+      "title": "should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic OAuth Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 690,
+      "title": "should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic OAuth Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 694,
+      "title": "should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic OAuth Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 702,
+      "title": "should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::Anthropic OAuth Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 712,
+      "title": "claude-haiku-4.5 - should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 721,
+      "title": "claude-haiku-4.5 - should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 730,
+      "title": "claude-haiku-4.5 - should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 739,
+      "title": "claude-haiku-4.5 - should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 748,
+      "title": "claude-sonnet-4 - should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 757,
+      "title": "claude-sonnet-4 - should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 766,
+      "title": "claude-sonnet-4 - should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 775,
+      "title": "claude-sonnet-4 - should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::GitHub Copilot Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 786,
+      "title": "gpt-5.5 - should handle empty content array",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Codex Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 795,
+      "title": "gpt-5.5 - should handle empty string content",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Codex Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 804,
+      "title": "gpt-5.5 - should handle whitespace-only content",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Codex Provider Empty Messages",
+      "status": "verified"
+    },
+    {
+      "line": 813,
+      "title": "gpt-5.5 - should handle empty assistant message in conversation",
+      "evidence": "tests/reference/empty-message-suite.py::OpenAI Codex Provider Empty Messages",
+      "status": "verified"
+    }
+  ]
+}

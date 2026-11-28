@@ -209,6 +209,56 @@ mod tests {
         assert_eq!(wheel.next(-1, 14.0), 6);
     }
 
+    /// Replays the recorded calls of `packages/tui/test/wheel-scroll.test.ts`
+    /// against this module. `tests/reference/run-reviewed-suites.py` records
+    /// them from the pinned suite running on Pi's own TypeScript class.
+    #[test]
+    #[ignore = "driven by tests/reference/run-reviewed-suites.py on the pinned Pi checkout"]
+    fn upstream_suite_adapter() {
+        let inputs = std::fs::read_to_string(
+            std::env::var_os("PI_UPSTREAM_INPUTS").expect("PI_UPSTREAM_INPUTS"),
+        )
+        .expect("read adapter inputs");
+        let inputs = json::parse(&inputs).expect("parse adapter inputs");
+        let mut accelerators: Vec<WheelScrollAccelerator> = Vec::new();
+        let mut results = json::JsonValue::new_array();
+        for call in inputs.members() {
+            let args = &call["args"];
+            let op = call["op"].as_str().expect("operation name");
+            let value = match op {
+                "new" => {
+                    let lines = WheelScrollLines::from_setting(&args[0]);
+                    let wheel = match args[1].as_bool() {
+                        Some(accelerate) => WheelScrollAccelerator::with_accel(lines, accelerate),
+                        None => WheelScrollAccelerator::new(lines),
+                    };
+                    accelerators.push(wheel);
+                    json::JsonValue::Number((accelerators.len() - 1).into())
+                }
+                "setLines" => {
+                    let index = args[0].as_usize().expect("accelerator handle");
+                    accelerators[index].set_lines(WheelScrollLines::from_setting(&args[1]));
+                    json::JsonValue::Null
+                }
+                "next" => {
+                    let index = args[0].as_usize().expect("accelerator handle");
+                    let direction = args[1].as_i8().expect("wheel direction");
+                    let now = args[2].as_f64().expect("event time");
+                    json::JsonValue::Number(
+                        (accelerators[index].next(direction, now) as f64).into(),
+                    )
+                }
+                other => panic!("unsupported upstream operation {other}"),
+            };
+            results.push(value).unwrap();
+        }
+        std::fs::write(
+            std::env::var_os("PI_UPSTREAM_OUTPUTS").unwrap(),
+            results.dump(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn settings_round_trip_and_choices_match_upstream() {
         assert_eq!(

@@ -774,6 +774,7 @@ export default exports_value;
         ${request.modelUtils}
         export const {createModels, createProvider, ModelsError, InMemoryCredentialStore, InMemoryModelsStore,
             EventStream, AssistantMessageEventStream, createAssistantMessageEventStream, lazyApi, lazyStream,
+            envApiKeyAuth,
             findEnvKeys, getEnvApiKey, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV,
             ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_ORGANIZATION_ID_ENV, ANTHROPIC_SERVICE_ACCOUNT_ID_ENV,
             ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, ANTHROPIC_WORKSPACE_ID_ENV}

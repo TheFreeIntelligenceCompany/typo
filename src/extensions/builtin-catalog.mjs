@@ -98,7 +98,9 @@ function nativeOperation(name, model, context, options) {
 
 // Standard api-key auth: a stored credential key wins, otherwise the first set
 // env var resolves. Mirrors auth/helpers.ts (including its abort placements).
-function envApiKeyAuth(name, envVars) {
+// Exported because Pi's root and compat entrypoints both re-export
+// `envApiKeyAuth`; the built-in providers below use this same function object.
+export function envApiKeyAuth(name, envVars) {
     return {
         name,
         login: async interaction => {

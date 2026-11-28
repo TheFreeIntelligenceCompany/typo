@@ -14,7 +14,8 @@ import time
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     settings = root / "settings.json"
-    settings.write_text(json.dumps({"websockets":False,"customSetting":"preserved","images":{"extra":"keep"}}))
+    version = "1.0.0"
+    settings.write_text(json.dumps({"lastChangelogVersion":version,"websockets":False,"customSetting":"preserved","images":{"extra":"keep"}}))
     env = {"HOME":folder, "PI_CODING_AGENT_DIR":folder, "PATH":os.environ["PATH"]}
     args = [sys.argv[1],"--no-session","--tui-mode","regular","-e",sys.argv[2],"--model","scripted/demo"]
     for fresh in [False, True]:
@@ -55,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
                 expect(b"Transport    websocket")
                 os.write(master,b"\x1b")
                 expect(b"\x1b[7m \x1b[0m")
-                assert json.loads(settings.read_text()) == {"transport":"websocket","customSetting":"preserved","images":{"extra":"keep"}}
+                assert json.loads(settings.read_text()) == {"lastChangelogVersion":version,"transport":"websocket","customSetting":"preserved","images":{"extra":"keep"}}
                 for query, before, after in [
                     ("HTTP idle timeout", "5 min", "disabled"),
                     ("Auto-compact", "true", "false"),

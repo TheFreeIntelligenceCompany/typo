@@ -112,7 +112,7 @@ def main():
         exe_name = "pi-port.exe" if (pkg / "bin/pi-port.exe").exists() else "pi-port"
         binary = pkg / "bin" / exe_name
         check("installed binary exists", binary.is_file(), str(binary))
-        for rel in ("LICENSE", "LICENSE.pi", "LICENSE.get-east-asian-width", "NOTICE", "README.md", "README.pi-port.md", "docs", "examples"):
+        for rel in ("LICENSE", "LICENSE.pi", "LICENSE.get-east-asian-width", "NOTICE", "README.md", "README.pi-port.md", "CHANGELOG.md", "CHANGELOG.pi-port.md", "docs", "examples"):
             check(f"staged {rel}", (pkg / rel).exists(), rel)
         notice = (pkg / "NOTICE").read_text() if (pkg / "NOTICE").is_file() else ""
         check("NOTICE ownership", "dennisonbertram" in notice and "Mario Zechner" in notice, "NOTICE")

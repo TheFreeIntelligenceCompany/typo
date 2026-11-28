@@ -31,7 +31,11 @@ The terminal input checks also exercised an extension consuming just the low sur
 
 ## Credential storage
 
-The [auth-storage suite](../tests/reference/upstream-suites/S3c6aa63c02.json) verifies eight literal cases for file-backed credential resolution and writes. Two additional POSIX cases cover new-file and existing-file permissions. Interactive key rotation and loopback OAuth refresh preserve an existing file's mode. The [SDK comparison](../tests/reference/package-sdk-surface.py) separately checks raw reads through `readStoredCredential`, including a BOM, command and environment references, and missing or malformed files. Credential-operation cancellation, competing readers and writers across Pi and Rust, and preservation of filesystem ACLs across replacement remain open.
+The [auth-storage suite](../tests/reference/upstream-suites/S3c6aa63c02.json) verifies eight literal cases for file-backed credential resolution and writes. Two additional POSIX cases cover new-file and existing-file permissions. Interactive key rotation and loopback OAuth refresh preserve an existing file's mode. The [SDK comparison](../tests/reference/package-sdk-surface.py) separately checks raw reads through `readStoredCredential`, including a BOM, command and environment references, and missing or malformed files.
+
+The [cross-implementation interop comparison](../tests/reference/credential-interop.py) drives both binaries through one shared profile. It covers serial rotation in both orders, deterministic first-winner races in both orders, simultaneous and native races, malformed stores, stale and legacy lock files, SIGINT cancellation of a blocked waiter, and lock/temporary-file cleanup. The [lock-ownership comparison](../tests/reference/credential-lock-ownership.py) adds process-barrier takeover tests, replacement/deletion detection, heartbeat behavior, simultaneous stale reclaim, held legacy locks, and symlink aliases. It checks that a Rust owner whose lock was replaced refuses the credential write and does not remove the new owner's lock. A holder using the pinned Pi `proper-lockfile` package confirms the same compromise callback. The same interop script against `7a55983` (before the directory lock) reported 48 failures, including Pi failing after a Rust run, duplicate refresh requests, immediate failure instead of waiting, and leftover `auth.json.lock`/`oauth-refresh-*.lock` files. The ownership script against the pre-ownership build did not reach the takeover phase because the holder's lock disappeared; the fixed build preserves the takeover lock and refuses the stale write. Both scripts pass on macOS arm64.
+
+Remaining open: native Windows and network-filesystem lock semantics, different symlink aliases refreshing concurrently (matching Pi's literal-path lock), cancellation of a live interactive login or logout while a refresh holds the lock, preservation of filesystem ACLs across replacement, and refresh against real provider endpoints. The `auth` command gives its own refresh a 15-second deadline, while a waiter may wait up to 30 seconds for the lock; a stalled holder therefore aborts and releases before the waiter's deadline. Pi's own CLI has the same 15-second deadline as its `proper-lockfile` heartbeat, so the ownership script exercises the pinned lock library directly for the Pi-owner compromise case.
 
 A macOS run on the credential changes marked a shell command cancelled but observed the command's later `touch leaked` side effect. Three isolated replays and a full Cargo rerun with eight test threads passed. Reproduce the failure with explicit parent and child handshakes in the [shell-interception fixture](../tests/fixtures/user_bash.py).
 
@@ -52,6 +56,7 @@ At `37f60d1`, all 24 original dogfood cases passed again on macOS arm64 with liv
 | Area | Evidence and remaining work |
 | --- | --- |
 | Turn input | The [real-terminal comparison](../tests/reference/interactive-turn-input.py) holds a provider response while the user types. It checks visible text, Esc cancellation, draft and cursor preservation, Ctrl+C clearing, Enter steering, Alt+Enter follow-up, Alt+Up restoration and the text and order of requests. The live dogfood suite also exercises cancellation of a model-started shell tool. Local commands entered during a live turn are dispatched once the agent becomes available. Exact Pi command timing, extension input hooks for queued submissions, and the final Windows console run remain open. |
+| Reload command | The [turn-history comparison](../tests/reference/interactive-turn-history.py) submits a turn before and after `/reload` in regular and fullscreen terminals, using both fresh and resumed sessions. Both CLIs show each prompt and reply exactly once and retain the same indented reload notice after the next turn. A separate project-trust difference remains when local resources change between startup and reload. Official Pi sometimes saves an implicit trust decision during reload. Rust re-evaluates the current project policy. |
 | Default footer | The [footer comparison](../tests/reference/footer-parity.py) exercises startup, paid usage, model and session changes, context warnings, branch and extension statuses in real terminals. The [widget fixture](../tests/fixtures/widgets.py) exercises custom-footer replacement, resizing and restoration. RGB colors negotiated from a terminal and live branch-watcher timing still need verification. [Footer notes](default-footer.md). |
 | Debug command | [Interactive debug comparison](../tests/reference/interactive-debug.py) exercises the command and two encodings of Ctrl+Shift+D. Both binaries preserve the draft and write terminal rows with cell widths and session messages to `pi-debug.log`. The Rust check also exercises recovery from an unwritable log. Differences in the underlying rendered UI remain visible in the log. |
 | Settings | The selector includes theme, TUI mode, default trust, and per-model thinking levels. The [per-model comparison](../tests/reference/settings-thinking-parity.py) checks arrow navigation, the configured cycle key, live extension reads after setting or clearing a level, provider requests, and restart behavior. The [selector comparison](settings-selector-parity.md) checks displayed values, persisted settings, conditional image rows, restarts, and the theme submenu with live preview, automatic light/dark pairs, Apply, Cancel and Change mode. Controls for warnings, rendering, input and fullscreen mouse behavior remain open. |
@@ -259,6 +264,40 @@ and fresh compaction costs in both layouts using local fixtures.
 These two suites bring the ledger to **1,576 of 5,044** reviewed, with
 3,468 cases remaining. The 36 public Input cases exercise the JavaScript
 extension API provided by the Rust CLI.
+
+At `cc5906b`, the full Rust suite passed 1,124 tests on macOS arm64 and
+1,125 on Linux arm64. Each run ignored ten tests. All 55 reviewed upstream
+suites passed together on macOS at `14ad128`, covering 1,307 literal cases.
+The subsequent changes stabilized terminal and shell test fixtures. The
+Windows x86-64 GNU/LLVM build passed at `4ec029f`. Native Windows and Linux
+x86-64 runs remain open.
+
+### Built-in provider SDK suite
+
+At `eaf589b`, all 30 cases from Pi's `packages/ai/test/providers.test.ts`
+passed in both the official and Rust extension hosts. Extensions can now
+import `envApiKeyAuth` from the SDK root and compatibility entry points.
+The Rust package and resource tests also passed (9 and 72 tests).
+All 56 suites reviewed at that revision passed together on macOS, covering 1,337 literal upstream cases.
+[Provider suite comparison](../tests/reference/providers-suite.py)
+
+### Credential locking and packaged changelogs
+
+Published revision `fdb2b38` passed 1,146 Rust tests on macOS arm64 and 1,147 on Linux arm64. Each run ignored ten. The Windows x86-64 GNU/LLVM cross-build succeeded. Native Windows and Linux x86-64 execution remain open.
+
+Credential printing and `auth check` were compared with Pi on macOS and Linux arm64 using fresh and stale locks. The full Linux run during integration exposed a separate contention issue when eight clients tried to migrate one legacy MCP credential. The fixed build passed the competing-accounts regression 80 consecutive times. Five additional runs held a local writer past the cross-process retry window and verified that the next local writer could finish.
+
+The distribution includes both changelogs and records Pi's release version in shared settings. Eleven startup scenarios matched on macOS, including read-only settings. Both pinned changelog URL cases passed. All 57 reviewed suites passed together on that revision, covering 1,339 literal cases.
+
+### Fullscreen reload and wheel scrolling
+
+At `c912a07`, the full Rust suite passed on macOS arm64 (1,146 tests) and Linux arm64 (1,147). Ten tests were ignored on each platform. The Windows x86-64 cross-build succeeded. All 12 terminal-history scenarios passed against each CLI on each arm64 platform. Reload kept the earlier turns and showed the same notice in regular and fullscreen mode on fresh and resumed sessions. A second consecutive fullscreen reload also matched on macOS. The Linux credential interoperability comparison and all 11 changelog startup comparisons passed on the combined revision.
+
+At `ce937f9`, **58 reviewed suites passed together on macOS, covering 1,345 literal cases**. The six pinned wheel-scroll cases called the Rust accelerator 47 times. They covered fixed line counts, acceleration, event bursts, gesture resets and fractional carry. The full reconciliation ledger records **1,614 of 5,044 cases reviewed**, with **3,430 open**. [Wheel suite](../tests/reference/upstream-suites/Seae092c96a.json)
+
+### Work awaiting integration
+
+- The [compaction dispatch branch](https://github.com/dennisonbertram/pi-port/tree/review/compaction-dispatch-current) fixes a synchronous dispatch race. On macOS, 12 of 18 differential scenarios matched. The six open comparisons are multiple synchronous follow-ups in JSON, delayed originals and delayed follow-ups in both RPC and JSON, and transformed RPC input. Run `tests/reference/agent-loop-followups.py` for all scenarios. The separate compaction retry cancellation difference above also remains open.
 
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

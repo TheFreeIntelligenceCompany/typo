@@ -56,6 +56,9 @@ sys.exit(int(text == "retain"))
 """)
     editor.chmod(0o700)
     env["VISUAL"] = "test-editor --wait"
+    # Startup records the release marker on first run; seed it so each fresh
+    # settings comparison below isolates the setting under test.
+    version = "1.0.0"
     for config, flag, fullscreen in [
         ({}, [], True),
         ({"tuiMode": "fullscreen"}, ["--tui-mode", "regular"], False),
@@ -68,6 +71,7 @@ sys.exit(int(text == "retain"))
                           enabledModels=["fixture/production", "fixture/staging:low", "fixture/preview:high"])
         if not fullscreen and flag:
             config["enabledModels"] = ["fixture/production"]
+        config = {"lastChangelogVersion": version, **config}
         (root / "settings.json").write_text(json.dumps(config))
         bindings = root / "keybindings.json"
         key_config = {"tui.editor.historyPrevious": ["alt+p", "ctrl+o"],
@@ -404,7 +408,7 @@ sys.exit(int(text == "retain"))
             assert body["messages"][-1]["content"][0]["text"] == "Xleft\nrigh!t"
             bindings.write_text(json.dumps({"cursorLineStart": ["alt+z", "f6", "ctrl+home"], "tui.editor.undo": [], "app.model.select": "f2", "tui.editor.historyPrevious": "ctrl+p", "newSession": "f5", "app.message.followUp": "f7"}))
             os.write(master, b"/reload\r")
-            until(b"Reloaded settings")
+            until(b"Reloaded keybindings")
             os.write(master, b"remapdraft\x0c\x1b[12~")
             until(b"set default")
             os.write(master, b"\x03")
@@ -461,7 +465,7 @@ sys.exit(int(text == "retain"))
                 updated["app.exit"] = "ctrl+-"
                 bindings.write_text(json.dumps(updated))
                 os.write(master, b"/reload\r")
-                until(b"Reloaded settings")
+                until(b"Reloaded keybindings")
                 os.write(master, b"\x1f")
             remaining = bytearray(until(b"To resume this session:"))
             if not fullscreen and flag:

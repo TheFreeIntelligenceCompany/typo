@@ -1,0 +1,64 @@
+{
+  "suite": "packages/tui/test/wheel-scroll.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-node-suite.mjs",
+    "{suite}",
+    "--shim",
+    "tests/reference/wheel-scroll-suite.mjs",
+    "--",
+    "{rust_tests}",
+    "wheel_scroll::tests::upstream_suite_adapter",
+    "--ignored",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "title": "uses fixed line counts regardless of timing",
+      "line": 11,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "lines=3 returns [3,3,3,3] for [0,10,20,1000]; after setLines(0.5), next(1,2000) is 1"
+    },
+    {
+      "title": "keeps one line per event in auto mode when the terminal already accelerates",
+      "line": 18,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto with accelerate=false returns [1,1,1,1] for [0,10,20,30]"
+    },
+    {
+      "title": "scales auto mode with wheel velocity",
+      "line": 23,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto with accelerate=true returns [1,1,1,1] at 150 ms, [1,2,2,2] at 50 ms, [1,5,5,5] at 20 ms and [1,6,6,6] at 10 ms"
+    },
+    {
+      "title": "does not accelerate bursts of events for a single notch",
+      "line": 31,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto returns [1,1,1,1] for the sub-5 ms burst [0,3,6,9]"
+    },
+    {
+      "title": "resets acceleration on direction changes and pauses",
+      "line": 36,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto returns [1,5,5] for [0,20,40], direction -1 at 60 returns 1, and the post-pause [500,520] returns [1,5]"
+    },
+    {
+      "title": "carries fractional lines between events",
+      "line": 43,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto returns [1,2,3,2,3] for the 40 ms sequence [0,40,80,120,160]"
+    }
+  ],
+  "generated_cases": [],
+  "notes": [
+    "The pinned test bodies run against Pi and the native Rust accelerator. Rust consumes the same line settings through the fullscreen settings parser. The six cases exercise explicit acceleration flags and line settings of auto, 3, and 0.5."
+  ]
+}

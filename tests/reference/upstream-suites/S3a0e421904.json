@@ -1,0 +1,48 @@
+{
+  "suite": "packages/coding-agent/test/branch-summarization.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "cases": [
+    {
+      "line": 47,
+      "title": "does not override tool choice for branch summaries",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::request_cap (8192-token model, exactly 4096, no tool_choice)"
+    },
+    {
+      "line": 68,
+      "title": "clamps the branch summary output cap to the model limit",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::request_cap (1024-token model, exactly 1024)"
+    },
+    {
+      "line": 88,
+      "title": "rejects tool calls from branch summaries",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::rejected (tool)"
+    },
+    {
+      "line": 112,
+      "title": "rejects length-limited branch summaries",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::rejected (length)"
+    }
+  ],
+  "generated_cases": [],
+  "skips": [],
+  "conditional_skips": [],
+  "argv": [
+    "{python}",
+    "tests/reference/branch-summaries.py",
+    "{pi}",
+    "{rust}",
+    "summarization"
+  ],
+  "summary": {
+    "literal_cases": 4,
+    "literal_statuses": {
+      "verified": 4
+    },
+    "generated_cases": 0,
+    "scope": "Official Pi 1.0.0 and the Rust CLI driven through /tree against a loopback provider, over OpenAI chat completions and Anthropic Messages. macOS arm64."
+  }
+}

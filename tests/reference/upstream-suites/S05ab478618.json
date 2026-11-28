@@ -1,0 +1,30 @@
+{
+  "suite": "packages/coding-agent/test/branch-summary-extensions.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "cases": [
+    {
+      "line": 15,
+      "title": "persists extension-provided summary usage in session totals",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::check_extension_summary (/tree and ctx.navigateTree over RPC)"
+    }
+  ],
+  "generated_cases": [],
+  "skips": [],
+  "conditional_skips": [],
+  "argv": [
+    "{python}",
+    "tests/reference/branch-summaries.py",
+    "{pi}",
+    "{rust}",
+    "extensions"
+  ],
+  "summary": {
+    "literal_cases": 1,
+    "literal_statuses": {
+      "verified": 1
+    },
+    "generated_cases": 0,
+    "scope": "Extension-provided summary through /tree and ctx.navigateTree, saved entry, live and reopened RPC session totals. fromId is compared with the leaf current at navigation time, which includes settings entries appended on open. macOS arm64."
+  }
+}

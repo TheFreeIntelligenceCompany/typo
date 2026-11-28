@@ -1390,6 +1390,10 @@ impl Agent {
         if target_id == old_leaf {
             return Ok(object! {"cancelled":false});
         }
+        let summarize = options["summarize"] == true;
+        if summarize && self.connection.is_none() {
+            return Err("No model available for summarization".into());
+        }
         let target = session
             .transcript
             .iter()
@@ -1416,12 +1420,9 @@ impl Agent {
             abandoned.push(entry);
         }
         abandoned.reverse();
+        let abandoned: Vec<Value> = abandoned.into_iter().cloned().collect();
         preparation["commonAncestorId"] = common;
-        preparation["entriesToSummarize"] = abandoned
-            .iter()
-            .map(|entry| (*entry).clone())
-            .collect::<Vec<_>>()
-            .into();
+        preparation["entriesToSummarize"] = abandoned.clone().into();
         if let Some(instructions) = options["customInstructions"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -1434,6 +1435,7 @@ impl Agent {
         if let Some(label) = options["label"].as_str().filter(|s| !s.is_empty()) {
             preparation["label"] = label.into();
         }
+        let mut hook_summary = None;
         if self.listens("session_before_tree") {
             let result = self.session_event_result(
                 object! {"type":"session_before_tree",preparation:preparation.clone()},
@@ -1442,11 +1444,13 @@ impl Agent {
             if result["cancel"] == true {
                 return Ok(object! {"cancelled":true});
             }
-            if result["summary"].is_object() {
-                preparation["summary"] = result["summary"].clone();
+            if summarize && result["summary"].is_object() {
+                hook_summary = Some(result["summary"].clone());
             }
-            if result.has_key("label") {
-                preparation["label"] = result["label"].clone();
+            for key in ["customInstructions", "replaceInstructions", "label"] {
+                if result.has_key(key) {
+                    preparation[key] = result[key].clone();
+                }
             }
         }
         let (leaf, draft) = if target["type"] == "custom_message" {
@@ -1462,19 +1466,26 @@ impl Agent {
         } else {
             (target["id"].as_str(), String::new())
         };
-        let summary = preparation["summary"]
-            .is_object()
-            .then(|| preparation["summary"].clone());
-        if options["summarize"] == true && summary.is_none() {
-            return Err("Branch summarization is unavailable for this extension navigation".into());
-        }
+        let from_hook = hook_summary.is_some();
+        let value = match hook_summary {
+            Some(value) => value,
+            None if summarize && !abandoned.is_empty() => {
+                let generated = self.extension_branch_summary(&abandoned, &preparation, sink);
+                if sink.cancel.aborted() {
+                    return Ok(object! {"cancelled":true,"aborted":true});
+                }
+                generated?
+            }
+            None => Value::Null,
+        };
+        let summary = crate::compaction::branch_summary_entry(&value, &old_leaf, from_hook);
         let session = self.session.as_mut().ok_or("Missing session")?;
         let summarized = summary.is_some();
         session.navigate(leaf, summary)?;
         let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
         if summarized {
             event["summaryEntry"] = session.transcript.last().unwrap().clone();
-            event["fromExtension"] = true.into();
+            event["fromExtension"] = from_hook.into();
         }
         let label = preparation["label"].as_str().filter(|s| !s.is_empty());
         if let Some(label) = label {
@@ -1494,6 +1505,40 @@ impl Agent {
             result["editorText"] = draft.into();
         }
         Ok(result)
+    }
+    /// The default summarizer for `ctx.navigateTree` with `summarize: true`.
+    #[cfg(any(unix, windows))]
+    fn extension_branch_summary(
+        &self,
+        abandoned: &[Value],
+        preparation: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let resources = crate::resources::Resources::load(
+            &self.settings.shell.cwd,
+            Some(self.prompt_resources.trusted),
+        )?;
+        let reserve = resources.setting("branchSummary")["reserveTokens"]
+            .as_u64()
+            .unwrap_or(16384);
+        let entries: Vec<_> = abandoned.iter().collect();
+        let router = self.branch_summary_router(sink, sink.cancel.clone())?;
+        crate::compaction::branch_summary(
+            &entries,
+            self.selected()?,
+            preparation["customInstructions"].as_str().unwrap_or(""),
+            preparation["replaceInstructions"] == true,
+            reserve,
+            &sink.cancel,
+            router,
+            crate::compaction::SummaryRetry {
+                policy: &self.settings.retry,
+                notify: &mut |event| {
+                    // A closed event stream surfaces on the navigation's next event.
+                    let _ = sink.emit(event);
+                },
+            },
+        )
     }
     pub(crate) fn set_tools_expanded(&self, expanded: bool) -> Result<(), Error> {
         self.settings.transcript_display.lock().unwrap().expanded = expanded;

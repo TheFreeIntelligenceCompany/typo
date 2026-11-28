@@ -2447,11 +2447,6 @@ packages/tui/test/keybindings.test.ts:30 :: binds unmodified terminal viewport s
 packages/tui/test/keybindings.test.ts:49 :: does not evict selector confirm when input submit is rebound
 packages/tui/test/keybindings.test.ts:58 :: does not evict cursor bindings when another action reuses the same key
 packages/tui/test/keybindings.test.ts:67 :: still reports direct user binding conflicts without evicting defaults
-packages/tui/test/keys.test.ts:316 :: should match legacy linefeed as enter
-packages/tui/test/keys.test.ts:322 :: should treat linefeed as shift+enter when kitty active
-packages/tui/test/keys.test.ts:418 :: should parse legacy alt-prefixed sequences when kitty inactive
-packages/tui/test/keys.test.ts:531 :: should decode printable xterm modifyOtherKeys sequences
-packages/tui/test/keys.test.ts:594 :: should parse special keys
 packages/tui/test/latex.test.ts:9 :: renders ${JSON.stringify(source)}
 packages/tui/test/latex.test.ts:295 :: renders common symbols, roots, sums, and integrals
 packages/tui/test/latex.test.ts:302 :: renders common accents and binomial notation

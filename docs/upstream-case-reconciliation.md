@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1427 normalized keys
+- Rust tests indexed: 1439 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -5876,7 +5876,7 @@ Cases in `packages/tui/test/keybindings.test.ts`:
 - L58 `does not evict cursor bindings when another action reuses the same key` → **UNVERIFIED** —
 - L67 `still reports direct user binding conflicts without evicting defaults` → **UNVERIFIED** —
 
-| `keys.test.ts` | 60 | PARTIAL | 55/0/0/0/5 |
+| `keys.test.ts` | 60 | PARTIAL | 60/0/0/0/0 |
 
 Cases in `packages/tui/test/keys.test.ts`:
 
@@ -5911,15 +5911,15 @@ Cases in `packages/tui/test/keys.test.ts`:
 - L300 `should match legacy Ctrl+c` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+c
 - L306 `should match legacy Ctrl+d` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+d
 - L312 `should match escape key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match escape key
-- L316 `should match legacy linefeed as enter` → **UNVERIFIED** —
-- L322 `should treat linefeed as shift+enter when kitty active` → **UNVERIFIED** —
+- L316 `should match legacy linefeed as enter` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy linefeed as enter
+- L322 `should treat linefeed as shift+enter when kitty active` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat linefeed as shift+enter when kitty active
 - L330 `should parse ctrl+space` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse ctrl+space
 - L336 `should match legacy Ctrl+symbol` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+symbol
 - L351 `should match legacy Ctrl+Alt+symbol` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+Alt+symbol
 - L369 `should treat raw 0x08 as plain backspace outside Windows Terminal` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as plain backspace outside Windows Terminal
 - L382 `should treat raw 0x08 as ctrl+backspace in local Windows Terminal` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as ctrl+backspace in local Windows Terminal
 - L400 `should treat raw 0x08 as plain backspace in Windows Terminal over SSH` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as plain backspace in Windows Terminal over SSH
-- L418 `should parse legacy alt-prefixed sequences when kitty inactive` → **UNVERIFIED** —
+- L418 `should parse legacy alt-prefixed sequences when kitty inactive` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse legacy alt-prefixed sequences when kitty inactive
 - L467 `should match arrow keys` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match arrow keys
 - L474 `should match SS3 arrows and home/end` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match SS3 arrows and home/end
 - L483 `should match xterm Ctrl-modified viewport navigation` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm Ctrl-modified viewport navigation
@@ -5927,7 +5927,7 @@ Cases in `packages/tui/test/keys.test.ts`:
 - L500 `should match alt+arrows` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match alt+arrows
 - L505 `should match rxvt modifier sequences` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match rxvt modifier sequences
 - L516 `should decode Kitty keypad functional keys to printable characters` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should decode Kitty keypad functional keys to printable characters
-- L531 `should decode printable xterm modifyOtherKeys sequences` → **UNVERIFIED** —
+- L531 `should decode printable xterm modifyOtherKeys sequences` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should decode printable xterm modifyOtherKeys sequences
 - L542 `should return Latin key name when base layout key is present` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should return Latin key name when base layout key is present
 - L550 `should prefer codepoint for Latin letters when base layout differs` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for Latin letters when base layout differs
 - L558 `should prefer codepoint for symbol keys when base layout differs` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for symbol keys when base layout differs
@@ -5935,7 +5935,7 @@ Cases in `packages/tui/test/keys.test.ts`:
 - L573 `should parse shifted uppercase CSI-u letters as shift+letter` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse shifted uppercase CSI-u letters as shift+letter
 - L580 `should ignore Kitty CSI-u with unsupported modifiers` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should ignore Kitty CSI-u with unsupported modifiers
 - L588 `should parse legacy Ctrl+letter` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse legacy Ctrl+letter
-- L594 `should parse special keys` → **UNVERIFIED** —
+- L594 `should parse special keys` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse special keys
 - L605 `should parse arrow keys` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse arrow keys
 - L612 `should parse SS3 arrows and home/end` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse SS3 arrows and home/end
 - L621 `should parse legacy function and modifier sequences` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse legacy function and modifier sequences
@@ -6324,7 +6324,33 @@ Cases in `packages/tui/test/terminal-image.test.ts`:
 - L834 `works with empty text` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
 - L839 `works with file:// URIs` → **REVIEWED** src/terminal_image.rs::upstream_suite_adapter
 
-| `terminal.test.ts` | 22 | PARTIAL | 0/0/0/0/22 |
+| `terminal.test.ts` | 22 | PARTIAL | 0/1/0/0/21 |
+
+Cases in `packages/tui/test/terminal.test.ts`:
+
+- L12 `uses PI_TUI_ESC_TIMEOUT when configured` → **UNVERIFIED** —
+- L17 `ignores invalid PI_TUI_ESC_TIMEOUT values` → **UNVERIFIED** —
+- L24 `defaults to 100ms over SSH` → **UNVERIFIED** —
+- L29 `defaults to 10ms otherwise` → **UNVERIFIED** —
+- L35 `rewrites Return to CSI-u Shift+Enter when native Shift detection is enabled and Shift is pressed` → **UNVERIFIED** —
+- L39 `leaves Return unchanged when native Shift detection is disabled` → **UNVERIFIED** —
+- L43 `leaves Return unchanged when Shift is not pressed` → **UNVERIFIED** —
+- L47 `leaves non-Return input unchanged` → **UNVERIFIED** —
+- L54 `rewrites Apple Terminal Return to CSI-u Shift+Enter when Shift is pressed` → **UNVERIFIED** —
+- L58 `leaves Apple Terminal Return unchanged when Shift is not pressed` → **UNVERIFIED** —
+- L62 `leaves non-Apple Terminal Return unchanged when Shift is pressed` → **UNVERIFIED** —
+- L66 `leaves non-Return input unchanged` → **UNVERIFIED** —
+- L132 `queries Kitty mode before enabling modifyOtherKeys fallback` → **UNVERIFIED** —
+- L143 `activates Kitty mode for non-zero negotiated flags` → **UNVERIFIED** —
+- L161 `falls back to modifyOtherKeys for zero Kitty flags` → **UNVERIFIED** —
+- L177 `falls back to modifyOtherKeys for device attributes without Kitty flags` → **UNVERIFIED** —
+- L190 `forwards device attributes replies that answer other queries` → **UNVERIFIED** —
+- L205 `forwards normal input while waiting for Kitty response` → **UNVERIFIED** —
+- L217 `tracks split Kitty confirmation` → **RUST** src/keyboard_protocol.rs::tracks_split_kitty_confirmation
+- L236 `replays buffered CSI-prefix input when it is not a Kitty response` → **UNVERIFIED** —
+- L256 `writes a valid OSC 9;4 clear sequence` → **UNVERIFIED** —
+- L276 `falls back to COLUMNS and LINES before default dimensions` → **UNVERIFIED** —
+
 | `truncate-to-width.test.ts` | 16 | PARTIAL | 15/0/0/0/1 |
 
 Cases in `packages/tui/test/truncate-to-width.test.ts`:
@@ -6459,10 +6485,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2345
-- RUST: 2
+- REVIEWED: 2350
+- RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2470
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2699 entries)
+- UNVERIFIED: 2464
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2694 entries)
 

@@ -14,12 +14,24 @@ Run the differential check:
 ```sh
 python3 tests/reference/credential-lifecycle.py \
   /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+python3 tests/reference/credential-interop.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port
+python3 tests/reference/credential-lock-ownership.py \
+  /tmp/pi-v100-darwin-reference/pi/pi target/debug/pi-port \
+  --proper-lockfile /tmp/pi-v100-tag-current/node_modules/proper-lockfile
 ```
 
-The script exits 0 only when every parsed result matches. It reports
+The first script exits 0 only when every parsed result matches. It reports
 separate results for legacy migrations, credential resolution and loopback token refresh.
-Rust regressions are in `tests/credential_lifecycle.rs` and
-`tests/auth_command.rs`.
+The second drives both binaries through one shared profile, covering serial and
+deterministic concurrent rotation, malformed stores, stale locks, cancellation,
+and cleanup. The third suspends owners at process barriers and checks takeover,
+replacement and deletion ownership, including a holder using Pi's pinned
+`proper-lockfile`. Rust regressions are in `tests/credential_lifecycle.rs`,
+`tests/auth_command.rs`, and `src/resources/auth_storage_tests.rs`. The
+ownership unit regressions cover empty lock directories, heartbeat mtime
+refresh, replacement and deletion, refusing stale credential writes,
+stale-reclaim restoration, no-clobber restoration, and tombstone cleanup.
 
 ## Precedence
 
@@ -94,9 +106,40 @@ The reference script compares the parsed `auth.json`, the migrated marker, and
   the response contains them, computes `expires` as
   `Date.now() + Number(expires_in) * 1000 - 60_000`, and rejects only a
   malformed or literal-`null` JSON body.
-- Concurrent refreshes serialize. Two processes refreshing the same profile
-  produce one gateway request, and the second reader observes the rotated token.
-  The reference script checks the request count and both outputs.
+- Concurrent refreshes serialize. Pi locks `auth.json.lock` (a
+  `proper-lockfile` directory) before reading, keeps it across the provider
+  request, writes in place with mode `0600`, and removes the directory on
+  release. Rust now does the same: an empty directory lock at the literal
+  `<agent>/auth.json.lock` path, a 30-second stale threshold, and removal on
+  drop. Asynchronous credential reads wait up to 30 seconds and honor the
+  caller's cancellation signal; synchronous writes use Pi's ten 20 ms retries
+  (200 ms) before failing. The Rust guard keeps a handle to the directory and
+  records its filesystem identity; a heartbeat refreshes the held directory's
+  mtime every 10 seconds (Pi refreshes every 15) after verifying that the
+  literal path still has the same identity. Replacement or deletion marks the
+  guard compromised, stops the heartbeat, prevents the credential write, and
+  makes release leave the current path alone. Ownership is checked before the
+  locked read and again immediately before the atomic credential rename, so a
+  holder that loses the lock cannot overwrite the takeover's rotation. The
+  directory remains empty, which lets Pi's non-compromised release use
+  `rmdir`. On Unix and Windows the handle identity comes from the device and
+  inode or the volume serial and file index; Windows behavior is implemented
+  but not yet exercised on a native host. Older pi-port builds used a regular
+  advisory `flock` file at that path; Rust waits for and then reclaims such a
+  file, and current builds leave no lock behind. The refresh path and the
+  `auth check`/`print-*` credential listing read under this lock. Two processes
+  refreshing the same profile produce one gateway request, and the second
+  reader observes the rotated token.
+
+  Stale reclamation renames the observed stale directory to a unique
+  tombstone, verifies that its identity and exact mtime still match, and only
+  then removes it. If another owner touched or replaced the directory after
+  the snapshot, or the directory contains anything, the tombstone is restored
+  without replacing a fresh lock. Release uses the same move-aside check: it
+  verifies the held identity before and after the rename and deletes only the
+  directory it still owns, restoring any replacement without clobbering a new
+  lock. A failed reclamation or release never deletes a live lock and leaves
+  any displaced directory at a recoverable name.
 
 ## Deletion and logout
 
@@ -124,8 +167,10 @@ found none. The implemented fallback is therefore file plus environment/command
 resolution, not keychain plus file.
 
 `auth.json` is written atomically through a private temporary file and rename
-with mode `0600`. `oauth.json.migrated` is kept beside it. Refresh locks are
-per-provider files in the agent directory.
+with mode `0600`. `oauth.json.migrated` is kept beside it. The refresh lock is
+the same `auth.json.lock` directory Pi uses, held across the provider request;
+the per-provider `oauth-refresh-<hash>.lock` files from earlier pi-port builds
+are no longer created and are ignored if present.
 
 ## Known gaps
 
@@ -133,7 +178,12 @@ per-provider files in the agent directory.
 | --- | --- | --- |
 | Port does not write `models-store.json` during legacy credential migration | Pi may create/update this adjacent model-preference store; credential content itself matches | Cosmetic/adjacent; not changed |
 | Migrated settings and credentials | Rust adds a trailing LF after nonempty JSON. The pinned Pi executable wrote neither file with a trailing LF. | Parsed migration contents match |
-| Refresh lock file `oauth-refresh-<hash>.lock` remains on disk | Pi's `proper-lockfile` removes its `.lock` directory on release | Harmless empty lock file; concurrency behavior matches |
+| Profiles written by pi-port before this change contain a regular `auth.json.lock` file | Pi 1.0.0 waits for its 15-second credential deadline and fails `Failed to resolve credential`; current Rust reclaims the file for an older process, removes it, and rotates | Tested in `credential-interop.py`; run Rust once to migrate |
+| Concurrent read during Pi's in-place write | Refresh and credential-listing reads now take the directory lock, so those paths cannot observe a partial Pi write | Tested by gated filesystem and simultaneous races |
+| Other direct `auth.json` readers (footer, catalog, llama state) | These parse without the directory lock; a read concurrent with Pi's in-place write can fail and is retried or displayed as missing until the next read | Not exercised as a live race; refresh and `auth check` are locked |
+| Lock behavior on native Windows and network filesystems | Windows uses a directory handle with `FILE_FLAG_BACKUP_SEMANTICS`, with volume/file identity and a heartbeat, but native Windows and network-filesystem semantics were not exercised on the macOS host | Implemented; unverified natively |
+| Symlinked `auth.json` | The lock is taken at each literal alias path, matching Pi. Rust writes through the canonical target. Two aliases naming the same target serialize when they use the same literal path, but different alias paths can refresh concurrently and race, exactly as Pi does | Same-alias and different-alias behavior tested in `credential-lock-ownership.py` |
+| Pi CLI owner observing a takeover | Pi's refresh HTTP deadline and its `proper-lockfile` heartbeat are both 15 seconds, so a suspended Pi refresh cannot stay alive long enough to report compromise through the CLI. The pinned `proper-lockfile` owner is exercised directly instead | Tested with `--proper-lockfile`; CLI path remains a Pi timing limitation |
 | Interactive login/logout PTY comparison | Official Pi's prompt never appeared in the ad-hoc harness used here; Rust flow passes | Source review plus existing Rust PTY regression only |
 | Logout during an in-flight refresh | Not directly compared | Reference script covers concurrent refresh, not the deletion race |
 
@@ -158,5 +208,79 @@ per-provider files in the agent directory.
   both printed credentials and `check --json` output;
 - `--no-refresh` request suppression and concurrent refresh serialization.
 
-The gateway is a local `ThreadingHTTPServer`; no live provider endpoint is
-contacted.
+`tests/reference/credential-interop.py` additionally compares both binaries
+against one shared profile. Its gateway issues a unique `access-N`/`refresh-N`
+pair per request so a lost update or duplicate rotation is visible. It covers:
+
+- serial `pi -> rust` and `rust -> pi`;
+- deterministic concurrent orderings, where the first process is held in the
+  gateway before the second starts, plus simultaneous races and native
+  Pi/Pi and Rust/Rust races;
+- invalid JSON, array, `null`, string, empty, and missing `auth.json`, in both
+  orders, checking exit status, stderr, document preservation, and no refresh;
+- stale lock directories reclaimed by each binary and in both serial orders;
+- the legacy regular lock file: Pi cannot reclaim it, Rust migrates it, and Pi
+  then succeeds on the same profile;
+- SIGINT while a waiter is blocked behind the other implementation's refresh,
+  checking prompt exit, no waiter write, one request, and the holder's rotation;
+- absence of `auth.json.lock`, `oauth-refresh-*.lock`, and temporary files after
+  every scenario.
+
+`tests/reference/credential-lock-ownership.py` adds direct ownership cases
+using a gated loopback gateway, `SIGSTOP`/`SIGCONT` process barriers, and
+isolated profiles:
+
+- a suspended Rust owner and a Rust or Pi takeover, both while the takeover
+  still holds its lock and after it has completed and released; the old owner
+  must reject the write, must not remove the takeover's lock, and the final
+  credential must be the takeover's;
+- the Rust heartbeat against a replacement lock, checking that it does not
+  touch or remove the replacement and that the old owner rejects its write;
+- deletion of the lock while a Rust owner is held, checking that the write is
+  refused and the deleted path is not recreated;
+- release replacement handling, checking that dropping an old owner leaves a
+  replacement lock intact and that restoring a displaced lock cannot clobber a
+  fresh one;
+- an owner using the pinned Pi `proper-lockfile` package, which observes the
+  replacement after its 15-second heartbeat, skips the write, and releases
+  without deleting the takeover's lock;
+- repeated simultaneous Rust/Rust and Pi/Rust stale reclaims, checking one
+  rotation and no tombstones;
+- a held legacy advisory `flock` file, checking migration after release;
+- symlink aliases: serial rotation through either alias, same-literal-alias
+  Pi/Rust serialization, and the documented different-alias concurrent-refresh
+  limitation.
+
+The gateway is a local `ThreadingHTTPServer` bound to `127.0.0.1`; every
+profile is a temporary `HOME` plus `PI_CODING_AGENT_DIR`, and the only provider
+is a synthetic `fixture`. No live provider endpoint is contacted.
+
+### Observed pre-fix failures
+
+Running the same interop script against the binary built from `7a55983` (before
+the directory lock) produced 48 failures. The representative failures were:
+
+- `serial:rust-pi`: the second run failed `Error: Failed to resolve credential`
+  after the Rust run left `auth.json.lock` and
+  `oauth-refresh-f16d...lock` behind.
+- `concurrent:pi-first`: the Rust waiter exited immediately instead of waiting;
+  a second gateway request was made; Pi's rotation was lost.
+- `concurrent:rust-first`: Pi failed with `Failed to resolve credential`
+  because Rust held only the per-provider advisory file.
+- `race:*`: one or both processes failed and lock artifacts remained in most
+  repetitions.
+- `stale-lock:pi-port`: Rust could not open the lock directory as a file, so it
+  never reclaimed Pi's stale directory.
+- `legacy-lock`: Pi failed on the regular lock file, Rust succeeded but left the
+  file, and Pi still failed afterwards.
+- `cancel:pi-holder-rust-waiter`: the Rust waiter already exited with status 1
+  before SIGINT, and a second refresh request was observed.
+- `native:rust-rust`: the single-refresh result was correct but
+  `auth.json.lock` and `oauth-refresh-...lock` remained.
+
+The fixed binary passes the complete script on macOS arm64. The ownership
+script did not complete against the pre-ownership build: the holder's
+`auth.json.lock` disappeared before the takeover phase; the fixed build keeps
+the takeover's lock and rejects the stale write. Native Windows, network
+filesystems, login/logout during a held refresh, and real provider refresh
+endpoints remain unverified here.

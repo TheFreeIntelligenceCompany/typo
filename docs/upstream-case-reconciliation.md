@@ -1524,7 +1524,44 @@ Cases in `packages/coding-agent/test/oauth-selector.test.ts`:
 - L112 `shows models.json API key auth as configured` → **UNVERIFIED** —
 - L130 `shows models.json command auth as configured` → **UNVERIFIED** —
 
-| `package-command-paths.test.ts` | 33 | RUST | 0/0/0/0/33 |
+| `package-command-paths.test.ts` | 33 | RUST | 19/0/0/0/14 |
+
+Cases in `packages/coding-agent/test/package-command-paths.test.ts`:
+
+- L191 `should persist global relative local package paths relative to settings.json` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L205 `should remove local packages using a path with a trailing slash` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L218 `skips untrusted project package settings` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L234 `uses remembered project trust for list` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L253 `overrides remembered trust for list with --no-approve` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L271 `approves project trust for list with --approve` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L289 `uses default project trust for list` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L308 `uses project_trust extensions for package commands` → **UNVERIFIED** —
+- L334 `does not prompt or ask extensions for project trust during update` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L372 `uses saved project trust during update` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L397 `lets trust.json override default project trust` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L416 `blocks local package changes when project is untrusted` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L432 `allows local package install to initialize fresh project settings` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L443 `shows install subcommand help` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L461 `refreshes only model catalogs with update --models` → **REVIEWED** tests/fixtures/update_models.py::update --models
+- L485 `rejects update --models combined with another update target` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L498 `cycles project package overrides in config local mode` → **REVIEWED** tests/reference/package-command-paths-config.py::cycles project package overrides in config local mode
+- L529 `toggles built-in extensions in config global mode` → **UNVERIFIED** —
+- L559 `cycles project built-in extension overrides in config local mode` → **UNVERIFIED** —
+- L590 `shows a friendly error for unknown install options` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L605 `shows a friendly error for missing install source` → **REVIEWED** tests/reference/package-command-paths.py::main
+- L621 `allows explicit self-update checks when automatic version checks are disabled` → **UNVERIFIED** —
+- L647 `retries a transient self-update version check` → **UNVERIFIED** —
+- L671 `updates installer-managed Pi through a staged immutable release` → **UNVERIFIED** —
+- L700 `rejects a concurrent managed update` → **UNVERIFIED** —
+- L723 `rejects forced managed reinstalls` → **UNVERIFIED** —
+- L740 `keeps the managed release active when its update fails` → **UNVERIFIED** —
+- L757 `keeps npm self-updates non-managed when the managed environment is inherited` → **UNVERIFIED** —
+- L817 `uses the current package name when the update check omits packageName` → **UNVERIFIED** —
+- L863 `installs the active package name from the update check during self-update` → **UNVERIFIED** —
+- L914 `prints a pnpm metadata hint when self-update fails` → **UNVERIFIED** —
+- L958 `fails self-update when renamed npm package installation fails` → **UNVERIFIED** —
+- L1014 `suggests the configured source when update input omits the npm prefix` → **REVIEWED** tests/reference/package-command-paths.py::main
+
 | `package-distribution.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/coding-agent/test/package-distribution.test.ts`:
@@ -6349,10 +6386,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2240
+- REVIEWED: 2259
 - RUST: 2
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2575
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2804 entries)
+- UNVERIFIED: 2556
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2785 entries)
 

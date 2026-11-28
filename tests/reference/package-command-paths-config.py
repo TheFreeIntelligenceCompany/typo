@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Drive the production Rust config TUI for three pinned ConfigSelector cases.
+"""Drive either production config TUI for three pinned ConfigSelector cases.
 
 Cases 17-19 of packages/coding-agent/test/package-command-paths.test.ts construct
 the upstream TypeScript ConfigSelectorComponent in memory. The Rust port has no
-in-process component API, so this adapter starts `pi-port config` in a PTY and
+in-process component API, so this adapter starts the selected executable with `config` in a PTY and
 asserts the same persisted settings transitions from the pinned test bodies.
 
-Standalone: python3 tests/reference/package-command-paths-config.py <pi-port>
+Standalone: python3 tests/reference/package-command-paths-config.py <pi-or-pi-port>
 """
 import fcntl
 import json
 import os
 import pty
+import runpy
 import select
 import struct
 import subprocess
@@ -20,6 +21,8 @@ import tempfile
 import termios
 import time
 from pathlib import Path
+
+Screen = runpy.run_path(str(Path(__file__).with_name("tui-editor-parity.py")))["Screen"]
 
 CASES = {
 	"cycles project package overrides in config local mode": 498,
@@ -57,21 +60,27 @@ class Session:
 		os.close(slave)
 
 	def expect(self, text: str, timeout: float = 20.0) -> None:
-		marker = text.encode()
 		deadline = time.monotonic() + timeout
-		while marker not in self.pending:
+		while True:
+			screen = Screen(40, 120)
+			screen.feed(self.pending.decode("utf-8", errors="replace"))
+			lines = screen.lines()
+			if any(text in line for line in lines):
+				return
 			remaining = max(0.0, deadline - time.monotonic())
 			if not select.select([self.master], [], [], remaining)[0]:
-				raise Failure(f"timed out waiting for {text!r}; tail={self.tail()!r}")
-			self.pending.extend(os.read(self.master, 65536))
-		del self.pending[: self.pending.index(marker) + len(marker)]
+				raise Failure(f"timed out waiting for {text!r}; screen={lines!r}")
+			data = os.read(self.master, 65536)
+			if not data:
+				raise Failure(f"terminal closed before {text!r}; screen={lines!r}")
+			self.pending.extend(data)
 
 	def send(self, data: bytes) -> None:
 		os.write(self.master, data)
 
 	def query(self, text: str) -> None:
 		self.send(b"\x15" + text.encode())
-		self.expect("> " + text + "\r")
+		self.expect("> " + text)
 
 	def tail(self) -> str:
 		return bytes(self.pending[-900:]).decode(errors="replace")
@@ -79,7 +88,16 @@ class Session:
 	def close(self) -> None:
 		try:
 			self.send(b"\x1b")
-			if self.process.wait(timeout=10) != 0:
+			deadline = time.monotonic() + 10
+			while self.process.poll() is None:
+				if time.monotonic() >= deadline:
+					raise Failure(f"config still running after Escape; tty={termios.tcgetattr(self.master)[3]}; tail={self.tail()!r}")
+				if select.select([self.master], [], [], 0.05)[0]:
+					try:
+						self.pending.extend(os.read(self.master, 65536))
+					except OSError:
+						break
+			if self.process.wait(timeout=2) != 0:
 				raise Failure(f"config exited {self.process.returncode}; tail={self.tail()!r}")
 		finally:
 			self.process.kill()

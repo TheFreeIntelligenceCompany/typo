@@ -682,27 +682,9 @@ packages/coding-agent/test/oauth-selector.test.ts:87 :: shows OAuth auth distinc
 packages/coding-agent/test/oauth-selector.test.ts:99 :: shows environment API key auth as configured
 packages/coding-agent/test/oauth-selector.test.ts:112 :: shows models.json API key auth as configured
 packages/coding-agent/test/oauth-selector.test.ts:130 :: shows models.json command auth as configured
-packages/coding-agent/test/package-command-paths.test.ts:191 :: should persist global relative local package paths relative to settings.json
-packages/coding-agent/test/package-command-paths.test.ts:205 :: should remove local packages using a path with a trailing slash
-packages/coding-agent/test/package-command-paths.test.ts:218 :: skips untrusted project package settings
-packages/coding-agent/test/package-command-paths.test.ts:234 :: uses remembered project trust for list
-packages/coding-agent/test/package-command-paths.test.ts:253 :: overrides remembered trust for list with --no-approve
-packages/coding-agent/test/package-command-paths.test.ts:271 :: approves project trust for list with --approve
-packages/coding-agent/test/package-command-paths.test.ts:289 :: uses default project trust for list
 packages/coding-agent/test/package-command-paths.test.ts:308 :: uses project_trust extensions for package commands
-packages/coding-agent/test/package-command-paths.test.ts:334 :: does not prompt or ask extensions for project trust during update
-packages/coding-agent/test/package-command-paths.test.ts:372 :: uses saved project trust during update
-packages/coding-agent/test/package-command-paths.test.ts:397 :: lets trust.json override default project trust
-packages/coding-agent/test/package-command-paths.test.ts:416 :: blocks local package changes when project is untrusted
-packages/coding-agent/test/package-command-paths.test.ts:432 :: allows local package install to initialize fresh project settings
-packages/coding-agent/test/package-command-paths.test.ts:443 :: shows install subcommand help
-packages/coding-agent/test/package-command-paths.test.ts:461 :: refreshes only model catalogs with update --models
-packages/coding-agent/test/package-command-paths.test.ts:485 :: rejects update --models combined with another update target
-packages/coding-agent/test/package-command-paths.test.ts:498 :: cycles project package overrides in config local mode
 packages/coding-agent/test/package-command-paths.test.ts:529 :: toggles built-in extensions in config global mode
 packages/coding-agent/test/package-command-paths.test.ts:559 :: cycles project built-in extension overrides in config local mode
-packages/coding-agent/test/package-command-paths.test.ts:590 :: shows a friendly error for unknown install options
-packages/coding-agent/test/package-command-paths.test.ts:605 :: shows a friendly error for missing install source
 packages/coding-agent/test/package-command-paths.test.ts:621 :: allows explicit self-update checks when automatic version checks are disabled
 packages/coding-agent/test/package-command-paths.test.ts:647 :: retries a transient self-update version check
 packages/coding-agent/test/package-command-paths.test.ts:671 :: updates installer-managed Pi through a staged immutable release
@@ -714,7 +696,6 @@ packages/coding-agent/test/package-command-paths.test.ts:817 :: uses the current
 packages/coding-agent/test/package-command-paths.test.ts:863 :: installs the active package name from the update check during self-update
 packages/coding-agent/test/package-command-paths.test.ts:914 :: prints a pnpm metadata hint when self-update fails
 packages/coding-agent/test/package-command-paths.test.ts:958 :: fails self-update when renamed npm package installation fails
-packages/coding-agent/test/package-command-paths.test.ts:1014 :: suggests the configured source when update input omits the npm prefix
 packages/coding-agent/test/package-distribution.test.ts:20 :: uses the bundle for executables and modular output for libraries
 packages/coding-agent/test/package-distribution.test.ts:28 :: keeps experimental exports source-only
 packages/coding-agent/test/package-manager-ssh.test.ts:33 :: should parse https:// URL

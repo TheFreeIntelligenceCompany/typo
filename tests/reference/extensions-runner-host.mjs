@@ -35,6 +35,7 @@ const moduleFiles = {
     agentCore: ["src/extensions/agent-core.mjs"],
     modelStream: ["src/extensions/model-stream.mjs"],
     packageManager: ["src/extensions/package-manager.mjs"],
+    resourceLoader: ["src/extensions/resource-loader.mjs"],
     typebox: ["vendor/typebox/index.mjs"],
 };
 function bundle() {
@@ -68,6 +69,7 @@ const themes = Object.fromEntries(["system", "light", "dark"].map(name => {
     return [name, {document: JSON.parse(readFileSync(file, "utf8")), path: file}];
 }));
 
+const openHosts = new Set();
 class Host {
     constructor(root) {
         this.root = root;
@@ -78,6 +80,7 @@ class Host {
         const hostFile = path.join(root, "host.cjs");
         writeFileSync(hostFile, source);
         this.child = spawn(process.execPath, [hostFile], {cwd: root, stdio: ["pipe", "pipe", "pipe"]});
+        openHosts.add(this);
         this.stderr = "";
         this.child.stderr.on("data", data => { this.stderr += data; });
         const lines = readline.createInterface({input: this.child.stdout});
@@ -127,7 +130,8 @@ class Host {
             physicalModelIds: {},
         });
     }
-    async close() {
+    close() {
+        openHosts.delete(this);
         this.child.stdin.end();
         this.child.kill();
     }
@@ -161,6 +165,8 @@ async function probe(name, run) {
         observations[name] = {ok: true, observed: await run()};
     } catch (error) {
         observations[name] = {ok: false, error: String(error?.stack ?? error)};
+    } finally {
+        for (const host of openHosts) host.close();
     }
 }
 async function load(label, bodies, extra = {}) {

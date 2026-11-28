@@ -10,9 +10,9 @@ so tests/reference/run-node-suite.mjs cannot drive it. This adapter:
 4. replaces only src/main.ts and src/package-manager-cli.ts in that copy with
    shims that spawn the Rust binary and replay stdout/stderr through console;
 5. runs the same Vitest suite again against Rust, then verifies the three
-   ConfigSelector cases through the production `pi-port config` TUI and the
+   ConfigSelector cases through both production config TUIs and the
    `update --models` case through tests/fixtures/update_models.py;
-6. writes tests/reference/upstream-suites/S9ad47f43fb.json.
+6. checks the recorded outcomes, or replaces them with --write-report.
 
 No live endpoint, credential, or shared-tree write is used.
 """
@@ -336,17 +336,26 @@ def main() -> int:
 			ROOT, env, work / "fixture.log", 120)
 		if fixture_code != 0:
 			raise RuntimeError(f"tests/fixtures/update_models.py failed ({fixture_code}): {fixture_out} {fixture_err}")
-		# Cases 17-19 drive TypeScript components in-process; drive the same
-		# production transitions through the Rust config TUI.
-		config_code, config_out, config_err, config_seconds = capture(
-			[sys.executable, str(HERE / "package-command-paths-config.py"), str(rust)],
-			ROOT, env, work / "config.log", 120)
-		try:
-			tui = {case["title"]: case for case in json.loads(config_out)["cases"]}
-		except (ValueError, KeyError, TypeError) as error:
-			raise RuntimeError(f"config TUI adapter produced no result ({config_code}): {config_out} {config_err}") from error
-		if config_code != 0 or set(tui) != TUI_CASES or not all(case["passed"] for case in tui.values()):
-			raise RuntimeError(f"config TUI adapter failed ({config_code}): {tui} {config_err}")
+		config_seconds = 0
+		config_hosts = {}
+		for label, binary in (("pi", pi), ("rust", rust)):
+			code, stdout, stderr, elapsed = capture(
+				[sys.executable, str(HERE / "package-command-paths-config.py"), str(binary)],
+				ROOT, env, work / f"config-{label}.log", 120)
+			config_seconds += elapsed
+			try:
+				rows = json.loads(stdout)["cases"]
+				results = {case["title"]: case for case in rows}
+			except (ValueError, KeyError, TypeError) as error:
+				raise RuntimeError(f"{label} config returned no results ({code}): {stdout} {stderr}") from error
+			if (code or len(rows) != len(TUI_CASES) or set(results) != TUI_CASES
+					or not all(case["passed"] for case in rows)):
+				raise RuntimeError(f"{label} config failed ({code}): {rows} {stderr}")
+			config_hosts[label] = results
+		tui = config_hosts["rust"]
+		for title, case in tui.items():
+			if case["detail"] != config_hosts["pi"][title]["detail"]:
+				raise RuntimeError(f"config transition differed: {title}")
 
 		cases = []
 		for line, title in source_cases:
@@ -383,10 +392,10 @@ def main() -> int:
 				entry["seconds"] = case["seconds"]
 				if status == "blocked":
 					entry["reason"] = (f"Upstream oracle fails this literal case at the pin: {failure_text(oracle_rows[title])}. "
-					                   f"The production Rust config TUI passes the equivalent transition: {case['detail']}.")
+					                   f"Both production config TUIs pass the equivalent transition: {case['detail']}.")
 					entry["oracle_failure"] = failure_text(oracle_rows[title])
 				else:
-					entry["reason"] = ("The production Rust config TUI writes the same three-state package override; "
+					entry["reason"] = ("Both production config TUIs write the same three-state package override: "
 					                   f"{case['detail']}.")
 			elif status == "verified":
 				entry["evidence"] = "tests/reference/package-command-paths.py::main"
@@ -443,8 +452,8 @@ def main() -> int:
 				"with shims that spawn the Rust binary and replay stdout/stderr through console.",
 				"The Rust product name is intentionally pi-port; shim output normalizes pi-port to pi so the "
 				"pinned help/error assertions exercise the Rust text.",
-				"Cases 17-19 construct the upstream TS ConfigSelectorComponent in memory; the Rust evidence drives "
-				"the production `pi-port config` TUI and asserts the same persisted settings.",
+				"Cases 17-19 construct the upstream TS ConfigSelectorComponent in memory; the public comparison drives "
+				"both config TUIs and checks the visible transitions and persisted settings.",
 				"Case 15's ModelRuntime.create spy is TS-only; the Rust `update --models` behavior is verified by "
 				"tests/fixtures/update_models.py against a local curl stand-in.",
 				"Case 9's projectTrustCalled flag cannot become true through the shim (the factory is ignored), "
@@ -454,7 +463,7 @@ def main() -> int:
 				f"The built checkout must include {MODEL_DATA}; the bare pinned source tree omits the "
 				"gitignored generated catalogs that packages/ai imports.",
 				"The pinned oracle fails exactly the two built-in selector cases at this revision; they are blocked "
-				"rather than claimed verified, while the equivalent Rust TUI transitions are recorded.",
+				"rather than claimed verified, while the equivalent public transitions pass on both executables.",
 				"33 literal cases, no it.each-generated cases, no skips (numPendingTests=0); no live endpoint, "
 				"credential, or shared-tree write was used.",
 			],
@@ -489,7 +498,7 @@ def main() -> int:
 
 		if artifacts:
 			for name in ("oracle.json", "oracle.log", "rust.json", "rust.log", "calls.jsonl",
-			             "fixture.log", "config.log"):
+			             "fixture.log", "config-pi.log", "config-rust.log"):
 				shutil.copyfile(work / name, artifacts / name)
 		return 0
 	finally:

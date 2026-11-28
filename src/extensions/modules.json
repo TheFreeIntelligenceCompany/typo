@@ -17,7 +17,8 @@
     "src/extensions/terminal-image.mjs"
   ],
   "transcriptHelpers": [
-    "vendor/pi-ai/transcript.mjs"
+    "vendor/pi-ai/transcript.mjs",
+    "vendor/pi-ai/overflow.mjs"
   ],
   "modelUtils": [
     "vendor/pi-ai/model-utils.mjs"

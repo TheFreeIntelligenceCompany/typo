@@ -1376,6 +1376,202 @@ mod overflow_tests {
         assert!(!is_context_overflow(&above_window, Some(0)));
     }
 
+    // packages/ai/test/context-overflow.test.ts at Pi 1.0.0. The loopback
+    // adapter (tests/reference/context-overflow-suite.py) replays every one of
+    // these bodies through both hosts; pin the production detector to the same
+    // provider-shaped messages so a loopback pass and the native detector agree.
+    #[test]
+    fn overflow_detects_each_context_overflow_suite_error_shape() {
+        for (line, provider, error) in [
+            (
+                97,
+                "anthropic",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213462 tokens > 200000 maximum\"}}",
+            ),
+            (
+                109,
+                "anthropic",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213462 tokens > 200000 maximum\"}}",
+            ),
+            (
+                127,
+                "github-copilot",
+                "400: {\"message\":\"prompt token count of 213462 exceeds the limit of 200000\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                143,
+                "github-copilot",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt token count of 213462 exceeds the limit of 200000\"}}",
+            ),
+            (
+                164,
+                "openai",
+                "400: {\"message\":\"Requested token count exceeds the model's maximum context length of 128000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            ),
+            (
+                177,
+                "openai",
+                "OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            ),
+            (
+                189,
+                "azure-openai-responses",
+                "Azure OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            ),
+            (
+                206,
+                "google",
+                "{\"error\":{\"code\":400,\"message\":\"The input token count (1196265) exceeds the maximum number of tokens allowed (1048575)\",\"status\":\"INVALID_ARGUMENT\"}}",
+            ),
+            (
+                230,
+                "openai-codex",
+                "OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            ),
+            (
+                250,
+                "amazon-bedrock",
+                "Validation error: Input is too long for requested model",
+            ),
+            (
+                266,
+                "xai",
+                "xai API error (400): {\"message\":\"This model's maximum prompt length is 131072 but the request contains 537812 tokens\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            ),
+            (
+                283,
+                "groq",
+                "400: {\"message\":\"Please reduce the length of the messages.\",\"type\":\"invalid_request_error\"}",
+            ),
+            (300, "cerebras", "400 status code (no body)"),
+            (
+                325,
+                "huggingface",
+                "400: {\"message\":\"This model's maximum context length is 262144 tokens. However, your request has 265330 input tokens.\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                341,
+                "together",
+                "400: {\"message\":\"The input (265330 tokens) is longer than the model's context length (262144 tokens).\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                388,
+                "mistral",
+                "Mistral API error (400): {\"object\": \"error\", \"message\": \"Prompt contains 300000 tokens, which is too large for model with 262144 maximum context length\", \"type\": \"invalid_request_error\"}",
+            ),
+            (
+                405,
+                "minimax",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"invalid params, context window exceeds limit\"}}",
+            ),
+            (
+                471,
+                "qwen-token-plan",
+                "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                483,
+                "qwen-token-plan-individual",
+                "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                495,
+                "qwen-token-plan-cn",
+                "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                511,
+                "kimi-coding",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your request exceeded model token limit: 262144 (requested: 300000)\"}}",
+            ),
+            (
+                526,
+                "vercel-ai-gateway",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This endpoint's maximum context length is 1048576 tokens. However, you requested about 1058576 tokens.\"}}",
+            ),
+            (
+                543,
+                "openrouter",
+                "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\"}}",
+            ),
+            (
+                554,
+                "openrouter",
+                "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                565,
+                "openrouter",
+                "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                576,
+                "openrouter",
+                "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                587,
+                "openrouter",
+                "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                675,
+                "ollama",
+                "400: {\"message\":\"prompt too long; exceeded max context length by 10000 tokens\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                708,
+                "lm-studio",
+                "400: {\"message\":\"tokens to keep from the initial prompt is greater than the context length\",\"type\":\"invalid_request_error\"}",
+            ),
+            (
+                749,
+                "llama.cpp",
+                "400: {\"message\":\"the request exceeds the available context size, try increasing it\",\"type\":\"invalid_request_error\"}",
+            ),
+        ] {
+            assert!(
+                is_context_overflow(&error_message(error, provider), Some(1_000_000)),
+                "context-overflow.test.ts:{line}"
+            );
+        }
+    }
+
+    // z.ai and Xiaomi report overflow through a successful stream instead of
+    // an error body. Keep their loopback usage vectors in the production test.
+    #[test]
+    fn overflow_detects_suite_silent_and_length_stop_signals() {
+        let zai = stop_message(
+            "stop",
+            2_000_000,
+            0,
+            0,
+            1,
+            "openai-completions",
+            "zai",
+            "glm-5.2",
+        );
+        assert!(is_context_overflow(&zai, Some(1_000_000)));
+        for provider in [
+            "xiaomi",
+            "xiaomi-token-plan-cn",
+            "xiaomi-token-plan-ams",
+            "xiaomi-token-plan-sgp",
+        ] {
+            let message = stop_message(
+                "length",
+                2_000_000,
+                0,
+                0,
+                0,
+                "openai-completions",
+                provider,
+                "mimo-v2.5-pro",
+            );
+            assert!(is_context_overflow(&message, Some(1_048_576)), "{provider}");
+        }
+    }
+
     #[test]
     fn recoverable_length_rejects_non_length_and_unknown_output_messages() {
         let normal = stop_message(

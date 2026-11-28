@@ -1,0 +1,3588 @@
+{
+  "suite": "packages/ai/test/context-overflow.test.ts",
+  "suite_id": "S989840d020",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "seconds": 27.67,
+  "summary": {
+    "literal_cases": 32,
+    "registered_cases": 35,
+    "generated_cases": 3,
+    "statuses": {
+      "verified": 35
+    },
+    "scope": "Every original assertion runs against a provider-shaped loopback. No live provider is contacted. The unmodified credential-free Vitest run skips all 35 registrations (32 literals and 3 generated OAuth rows).",
+    "credential_free_vitest": {
+      "skipped": 35,
+      "literal_skips": 32,
+      "generated_skips": 3
+    },
+    "sdk_surface": {
+      "isContextOverflow": "function",
+      "isRecoverableLength": "function",
+      "getOverflowPatterns": "function",
+      "patternCount": 25
+    },
+    "live_endpoint_assertions": {
+      "status": "open",
+      "count": 35,
+      "reason": "Error text, transport paths, z.ai silent overflow, Xiaomi zero-output length stops, and local truncation are simulated. Live provider acceptance was not exercised."
+    },
+    "wire_requests": {
+      "pi": 35,
+      "rust": 35
+    }
+  },
+  "cases": [
+    {
+      "line": 97,
+      "title": "claude-haiku-4-5 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 97,
+            "method": "POST",
+            "path": "/anthropic/v1/messages",
+            "query": "beta=true",
+            "provider": "anthropic",
+            "api": "anthropic-messages",
+            "request_bytes": 1260663,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 97,
+            "method": "POST",
+            "path": "/anthropic/v1/messages",
+            "query": "beta=true",
+            "provider": "anthropic",
+            "api": "anthropic-messages",
+            "request_bytes": 1260663,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 97,
+            "provider": "anthropic",
+            "model": "claude-haiku-4-5",
+            "api": "anthropic-messages",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213462 tokens > 200000 maximum\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 97,
+            "provider": "anthropic",
+            "model": "claude-haiku-4-5",
+            "api": "anthropic-messages",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213462 tokens > 200000 maximum\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 109,
+      "title": "claude-sonnet-4 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 109,
+            "method": "POST",
+            "path": "/anthropic/v1/messages",
+            "query": "beta=true",
+            "provider": "anthropic",
+            "api": "anthropic-messages",
+            "request_bytes": 6060517,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 109,
+            "method": "POST",
+            "path": "/anthropic/v1/messages",
+            "query": "beta=true",
+            "provider": "anthropic",
+            "api": "anthropic-messages",
+            "request_bytes": 6060517,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 109,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213462 tokens > 200000 maximum\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 109,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213462 tokens > 200000 maximum\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 164,
+      "title": "gpt-4o-mini - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 164,
+            "method": "POST",
+            "path": "/openai/chat/completions",
+            "query": "",
+            "provider": "openai",
+            "api": "openai-completions",
+            "request_bytes": 828414,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 164,
+            "method": "POST",
+            "path": "/openai/chat/completions",
+            "query": "",
+            "provider": "openai",
+            "api": "openai-completions",
+            "request_bytes": 828444,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 164,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Requested token count exceeds the model's maximum context length of 128000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 164,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Requested token count exceeds the model's maximum context length of 128000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 177,
+      "title": "gpt-4o - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 177,
+            "method": "POST",
+            "path": "/openai/responses",
+            "query": "",
+            "provider": "openai",
+            "api": "openai-responses",
+            "request_bytes": 828397,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 177,
+            "method": "POST",
+            "path": "/openai/responses",
+            "query": "",
+            "provider": "openai",
+            "api": "openai-responses",
+            "request_bytes": 828423,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 177,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api": "openai-responses",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 177,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api": "openai-responses",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 189,
+      "title": "gpt-4o-mini - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 189,
+            "method": "POST",
+            "path": "/azure-openai-responses/responses",
+            "query": "api-version=v1",
+            "provider": "azure-openai-responses",
+            "api": "openai-responses",
+            "request_bytes": 828402,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 189,
+            "method": "POST",
+            "path": "/azure-openai-responses/responses",
+            "query": "api-version=v1",
+            "provider": "azure-openai-responses",
+            "api": "openai-responses",
+            "request_bytes": 828428,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 189,
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "Azure OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 189,
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "Azure OpenAI API error (400): {\"message\":\"Your input exceeds the context window of this model\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 206,
+      "title": "gemini-2.5-flash - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 206,
+            "method": "POST",
+            "path": "/google/models/gemini-2.5-flash:streamGenerateContent",
+            "query": "alt=sse",
+            "provider": "google",
+            "api": "google-generative-ai",
+            "request_bytes": 6351646,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 206,
+            "method": "POST",
+            "path": "/google/models/gemini-2.5-flash:streamGenerateContent",
+            "query": "alt=sse",
+            "provider": "google",
+            "api": "google-generative-ai",
+            "request_bytes": 6351733,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 206,
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "{\"error\":{\"code\":400,\"message\":\"The input token count (1196265) exceeds the maximum number of tokens allowed (1048575)\",\"status\":\"INVALID_ARGUMENT\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 206,
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "{\"error\":{\"code\":400,\"message\":\"The input token count (1196265) exceeds the maximum number of tokens allowed (1048575)\",\"status\":\"INVALID_ARGUMENT\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 250,
+      "title": "claude-sonnet-4-5 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 250,
+            "method": "POST",
+            "path": "/amazon-bedrock/model/global.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream",
+            "query": "",
+            "provider": "amazon-bedrock",
+            "api": "bedrock-converse-stream",
+            "request_bytes": 1260607,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 250,
+            "method": "POST",
+            "path": "/amazon-bedrock/model/global.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream",
+            "query": "",
+            "provider": "amazon-bedrock",
+            "api": "bedrock-converse-stream",
+            "request_bytes": 1260767,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 250,
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "Validation error: Input is too long for requested model",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 250,
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "Validation error: Input is too long for requested model",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 266,
+      "title": "grok-4.3 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 266,
+            "method": "POST",
+            "path": "/xai/responses",
+            "query": "",
+            "provider": "xai",
+            "api": "openai-responses",
+            "request_bytes": 6060500,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 266,
+            "method": "POST",
+            "path": "/xai/responses",
+            "query": "",
+            "provider": "xai",
+            "api": "openai-responses",
+            "request_bytes": 6060545,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 266,
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "xai API error (400): {\"message\":\"This model's maximum prompt length is 131072 but the request contains 537812 tokens\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 266,
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "xai API error (400): {\"message\":\"This model's maximum prompt length is 131072 but the request contains 537812 tokens\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 283,
+      "title": "llama-3.3-70b-versatile - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 283,
+            "method": "POST",
+            "path": "/groq/chat/completions",
+            "query": "",
+            "provider": "groq",
+            "api": "openai-completions",
+            "request_bytes": 846712,
+            "content_encoding": "",
+            "prompt_chars": 846508,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 283,
+            "method": "POST",
+            "path": "/groq/chat/completions",
+            "query": "",
+            "provider": "groq",
+            "api": "openai-completions",
+            "request_bytes": 846742,
+            "content_encoding": "",
+            "prompt_chars": 846508,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 283,
+            "provider": "groq",
+            "model": "llama-3.3-70b-versatile",
+            "api": "openai-completions",
+            "contextWindow": 131072,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Please reduce the length of the messages.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 283,
+            "provider": "groq",
+            "model": "llama-3.3-70b-versatile",
+            "api": "openai-completions",
+            "contextWindow": 131072,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Please reduce the length of the messages.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 300,
+      "title": "available model - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "empty",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 300,
+            "method": "POST",
+            "path": "/cerebras/chat/completions",
+            "query": "",
+            "provider": "cerebras",
+            "api": "openai-completions",
+            "request_bytes": 846687,
+            "content_encoding": "",
+            "prompt_chars": 846508,
+            "kind": "empty",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 300,
+            "method": "POST",
+            "path": "/cerebras/chat/completions",
+            "query": "",
+            "provider": "cerebras",
+            "api": "openai-completions",
+            "request_bytes": 846745,
+            "content_encoding": "",
+            "prompt_chars": 846508,
+            "kind": "empty",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 300,
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "contextWindow": 131072,
+            "stopReason": "error",
+            "errorMessage": "400 status code (no body)",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 300,
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "contextWindow": 131072,
+            "stopReason": "error",
+            "errorMessage": "400 status code (no body)",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 325,
+      "title": "Kimi-K2.5 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 325,
+            "method": "POST",
+            "path": "/huggingface/chat/completions",
+            "query": "",
+            "provider": "huggingface",
+            "api": "openai-completions",
+            "request_bytes": 1633453,
+            "content_encoding": "",
+            "prompt_chars": 1633252,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 325,
+            "method": "POST",
+            "path": "/huggingface/chat/completions",
+            "query": "",
+            "provider": "huggingface",
+            "api": "openai-completions",
+            "request_bytes": 1633512,
+            "content_encoding": "",
+            "prompt_chars": 1633252,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 325,
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "contextWindow": 262144,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This model's maximum context length is 262144 tokens. However, your request has 265330 input tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 325,
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "contextWindow": 262144,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This model's maximum context length is 262144 tokens. However, your request has 265330 input tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 341,
+      "title": "Kimi-K3 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 341,
+            "method": "POST",
+            "path": "/together/chat/completions",
+            "query": "",
+            "provider": "together",
+            "api": "openai-completions",
+            "request_bytes": 6351701,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 341,
+            "method": "POST",
+            "path": "/together/chat/completions",
+            "query": "",
+            "provider": "together",
+            "api": "openai-completions",
+            "request_bytes": 6351720,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 341,
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"The input (265330 tokens) is longer than the model's context length (262144 tokens).\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 341,
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"The input (265330 tokens) is longer than the model's context length (262144 tokens).\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 358,
+      "title": "glm-5.2 - should detect overflow via isContextOverflow when z.ai reports it",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "sse",
+        "status": null,
+        "mode": "silent"
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 358,
+            "method": "POST",
+            "path": "/zai/chat/completions",
+            "query": "",
+            "provider": "zai",
+            "api": "openai-completions",
+            "request_bytes": 6060453,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "sse",
+            "status": null
+          }
+        ],
+        "rust": [
+          {
+            "case": 358,
+            "method": "POST",
+            "path": "/zai/chat/completions",
+            "query": "",
+            "provider": "zai",
+            "api": "openai-completions",
+            "request_bytes": 6060521,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "sse",
+            "status": null
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 358,
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "stop",
+            "usage": {
+              "input": 2000000,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000001,
+              "cost": {
+                "input": 2.8,
+                "output": 4.4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.8000043999999997
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 358,
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "stop",
+            "usage": {
+              "input": 2000000,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000001,
+              "cost": {
+                "input": 2.8,
+                "output": 4.4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.8000043999999997
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 388,
+      "title": "devstral-medium-latest - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 388,
+            "method": "POST",
+            "path": "/mistral/v1/chat/completions",
+            "query": "",
+            "provider": "mistral",
+            "api": "mistral-conversations",
+            "request_bytes": 1633401,
+            "content_encoding": "",
+            "prompt_chars": 1633252,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 388,
+            "method": "POST",
+            "path": "/mistral/v1/chat/completions",
+            "query": "",
+            "provider": "mistral",
+            "api": "mistral-conversations",
+            "request_bytes": 1633421,
+            "content_encoding": "",
+            "prompt_chars": 1633252,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 388,
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "contextWindow": 262144,
+            "stopReason": "error",
+            "errorMessage": "Mistral API error (400): {\"object\": \"error\", \"message\": \"Prompt contains 300000 tokens, which is too large for model with 262144 maximum context length\", \"type\": \"invalid_request_error\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 388,
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "contextWindow": 262144,
+            "stopReason": "error",
+            "errorMessage": "Mistral API error (400): {\"object\": \"error\", \"message\": \"Prompt contains 300000 tokens, which is too large for model with 262144 maximum context length\", \"type\": \"invalid_request_error\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 405,
+      "title": "MiniMax-M2.7 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 405,
+            "method": "POST",
+            "path": "/minimax/v1/messages",
+            "query": "beta=true",
+            "provider": "minimax",
+            "api": "anthropic-messages",
+            "request_bytes": 1289204,
+            "content_encoding": "",
+            "prompt_chars": 1288940,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 405,
+            "method": "POST",
+            "path": "/minimax/v1/messages",
+            "query": "beta=true",
+            "provider": "minimax",
+            "api": "anthropic-messages",
+            "request_bytes": 1289204,
+            "content_encoding": "",
+            "prompt_chars": 1288940,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 405,
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "contextWindow": 204800,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"invalid params, context window exceeds limit\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 405,
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "contextWindow": 204800,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"invalid params, context window exceeds limit\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 423,
+      "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "sse",
+        "status": null,
+        "mode": "length"
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 423,
+            "method": "POST",
+            "path": "/xiaomi/chat/completions",
+            "query": "",
+            "provider": "xiaomi",
+            "api": "openai-completions",
+            "request_bytes": 6351714,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ],
+        "rust": [
+          {
+            "case": 423,
+            "method": "POST",
+            "path": "/xiaomi/chat/completions",
+            "query": "",
+            "provider": "xiaomi",
+            "api": "openai-completions",
+            "request_bytes": 6351772,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 423,
+            "provider": "xiaomi",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0.87,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0.87
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 423,
+            "provider": "xiaomi",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0.87,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0.87
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 435,
+      "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "sse",
+        "status": null,
+        "mode": "length"
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 435,
+            "method": "POST",
+            "path": "/xiaomi-token-plan-cn/chat/completions",
+            "query": "",
+            "provider": "xiaomi-token-plan-cn",
+            "api": "openai-completions",
+            "request_bytes": 6351714,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ],
+        "rust": [
+          {
+            "case": 435,
+            "method": "POST",
+            "path": "/xiaomi-token-plan-cn/chat/completions",
+            "query": "",
+            "provider": "xiaomi-token-plan-cn",
+            "api": "openai-completions",
+            "request_bytes": 6351772,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 435,
+            "provider": "xiaomi-token-plan-cn",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 435,
+            "provider": "xiaomi-token-plan-cn",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 447,
+      "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "sse",
+        "status": null,
+        "mode": "length"
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 447,
+            "method": "POST",
+            "path": "/xiaomi-token-plan-ams/chat/completions",
+            "query": "",
+            "provider": "xiaomi-token-plan-ams",
+            "api": "openai-completions",
+            "request_bytes": 6351714,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ],
+        "rust": [
+          {
+            "case": 447,
+            "method": "POST",
+            "path": "/xiaomi-token-plan-ams/chat/completions",
+            "query": "",
+            "provider": "xiaomi-token-plan-ams",
+            "api": "openai-completions",
+            "request_bytes": 6351772,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 447,
+            "provider": "xiaomi-token-plan-ams",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 447,
+            "provider": "xiaomi-token-plan-ams",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 459,
+      "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "sse",
+        "status": null,
+        "mode": "length"
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 459,
+            "method": "POST",
+            "path": "/xiaomi-token-plan-sgp/chat/completions",
+            "query": "",
+            "provider": "xiaomi-token-plan-sgp",
+            "api": "openai-completions",
+            "request_bytes": 6351714,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ],
+        "rust": [
+          {
+            "case": 459,
+            "method": "POST",
+            "path": "/xiaomi-token-plan-sgp/chat/completions",
+            "query": "",
+            "provider": "xiaomi-token-plan-sgp",
+            "api": "openai-completions",
+            "request_bytes": 6351772,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "sse",
+            "status": null
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 459,
+            "provider": "xiaomi-token-plan-sgp",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 459,
+            "provider": "xiaomi-token-plan-sgp",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "length",
+            "usage": {
+              "input": 2000000,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 2000000,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 471,
+      "title": "qwen3.7-max - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 471,
+            "method": "POST",
+            "path": "/qwen-token-plan/chat/completions",
+            "query": "",
+            "provider": "qwen-token-plan",
+            "api": "openai-completions",
+            "request_bytes": 6060450,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 471,
+            "method": "POST",
+            "path": "/qwen-token-plan/chat/completions",
+            "query": "",
+            "provider": "qwen-token-plan",
+            "api": "openai-completions",
+            "request_bytes": 6060480,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 471,
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 471,
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 483,
+      "title": "qwen3.8-max - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 483,
+            "method": "POST",
+            "path": "/qwen-token-plan-individual/chat/completions",
+            "query": "",
+            "provider": "qwen-token-plan-individual",
+            "api": "openai-completions",
+            "request_bytes": 6060450,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 483,
+            "method": "POST",
+            "path": "/qwen-token-plan-individual/chat/completions",
+            "query": "",
+            "provider": "qwen-token-plan-individual",
+            "api": "openai-completions",
+            "request_bytes": 6060508,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 483,
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 483,
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 495,
+      "title": "qwen3.7-max - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 495,
+            "method": "POST",
+            "path": "/qwen-token-plan-cn/chat/completions",
+            "query": "",
+            "provider": "qwen-token-plan-cn",
+            "api": "openai-completions",
+            "request_bytes": 6060450,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 495,
+            "method": "POST",
+            "path": "/qwen-token-plan-cn/chat/completions",
+            "query": "",
+            "provider": "qwen-token-plan-cn",
+            "api": "openai-completions",
+            "request_bytes": 6060480,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 495,
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 495,
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"Range of input length should be [1, 131072]\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 511,
+      "title": "kimi-for-coding - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 511,
+            "method": "POST",
+            "path": "/kimi-coding/v1/messages",
+            "query": "beta=true",
+            "provider": "kimi-coding",
+            "api": "anthropic-messages",
+            "request_bytes": 6351752,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 511,
+            "method": "POST",
+            "path": "/kimi-coding/v1/messages",
+            "query": "beta=true",
+            "provider": "kimi-coding",
+            "api": "anthropic-messages",
+            "request_bytes": 6351752,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 511,
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your request exceeded model token limit: 262144 (requested: 300000)\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 511,
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your request exceeded model token limit: 262144 (requested: 300000)\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 526,
+      "title": "google/gemini-2.5-flash via AI Gateway - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 526,
+            "method": "POST",
+            "path": "/vercel-ai-gateway/v1/messages",
+            "query": "beta=true",
+            "provider": "vercel-ai-gateway",
+            "api": "anthropic-messages",
+            "request_bytes": 6060522,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 526,
+            "method": "POST",
+            "path": "/vercel-ai-gateway/v1/messages",
+            "query": "beta=true",
+            "provider": "vercel-ai-gateway",
+            "api": "anthropic-messages",
+            "request_bytes": 6060522,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 526,
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This endpoint's maximum context length is 1048576 tokens. However, you requested about 1058576 tokens.\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 526,
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This endpoint's maximum context length is 1048576 tokens. However, you requested about 1058576 tokens.\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 543,
+      "title": "anthropic/claude-sonnet-4 via OpenRouter - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 543,
+            "method": "POST",
+            "path": "/openrouter/v1/messages",
+            "query": "beta=true",
+            "provider": "openrouter",
+            "api": "anthropic-messages",
+            "request_bytes": 1260672,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 543,
+            "method": "POST",
+            "path": "/openrouter/v1/messages",
+            "query": "beta=true",
+            "provider": "openrouter",
+            "api": "anthropic-messages",
+            "request_bytes": 1260672,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 543,
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-4",
+            "api": "anthropic-messages",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 543,
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-4",
+            "api": "anthropic-messages",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 554,
+      "title": "deepseek/deepseek-v3.2 via OpenRouter - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 554,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 846741,
+            "content_encoding": "",
+            "prompt_chars": 846508,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 554,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 846773,
+            "content_encoding": "",
+            "prompt_chars": 846508,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 554,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v3.2",
+            "api": "openai-completions",
+            "contextWindow": 131072,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 554,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v3.2",
+            "api": "openai-completions",
+            "contextWindow": 131072,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 565,
+      "title": "mistralai/mistral-large-2512 via OpenRouter - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 565,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 828426,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 565,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 828457,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 565,
+            "provider": "openrouter",
+            "model": "mistralai/mistral-large",
+            "api": "openai-completions",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 565,
+            "provider": "openrouter",
+            "model": "mistralai/mistral-large",
+            "api": "openai-completions",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 576,
+      "title": "google/gemini-2.5-flash via OpenRouter - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 576,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 6351720,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 576,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 6351752,
+            "content_encoding": "",
+            "prompt_chars": 6351486,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 576,
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 576,
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash",
+            "api": "openai-completions",
+            "contextWindow": 1048576,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 587,
+      "title": "meta-llama/llama-4-scout via OpenRouter - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 587,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 2026383,
+            "content_encoding": "",
+            "prompt_chars": 2026178,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 587,
+            "method": "POST",
+            "path": "/openrouter/chat/completions",
+            "query": "",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "request_bytes": 2026413,
+            "content_encoding": "",
+            "prompt_chars": 2026178,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 587,
+            "provider": "openrouter",
+            "model": "meta-llama/llama-4-scout",
+            "api": "openai-completions",
+            "contextWindow": 327680,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 587,
+            "provider": "openrouter",
+            "model": "meta-llama/llama-4-scout",
+            "api": "openai-completions",
+            "contextWindow": 327680,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"This endpoint's maximum context length is 200000 tokens. However, you requested about 210000 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 675,
+      "title": "gpt-oss:20b - should detect overflow via isContextOverflow (ollama silently truncates)",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 675,
+            "method": "POST",
+            "path": "/ollama/chat/completions",
+            "query": "",
+            "provider": "ollama",
+            "api": "openai-completions",
+            "request_bytes": 828417,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 675,
+            "method": "POST",
+            "path": "/ollama/chat/completions",
+            "query": "",
+            "provider": "ollama",
+            "api": "openai-completions",
+            "request_bytes": 828475,
+            "content_encoding": "",
+            "prompt_chars": 828222,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 675,
+            "provider": "ollama",
+            "model": "gpt-oss:20b",
+            "api": "openai-completions",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"prompt too long; exceeded max context length by 10000 tokens\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 675,
+            "provider": "ollama",
+            "model": "gpt-oss:20b",
+            "api": "openai-completions",
+            "contextWindow": 128000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"prompt too long; exceeded max context length by 10000 tokens\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 708,
+      "title": "should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 708,
+            "method": "POST",
+            "path": "/lm-studio/chat/completions",
+            "query": "",
+            "provider": "lm-studio",
+            "api": "openai-completions",
+            "request_bytes": 109462,
+            "content_encoding": "",
+            "prompt_chars": 109270,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 708,
+            "method": "POST",
+            "path": "/lm-studio/chat/completions",
+            "query": "",
+            "provider": "lm-studio",
+            "api": "openai-completions",
+            "request_bytes": 109491,
+            "content_encoding": "",
+            "prompt_chars": 109270,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 708,
+            "provider": "lm-studio",
+            "model": "local-model",
+            "api": "openai-completions",
+            "contextWindow": 8192,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"tokens to keep from the initial prompt is greater than the context length\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 708,
+            "provider": "lm-studio",
+            "model": "local-model",
+            "api": "openai-completions",
+            "contextWindow": 8192,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"tokens to keep from the initial prompt is greater than the context length\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    },
+    {
+      "line": 749,
+      "title": "should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 749,
+            "method": "POST",
+            "path": "/llama.cpp/chat/completions",
+            "query": "",
+            "provider": "llama.cpp",
+            "api": "openai-completions",
+            "request_bytes": 84932,
+            "content_encoding": "",
+            "prompt_chars": 84740,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 749,
+            "method": "POST",
+            "path": "/llama.cpp/chat/completions",
+            "query": "",
+            "provider": "llama.cpp",
+            "api": "openai-completions",
+            "request_bytes": 84961,
+            "content_encoding": "",
+            "prompt_chars": 84740,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 749,
+            "provider": "llama.cpp",
+            "model": "local-model",
+            "api": "openai-completions",
+            "contextWindow": 4096,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"the request exceeds the available context size, try increasing it\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 749,
+            "provider": "llama.cpp",
+            "model": "local-model",
+            "api": "openai-completions",
+            "contextWindow": 4096,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"the request exceeds the available context size, try increasing it\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      }
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 127,
+      "title": "Google model - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 127,
+            "method": "POST",
+            "path": "/github-copilot/chat/completions",
+            "query": "",
+            "provider": "github-copilot",
+            "api": "openai-completions",
+            "request_bytes": 1260579,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 127,
+            "method": "POST",
+            "path": "/github-copilot/chat/completions",
+            "query": "",
+            "provider": "github-copilot",
+            "api": "openai-completions",
+            "request_bytes": 1260609,
+            "content_encoding": "",
+            "prompt_chars": 1260396,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 127,
+            "provider": "github-copilot",
+            "model": "gemini-3.5-flash",
+            "api": "openai-completions",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"prompt token count of 213462 exceeds the limit of 200000\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 127,
+            "provider": "github-copilot",
+            "model": "gemini-3.5-flash",
+            "api": "openai-completions",
+            "contextWindow": 200000,
+            "stopReason": "error",
+            "errorMessage": "400: {\"message\":\"prompt token count of 213462 exceeds the limit of 200000\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      },
+      "fullName": "Context overflow error handling GitHub Copilot (OAuth) Google model - should detect overflow via isContextOverflow"
+    },
+    {
+      "line": 143,
+      "title": "claude-sonnet-4 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 143,
+            "method": "POST",
+            "path": "/github-copilot/v1/messages",
+            "query": "beta=true",
+            "provider": "github-copilot",
+            "api": "anthropic-messages",
+            "request_bytes": 6060516,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 143,
+            "method": "POST",
+            "path": "/github-copilot/v1/messages",
+            "query": "beta=true",
+            "provider": "github-copilot",
+            "api": "anthropic-messages",
+            "request_bytes": 6060516,
+            "content_encoding": "",
+            "prompt_chars": 6060248,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 143,
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt token count of 213462 exceeds the limit of 200000\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 143,
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "contextWindow": 1000000,
+            "stopReason": "error",
+            "errorMessage": "400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt token count of 213462 exceeds the limit of 200000\"}}",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      },
+      "fullName": "Context overflow error handling GitHub Copilot (OAuth) claude-sonnet-4 - should detect overflow via isContextOverflow"
+    },
+    {
+      "line": 230,
+      "title": "gpt-5.5 - should detect overflow via isContextOverflow",
+      "status": "verified",
+      "evidence": "tests/reference/context-overflow-suite.py::main",
+      "scenario": {
+        "kind": "error",
+        "status": 400,
+        "mode": null
+      },
+      "wire": {
+        "pi": [
+          {
+            "case": 230,
+            "method": "POST",
+            "path": "/openai-codex/codex/responses",
+            "query": "",
+            "provider": "openai-codex",
+            "api": "openai-codex-responses",
+            "request_bytes": 1692434,
+            "content_encoding": "zstd",
+            "prompt_chars": 1692124,
+            "kind": "error",
+            "status": 400
+          }
+        ],
+        "rust": [
+          {
+            "case": 230,
+            "method": "POST",
+            "path": "/openai-codex/codex/responses",
+            "query": "",
+            "provider": "openai-codex",
+            "api": "openai-codex-responses",
+            "request_bytes": 1692453,
+            "content_encoding": "",
+            "prompt_chars": 1692124,
+            "kind": "error",
+            "status": 400
+          }
+        ]
+      },
+      "observed": {
+        "pi": [
+          {
+            "case": 230,
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "contextWindow": 272000,
+            "stopReason": "error",
+            "errorMessage": "Your input exceeds the context window of this model",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ],
+        "rust": [
+          {
+            "case": 230,
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "contextWindow": 272000,
+            "stopReason": "error",
+            "errorMessage": "Your input exceeds the context window of this model",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "isContextOverflow": true
+          }
+        ]
+      },
+      "live": {
+        "status": "open",
+        "reason": "Loopback fixture only; the real provider response was not exercised."
+      },
+      "fullName": "Context overflow error handling OpenAI Codex (OAuth) gpt-5.5 - should detect overflow via isContextOverflow"
+    }
+  ],
+  "command": "{python} tests/reference/context-overflow-suite.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "argv": [
+    "{python}",
+    "tests/reference/context-overflow-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ]
+}

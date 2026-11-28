@@ -15,7 +15,8 @@ if (!upstream || !vitest) {
 const suiteDir = join(upstream, "packages/coding-agent");
 const originalName = "package-manager.test.ts";
 const testPath = join(suiteDir, "test", `package-manager.${randomUUID()}.test.ts`);
-const expected = JSON.parse(readFileSync(new URL("./Sb23b38817c.json", import.meta.url))).cases.map(c => c.title).sort();
+const cases = JSON.parse(readFileSync(new URL("./Sb23b38817c.json", import.meta.url))).cases;
+const expected = cases.map(c => c.title).sort();
 if (rustTests) process.env.PI_PM_ADAPTER_BIN = rustTests;
 
 function runSuite(name) {
@@ -45,10 +46,22 @@ const source = prelude +
 	readFileSync(join(upstream, "packages/coding-agent/test/package-manager.test.ts"), "utf8")
 		.replace('from "../src/core/package-manager.ts"', `from ${JSON.stringify(shimUrl)}`)
 		.replace('from "../src/core/settings-manager.ts"', `from ${JSON.stringify(shimUrl)}`);
+const trace = join(tmpdir(), `pi-package-trace-${randomUUID()}.jsonl`);
 writeFileSync(testPath, source, {flag: "wx"});
 try {
+    process.env.PI_PM_TRACE = trace;
     runSuite(basename(testPath));
+    const calls = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    for (const row of cases) {
+        if (row.status !== "verified" || !row.rust_backed_calls || row.evidence.includes("package-manager-cli.py")) continue;
+        const observed = calls.filter(c => c.test === row.title).map(c => c.op);
+        assert.ok(observed.length > 0, `Missing Rust adapter calls for ${row.title}`);
+        if (row.ops) {
+            for (const op of new Set(row.ops)) assert.ok(observed.includes(op), `${row.title} did not execute ${op}`);
+        }
+    }
 } finally {
+    rmSync(trace, { force: true });
     rmSync(testPath, { force: true });
 }
 if (pi && rust && python) {

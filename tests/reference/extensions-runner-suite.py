@@ -193,7 +193,13 @@ def observations(path: Path) -> list[dict]:
 
 def rpc_boundary(rust: Path) -> dict:
     results = {}
-    for name in ("boundary_chain", "boundary_invalid", "boundary_throw"):
+    invalid = {
+        "boundary_invalid": ({"targetId": "missing", "replacement": None}, "Entry missing not found"),
+        "boundary_missing_id": ({"replacement": None}, "Entry undefined not found"),
+        "boundary_bad_replacement": ({"targetId": "missing", "replacement": {}},
+                                     "Context edit replacement must be null or contain string/array content"),
+    }
+    for name in ("boundary_chain", *invalid, "boundary_throw"):
         root = Path(tempfile.mkdtemp(prefix=f"pi-ext-{name}-"))
         out = root / "observations"
         if name == "boundary_chain":
@@ -212,12 +218,14 @@ export default pi => {{
   }});
 }};
 '''
-        elif name == "boundary_invalid":
+        elif name in invalid:
+            fields, error = invalid[name]
+            draft = json.dumps({"type": "context_edit", **fields})
             source = f'''import {{appendFileSync, readFileSync}} from "node:fs";
 const out = {json.dumps(str(out))};
 const record = value => appendFileSync(out, JSON.stringify(value) + "\\n");
 export default pi => {{
-  pi.on("agent_before_settle", () => ({{entries:[{{type:"context_edit", targetId:"missing", replacement:null}}]}}));
+  pi.on("agent_before_settle", () => ({{entries:[{draft}]}}));
   pi.on("agent_before_settle", event => {{
     record({{handler:"second", entries:event.entries.length}});
     return {{entries:[]}};
@@ -248,9 +256,9 @@ export default pi => {{
                 assert seen[1]["handler"] == "second" and seen[1]["entries"] == 1 and seen[1]["continue"] is True, seen
                 assert seen[1]["preview"] == seen[0]["preview"] + 1, seen
                 results[name] = {"status": "verified", "observations": seen}
-            elif name == "boundary_invalid":
+            elif name in invalid:
                 assert seen == [{"handler": "second", "entries": 1}], seen
-                assert any("Invalid boundary entries: Entry missing not found on the active branch" in f.get("error", "") for f in errors), errors
+                assert [frame.get("error") for frame in errors] == [f"Invalid boundary entries: {error}"], errors
                 results[name] = {"status": "verified", "observations": seen, "errors": errors}
             else:
                 assert any(f.get("error") == "boundary failed" for f in errors), errors
@@ -375,6 +383,7 @@ def main() -> int:
     parser.add_argument("--suite", type=Path)
     parser.add_argument("--rust", type=Path, default=ROOT / "target/debug/pi-port")
     parser.add_argument("--rust-tests", type=Path)
+    parser.add_argument("--pi", type=Path)
     parser.add_argument("--out", type=Path, default=Path(tempfile.mktemp(prefix="pi-ext-runner-suite-", suffix=".json")))
     parser.add_argument("--oracle-json", type=Path, help="reuse an existing vitest JSON result")
     parser.add_argument("--skip-shortcut-tests", action="store_true")
@@ -427,6 +436,9 @@ def main() -> int:
             if match:
                 shortcut_checks[match.group(1)] = "ok"
 
+    if args.pi:
+        rpc_boundary(args.pi)
+        rpc_fork(args.pi)
     boundary = rpc_boundary(args.rust)
     fork = rpc_fork(args.rust)
 
@@ -504,6 +516,9 @@ def main() -> int:
             "{suite}",
             "--rust",
             "{rust}",
+            "--rust-tests", "{rust_tests}",
+            "--check", "tests/reference/upstream-suites/S1aaa1f91e0.json",
+            "--pi", "{pi}",
         ],
         "command": "python3 tests/reference/extensions-runner-suite.py --upstream <pin> --suite <suite> --rust <pi-port>",
         "seconds": round(time.monotonic() - started, 2),

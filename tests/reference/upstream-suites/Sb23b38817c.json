@@ -27,8 +27,8 @@
     "cases": 127,
     "verified": 119,
     "divergent": 0,
-    "ts-only": 8,
-    "blocked": 0,
+    "ts-only": 0,
+    "blocked": 8,
     "generated_cases": 0,
     "skipped": 0,
     "upstream_tests": 127,
@@ -79,7 +79,7 @@
     "The adapter run still routes selected operations through the test-only Rust adapter/shim, so every previously credited install/update/remove/cleanup/resolution outcome was rechecked against both shipped CLIs.",
     "tests/reference/package-manager-cli.py runs 44 differential scenarios against isolated loopback npm registries, Git daemons, HTTP Git, a rewritten local GitHub URL, and npmCommand wrappers; all 44 matched official Pi 1.0.0.",
     "Thirty-four formerly ts-only rows now have CLI-level evidence for their observable behavior (argv, checkout lifecycle, cleanup, update decisions, offline behavior, legacy pnpm migration, and temporary Git sources).",
-    "Eight rows remain ts-only because they assert JS-only progress callbacks, cache/spy semantics, report-only update APIs, scheduler concurrency, or internal spawn/stdout ordering; no shipped Rust CLI/SDK surface exposes those internals.",
+    "Eight cases remain open. The official extension SDK exposes DefaultPackageManager, including progress callbacks and update queries. The Rust extension host does not yet export it. The current adapter and CLI comparisons do not establish public SDK parity for those cases.",
     "Production divergences fixed while reconciling: Git mutations now inherit stdio and prune empty parent directories on failure, malformed pnpm legacy lists no longer fall back to pnpm root -g, package.json scaffold formatting matches official, and update no-match errors use the official Error: prefix."
   ],
   "cases": [
@@ -405,11 +405,11 @@
     {
       "line": 701,
       "title": "should emit progress events",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:701",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse, src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover",
       "rust_backed_calls": 2,
-      "reason": "The case only asserts the JS progress-callback list and that local resolution emits no events. The Rust CLI has no progress-callback API; there is no shipped observable for an empty callback list."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 717,
@@ -592,11 +592,11 @@
     {
       "line": 1145,
       "title": "should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:1145",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
       "rust_backed_calls": 8,
-      "reason": "The case asserts an in-process JS cache invalidation and runCommand spy for npm root lookup. The Rust CLI has no cached npm-root object across commands; legacy path resolution itself is verified by legacy_list and legacy_wrapped."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 1184,
@@ -645,11 +645,11 @@
     {
       "line": 1318,
       "title": "should emit progress events on install attempt",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:1318",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
       "rust_backed_calls": 3,
-      "reason": "The case asserts JS progress-event ordering/content on install failure. The Rust API has no progress callback; install failure output, exit status, and settings preservation are covered by tests/packages.rs::package_commands_stream_installer_output_and_preserve_settings_on_failure."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 1332,
@@ -1480,11 +1480,11 @@
     {
       "line": 2481,
       "title": "should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:2481",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
       "rust_backed_calls": 21,
-      "reason": "The case asserts the internal JS scheduler launches up to four update checks/installs while serializing Git updates. Rust parallelizes bulk work but has no stable public maximum-concurrency observable and serializes user/project scopes; update outputs/settings are verified by npm_updates and skip_update."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 2602,
@@ -1577,29 +1577,29 @@
     {
       "line": 2713,
       "title": "should report updates for installed unpinned npm packages",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:2713",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
       "rust_backed_calls": 3,
-      "reason": "The report-only checkForAvailableUpdates return value has no shipped Rust CLI/SDK equivalent; Rust update checks and installs in one command. Its npm view path is verified by npm_updates and skip_update."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 2732,
       "title": "should not report npm updates when the installed version is newer than the registry version",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:2732",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
       "rust_backed_calls": 3,
-      "reason": "The JS report-only API returning no entry for a newer-than-registry package has no Rust report-only equivalent. The equivalent update decision (no install) is verified by skip_update."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 2744,
       "title": "should skip pinned packages when checking for updates",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:2744",
       "evidence": "upstream assertions passed through the JS facade; src/upstream_test_adapter.rs::gitPath -> src/packages/source.rs::upstream_git_path -> Source::git_root + segment validation, src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity, src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse",
       "rust_backed_calls": 6,
-      "reason": "The JS checkForAvailableUpdates filters pinned packages before invoking commands and returns a report, which has no shipped Rust report-only API. Pinned install/update decisions are verified by npm_updates and pinned_install_reinstall."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     },
     {
       "line": 2763,
@@ -1626,11 +1626,11 @@
     {
       "line": 2797,
       "title": "should wait for close before resolving captured stdout",
-      "status": "ts-only",
+      "status": "blocked",
       "source": "packages/coding-agent/test/package-manager.test.ts:2797",
       "evidence": "upstream assertions passed through the JS facade; no Rust adapter calls",
       "rust_backed_calls": 0,
-      "reason": "The case asserts JS spawnCapture close/stdout ordering. The Rust process-capture implementation exposes no equivalent internal hook; CLI results already contain fully drained stdout."
+      "reason": "Official Pi exports DefaultPackageManager to extensions. The Rust extension host lacks this export; this case still needs a comparison of the public SDK lifecycle or its subprocess behavior."
     }
   ],
   "cli_suite": {

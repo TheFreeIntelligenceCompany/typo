@@ -8,13 +8,36 @@ pub(crate) fn append(session: &mut Session, draft: &Value) -> Result<(), Error> 
         Some("custom") => &["customType", "data"],
         Some("custom_message") => &["customType", "content", "display", "details"],
         Some("context_edit") => {
-            let target = draft["targetId"]
-                .as_str()
-                .ok_or("Missing context edit target")?;
+            let mut replacement = draft["replacement"].clone();
+            if !draft.has_key("replacement")
+                || (!replacement.is_null()
+                    && !replacement["content"].is_string()
+                    && !replacement["content"].is_array())
+            {
+                return Err(
+                    "Context edit replacement must be null or contain string/array content".into(),
+                );
+            }
+            let target = &draft["targetId"];
             let target_entry = session
                 .branch_entries()
-                .find(|e| e["id"] == target)
-                .ok_or_else(|| format!("Entry {target} not found on the active branch"))?;
+                .find(|entry| entry["id"] == *target)
+                .ok_or_else(|| {
+                    let id = if draft.has_key("targetId") {
+                        super::oauth::js_string(target)
+                    } else {
+                        "undefined".to_owned()
+                    };
+                    if session
+                        .transcript
+                        .iter()
+                        .any(|entry| entry["id"] == *target)
+                    {
+                        format!("Entry {id} is not on the active branch")
+                    } else {
+                        format!("Entry {id} not found")
+                    }
+                })?;
             if target_entry["type"] != "custom_message"
                 && !(target_entry["type"] == "message"
                     && matches!(
@@ -24,16 +47,6 @@ pub(crate) fn append(session: &mut Session, draft: &Value) -> Result<(), Error> 
             {
                 return Err(
                     format!("Entry {target} does not contribute editable model content").into(),
-                );
-            }
-            let mut replacement = draft["replacement"].clone();
-            if !draft.has_key("replacement")
-                || (!replacement.is_null()
-                    && !replacement["content"].is_string()
-                    && !replacement["content"].is_array())
-            {
-                return Err(
-                    "Context edit replacement must be null or contain string/array content".into(),
                 );
             }
             if matches!(

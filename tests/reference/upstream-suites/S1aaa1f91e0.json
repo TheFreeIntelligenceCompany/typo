@@ -13,7 +13,9 @@
     "--rust-tests",
     "{rust_tests}",
     "--check",
-    "tests/reference/upstream-suites/S1aaa1f91e0.json"
+    "tests/reference/upstream-suites/S1aaa1f91e0.json",
+    "--pi",
+    "{pi}"
   ],
   "command": "python3 tests/reference/extensions-runner-suite.py --upstream <pin> --suite <suite> --rust <pi-port>",
   "seconds": 21.56,

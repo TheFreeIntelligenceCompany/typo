@@ -4979,6 +4979,7 @@ printf 'data: {"type":"response.output_item.done","output_index":0,"item":{"id":
         );
         let request = fs::read_to_string(f.0.join("request")).unwrap();
         assert!(request.contains("api-key: fixture-azure"));
+        assert!(request.contains("User-Agent: pi ("));
         assert!(!request.contains("Authorization: Bearer"));
         let payload = request
             .lines()

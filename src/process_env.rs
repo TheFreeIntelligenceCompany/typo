@@ -6,6 +6,8 @@ use std::{
     sync::OnceLock,
 };
 
+const CLI_IDENTITY: [(&str, &str); 2] = [("AI_AGENT", "pi"), ("PI_CODING_AGENT", "true")];
+
 static OFFLINE: OnceLock<bool> = OnceLock::new();
 static PROXY: OnceLock<String> = OnceLock::new();
 
@@ -37,6 +39,9 @@ pub(crate) fn configure(args: &[String]) {
 }
 
 pub(crate) fn var(name: &str) -> Option<OsString> {
+    if let Some((_, value)) = CLI_IDENTITY.iter().find(|(key, _)| *key == name) {
+        return Some(OsString::from(value));
+    }
     env::var_os(name).or_else(|| match name {
         "HTTP_PROXY" | "HTTPS_PROXY" => PROXY.get().map(OsString::from),
         _ => None,
@@ -46,6 +51,7 @@ pub(crate) fn var(name: &str) -> Option<OsString> {
 pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     let program = program.as_ref();
     let mut cmd = Command::new(program);
+    cmd.envs(CLI_IDENTITY);
     if OFFLINE.get() == Some(&true) {
         cmd.env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1");
     }

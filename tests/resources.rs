@@ -1178,7 +1178,7 @@ fn custom_prompt_context_order_and_append_file() {
 #[test]
 fn shell_tool_sees_the_current_model_and_session() {
     let p = Project::new("shell-session-environment");
-    let arguments = json::object! {command:r#"printf '%s\n' "$PI_SESSION_ID" "${PI_SESSION_FILE-unset}" "$PI_PROVIDER" "$PI_MODEL" "$PI_REASONING_LEVEL""#};
+    let arguments = json::object! {command:r#"printf '%s\n' "$PI_SESSION_ID" "${PI_SESSION_FILE-unset}" "$PI_PROVIDER" "$PI_MODEL" "$PI_REASONING_LEVEL" "$AI_AGENT" "$PI_CODING_AGENT""#};
     let call =
         json::object! {id:"sh","type":"function",function:{name:"bash",arguments:arguments.dump()}};
     fs::write(p.cwd.join("call"), chat_sse::tool_calls(vec![call.clone()])).unwrap();
@@ -1201,12 +1201,13 @@ fi
         .find(|m| m["role"] == "tool")
         .unwrap();
     let fields: Vec<_> = result["content"].as_str().unwrap().lines().collect();
-    assert_eq!(fields.len(), 5);
+    assert_eq!(fields.len(), 7);
     assert!(!fields[0].is_empty());
     assert_eq!(fields[1], "unset");
     assert_eq!(fields[2], "openrouter");
     assert_eq!(fields[3], req["model"].as_str().unwrap());
     assert_eq!(fields[4], "low");
+    assert_eq!(&fields[5..], ["pi", "true"]);
 }
 
 #[test]

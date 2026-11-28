@@ -209,6 +209,98 @@ mod tests {
         assert_eq!(wheel.next(-1, 14.0), 6);
     }
 
+    /// Decode one constructor/`setLines` argument the way Pi's class does:
+    /// explicit finite numbers are floored to at least one line, `"auto"`
+    /// stays automatic, and any other value behaves like one explicit line.
+    /// This deliberately does not use [`WheelScrollLines::from_setting`],
+    /// which applies the settings selector's separate 1..=100 clamp.
+    fn wheel_lines_from_arg(value: &json::JsonValue) -> WheelScrollLines {
+        match value.as_str() {
+            Some("auto") => WheelScrollLines::Auto,
+            Some(other) => panic!("unsupported wheel line setting {other:?}"),
+            None => {
+                let lines = value
+                    .as_f64()
+                    .filter(|lines| lines.is_finite())
+                    .unwrap_or(1.0);
+                WheelScrollLines::Lines(lines.max(1.0).floor().min(f64::from(u16::MAX)) as u16)
+            }
+        }
+    }
+
+    /// Replays the recorded calls of `packages/tui/test/wheel-scroll.test.ts`
+    /// against this module. `tests/reference/wheel-scroll-suite.py` records
+    /// them from the pinned suite running on Pi's own TypeScript class.
+    #[test]
+    #[ignore = "driven by tests/reference/wheel-scroll-suite.py on the pinned Pi checkout"]
+    fn upstream_suite_adapter() {
+        let inputs = std::fs::read_to_string(
+            std::env::var_os("PI_UPSTREAM_INPUTS").expect("PI_UPSTREAM_INPUTS"),
+        )
+        .expect("read adapter inputs");
+        let inputs = json::parse(&inputs).expect("parse adapter inputs");
+        let mut accelerators: Vec<WheelScrollAccelerator> = Vec::new();
+        let mut results = json::JsonValue::new_array();
+        for call in inputs.members() {
+            let args = &call["args"];
+            let op = call["op"].as_str().expect("operation name");
+            let value = match op {
+                "new" => {
+                    let lines = wheel_lines_from_arg(&args[0]);
+                    let accelerate = args[1].as_bool().unwrap_or_else(terminal_accelerates_wheel);
+                    accelerators.push(WheelScrollAccelerator::with_accel(lines, accelerate));
+                    json::JsonValue::Number((accelerators.len() - 1).into())
+                }
+                "setLines" => {
+                    let index = args[0].as_usize().expect("accelerator handle");
+                    accelerators[index].set_lines(wheel_lines_from_arg(&args[1]));
+                    json::JsonValue::Null
+                }
+                "next" => {
+                    let index = args[0].as_usize().expect("accelerator handle");
+                    let direction = args[1].as_i8().expect("wheel direction");
+                    let now = args[2].as_f64().expect("event time");
+                    json::JsonValue::Number(
+                        (accelerators[index].next(direction, now) as f64).into(),
+                    )
+                }
+                other => panic!("unsupported upstream operation {other}"),
+            };
+            results.push(value).unwrap();
+        }
+        std::fs::write(
+            std::env::var_os("PI_UPSTREAM_OUTPUTS").unwrap(),
+            results.dump(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn upstream_adapter_preserves_fractional_and_platform_settings() {
+        assert_eq!(
+            wheel_lines_from_arg(&json::parse("0.5").unwrap()),
+            WheelScrollLines::Lines(1)
+        );
+        assert_eq!(
+            wheel_lines_from_arg(&json::parse("3").unwrap()),
+            WheelScrollLines::Lines(3)
+        );
+        assert_eq!(
+            wheel_lines_from_arg(&json::parse("\"auto\"").unwrap()),
+            WheelScrollLines::Auto
+        );
+        // Pi's constructor default is `!terminalAcceleratesWheel()`; the adapter's
+        // shim computes that same value and passes it explicitly.
+        let mut inferred = WheelScrollAccelerator::new(WheelScrollLines::Auto);
+        let mut explicit = WheelScrollAccelerator::with_accel(
+            WheelScrollLines::Auto,
+            !terminal_accelerates_wheel(),
+        );
+        for (direction, now) in [(1, 0.0), (1, 20.0), (-1, 25.0), (1, 500.0)] {
+            assert_eq!(inferred.next(direction, now), explicit.next(direction, now));
+        }
+    }
+
     #[test]
     fn settings_round_trip_and_choices_match_upstream() {
         assert_eq!(

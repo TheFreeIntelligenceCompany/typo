@@ -1,0 +1,81 @@
+{
+  "suite": "packages/tui/test/wheel-scroll.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/run-node-suite.mjs",
+    "{suite}",
+    "--shim",
+    "tests/reference/wheel-scroll-suite.mjs",
+    "--",
+    "{rust_tests}",
+    "wheel_scroll::tests::upstream_suite_adapter",
+    "--ignored",
+    "--exact"
+  ],
+  "cases": [
+    {
+      "title": "uses fixed line counts regardless of timing",
+      "line": 11,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "lines=3 returns [3,3,3,3] for [0,10,20,1000]; after setLines(0.5), next(1,2000) is 1"
+    },
+    {
+      "title": "keeps one line per event in auto mode when the terminal already accelerates",
+      "line": 18,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto with accelerate=false returns [1,1,1,1] for [0,10,20,30]"
+    },
+    {
+      "title": "scales auto mode with wheel velocity",
+      "line": 23,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto with accelerate=true returns [1,1,1,1] at 150 ms, [1,2,2,2] at 50 ms, [1,5,5,5] at 20 ms and [1,6,6,6] at 10 ms"
+    },
+    {
+      "title": "does not accelerate bursts of events for a single notch",
+      "line": 31,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto returns [1,1,1,1] for the sub-5 ms burst [0,3,6,9]"
+    },
+    {
+      "title": "resets acceleration on direction changes and pauses",
+      "line": 36,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto returns [1,5,5] for [0,20,40], direction -1 at 60 returns 1, and the post-pause [500,520] returns [1,5]"
+    },
+    {
+      "title": "carries fractional lines between events",
+      "line": 43,
+      "status": "verified",
+      "evidence": "src/wheel_scroll.rs::upstream_suite_adapter",
+      "check": "auto returns [1,2,3,2,3] for the 40 ms sequence [0,40,80,120,160]"
+    }
+  ],
+  "generated_cases": [],
+  "runner_milliseconds": {
+    "pi": 266,
+    "adapter": 1916,
+    "rust": 151
+  },
+  "seconds": 154.415,
+  "command": "node tests/reference/run-node-suite.mjs packages/tui/test/wheel-scroll.test.ts --shim tests/reference/wheel-scroll-suite.mjs -- {rust_tests} wheel_scroll::tests::upstream_suite_adapter --ignored --exact",
+  "production_path": "src/wheel_scroll.rs::WheelScrollAccelerator is the production line-count source for fullscreen wheel events; src/editor.rs and src/interactive.rs feed its `next` results into the transcript viewport, and src/interactive/settings.rs writes `fullscreenWheelScrollLines` through WheelScrollLines",
+  "skipped": 0,
+  "generated": 0,
+  "setup_seconds": 151.667,
+  "oracle_milliseconds": 331,
+  "notes": [
+    "The suite runs unmodified. tests/reference/wheel-scroll-suite.mjs binds only `WheelScrollAccelerator` to src/wheel_scroll.rs, so Pi's own assertions decide all six cases.",
+    "The accelerator is stateful: the shim keeps each instance alive and replays calls through numeric handles keyed by position, preserving new/setLines/next state, gesture timing, direction changes, average gaps and fractional carry.",
+    "Explicit settings are sent verbatim, including the fractional setLines(0.5). The adapter applies the class's finite/floor/max(1) rule, not the settings selector's separate 1..=100 clamp, so the two implementations answer the same call.",
+    "The constructor's accelerate argument is captured explicitly. When omitted, the shim computes Pi's `!terminalAcceleratesWheel()` default (darwin without SSH) and passes it to Rust. The six literal cases all pass an explicit flag, so the default is covered by src/wheel_scroll.rs::upstream_adapter_preserves_fractional_and_platform_settings rather than by the suite.",
+    "This assignment adds verification only: src/wheel_scroll.rs production settings, selector and editor/renderer call sites are unchanged.",
+    "Oracle: node --test --test-reporter=tap packages/tui/test/wheel-scroll.test.ts reported 6/6 passing with no skips, todos or failures in 0.331s."
+  ]
+}

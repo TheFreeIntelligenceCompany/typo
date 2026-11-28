@@ -6,28 +6,28 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
-import {homedir, tmpdir} from "node:os";
+import {tmpdir} from "node:os";
 import {basename, join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
 
-const [upstream, vitest, binary] = process.argv.slice(2);
-if (!upstream || !vitest || !binary) {
-	console.error("usage: df71-settings-manager.mjs <pi-source-root> <vitest-bin> <pi-port-bin>");
+const [upstream, vitest, rust, pi] = process.argv.slice(2);
+if (!upstream || !vitest || !rust || !pi) {
+	console.error("usage: df71-settings-manager.mjs <pi-source-root> <vitest-bin> <pi-port-bin> <official-pi-bin>");
 	process.exit(2);
 }
 const suiteDir = join(upstream, "packages/coding-agent");
 const originalPath = join(suiteDir, "test/settings-manager.test.ts");
 const shimUrl = new URL("./df71-settings-manager-shim.mjs", import.meta.url).href;
-const reportPath = process.env.PI_DF71_REPORT
-	?? fileURLToPath(new URL("./DF71-public-settings-manager.json", import.meta.url));
-const expectHostPass = process.env.PI_DF71_EXPECT_HOST_PASS !== "0";
-const referencePath = process.env.PI_DF71_REFERENCE_REPORT;
-const originalName = "settings-manager.test.ts";
+const {cases} = JSON.parse(readFileSync(new URL("./Sd6c79c9bdd.json", import.meta.url)));
+const originalName = `settings-manager.oracle.${randomUUID()}.test.ts`;
+const oraclePath = join(suiteDir, "test", originalName);
 const shimName = `settings-manager.${randomUUID()}.test.ts`;
 const shimPath = join(suiteDir, "test", shimName);
 const root = mkdtempSync(join(tmpdir(), "df71-settings-manager-"));
 const agentDir = join(root, "agent");
+const isolatedHome = join(root, "home");
+mkdirSync(isolatedHome);
 const bridgeDir = join(root, "bridge");
 mkdirSync(agentDir, {recursive: true});
 mkdirSync(join(bridgeDir, "responses"), {recursive: true});
@@ -37,7 +37,7 @@ const tracePath = join(bridgeDir, "trace.jsonl");
 const rows = (report) => report.testResults.flatMap((file) => file.assertionResults);
 const fullName = (row) => row.fullName ?? [...(row.ancestorTitles ?? []), row.title].join(" ");
 
-function runPackageManagerInterop() {
+function runPackageManagerInterop(binary) {
 	const redactRoot = (value) => {
 		const bases = [...new Set([root, `/private${root}`, realpathSync(root)])].sort((a, b) => b.length - a.length);
 		for (const base of bases) value = value.split(base).join("$TMP");
@@ -93,7 +93,7 @@ function runPackageManagerInterop() {
 	return results;
 }
 
-async function runSettingsManagerProbes() {
+async function runSettingsManagerProbes(binary) {
 	const probeRoot = join(root, "settings-manager-probes");
 	const agent = join(probeRoot, "agent");
 	const project = join(probeRoot, "project");
@@ -107,7 +107,7 @@ async function runSettingsManagerProbes() {
 		PI_DF71_EXTENSION: extension,
 		PI_DF71_BRIDGE_DIR: probeBridge,
 		PI_DF71_CWD: suiteDir,
-		PI_DF71_HOME: homedir(),
+		PI_DF71_HOME: isolatedHome,
 		PI_DF71_AGENT_DIR: agent,
 		PI_OFFLINE: "1",
 		NO_COLOR: "1",
@@ -131,7 +131,7 @@ async function runSettingsManagerProbes() {
 	}
 }
 
-function runSuite(name) {
+function runSuite(name, binary) {
 	const output = join(root, `${name}.json`);
 	const result = spawnSync(vitest, [
 		"run", `test/${name}`, "--maxWorkers=1", "--reporter=json", `--outputFile=${output}`,
@@ -140,13 +140,13 @@ function runSuite(name) {
 		stdio: "inherit",
 		env: {
 			...process.env,
-			HOME: homedir(),
+			HOME: isolatedHome,
 			PI_CODING_AGENT_DIR: agentDir,
 			PI_DF71_BIN: binary,
 			PI_DF71_EXTENSION: extension,
 			PI_DF71_BRIDGE_DIR: bridgeDir,
 			PI_DF71_CWD: suiteDir,
-			PI_DF71_HOME: homedir(),
+			PI_DF71_HOME: isolatedHome,
 			PI_DF71_AGENT_DIR: agentDir,
 			PI_OFFLINE: "1",
 			NO_COLOR: "1",
@@ -159,111 +159,59 @@ function runSuite(name) {
 	return {report, status: result.status};
 }
 
-let shimSource;
 try {
-	const oracle = runSuite(originalName);
-	const oracleRows = rows(oracle.report);
-	assert.equal(oracle.status, 0, "upstream settings-manager suite failed");
-	assert.equal(oracleRows.length, 51, "expected 51 upstream cases");
-	assert.ok(oracleRows.every((row) => row.status === "passed"), "upstream settings-manager cases did not all pass");
-
-	const oracleNames = oracleRows.map(fullName).sort();
-	const source = readFileSync(originalPath, "utf8")
-		.replace('import { type Settings, SettingsManager } from "../src/core/settings-manager.ts";',
-			`import { type Settings, SettingsManager } from ${JSON.stringify(shimUrl)};`);
-	assert.notEqual(source, readFileSync(originalPath, "utf8"), "original SettingsManager import was not replaced");
-	const prelude = `import { afterAll as __piAfterAll, beforeEach as __piBeforeEach } from "vitest";
+    const source = readFileSync(originalPath, "utf8");
+    const fixture = source.replace('join(process.cwd(), "test-settings-tmp")', JSON.stringify(join(root, "settings-fixture")));
+    assert.notEqual(fixture, source, "failed to isolate the settings fixture");
+    writeFileSync(oraclePath, fixture, {flag: "wx"});
+    const expected = cases.map(row => row.fullName).sort();
+    const oracle = runSuite(originalName, pi);
+    assert.equal(oracle.status, 0);
+    const originalRows = rows(oracle.report);
+    assert.deepEqual(originalRows.map(fullName).sort(), expected);
+    assert.ok(originalRows.every(row => row.status === "passed"));
+    const adapted = fixture.replace('import { type Settings, SettingsManager } from "../src/core/settings-manager.ts";',
+        `import { type Settings, SettingsManager } from ${JSON.stringify(shimUrl)};`);
+    assert.notEqual(adapted, fixture);
+    const prelude = `import { afterAll as __piAfterAll, beforeEach as __piBeforeEach } from "vitest";
 import { shutdownSettingsManagerAdapter as __piShutdownSettingsManager } from ${JSON.stringify(shimUrl)};
 __piBeforeEach((context) => {
-	const names = [];
-	for (let task = context.task; task; task = task.suite) names.unshift(task.name);
-	globalThis.__PI_DF71_TEST__ = names.join(" ");
+    const names = [];
+    for (let task = context.task; task; task = task.suite) names.unshift(task.name);
+    globalThis.__PI_DF71_TEST__ = names.join(" ");
 });
 __piAfterAll(() => __piShutdownSettingsManager());
 `;
-	shimSource = prelude + source;
-	writeFileSync(shimPath, shimSource, {flag: "wx"});
+    writeFileSync(shimPath, prelude + adapted, {flag: "wx"});
 
-	const hosted = runSuite(basename(shimPath));
-	const hostedRows = rows(hosted.report);
-	if (hosted.status !== 0) {
-		for (const row of hostedRows.filter((item) => item.status !== "passed")) {
-			console.error(`${fullName(row)}: ${row.failureMessages.join("\n")}`);
-		}
-	}
-	if (expectHostPass) assert.equal(hosted.status, 0, "host-backed settings-manager suite failed");
-	assert.deepEqual(hostedRows.map(fullName).sort(), oracleNames, "host-backed case set differs from upstream");
-	if (expectHostPass) assert.ok(hostedRows.every((row) => row.status === "passed"), "host-backed settings-manager cases did not all pass");
-
-	const settingsManagerProbes = await runSettingsManagerProbes();
-	const packageManager = expectHostPass ? runPackageManagerInterop() : undefined;
-	const trace = existsSync(tracePath)
-		? readFileSync(tracePath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
-		: [];
-	const cases = hostedRows.map((row) => {
-		const name = fullName(row);
-		const observations = trace.filter((entry) => entry.test === name);
-		assert.ok(observations.length > 0, `no host-backed SettingsManager calls observed for ${name}`);
-		return {
-			full_name: name,
-			title: row.title,
-			status: row.status,
-			operations: observations.map(({op, args, result, error}) => ({
-				op,
-				...(args === undefined ? {} : {args}),
-				...(result === undefined ? {} : {result}),
-				...(error === undefined ? {} : {error}),
-			})),
-		};
-	});
-	const reference = referencePath && existsSync(referencePath) ? JSON.parse(readFileSync(referencePath, "utf8")) : undefined;
-	const report = {
-		schema: 1,
-		source: "Pi 1.0.0 packages/coding-agent/test/settings-manager.test.ts",
-		upstream_revision: spawnSync("git", ["rev-parse", "HEAD"], {cwd: upstream, encoding: "utf8"}).stdout.trim(),
-		binary,
-		oracle: {
-			runner: "upstream TypeScript via Vitest",
-			cases: oracleRows.length,
-			passed: oracleRows.filter((row) => row.status === "passed").length,
-			titles: oracleNames,
-		},
-		settings_manager_probes: {
-			save_queue_order_and_independent_writers: settingsManagerProbes,
-		},
-		...(packageManager ? {
-			package_manager_interop: {
-				verified: packageManager.length,
-				results: packageManager,
-			},
-		} : {}),
-		host: {
-			runner: "original suite + synchronous proxy to SettingsManager exported by pi-port extension host",
-			cases: hostedRows.length,
-			passed: hostedRows.filter((row) => row.status === "passed").length,
-			cases_with_real_host_calls: cases.filter((item) => item.operations.length > 0).length,
-			distinct_operations: [...new Set(trace.map((entry) => entry.op))].sort(),
-		},
-		...(reference ? {
-			reference: {
-				binary: reference.binary,
-				oracle: reference.oracle,
-				host: reference.host,
-				divergent_cases: reference.cases.filter((item) => item.status !== "passed").map((item) => ({
-					full_name: item.full_name,
-					title: item.title,
-					status: item.status,
-					operations: item.operations,
-				})),
-				notes: "The standalone Pi 1.0.0 binary's bundled getExternalEditorCommand hardcodes 'nano' after VISUAL/EDITOR; the v1.0.0 tag source and the original suite expect 'notepad' on win32. The Rust host matches the tag source.",
-			},
-		} : {}),
-		cases,
-	};
-	writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n");
-	console.log(`settings-manager: oracle ${report.oracle.passed}/${report.oracle.cases}, host ${report.host.passed}/${report.host.cases}, evidence ${reportPath}`);
+    for (const [name, binary] of [["official", pi], ["Rust", rust]]) {
+        rmSync(tracePath, {force: true});
+        const hosted = runSuite(shimName, binary);
+        const hostedRows = rows(hosted.report);
+        assert.deepEqual(hostedRows.map(fullName).sort(), expected);
+        const trace = readFileSync(tracePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
+        let failures = 0;
+        for (const record of cases) {
+            const row = hostedRows.find(item => fullName(item) === record.fullName);
+            if (record.status === "blocked" && name === "official" && row.status === "failed") {
+                assert.equal(record.title, "should fall back to platform defaults");
+                assert.match(row.failureMessages.join("\n"), /notepad|nano/);
+                failures++;
+                continue;
+            }
+            assert.equal(row.status, "passed", `${name}: ${record.fullName}: ${row.failureMessages.join("\n")}`);
+            const ops = trace.filter(entry => entry.test === record.fullName).map(entry => entry.op);
+            assert.deepEqual([...new Set(ops)].sort(), record.operations, `${name}: ${record.fullName}`);
+        }
+        assert.equal(hosted.status, failures ? 1 : 0);
+        console.log(`${name}: ${hostedRows.length - failures}/${expected.length} settings cases passed`);
+        await runSettingsManagerProbes(binary);
+        runPackageManagerInterop(binary);
+        rmSync(join(root, "settings-manager-probes"), {recursive: true});
+        rmSync(join(root, "package-manager"), {recursive: true});
+    }
 } finally {
-	rmSync(shimPath, {force: true});
-	rmSync(join(suiteDir, "test-settings-tmp"), {recursive: true, force: true});
-	rmSync(root, {recursive: true, force: true});
+    rmSync(oraclePath, {force: true});
+    rmSync(shimPath, {force: true});
+    rmSync(root, {recursive: true, force: true});
 }

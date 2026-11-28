@@ -1,0 +1,614 @@
+{
+  "suite": "packages/coding-agent/test/settings-manager.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "node",
+    "tests/reference/upstream-suites/df71-settings-manager.mjs",
+    "{upstream}",
+    "{upstream}/node_modules/.bin/vitest",
+    "{rust}",
+    "{pi}"
+  ],
+  "cases": [
+    {
+      "title": "should preserve enabledModels when changing thinking level",
+      "line": 29,
+      "fullName": "SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "setDefaultThinkingLevel",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level"
+    },
+    {
+      "title": "should preserve custom settings when changing theme",
+      "line": 60,
+      "fullName": "SettingsManager preserves externally added settings should preserve custom settings when changing theme",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "setTheme",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve custom settings when changing theme"
+    },
+    {
+      "title": "should let in-memory changes override file changes for same key",
+      "line": 88,
+      "fullName": "SettingsManager preserves externally added settings should let in-memory changes override file changes for same key",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "setDefaultThinkingLevel",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should let in-memory changes override file changes for same key"
+    },
+    {
+      "title": "creates one global device ID and reuses it in later processes",
+      "line": 115,
+      "fullName": "SettingsManager deviceId creates one global device ID and reuses it in later processes",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getOrCreateDeviceId",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager deviceId creates one global device ID and reuses it in later processes"
+    },
+    {
+      "title": "should keep local-only extensions in extensions array",
+      "line": 132,
+      "fullName": "SettingsManager packages migration should keep local-only extensions in extensions array",
+      "status": "verified",
+      "operations": [
+        "getExtensionPaths",
+        "getPackages",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should keep local-only extensions in extensions array"
+    },
+    {
+      "title": "should handle packages with filtering objects",
+      "line": 147,
+      "fullName": "SettingsManager packages migration should handle packages with filtering objects",
+      "status": "verified",
+      "operations": [
+        "getPackages",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should handle packages with filtering objects"
+    },
+    {
+      "title": "should reload global settings from disk",
+      "line": 177,
+      "fullName": "SettingsManager reload should reload global settings from disk",
+      "status": "verified",
+      "operations": [
+        "getDefaultModel",
+        "getExtensionPaths",
+        "getTheme",
+        "reload",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should reload global settings from disk"
+    },
+    {
+      "title": "should keep previous settings and report the file path when the file is invalid",
+      "line": 205,
+      "fullName": "SettingsManager reload should keep previous settings and report the file path when the file is invalid",
+      "status": "verified",
+      "operations": [
+        "drainErrors",
+        "getTheme",
+        "reload",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should keep previous settings and report the file path when the file is invalid"
+    },
+    {
+      "title": "stores slash-separated automatic theme settings separately from fixed theme names",
+      "line": 220,
+      "fullName": "SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getTheme",
+        "getThemeSetting",
+        "setTheme",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names"
+    },
+    {
+      "title": "should collect and clear load errors via drainErrors",
+      "line": 238,
+      "fullName": "SettingsManager error tracking should collect and clear load errors via drainErrors",
+      "status": "verified",
+      "operations": [
+        "drainErrors",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager error tracking should collect and clear load errors via drainErrors"
+    },
+    {
+      "title": "should skip project settings when project is not trusted",
+      "line": 257,
+      "fullName": "SettingsManager project trust should skip project settings when project is not trusted",
+      "status": "verified",
+      "operations": [
+        "getProjectSettings",
+        "getTheme",
+        "isProjectTrusted",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should skip project settings when project is not trusted"
+    },
+    {
+      "title": "should reload project settings after trust changes to true",
+      "line": 268,
+      "fullName": "SettingsManager project trust should reload project settings after trust changes to true",
+      "status": "verified",
+      "operations": [
+        "getTheme",
+        "isProjectTrusted",
+        "setProjectTrusted",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should reload project settings after trust changes to true"
+    },
+    {
+      "title": "should fail project settings writes when project is not trusted",
+      "line": 279,
+      "fullName": "SettingsManager project trust should fail project settings writes when project is not trusted",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getProjectSettings",
+        "setProjectPackages",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should fail project settings writes when project is not trusted"
+    },
+    {
+      "title": "should read default project trust from global settings only",
+      "line": 293,
+      "fullName": "SettingsManager project trust should read default project trust from global settings only",
+      "status": "verified",
+      "operations": [
+        "getDefaultProjectTrust",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should read default project trust from global settings only"
+    },
+    {
+      "title": "should default invalid project trust settings to ask",
+      "line": 302,
+      "fullName": "SettingsManager project trust should default invalid project trust settings to ask",
+      "status": "verified",
+      "operations": [
+        "getDefaultProjectTrust",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should default invalid project trust settings to ask"
+    },
+    {
+      "title": "should not create .pi folder when only reading project settings",
+      "line": 312,
+      "fullName": "SettingsManager project settings directory creation should not create .pi folder when only reading project settings",
+      "status": "verified",
+      "operations": [
+        "getTheme",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should not create .pi folder when only reading project settings"
+    },
+    {
+      "title": "should create .pi folder when writing project settings",
+      "line": 330,
+      "fullName": "SettingsManager project settings directory creation should create .pi folder when writing project settings",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "setProjectPackages",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should create .pi folder when writing project settings"
+    },
+    {
+      "title": "maps explicit values and omits auto values",
+      "line": 356,
+      "fullName": "SettingsManager terminal capability overrides maps explicit values and omits auto values",
+      "status": "verified",
+      "operations": [
+        "getTerminalCapabilityOverrides",
+        "static:inMemory"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager terminal capability overrides maps explicit values and omits auto values"
+    },
+    {
+      "title": "defaults and overrides agent retry delay cap",
+      "line": 375,
+      "fullName": "SettingsManager retry settings defaults and overrides agent retry delay cap",
+      "status": "verified",
+      "operations": [
+        "getRetrySettings",
+        "static:inMemory"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager retry settings defaults and overrides agent retry delay cap"
+    },
+    {
+      "title": "should default to 5 minutes",
+      "line": 391,
+      "fullName": "SettingsManager httpIdleTimeoutMs should default to 5 minutes",
+      "status": "verified",
+      "operations": [
+        "getHttpIdleTimeoutMs",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should default to 5 minutes"
+    },
+    {
+      "title": "should use merged global and project settings",
+      "line": 396,
+      "fullName": "SettingsManager httpIdleTimeoutMs should use merged global and project settings",
+      "status": "verified",
+      "operations": [
+        "getHttpIdleTimeoutMs",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should use merged global and project settings"
+    },
+    {
+      "title": "should reject invalid timeout values",
+      "line": 405,
+      "fullName": "SettingsManager httpIdleTimeoutMs should reject invalid timeout values",
+      "status": "verified",
+      "operations": [
+        "getHttpIdleTimeoutMs",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should reject invalid timeout values"
+    },
+    {
+      "title": "defaults to streaming and ignores project settings",
+      "line": 414,
+      "fullName": "SettingsManager cacheWarming defaults to streaming and ignores project settings",
+      "status": "verified",
+      "operations": [
+        "getCacheWarmingMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming defaults to streaming and ignores project settings"
+    },
+    {
+      "title": "persists the mode globally",
+      "line": 427,
+      "fullName": "SettingsManager cacheWarming persists the mode globally",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getCacheWarmingMode",
+        "setCacheWarmingMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming persists the mode globally"
+    },
+    {
+      "title": "should resolve editor commands by precedence",
+      "line": 456,
+      "fullName": "SettingsManager externalEditor should resolve editor commands by precedence",
+      "status": "verified",
+      "operations": [
+        "getExternalEditorCommand",
+        "static:inMemory"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager externalEditor should resolve editor commands by precedence"
+    },
+    {
+      "title": "should fall back to platform defaults",
+      "line": 467,
+      "fullName": "SettingsManager externalEditor should fall back to platform defaults",
+      "status": "blocked",
+      "operations": [
+        "getExternalEditorCommand",
+        "static:inMemory"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager externalEditor should fall back to platform defaults",
+      "reason": "The macOS reference binary retains its compiled editor fallback when the test overrides process.platform. The tag source and Rust pass this synthetic Windows case. Native Windows comparison remains open."
+    },
+    {
+      "title": "defaults to fullscreen and persists regular mode",
+      "line": 481,
+      "fullName": "SettingsManager TUI mode defaults to fullscreen and persists regular mode",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getTuiMode",
+        "setTuiMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode defaults to fullscreen and persists regular mode"
+    },
+    {
+      "title": "falls back to fullscreen for unsupported values",
+      "line": 494,
+      "fullName": "SettingsManager TUI mode falls back to fullscreen for unsupported values",
+      "status": "verified",
+      "operations": [
+        "getTuiMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode falls back to fullscreen for unsupported values"
+    },
+    {
+      "title": "does not recognize the old uiMode setting",
+      "line": 502,
+      "fullName": "SettingsManager TUI mode does not recognize the old uiMode setting",
+      "status": "verified",
+      "operations": [
+        "getTuiMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode does not recognize the old uiMode setting"
+    },
+    {
+      "title": "validates and persists fullscreen settings",
+      "line": 511,
+      "fullName": "SettingsManager validates and persists fullscreen settings",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getFullscreenCopyOnSelect",
+        "getFullscreenExitOutput",
+        "getFullscreenScrollbar",
+        "setFullscreenCopyOnSelect",
+        "setFullscreenExitOutput",
+        "setFullscreenScrollbar",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager validates and persists fullscreen settings"
+    },
+    {
+      "title": "persists fullscreen wheel scroll lines",
+      "line": 537,
+      "fullName": "SettingsManager persists fullscreen wheel scroll lines",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getFullscreenWheelScrollLines",
+        "setFullscreenWheelScrollLines",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager persists fullscreen wheel scroll lines"
+    },
+    {
+      "title": "should default to 1 and persist binary values",
+      "line": 558,
+      "fullName": "SettingsManager outputPad should default to 1 and persist binary values",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getOutputPad",
+        "setOutputPad",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should default to 1 and persist binary values"
+    },
+    {
+      "title": "should treat unsupported outputPad values as default padding",
+      "line": 571,
+      "fullName": "SettingsManager outputPad should treat unsupported outputPad values as default padding",
+      "status": "verified",
+      "operations": [
+        "getOutputPad",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should treat unsupported outputPad values as default padding"
+    },
+    {
+      "title": "defaults to streaming and persists rendering modes",
+      "line": 581,
+      "fullName": "SettingsManager markdown.mermaid defaults to streaming and persists rendering modes",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "getMermaidRenderingMode",
+        "setMermaidRenderingMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid defaults to streaming and persists rendering modes"
+    },
+    {
+      "title": "falls back to streaming for unsupported values",
+      "line": 594,
+      "fullName": "SettingsManager markdown.mermaid falls back to streaming for unsupported values",
+      "status": "verified",
+      "operations": [
+        "getMermaidRenderingMode",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid falls back to streaming for unsupported values"
+    },
+    {
+      "title": "should load shellCommandPrefix from settings",
+      "line": 602,
+      "fullName": "SettingsManager shellCommandPrefix should load shellCommandPrefix from settings",
+      "status": "verified",
+      "operations": [
+        "getShellCommandPrefix",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should load shellCommandPrefix from settings"
+    },
+    {
+      "title": "should return undefined when shellCommandPrefix is not set",
+      "line": 611,
+      "fullName": "SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set",
+      "status": "verified",
+      "operations": [
+        "getShellCommandPrefix",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set"
+    },
+    {
+      "title": "should preserve shellCommandPrefix when saving unrelated settings",
+      "line": 620,
+      "fullName": "SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings",
+      "status": "verified",
+      "operations": [
+        "flush",
+        "setTheme",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings"
+    },
+    {
+      "title": "loads global defaults and lets project settings replace them",
+      "line": 635,
+      "fullName": "SettingsManager defaultTools loads global defaults and lets project settings replace them",
+      "status": "verified",
+      "operations": [
+        "getDefaultTools",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools loads global defaults and lets project settings replace them"
+    },
+    {
+      "title": "preserves an empty tool list",
+      "line": 645,
+      "fullName": "SettingsManager defaultTools preserves an empty tool list",
+      "status": "verified",
+      "operations": [
+        "getDefaultTools",
+        "static:inMemory"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools preserves an empty tool list"
+    },
+    {
+      "title": "applies +name and -name to the default selection",
+      "line": 650,
+      "fullName": "SettingsManager defaultTools applies +name and -name to the default selection",
+      "status": "verified",
+      "operations": [
+        "getDefaultTools",
+        "static:inMemory"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies +name and -name to the default selection"
+    },
+    {
+      "title": "layers project modifiers on top of the global selection",
+      "line": 663,
+      "fullName": "SettingsManager defaultTools layers project modifiers on top of the global selection",
+      "status": "verified",
+      "operations": [
+        "applyOverrides",
+        "getDefaultTools",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools layers project modifiers on top of the global selection"
+    },
+    {
+      "title": "applies project modifiers to the built-in defaults without a global setting",
+      "line": 680,
+      "fullName": "SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting",
+      "status": "verified",
+      "operations": [
+        "getDefaultTools",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting"
+    },
+    {
+      "title": "should return undefined when not set",
+      "line": 694,
+      "fullName": "SettingsManager getSessionDir should return undefined when not set",
+      "status": "verified",
+      "operations": [
+        "getSessionDir",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return undefined when not set"
+    },
+    {
+      "title": "should return global sessionDir",
+      "line": 700,
+      "fullName": "SettingsManager getSessionDir should return global sessionDir",
+      "status": "verified",
+      "operations": [
+        "getSessionDir",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return global sessionDir"
+    },
+    {
+      "title": "should return project sessionDir, overriding global",
+      "line": 706,
+      "fullName": "SettingsManager getSessionDir should return project sessionDir, overriding global",
+      "status": "verified",
+      "operations": [
+        "getSessionDir",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return project sessionDir, overriding global"
+    },
+    {
+      "title": "should expand ~ in sessionDir",
+      "line": 713,
+      "fullName": "SettingsManager getSessionDir should expand ~ in sessionDir",
+      "status": "verified",
+      "operations": [
+        "getSessionDir",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should expand ~ in sessionDir"
+    },
+    {
+      "title": "should return undefined when not set",
+      "line": 721,
+      "fullName": "SettingsManager getShellPath should return undefined when not set",
+      "status": "verified",
+      "operations": [
+        "getShellPath",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return undefined when not set"
+    },
+    {
+      "title": "should return an absolute shellPath unchanged",
+      "line": 727,
+      "fullName": "SettingsManager getShellPath should return an absolute shellPath unchanged",
+      "status": "verified",
+      "operations": [
+        "getShellPath",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return an absolute shellPath unchanged"
+    },
+    {
+      "title": "should expand ~ in shellPath",
+      "line": 733,
+      "fullName": "SettingsManager getShellPath should expand ~ in shellPath",
+      "status": "verified",
+      "operations": [
+        "getShellPath",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand ~ in shellPath"
+    },
+    {
+      "title": "should expand a bare ~ in shellPath",
+      "line": 742,
+      "fullName": "SettingsManager getShellPath should expand a bare ~ in shellPath",
+      "status": "verified",
+      "operations": [
+        "getShellPath",
+        "static:create"
+      ],
+      "evidence": "tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand a bare ~ in shellPath"
+    }
+  ]
+}

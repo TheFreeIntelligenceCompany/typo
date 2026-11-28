@@ -3466,15 +3466,6 @@ packages/tui/test/regression-overlay-cjk-boundary.test.ts:37 :: composites an ov
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:9 :: does not throw when kill(2) returns EACCES for self-signal
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:27 :: does not call kill on win32
 packages/tui/test/regression-sigwinch-kill-eacces.test.ts:42 :: preserves other error codes
-packages/tui/test/regression-slice-by-column-ansi-order.test.ts:7 :: keeps a reset at the slice start after earlier style codes
-packages/tui/test/regression-slice-by-column-ansi-order.test.ts:12 :: does not leak color into text after a highlighted token
-packages/tui/test/select-list.test.ts:21 :: normalizes multiline descriptions to single line
-packages/tui/test/select-list.test.ts:38 :: keeps descriptions aligned when the primary text is truncated
-packages/tui/test/select-list.test.ts:54 :: uses the configured minimum primary column width
-packages/tui/test/select-list.test.ts:70 :: uses the configured maximum primary column width
-packages/tui/test/select-list.test.ts:90 :: allows overriding primary truncation while preserving description alignment
-packages/tui/test/settings-list.test.ts:23 :: includes spaces in an active search instead of changing the selected setting
-packages/tui/test/settings-list.test.ts:43 :: keeps Space as a change shortcut before a search query is entered
 packages/tui/test/tab-width.test.ts:38 :: keeps slice helper widths consistent with visible width
 packages/tui/test/tab-width.test.ts:47 :: keeps overlay segment widths consistent with visible width
 packages/tui/test/tab-width.test.ts:61 :: keeps tabs inside terminal control sequences byte-identical
@@ -3579,31 +3570,7 @@ packages/tui/test/terminal.test.ts:217 :: tracks split Kitty confirmation
 packages/tui/test/terminal.test.ts:236 :: replays buffered CSI-prefix input when it is not a Kitty response
 packages/tui/test/terminal.test.ts:256 :: writes a valid OSC 9;4 clear sequence
 packages/tui/test/terminal.test.ts:276 :: falls back to COLUMNS and LINES before default dimensions
-packages/tui/test/truncate-to-width.test.ts:6 :: keeps output within width for very large unicode input
-packages/tui/test/truncate-to-width.test.ts:14 :: preserves ANSI styling for kept text and resets before and after ellipsis
-packages/tui/test/truncate-to-width.test.ts:23 :: closes a BEL-terminated OSC 8 link when truncating its label
-packages/tui/test/truncate-to-width.test.ts:31 :: handles malformed ANSI escape prefixes without hanging
-packages/tui/test/truncate-to-width.test.ts:38 :: clips wide ellipsis safely and brackets it with resets
-packages/tui/test/truncate-to-width.test.ts:44 :: returns the original text when it already fits even if ellipsis is too wide
-packages/tui/test/truncate-to-width.test.ts:49 :: pads truncated output to requested width
-packages/tui/test/truncate-to-width.test.ts:54 :: adds a trailing reset when truncating without an ellipsis
-packages/tui/test/truncate-to-width.test.ts:60 :: keeps a contiguous prefix instead of skipping a wide grapheme and resuming later
-packages/tui/test/truncate-to-width.test.ts:67 :: counts tabs inline and skips ANSI inline
-packages/tui/test/truncate-to-width.test.ts:71 :: counts Indic conjunct spacing code points within grapheme clusters
-packages/tui/test/truncate-to-width.test.ts:82 :: keeps ordinary combining marks zero-width
-packages/tui/test/truncate-to-width.test.ts:93 :: keeps CJK and Japanese width accounting unchanged
-packages/tui/test/truncate-to-width.test.ts:100 :: counts Myanmar marks that terminals allocate cells for
-packages/tui/test/truncate-to-width.test.ts:114 :: keeps Thai and Lao AM clusters at their normal cell width
 packages/tui/test/truncate-to-width.test.ts:121 :: normalizes Thai and Lao AM vowels only for terminal output
-packages/tui/test/truncated-text.test.ts:11 :: pads output lines to exactly match width
-packages/tui/test/truncated-text.test.ts:23 :: pads output with vertical padding lines to width
-packages/tui/test/truncated-text.test.ts:36 :: truncates long text and pads to width
-packages/tui/test/truncated-text.test.ts:51 :: preserves ANSI codes in output and pads correctly
-packages/tui/test/truncated-text.test.ts:65 :: truncates styled text and adds reset code before ellipsis
-packages/tui/test/truncated-text.test.ts:79 :: handles text that fits exactly
-packages/tui/test/truncated-text.test.ts:93 :: handles empty text
-packages/tui/test/truncated-text.test.ts:101 :: stops at newline and only shows first line
-packages/tui/test/truncated-text.test.ts:116 :: truncates first line even with newlines in text
 packages/tui/test/tui-alt-screen.test.ts:65 :: renders a terminal-height viewport and preserves manual scroll position
 packages/tui/test/tui-alt-screen.test.ts:99 :: shows a clickable jump-to-end indicator on the transcript's last row while scrolled up
 packages/tui/test/tui-alt-screen.test.ts:141 :: keeps the jump-to-end indicator centered as the auto scrollbar hides and reappears

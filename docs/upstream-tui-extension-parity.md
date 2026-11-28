@@ -415,3 +415,30 @@ A dedicated `scrollbar_run` drives both executables and checks:
 Parsing transient output uses direct PTY writes plus short reads instead of
 `Pty.send()`, whose settle wait can outlive the one-second hide timer. The full
 `tests/reference/extension-render-parity.py` run passes after this change.
+
+### Public terminal text helpers used by extensions
+
+The Rust extension host embeds the Pi 1.0.0 implementations of the terminal text
+helpers, `Text`, and `TruncatedText` in `vendor/pi-tui/text.mjs`. The Rust
+terminal renderer has its own implementation. The extension suite adapter
+`tests/reference/tui-text-sdk.py` runs the pinned Node tests, then loads their
+original assertion bodies through the public extension module in each CLI.
+It checks Unicode widths, OSC 8 hyperlink truncation and slicing, component
+rendering and selection input. The private terminal-output normalization test
+still needs a native comparison.
+
+To regenerate the JavaScript, use the pinned checkout with its locked npm
+dependencies installed. Supply the following entry to esbuild on standard
+input from the root of that checkout.
+
+```js
+export {applyBackgroundToLine,getOsc8LinkAtColumn,sliceByColumn,stripTerminalSequences,truncateToWidth,visibleWidth,wrapTextWithAnsi} from "./packages/tui/src/utils.ts";
+export {Text} from "./packages/tui/src/components/text.ts";
+export {TruncatedText} from "./packages/tui/src/components/truncated-text.ts";
+```
+
+Use `node_modules/.bin/esbuild --bundle --platform=node --format=esm --target=node22 --charset=utf8 --sourcefile=pi-tui-text.mjs`.
+Preserve the license comment at the beginning of the vendored file. The Pi
+license is in `vendor/pi-tui/LICENSE`; the bundled width tables from
+`get-east-asian-width` have their MIT notice in
+`vendor/pi-tui/get-east-asian-width.LICENSE` and the embedded module.

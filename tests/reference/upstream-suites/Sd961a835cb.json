@@ -1,0 +1,48 @@
+{
+  "suite": "packages/tui/test/select-list.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-text-sdk.py",
+    "--suite",
+    "select-list",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "title": "normalizes multiline descriptions to single line",
+      "line": 21,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "keeps descriptions aligned when the primary text is truncated",
+      "line": 38,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "uses the configured minimum primary column width",
+      "line": 54,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "uses the configured maximum primary column width",
+      "line": 70,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "allows overriding primary truncation while preserving description alignment",
+      "line": 90,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "suite": "packages/tui/test/truncate-to-width.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-text-sdk.py",
+    "--suite",
+    "truncate-to-width",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "title": "keeps output within width for very large unicode input",
+      "line": 6,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "preserves ANSI styling for kept text and resets before and after ellipsis",
+      "line": 14,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "closes a BEL-terminated OSC 8 link when truncating its label",
+      "line": 23,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "handles malformed ANSI escape prefixes without hanging",
+      "line": 31,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "clips wide ellipsis safely and brackets it with resets",
+      "line": 38,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "returns the original text when it already fits even if ellipsis is too wide",
+      "line": 44,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "pads truncated output to requested width",
+      "line": 49,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "adds a trailing reset when truncating without an ellipsis",
+      "line": 54,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "keeps a contiguous prefix instead of skipping a wide grapheme and resuming later",
+      "line": 60,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "counts tabs inline and skips ANSI inline",
+      "line": 67,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "counts Indic conjunct spacing code points within grapheme clusters",
+      "line": 71,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "keeps ordinary combining marks zero-width",
+      "line": 82,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "keeps CJK and Japanese width accounting unchanged",
+      "line": 93,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "counts Myanmar marks that terminals allocate cells for",
+      "line": 100,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "keeps Thai and Lao AM clusters at their normal cell width",
+      "line": 114,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "normalizes Thai and Lao AM vowels only for terminal output",
+      "line": 121,
+      "status": "blocked",
+      "reason": "normalizeTerminalOutput is private to the terminal renderer. Its native output path still needs a comparison."
+    }
+  ]
+}

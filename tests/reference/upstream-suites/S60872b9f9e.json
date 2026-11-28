@@ -1,0 +1,30 @@
+{
+  "suite": "packages/tui/test/regression-slice-by-column-ansi-order.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-text-sdk.py",
+    "--suite",
+    "regression-slice-by-column-ansi-order",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "title": "keeps a reset at the slice start after earlier style codes",
+      "line": 7,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "does not leak color into text after a highlighted token",
+      "line": 12,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "suite": "packages/tui/test/truncated-text.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-text-sdk.py",
+    "--suite",
+    "truncated-text",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "title": "pads output lines to exactly match width",
+      "line": 11,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "pads output with vertical padding lines to width",
+      "line": 23,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "truncates long text and pads to width",
+      "line": 36,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "preserves ANSI codes in output and pads correctly",
+      "line": 51,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "truncates styled text and adds reset code before ellipsis",
+      "line": 65,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "handles text that fits exactly",
+      "line": 79,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "handles empty text",
+      "line": 93,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "stops at newline and only shows first line",
+      "line": 101,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "truncates first line even with newlines in text",
+      "line": 116,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    }
+  ]
+}

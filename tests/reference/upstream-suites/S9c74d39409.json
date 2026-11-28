@@ -1,0 +1,30 @@
+{
+  "suite": "packages/tui/test/settings-list.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-text-sdk.py",
+    "--suite",
+    "settings-list",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "title": "includes spaces in an active search instead of changing the selected setting",
+      "line": 23,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    },
+    {
+      "title": "keeps Space as a change shortcut before a search query is entered",
+      "line": 43,
+      "status": "verified",
+      "evidence": "tests/reference/tui-text-sdk.py"
+    }
+  ]
+}

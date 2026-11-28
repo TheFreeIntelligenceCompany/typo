@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1153 normalized keys
+- Rust tests indexed: 1164 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -5272,29 +5272,29 @@ Cases in `packages/tui/test/regression-sigwinch-kill-eacces.test.ts`:
 - L27 `does not call kill on win32` → **UNVERIFIED** —
 - L42 `preserves other error codes` → **UNVERIFIED** —
 
-| `regression-slice-by-column-ansi-order.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
+| `regression-slice-by-column-ansi-order.test.ts` | 2 | PARTIAL | 2/0/0/0/0 |
 
 Cases in `packages/tui/test/regression-slice-by-column-ansi-order.test.ts`:
 
-- L7 `keeps a reset at the slice start after earlier style codes` → **UNVERIFIED** —
-- L12 `does not leak color into text after a highlighted token` → **UNVERIFIED** —
+- L7 `keeps a reset at the slice start after earlier style codes` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L12 `does not leak color into text after a highlighted token` → **REVIEWED** tests/reference/tui-text-sdk.py
 
-| `select-list.test.ts` | 5 | PARTIAL | 0/0/0/0/5 |
+| `select-list.test.ts` | 5 | PARTIAL | 5/0/0/0/0 |
 
 Cases in `packages/tui/test/select-list.test.ts`:
 
-- L21 `normalizes multiline descriptions to single line` → **UNVERIFIED** —
-- L38 `keeps descriptions aligned when the primary text is truncated` → **UNVERIFIED** —
-- L54 `uses the configured minimum primary column width` → **UNVERIFIED** —
-- L70 `uses the configured maximum primary column width` → **UNVERIFIED** —
-- L90 `allows overriding primary truncation while preserving description alignment` → **UNVERIFIED** —
+- L21 `normalizes multiline descriptions to single line` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L38 `keeps descriptions aligned when the primary text is truncated` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L54 `uses the configured minimum primary column width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L70 `uses the configured maximum primary column width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L90 `allows overriding primary truncation while preserving description alignment` → **REVIEWED** tests/reference/tui-text-sdk.py
 
-| `settings-list.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
+| `settings-list.test.ts` | 2 | PARTIAL | 2/0/0/0/0 |
 
 Cases in `packages/tui/test/settings-list.test.ts`:
 
-- L23 `includes spaces in an active search instead of changing the selected setting` → **UNVERIFIED** —
-- L43 `keeps Space as a change shortcut before a search query is entered` → **UNVERIFIED** —
+- L23 `includes spaces in an active search instead of changing the selected setting` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L43 `keeps Space as a change shortcut before a search query is entered` → **REVIEWED** tests/reference/tui-text-sdk.py
 
 | `stdin-buffer.test.ts` | 59 | DIFF | 59/0/0/0/0 |
 
@@ -5381,20 +5381,40 @@ Cases in `packages/tui/test/terminal-colors.test.ts`:
 
 | `terminal-image.test.ts` | 73 | PARTIAL | 0/0/0/0/73 |
 | `terminal.test.ts` | 22 | PARTIAL | 0/0/0/0/22 |
-| `truncate-to-width.test.ts` | 16 | PARTIAL | 0/0/0/0/16 |
-| `truncated-text.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
+| `truncate-to-width.test.ts` | 16 | PARTIAL | 15/0/0/0/1 |
+
+Cases in `packages/tui/test/truncate-to-width.test.ts`:
+
+- L6 `keeps output within width for very large unicode input` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L14 `preserves ANSI styling for kept text and resets before and after ellipsis` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L23 `closes a BEL-terminated OSC 8 link when truncating its label` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L31 `handles malformed ANSI escape prefixes without hanging` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L38 `clips wide ellipsis safely and brackets it with resets` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L44 `returns the original text when it already fits even if ellipsis is too wide` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L49 `pads truncated output to requested width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L54 `adds a trailing reset when truncating without an ellipsis` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L60 `keeps a contiguous prefix instead of skipping a wide grapheme and resuming later` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L67 `counts tabs inline and skips ANSI inline` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L71 `counts Indic conjunct spacing code points within grapheme clusters` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L82 `keeps ordinary combining marks zero-width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L93 `keeps CJK and Japanese width accounting unchanged` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L100 `counts Myanmar marks that terminals allocate cells for` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L114 `keeps Thai and Lao AM clusters at their normal cell width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L121 `normalizes Thai and Lao AM vowels only for terminal output` → **UNVERIFIED** —
+
+| `truncated-text.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
 Cases in `packages/tui/test/truncated-text.test.ts`:
 
-- L11 `pads output lines to exactly match width` → **UNVERIFIED** —
-- L23 `pads output with vertical padding lines to width` → **UNVERIFIED** —
-- L36 `truncates long text and pads to width` → **UNVERIFIED** —
-- L51 `preserves ANSI codes in output and pads correctly` → **UNVERIFIED** —
-- L65 `truncates styled text and adds reset code before ellipsis` → **UNVERIFIED** —
-- L79 `handles text that fits exactly` → **UNVERIFIED** —
-- L93 `handles empty text` → **UNVERIFIED** —
-- L101 `stops at newline and only shows first line` → **UNVERIFIED** —
-- L116 `truncates first line even with newlines in text` → **UNVERIFIED** —
+- L11 `pads output lines to exactly match width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L23 `pads output with vertical padding lines to width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L36 `truncates long text and pads to width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L51 `preserves ANSI codes in output and pads correctly` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L65 `truncates styled text and adds reset code before ellipsis` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L79 `handles text that fits exactly` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L93 `handles empty text` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L101 `stops at newline and only shows first line` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L116 `truncates first line even with newlines in text` → **REVIEWED** tests/reference/tui-text-sdk.py
 
 | `tui-alt-screen.test.ts` | 63 | PARTIAL | 0/0/0/0/63 |
 | `tui-cell-size-input.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
@@ -5495,10 +5515,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1336
+- REVIEWED: 1369
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3443
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3708 entries)
+- UNVERIFIED: 3410
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3675 entries)
 

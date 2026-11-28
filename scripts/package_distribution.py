@@ -75,6 +75,7 @@ def stage(binary, name, target, coding_agent, pinned_root, root, out_dir):
     shutil.copytree(coding_agent / "examples", stage_dir / "examples")
     shutil.copy2(coding_agent / "README.md", stage_dir / "README.md")
     shutil.copy2(root / "LICENSE", stage_dir / "LICENSE")
+    shutil.copy2(root / "vendor/pi-tui/get-east-asian-width.LICENSE", stage_dir / "LICENSE.get-east-asian-width")
     upstream_license = (pinned_root / "LICENSE") if pinned_root else (coding_agent / "../../LICENSE")
     shutil.copy2(upstream_license, stage_dir / "LICENSE.pi")
     shutil.copy2(root / "README.md", stage_dir / "README.pi-port.md")

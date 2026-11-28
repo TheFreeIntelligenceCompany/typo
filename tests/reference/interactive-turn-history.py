@@ -115,6 +115,13 @@ def run(binary, url, mode, resumed, scenario=None):
             wrong = {m: lines.count(m) for m in markers if lines.count(m) != 1}
             assert not wrong, f"expected once, found {wrong}:\n" + "\n".join(l for l in lines if l)
 
+        def expect_reload_notice():
+            # The exact wording differs between implementations, so match the
+            # notice by its opening word and require it exactly once.
+            lines = [line.strip() for line in screen().splitlines()]
+            notices = [line for line in lines if line.startswith("Reloaded ")]
+            assert len(notices) == 1, f"expected one reload notice, found {notices}:\n" + screen()
+
         subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "100", "-y", "20" if scenario in ("page-up", "page-up-streaming", "error") else "60",
                         "-c", str(project), command], check=True)
         try:
@@ -147,6 +154,24 @@ def run(binary, url, mode, resumed, scenario=None):
                         time.sleep(0.15)
                     wait("streamed-23")
                     expect(["streamed-23"])
+                return
+            if scenario == "reload":
+                # A reload rebuilds the chat from the session, so the messages
+                # from before it and the reload notice both stay on screen.
+                submit("first")
+                expect(shown + ["first", "reply-to-first"])
+                keys("-l", "/reload")
+                time.sleep(0.5)
+                keys("Escape")
+                time.sleep(0.2)
+                keys("Enter")
+                wait("Reloaded")
+                time.sleep(1)
+                expect(shown + ["first", "reply-to-first"])
+                expect_reload_notice()
+                submit("second")
+                expect(shown + ["first", "reply-to-first", "second", "reply-to-second"])
+                expect_reload_notice()
                 return
             if scenario == "session-info":
                 submit("first")
@@ -184,6 +209,7 @@ def main():
     for binary in sys.argv[1:]:
         binary = str(Path(binary).resolve(strict=True))
         plan = [(mode, resumed, None) for mode in ("fullscreen", "regular") for resumed in (False, True)]
+        plan += [(mode, resumed, "reload") for mode in ("fullscreen", "regular") for resumed in (False, True)]
         plan += [("fullscreen", False, name) for name in ("page-up", "page-up-streaming", "error", "session-info")]
         for mode, resumed, scenario in plan:
             label = f"{binary} {mode} {'resumed' if resumed else 'fresh'}{' ' + scenario if scenario else ''}"

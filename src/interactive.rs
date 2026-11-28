@@ -396,6 +396,10 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
     Ok(())
 }
 
+/// What `/reload` reports. Upstream also reloads keybindings and themes, which
+/// this CLI reports under settings.
+const RELOADED: &str = "Reloaded settings, tools, skills, prompts, and context files";
+
 fn command(
     line: &str,
     agent: &mut Agent,
@@ -619,7 +623,11 @@ fn command(
         "/reload" if arg.trim().is_empty() => {
             agent.reload(args, sink)?;
             show_model_config_error()?;
-            println!("Reloaded settings, tools, skills, prompts, and context files");
+            // Fullscreen prints the notice into the transcript, after the chat is
+            // rebuilt, so it sits above the prompt and survives repaints.
+            if !fullscreen {
+                println!("{RELOADED}");
+            }
         }
         "/compact" => {
             sink.set_terminal_progress(true)?;
@@ -1666,6 +1674,12 @@ pub fn run(
                         #[cfg(any(unix, windows))]
                         if line.trim() == "/reload" {
                             editor.reload_bindings();
+                            // Upstream rebuilds the chat from the session on reload,
+                            // which is why earlier messages stay on screen.
+                            if fullscreen {
+                                editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                editor.show_status(RELOADED);
+                            }
                         }
                         #[cfg(any(unix, windows))]
                         if agent.session.as_ref().map(|s| &s.header["id"]) != session_id.as_ref() {

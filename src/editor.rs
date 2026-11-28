@@ -557,6 +557,22 @@ impl Editor {
         }
     }
 
+    /// Append a status line to the transcript, like upstream `showStatus`, so a
+    /// repaint cannot erase it. Inline mode prints it, where terminal scrollback
+    /// already keeps it above the next prompt.
+    pub(crate) fn show_status(&mut self, text: &str) {
+        let Some(viewport) = &mut self.viewport else {
+            println!("{text}");
+            return;
+        };
+        let line = self
+            .markdown
+            .as_ref()
+            .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text));
+        viewport.append(&format!("\n{line}"));
+        self.viewport_pending = true;
+    }
+
     /// Move the turn's pending lines above the prompt frame. Returns whether the
     /// transcript view received them and needs to be drawn.
     fn absorb_turn_output(

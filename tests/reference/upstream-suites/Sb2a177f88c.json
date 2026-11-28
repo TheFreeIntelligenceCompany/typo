@@ -1,0 +1,3433 @@
+{
+  "suite": "packages/ai/test/tokens.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "summary": {
+    "literal_cases": 27,
+    "generated_cases": 4,
+    "registered_cases": 31,
+    "scope": "SDK abort and token accounting over local provider fixtures. The fixture keeps the usage placement documented by the pinned suite; live provider streams are out of scope.",
+    "statuses": {
+      "verified": 27,
+      "blocked": 4
+    },
+    "oracle": {
+      "registered": 31,
+      "statuses": {
+        "skipped": 31
+      },
+      "note": "Every case is credential-gated, so the pinned Vitest run skips all 31 registrations and cannot serve as behavioral evidence on its own."
+    },
+    "variants": {
+      "documented": {
+        "pi": {
+          "passed": 27,
+          "skipped": 4,
+          "failed": 0
+        },
+        "rust": {
+          "passed": 27,
+          "skipped": 4,
+          "failed": 0
+        }
+      },
+      "flipped": {
+        "pi": {
+          "passed": 8,
+          "skipped": 4,
+          "failed": 19
+        },
+        "rust": {
+          "passed": 8,
+          "skipped": 4,
+          "failed": 19
+        }
+      }
+    },
+    "wire_apis": {
+      "documented": {
+        "pi": {
+          "amazon-bedrock": [
+            "bedrock-converse-stream"
+          ],
+          "anthropic": [
+            "anthropic-messages"
+          ],
+          "azure-openai-responses": [
+            "azure-openai-responses"
+          ],
+          "baseten": [
+            "openai-completions"
+          ],
+          "cerebras": [
+            "openai-completions"
+          ],
+          "cloudflare-ai-gateway": [
+            "openai-completions"
+          ],
+          "cloudflare-workers-ai": [
+            "openai-completions"
+          ],
+          "github-copilot": [
+            "anthropic-messages"
+          ],
+          "google": [
+            "google-generative-ai"
+          ],
+          "groq": [
+            "openai-completions"
+          ],
+          "huggingface": [
+            "openai-completions"
+          ],
+          "kimi-coding": [
+            "anthropic-messages"
+          ],
+          "meta": [
+            "openai-responses"
+          ],
+          "minimax": [
+            "anthropic-messages"
+          ],
+          "mistral": [
+            "mistral-conversations"
+          ],
+          "openai": [
+            "openai-completions",
+            "openai-responses"
+          ],
+          "openai-codex": [
+            "openai-codex-responses"
+          ],
+          "qwen-token-plan": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-cn": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-individual": [
+            "openai-completions"
+          ],
+          "together": [
+            "openai-completions"
+          ],
+          "vercel-ai-gateway": [
+            "anthropic-messages"
+          ],
+          "xai": [
+            "openai-responses"
+          ],
+          "zai": [
+            "openai-completions"
+          ]
+        },
+        "rust": {
+          "amazon-bedrock": [
+            "bedrock-converse-stream"
+          ],
+          "anthropic": [
+            "anthropic-messages"
+          ],
+          "azure-openai-responses": [
+            "azure-openai-responses"
+          ],
+          "baseten": [
+            "openai-completions"
+          ],
+          "cerebras": [
+            "openai-completions"
+          ],
+          "cloudflare-ai-gateway": [
+            "openai-completions"
+          ],
+          "cloudflare-workers-ai": [
+            "openai-completions"
+          ],
+          "github-copilot": [
+            "anthropic-messages"
+          ],
+          "google": [
+            "google-generative-ai"
+          ],
+          "groq": [
+            "openai-completions"
+          ],
+          "huggingface": [
+            "openai-completions"
+          ],
+          "kimi-coding": [
+            "anthropic-messages"
+          ],
+          "meta": [
+            "openai-responses"
+          ],
+          "minimax": [
+            "anthropic-messages"
+          ],
+          "mistral": [
+            "mistral-conversations"
+          ],
+          "openai": [
+            "openai-completions",
+            "openai-responses"
+          ],
+          "openai-codex": [
+            "openai-codex-responses"
+          ],
+          "qwen-token-plan": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-cn": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-individual": [
+            "openai-completions"
+          ],
+          "together": [
+            "openai-completions"
+          ],
+          "vercel-ai-gateway": [
+            "anthropic-messages"
+          ],
+          "xai": [
+            "openai-responses"
+          ],
+          "zai": [
+            "openai-completions"
+          ]
+        }
+      },
+      "flipped": {
+        "pi": {
+          "amazon-bedrock": [
+            "bedrock-converse-stream"
+          ],
+          "anthropic": [
+            "anthropic-messages"
+          ],
+          "azure-openai-responses": [
+            "azure-openai-responses"
+          ],
+          "baseten": [
+            "openai-completions"
+          ],
+          "cerebras": [
+            "openai-completions"
+          ],
+          "cloudflare-ai-gateway": [
+            "openai-completions"
+          ],
+          "cloudflare-workers-ai": [
+            "openai-completions"
+          ],
+          "github-copilot": [
+            "anthropic-messages"
+          ],
+          "google": [
+            "google-generative-ai"
+          ],
+          "groq": [
+            "openai-completions"
+          ],
+          "huggingface": [
+            "openai-completions"
+          ],
+          "kimi-coding": [
+            "anthropic-messages"
+          ],
+          "meta": [
+            "openai-responses"
+          ],
+          "minimax": [
+            "anthropic-messages"
+          ],
+          "mistral": [
+            "mistral-conversations"
+          ],
+          "openai": [
+            "openai-completions",
+            "openai-responses"
+          ],
+          "openai-codex": [
+            "openai-codex-responses"
+          ],
+          "qwen-token-plan": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-cn": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-individual": [
+            "openai-completions"
+          ],
+          "together": [
+            "openai-completions"
+          ],
+          "vercel-ai-gateway": [
+            "anthropic-messages"
+          ],
+          "xai": [
+            "openai-responses"
+          ],
+          "zai": [
+            "openai-completions"
+          ]
+        },
+        "rust": {
+          "amazon-bedrock": [
+            "bedrock-converse-stream"
+          ],
+          "anthropic": [
+            "anthropic-messages"
+          ],
+          "azure-openai-responses": [
+            "azure-openai-responses"
+          ],
+          "baseten": [
+            "openai-completions"
+          ],
+          "cerebras": [
+            "openai-completions"
+          ],
+          "cloudflare-ai-gateway": [
+            "openai-completions"
+          ],
+          "cloudflare-workers-ai": [
+            "openai-completions"
+          ],
+          "github-copilot": [
+            "anthropic-messages"
+          ],
+          "google": [
+            "google-generative-ai"
+          ],
+          "groq": [
+            "openai-completions"
+          ],
+          "huggingface": [
+            "openai-completions"
+          ],
+          "kimi-coding": [
+            "anthropic-messages"
+          ],
+          "meta": [
+            "openai-responses"
+          ],
+          "minimax": [
+            "anthropic-messages"
+          ],
+          "mistral": [
+            "mistral-conversations"
+          ],
+          "openai": [
+            "openai-completions",
+            "openai-responses"
+          ],
+          "openai-codex": [
+            "openai-codex-responses"
+          ],
+          "qwen-token-plan": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-cn": [
+            "openai-completions"
+          ],
+          "qwen-token-plan-individual": [
+            "openai-completions"
+          ],
+          "together": [
+            "openai-completions"
+          ],
+          "vercel-ai-gateway": [
+            "anthropic-messages"
+          ],
+          "xai": [
+            "openai-responses"
+          ],
+          "zai": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    "notes": [
+      "Every pinned case is credential-gated; the local fixtures replace live provider endpoints, so the subject under test is the abort and token-accounting path, not provider availability.",
+      "The documented fixture places usage where the pinned suite's own classification expects it. The flipped variant moves usage to the opposite end of the wire stream (early for the chat-style Realtime/Completions APIs, absent for the APIs that only report usage in a terminal event) to probe whether each implementation reads usage from the same place. Flipped runs are a probe, not a verdict: they are expected to fail where the pinned suite classifies 0/0.",
+      "Streams are aborted at ~1000 characters and the fixture then ends without a terminal usage event, which is what an aborted provider stream looks like. Consequently the Bedrock case measures abort accounting rather than socket cancellation: with AWS_BEDROCK_FORCE_HTTP1=1 the Pi SDK only observes the abort signal after its event loop drains.",
+      "The OpenAI Completions case supplies a model whose api differs from the catalog entry. The comparison checks each request path independently of token counts.",
+      "The flipped probe aborts at a character count, so its per-case pass counts vary slightly between runs; the documented variant, which the verdicts use, is stable."
+    ],
+    "seconds": 148.13
+  },
+  "cases": [
+    {
+      "line": 90,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Google Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=12 usage.output=1 cost.input=3.6e-06 cost.total=6.1e-06, wire api google-generative-ai)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-06,
+                "output": 2.5e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 6.1e-06
+              }
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-06,
+                "output": 2.5e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 6.1e-06
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "google-generative-ai"
+          ],
+          "rust": [
+            "google-generative-ai"
+          ]
+        }
+      }
+    },
+    {
+      "line": 103,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort OpenAI Completions Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.8e-06,
+                "output": 6e-07,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.4e-06
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.8e-06,
+                "output": 6e-07,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.4e-06
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 111,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort OpenAI Responses Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-responses)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "openai",
+            "model": "gpt-5.4-mini",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "openai",
+            "model": "gpt-5.4-mini",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "openai",
+            "model": "gpt-5.4-mini",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "openai",
+            "model": "gpt-5.4-mini",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "openai-responses"
+          ],
+          "rust": [
+            "openai-responses"
+          ]
+        }
+      }
+    },
+    {
+      "line": 121,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Azure OpenAI Responses Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api azure-openai-responses)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "azure-openai-responses"
+          ],
+          "rust": [
+            "azure-openai-responses"
+          ]
+        }
+      }
+    },
+    {
+      "line": 129,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Anthropic Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=12 usage.output=1 cost.input=3.6e-05 cost.total=5.1e-05, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 137,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort xAI Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-responses)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "openai-responses"
+          ],
+          "rust": [
+            "openai-responses"
+          ]
+        }
+      }
+    },
+    {
+      "line": 145,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Groq Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "groq",
+            "model": "openai/gpt-oss-20b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "groq",
+            "model": "openai/gpt-oss-20b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "groq",
+            "model": "openai/gpt-oss-20b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 9e-07,
+                "output": 3e-07,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.2e-06
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "groq",
+            "model": "openai/gpt-oss-20b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 9e-07,
+                "output": 3e-07,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.2e-06
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 155,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Cerebras Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 4.2e-06,
+                "output": 7.5e-07,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 4.95e-06
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 4.2e-06,
+                "output": 7.5e-07,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 4.95e-06
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 167,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Cloudflare Workers AI Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.14e-05,
+                "output": 4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.5399999999999998e-05
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.14e-05,
+                "output": 4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.5399999999999998e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 175,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Cloudflare AI Gateway Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.14e-05,
+                "output": 4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.5399999999999998e-05
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.14e-05,
+                "output": 4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.5399999999999998e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 183,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Hugging Face Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 7.2e-06,
+                "output": 3e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.02e-05
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 7.2e-06,
+                "output": 3e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.02e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 191,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Together AI Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 199,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Baseten Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.68e-05,
+                "output": 4.4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.12e-05
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.68e-05,
+                "output": 4.4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.12e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 207,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort zAI Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.68e-05,
+                "output": 4.4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.12e-05
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.68e-05,
+                "output": 4.4e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 2.12e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 215,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Mistral Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api mistral-conversations)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 4.800000000000001e-06,
+                "output": 2e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 6.800000000000001e-06
+              }
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 4.800000000000001e-06,
+                "output": 2e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 6.800000000000001e-06
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "mistral-conversations"
+          ],
+          "rust": [
+            "mistral-conversations"
+          ]
+        }
+      }
+    },
+    {
+      "line": 223,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort MiniMax Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 231,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Kimi For Coding Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=12 usage.output=0 cost.input=1.14e-05 cost.total=1.14e-05, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 12,
+              "cost": {
+                "input": 1.14e-05,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.14e-05
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 12,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 1.14e-05,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.14e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 239,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Meta Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-responses)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "meta",
+            "model": "muse-spark-1.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "meta",
+            "model": "muse-spark-1.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "meta",
+            "model": "muse-spark-1.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "OpenAI Responses stream ended before a terminal response event"
+          },
+          "rust": {
+            "provider": "meta",
+            "model": "muse-spark-1.3",
+            "api": "openai-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "openai-responses"
+          ],
+          "rust": [
+            "openai-responses"
+          ]
+        }
+      }
+    },
+    {
+      "line": 247,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Vercel AI Gateway Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 260,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Xiaomi MiMo (API billing) Provider should include token stats when aborted mid-stream",
+      "status": "blocked",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "The pinned suite registers this case with it.skip (Xiaomi Anthropic-compatible stream reports usage only at message_stop), so upstream asserts nothing and no oracle result exists"
+    },
+    {
+      "line": 270,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Xiaomi MiMo Token Plan (CN) Provider should include token stats when aborted mid-stream",
+      "status": "blocked",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "The pinned suite registers this case with it.skip (Xiaomi Anthropic-compatible stream reports usage only at message_stop), so upstream asserts nothing and no oracle result exists"
+    },
+    {
+      "line": 280,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Xiaomi MiMo Token Plan (AMS) Provider should include token stats when aborted mid-stream",
+      "status": "blocked",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "The pinned suite registers this case with it.skip (Xiaomi Anthropic-compatible stream reports usage only at message_stop), so upstream asserts nothing and no oracle result exists"
+    },
+    {
+      "line": 290,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Xiaomi MiMo Token Plan (SGP) Provider should include token stats when aborted mid-stream",
+      "status": "blocked",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "The pinned suite registers this case with it.skip (Xiaomi Anthropic-compatible stream reports usage only at message_stop), so upstream asserts nothing and no oracle result exists"
+    },
+    {
+      "line": 298,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Qwen Token Plan Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 306,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Qwen Token Plan Individual Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 314,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Qwen Token Plan (CN) Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-completions)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "openai-completions"
+          ],
+          "rust": [
+            "openai-completions"
+          ]
+        }
+      }
+    },
+    {
+      "line": 369,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Amazon Bedrock Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api bedrock-converse-stream)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "bedrock-converse-stream"
+          ],
+          "rust": [
+            "bedrock-converse-stream"
+          ]
+        }
+      }
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 326,
+      "title": "should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort Anthropic OAuth Provider should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=12 usage.output=1 cost.input=3.6e-05 cost.total=5.1e-05, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 336,
+      "title": "claude-haiku-4.5 - should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort GitHub Copilot Provider claude-haiku-4.5 - should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=12 usage.output=1 cost.input=1.2e-05 cost.total=1.7e-05, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 1.2e-05,
+                "output": 5e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.7e-05
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 1.2e-05,
+                "output": 5e-06,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 1.7e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 345,
+      "title": "claude-sonnet-4 - should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort GitHub Copilot Provider claude-sonnet-4 - should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=12 usage.output=1 cost.input=3.6e-05 cost.total=5.1e-05, wire api anthropic-messages)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 13,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 3.6e-05,
+                "output": 1.5e-05,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 5.1e-05
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              },
+              "cacheWrite1h": 0
+            },
+            "errorMessage": "The operation was aborted."
+          },
+          "rust": {
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cacheWrite1h": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": false,
+        "flipped_rust_passed": false,
+        "wire": {
+          "pi": [
+            "anthropic-messages"
+          ],
+          "rust": [
+            "anthropic-messages"
+          ]
+        }
+      }
+    },
+    {
+      "line": 356,
+      "title": "gpt-5.5 - should include token stats when aborted mid-stream",
+      "full_name": "Token Statistics on Abort OpenAI Codex Provider gpt-5.5 - should include token stats when aborted mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/tokens-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the pinned abort and token assertions on the same loopback stream (stopReason=aborted usage.input=0 usage.output=0 cost.input=0 cost.total=0, wire api openai-codex-responses)",
+      "observed": {
+        "documented": {
+          "pi": {
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "flipped": {
+          "pi": {
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request was aborted"
+          },
+          "rust": {
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "aborted",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "totalTokens": 0,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0
+              }
+            },
+            "errorMessage": "Request aborted"
+          }
+        },
+        "pi_passed": true,
+        "rust_passed": true,
+        "flipped_pi_passed": true,
+        "flipped_rust_passed": true,
+        "wire": {
+          "pi": [
+            "openai-codex-responses"
+          ],
+          "rust": [
+            "openai-codex-responses"
+          ]
+        }
+      }
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/tokens-suite-loopback.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "{suite}"
+  ]
+}

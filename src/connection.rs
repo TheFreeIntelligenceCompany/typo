@@ -491,6 +491,13 @@ pub struct Connection {
     headers: Vec<(String, String)>,
     operation_headers: Value,
 }
+#[derive(Clone, Copy)]
+enum ModelSource<'a> {
+    Catalog,
+    RegistryCall,
+    Sdk(&'a Value),
+}
+
 impl Connection {
     pub fn load(
         provider: &str,
@@ -498,25 +505,38 @@ impl Connection {
         fallback_template: Option<&str>,
         extensions: &crate::catalog::ProviderRegistrations,
     ) -> Result<Self, Error> {
-        Self::load_entry(provider, model, None, fallback_template, extensions, None)
+        Self::load_entry(
+            provider,
+            model,
+            None,
+            fallback_template,
+            extensions,
+            ModelSource::Catalog,
+        )
     }
     pub(crate) fn catalog_model(
         entry: &Value,
         extensions: &crate::catalog::ProviderRegistrations,
     ) -> Result<Self, Error> {
-        Self::load_entry(
-            entry["provider"].as_str().ok_or("Missing provider")?,
-            entry["id"].as_str().ok_or("Missing model id")?,
-            Some(entry),
-            None,
-            extensions,
-            None,
-        )
+        Self::from_model(entry, extensions, ModelSource::Catalog)
     }
-    pub(crate) fn sdk_media_model(
+    pub(crate) fn registry_chat_model(
+        entry: &Value,
+        extensions: &crate::catalog::ProviderRegistrations,
+    ) -> Result<Self, Error> {
+        Self::from_model(entry, extensions, ModelSource::RegistryCall)
+    }
+    pub(crate) fn sdk_model(
         entry: &Value,
         providers: &crate::catalog::ProviderRegistrations,
         options: &Value,
+    ) -> Result<Self, Error> {
+        Self::from_model(entry, providers, ModelSource::Sdk(options))
+    }
+    fn from_model(
+        entry: &Value,
+        providers: &crate::catalog::ProviderRegistrations,
+        source: ModelSource<'_>,
     ) -> Result<Self, Error> {
         Self::load_entry(
             entry["provider"].as_str().ok_or("Missing provider")?,
@@ -524,7 +544,7 @@ impl Connection {
             Some(entry),
             None,
             providers,
-            Some(options),
+            source,
         )
     }
     fn load_entry(
@@ -533,8 +553,12 @@ impl Connection {
         catalog_entry: Option<&Value>,
         fallback_template: Option<&str>,
         extensions: &crate::catalog::ProviderRegistrations,
-        sdk_options: Option<&Value>,
+        source: ModelSource<'_>,
     ) -> Result<Self, Error> {
+        let sdk_options = match source {
+            ModelSource::Sdk(options) => Some(options),
+            _ => None,
+        };
         let (models, registrations, settings, auth) = if sdk_options.is_some() {
             (Value::Null, Value::Null, Value::Null, Value::Null)
         } else {
@@ -554,10 +578,14 @@ impl Connection {
         let built_in = crate::catalog::provider(provider);
         if built_in.is_none()
             && !descriptor.is_object()
-            && catalog_entry.is_none()
+            && (catalog_entry.is_none() || matches!(source, ModelSource::RegistryCall))
             && virtual_model.is_none()
         {
-            return Err(format!("Unknown provider {provider}").into());
+            return Err(match source {
+                ModelSource::RegistryCall => format!("Unknown provider: {provider}"),
+                _ => format!("Unknown provider {provider}"),
+            }
+            .into());
         }
         let mut entry = catalog_entry
             .cloned()
@@ -570,7 +598,15 @@ impl Connection {
         let api = entry["api"].as_str().unwrap_or("openai-completions");
         let stored = &auth[provider];
         let key = sdk_options
-            .map(|options| options["apiKey"].as_str().unwrap_or_default())
+            .and_then(|options| {
+                options["apiKey"]
+                    .as_str()
+                    .filter(|key| !key.trim().is_empty())
+                    .or_else(|| {
+                        let name = crate::catalog::env_name(provider)?;
+                        options["env"][&name].as_str()
+                    })
+            })
             .or_else(|| extensions.api_key(provider));
         let (key_spec, key_source) = if api == "pi-virtual" {
             (String::new(), KeySource::Literal)
@@ -657,10 +693,10 @@ impl Connection {
         let definition = descriptor["models"].members().find(|m| m["id"] == model);
         let mut headers = BTreeMap::new();
         for src in [
-            if sdk_options.is_some() {
-                &Value::Null
-            } else {
+            if matches!(source, ModelSource::Catalog) {
                 &entry["headers"]
+            } else {
+                &Value::Null
             },
             &descriptor["headers"],
             &descriptor["modelOverrides"][model]["headers"],
@@ -726,11 +762,14 @@ impl Connection {
             headers: headers.into_values().collect(),
             operation_headers: Value::Null,
         };
-        if let Some(options) = sdk_options {
+        if !matches!(source, ModelSource::Catalog) {
             // Headers in SDK model objects are already literal, including values
             // beginning with a dollar sign. Configuration-file expansion applies
             // only to configured harness providers.
-            for source in [&entry["headers"], &options["headers"]] {
+            for source in [
+                &entry["headers"],
+                sdk_options.map_or(&Value::Null, |o| &o["headers"]),
+            ] {
                 for (name, value) in source.entries() {
                     if !value.is_string() && !value.is_null() {
                         return Err("Expected string header".into());
@@ -955,7 +994,17 @@ impl Connection {
                 return Err("Expected string header".into());
             }
         }
-        self.operation_headers = options["headers"].clone();
+        for (name, value) in options["headers"].entries() {
+            let existing = self
+                .operation_headers
+                .entries()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(key, _)| key.to_owned());
+            if let Some(existing) = existing {
+                self.operation_headers.remove(&existing);
+            }
+            self.operation_headers[name] = value.clone();
+        }
         self.operation_tool_choice = options
             .has_key("toolChoice")
             .then(|| options["toolChoice"].clone());

@@ -820,7 +820,7 @@ export default exports_value;
         function hostStream(simple, model, context, options) {
             if (typeof hostRegistryChat !== "function")
                 throw new Error("pi-port provider streaming is only available inside the extension host");
-            return hostRegistryChat(simple ? "models.streamSimple" : "models.stream", model, context, options);
+            return hostRegistryChat(simple ? "models.streamSimple" : "models.stream", model, context, options, true);
         }
         function builtinApi(api) {
             return {
@@ -1182,12 +1182,13 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
     catch (error) { return Promise.reject(error); }
     const {signal,...settings} = options;
     if (signal?.aborted) return Promise.reject(Error("Request was aborted"));
-    const callbacks = sdkProvider ? {
+    const supportsHooks = sdkProvider || typeof onEvent === "function";
+    const callbacks = supportsHooks ? {
         fetch:typeof options.fetch === "function" ? options.fetch : undefined,
         onPayload:typeof options.onPayload === "function" ? options.onPayload : undefined,
         onResponse:typeof options.onResponse === "function" ? options.onResponse : undefined,
     } : {};
-    const hooks = sdkProvider ? {
+    const hooks = supportsHooks ? {
         fetch:callbacks.fetch !== undefined,
         onPayload:callbacks.onPayload !== undefined,
         onResponse:callbacks.onResponse !== undefined,
@@ -1249,7 +1250,7 @@ async function runModelHook(request) {
     write(JSON.stringify(reply)+"\n");
 }
 let modelStreamApi;
-function registryChat(name, model, context, options) {
+function registryChat(name, model, context, options, sdkProvider = false) {
     const stream = modelStreamApi.createAssistantMessageEventStream();
     const state = {};
     const dispatch = async () => {
@@ -1295,7 +1296,7 @@ function registryChat(name, model, context, options) {
         ].includes(target.api);
         return registryOperation(name, target, providerTranscript(transcript), settings, (event, args, toolCall) => {
             modelStreamApi.publishModelDelta(stream, state, event, args, signatureInPartial, toolCall);
-        }, true);
+        }, sdkProvider);
     };
     dispatch().then(message => {
         const reason = message.stopReason;

@@ -85,7 +85,7 @@ function allModelsOf(provider, types = TYPES) {
 }
 
 function registryChat(name, model, context, options) {
-    return globalThis[Symbol.for("pi-port.registry-chat")]?.(name, model, context, options);
+    return globalThis[Symbol.for("pi-port.registry-chat")]?.(name, model, context, options, true);
 }
 
 // Native one-shot operations (images, classifiers, OAuth refresh). The request

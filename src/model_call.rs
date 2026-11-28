@@ -120,7 +120,7 @@ impl Request {
             result["output"] = Value::new_array()
         }
         let connection = match &self.sdk_options {
-            Some(options) => Connection::sdk_media_model(&self.model, &self.providers, options),
+            Some(options) => Connection::sdk_model(&self.model, &self.providers, options),
             None => Connection::catalog_model(&self.model, &self.providers),
         };
         let outcome = connection.and_then(|mut connection| {
@@ -468,6 +468,7 @@ fn post(connection: &Connection, body: &Value, cancel: &Cancellation) -> Result<
 
 pub(crate) fn chat(
     args: &Value,
+    sdk_provider: bool,
     providers: &crate::catalog::ProviderRegistrations,
     events: &mut crate::events::Events,
     hooks: Option<&ModelHooks>,
@@ -476,21 +477,23 @@ pub(crate) fn chat(
     let context = &args[1];
     let options = &args[2];
     let provider = model["provider"].as_str().ok_or("Missing model provider")?;
-    let id = model["id"].as_str().ok_or("Missing model ID")?;
-    let mut registry = providers.clone();
-    if let Some(key) = options["apiKey"].as_str().filter(|key| !key.is_empty()) {
-        registry.runtime_key = Some(std::sync::Arc::new((provider.to_owned(), key.to_owned())));
-    }
-    let descriptor = crate::catalog::physical_route(provider, id, &registry)?;
-    let mut connection = Connection::catalog_model(&descriptor, &registry)?;
+    let mut connection = if sdk_provider {
+        Connection::sdk_model(model, &Default::default(), options)?
+    } else {
+        let mut registry = providers.clone();
+        if let Some(key) = options["apiKey"].as_str().filter(|key| !key.is_empty()) {
+            registry.runtime_key = Some(std::sync::Arc::new((provider.to_owned(), key.to_owned())));
+        }
+        Connection::registry_chat_model(model, &registry)?
+    };
     connection.apply_operation_options(options)?;
     let accepts_sampling_params = connection.stream_host.is_none()
         && matches!(
-            descriptor["api"].as_str(),
+            model["api"].as_str(),
             Some("openai-completions" | "openai-responses" | "azure-openai-responses")
         );
     if options["temperature"].is_number()
-        && (!accepts_sampling_params || !descriptor["samplingParams"].has_key("temperature"))
+        && (!accepts_sampling_params || !model["samplingParams"].has_key("temperature"))
     {
         connection.descriptor["samplingParams"]["temperature"] = options["temperature"].clone();
     }
@@ -499,7 +502,7 @@ pub(crate) fn chat(
             connection.descriptor["samplingParams"][field] = value.clone();
         }
     }
-    if connection.stream_host.is_none() && descriptor["api"] == "mistral-conversations" {
+    if connection.stream_host.is_none() && model["api"] == "mistral-conversations" {
         for field in ["promptMode", "reasoningEffort"] {
             if let Some(value) = options[field].as_str().filter(|value| !value.is_empty()) {
                 connection.descriptor["samplingParams"][field] = value.into();
@@ -507,14 +510,14 @@ pub(crate) fn chat(
         }
     }
     if let Some(level) = options["reasoning"].as_str() {
-        connection.thinking = if descriptor["api"] == "bedrock-converse-stream" {
+        connection.thinking = if model["api"] == "bedrock-converse-stream" {
             // The Bedrock SDK maps the caller's effort using the physical model.
             crate::thinking::LEVELS
                 .into_iter()
                 .find(|&value| value == level)
                 .unwrap_or("off")
         } else {
-            crate::thinking::clamp(&descriptor, level)
+            crate::thinking::clamp(model, level)
         };
     }
     if let Some(transport) = options["transport"].as_str() {
@@ -527,8 +530,8 @@ pub(crate) fn chat(
     if !transcript.is_array() {
         return Err("Expected transcript messages".into());
     }
-    let (messages, tools) = provider::wire_context(transcript, &descriptor)?;
-    let messages = if connection.stream_host.is_some() || descriptor["api"] == "pi-messages" {
+    let (messages, tools) = provider::wire_context(transcript, model)?;
+    let messages = if connection.stream_host.is_some() || model["api"] == "pi-messages" {
         transcript
     } else {
         &messages
@@ -541,7 +544,7 @@ pub(crate) fn chat(
         None,
     )?;
     let mut stream = crate::stream::Stream::default();
-    let cap = descriptor["maxTokens"].as_u64().unwrap_or(4096).max(1);
+    let cap = model["maxTokens"].as_u64().unwrap_or(4096).max(1);
     let publish_start = |message: &Value, sink: &Events| {
         sink.update(object! {"type":"start",partial:message.clone()})
     };
@@ -567,7 +570,7 @@ pub(crate) fn chat(
         &mut stream,
         events,
     );
-    finish_chat_reply(stream, &mut reply, &descriptor, connection.thinking, result, events.cancel.aborted());
+    finish_chat_reply(stream, &mut reply, model, connection.thinking, result, events.cancel.aborted());
     Ok(reply)
 }
 

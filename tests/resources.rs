@@ -365,6 +365,20 @@ fn extension_model_registry_classifies_through_the_native_provider() {
 }
 
 #[test]
+fn sdk_and_registry_stream_the_model_supplied_by_the_extension() {
+    assert!(
+        Command::new("python3")
+            .args([
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/chat-model-route.py"),
+                env!("CARGO_BIN_EXE_pi-port"),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
 fn extension_model_registry_streams_native_chat_events() {
     let p = Project::new("extension-chat");
     p.enable_node();

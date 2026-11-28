@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1089 normalized keys
+- Rust tests indexed: 1090 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4484,7 +4484,38 @@ Cases in `packages/ai/test/together-models.test.ts`:
 - L45 `models Together reasoning controls from the Together API surface` → **UNVERIFIED** —
 - L80 `resolves TOGETHER_API_KEY from the environment` → **UNVERIFIED** —
 
-| `tokens.test.ts` | 27 | PARTIAL | 0/0/0/0/27 |
+| `tokens.test.ts` | 27 | PARTIAL | 23/0/0/0/4 |
+
+Cases in `packages/ai/test/tokens.test.ts`:
+
+- L90 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L103 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L111 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L121 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L129 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L137 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L145 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L155 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L167 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L175 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L183 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L191 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L199 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L207 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L215 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L223 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L231 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L239 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L247 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L260 `should include token stats when aborted mid-stream` → **UNVERIFIED** —
+- L270 `should include token stats when aborted mid-stream` → **UNVERIFIED** —
+- L280 `should include token stats when aborted mid-stream` → **UNVERIFIED** —
+- L290 `should include token stats when aborted mid-stream` → **UNVERIFIED** —
+- L298 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L306 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L314 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+- L369 `should include token stats when aborted mid-stream` → **REVIEWED** tests/reference/tokens-suite-loopback.py::main
+
 | `tool-call-id-normalization.test.ts` | 0 | RUST | 0/0/0/0/0 |
 
 Cases in `packages/ai/test/tool-call-id-normalization.test.ts`:
@@ -5281,10 +5312,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1095
+- REVIEWED: 1118
 - RUST: 1
 - DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3640
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3949 entries)
+- UNVERIFIED: 3617
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3926 entries)
 

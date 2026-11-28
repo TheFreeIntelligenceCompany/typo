@@ -3156,33 +3156,10 @@ packages/ai/test/text.test.ts:24 :: extracts text from tool-result content
 packages/ai/test/together-models.test.ts:16 :: registers the default Kimi K3 model via OpenAI-compatible Chat Completions API
 packages/ai/test/together-models.test.ts:45 :: models Together reasoning controls from the Together API surface
 packages/ai/test/together-models.test.ts:80 :: resolves TOGETHER_API_KEY from the environment
-packages/ai/test/tokens.test.ts:90 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:103 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:111 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:121 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:129 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:137 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:145 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:155 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:167 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:175 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:183 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:191 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:199 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:207 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:215 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:223 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:231 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:239 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:247 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:260 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:270 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:280 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:290 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:298 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:306 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:314 :: should include token stats when aborted mid-stream
-packages/ai/test/tokens.test.ts:369 :: should include token stats when aborted mid-stream
 packages/ai/test/tool-call-without-result.test.ts:101 :: should filter out tool calls without corresponding tool results
 packages/ai/test/tool-call-without-result.test.ts:114 :: should filter out tool calls without corresponding tool results
 packages/ai/test/tool-call-without-result.test.ts:122 :: should filter out tool calls without corresponding tool results

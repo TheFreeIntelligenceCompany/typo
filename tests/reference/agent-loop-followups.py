@@ -8,8 +8,8 @@ Each scenario runs against every binary and asserts identical observable
 results: provider request contents, hook invocation order, RPC IDs and
 acknowledgments, JSON boundaries, terminal errors, exit codes, and
 settlement. Barriers are files released on observable process state
-(first ``agent_settled`` or an ack), never sleeps, and delayed-hook cases
-cover both possible winners (original-first and follow-up-first).
+including the winning turn's end and settlement. Delayed-hook cases cover
+both possible winners (original-first and follow-up-first).
 """
 import argparse, http.server, json, os, queue, subprocess, tempfile, threading
 from pathlib import Path
@@ -42,17 +42,23 @@ def serve(requests, turn_received, release_turn, hold_for_abort):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             m = json.dumps(data["messages"])
-            prompts = tuple(p for p in (ORIGINAL, F1, F2) if p in m)
+            texts = []
+            for message in data["messages"]:
+                if message["role"] == "user":
+                    content = message["content"]
+                    texts.extend([content] if isinstance(content, str) else
+                                 [block["text"] for block in content if block.get("type") == "text"])
+            prompts = tuple(text for text in texts if text.removesuffix(" [input]") in (ORIGINAL, F1, F2))
             if "context summarization assistant" in m:
                 requests.append(("summary", prompts)); tok, ans = 20, SUMMARY
-            elif prompts or "[input]" in m:
-                requests.append(("turn", prompts, "[input]" in m))
+            elif texts and texts[-1].removesuffix(" [input]") == SEED:
+                requests.append(("seed", ())); tok, ans = 19995, "seed answer"
+            else:
+                requests.append(("turn", prompts, any(text.endswith(" [input]") for text in texts)))
                 tok, ans = 20, "turn answer"
                 turn_received.set()
                 if not release_turn.wait(30):
                     raise TimeoutError("Test did not release the provider request")
-            else:
-                requests.append(("seed", ())); tok, ans = 19995, "seed answer"
             chunk = {"id": "f", "choices": [{"index": 0, "delta": {"content": ans}, "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": tok - 1, "completion_tokens": 1, "total_tokens": tok}}
             body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
@@ -83,6 +89,25 @@ def hooks(root):
     p = root / "hook-prompts.jsonl"
     return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
 
+def read_frames(stream):
+    frames = queue.Queue()
+    def read():
+        try:
+            for line in stream:
+                frames.put(json.loads(line))
+        except (ValueError, OSError) as error:
+            frames.put(error)
+        finally:
+            frames.put(None)
+    reader = threading.Thread(target=read)
+    reader.start()
+    def receive(timeout=15):
+        frame = frames.get(timeout=timeout)
+        if isinstance(frame, Exception):
+            raise frame
+        return frame
+    return receive, reader
+
 def run(binary, scenario, mode="rpc"):
     multi = scenario.startswith("multi"); delayed = ORIGINAL if scenario.endswith("delay-original") else F1 if scenario.endswith("delay-followup") else "none"
     input_mode = "transform" if scenario == "input-transform" else "handled" if scenario == "input-handled" else "none"
@@ -91,6 +116,8 @@ def run(binary, scenario, mode="rpc"):
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         turn_received, release_turn = threading.Event(), threading.Event()
+        release_after_winner = scenario.startswith("multi-settled-delay-")
+        required_settlements = 3 if multi else 1 if input_mode == "handled" else 2
         hold_for_abort = scenario == "abort-inference"
         hold_for_multi = scenario == "multi-held-delay-followup" and mode == "rpc"
         if not (hold_for_abort or hold_for_multi):
@@ -109,9 +136,9 @@ def run(binary, scenario, mode="rpc"):
                         events = []
                         with subprocess.Popen([*cmd, ORIGINAL], env=env, cwd=root, text=True, stdin=subprocess.DEVNULL,
                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                            receive, reader = read_frames(proc.stdout)
                             try:
-                                for line in proc.stdout:
-                                    f = json.loads(line)
+                                while (f := receive()) is not None:
                                     if f["type"] in BOUND: events.append(f["type"])
                                     if f["type"] == "agent_settled" and not (root / "release-hook").exists():
                                         (root / "release-hook").touch()
@@ -119,19 +146,16 @@ def run(binary, scenario, mode="rpc"):
                             finally:
                                 (root / "release-hook").touch()
                                 if proc.poll() is None: proc.kill()
-                        return requests, events, hooks(root), rc, bool(err)
+                                reader.join(timeout=5)
+                        return requests, events, hooks(root), rc, ERR in err
                     r = subprocess.run([*cmd, ORIGINAL], env=env, cwd=root, capture_output=True, text=True, timeout=20)
                     ev = [json.loads(l)["type"] for l in r.stdout.splitlines() if json.loads(l)["type"] in BOUND]
                     return requests, ev, hooks(root), r.returncode, ERR in r.stderr
                 with subprocess.Popen(cmd, env=env, cwd=root, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rpc:
-                    q = queue.Queue()
-                    def rd():
-                        for line in rpc.stdout: q.put(json.loads(line))
-                        q.put(None)
-                    th = threading.Thread(target=rd); th.start()
+                    receive, th = read_frames(rpc.stdout)
                     def send(k, i, **f): rpc.stdin.write(json.dumps({"type": k, "id": i, **f}) + "\n"); rpc.stdin.flush()
                     def recv():
-                        f = q.get(timeout=15); assert f is not None; return f
+                        f = receive(); assert f is not None; return f
                     def until(pred):
                         while True:
                             f = recv()
@@ -181,14 +205,23 @@ def run(binary, scenario, mode="rpc"):
                                 if acked and abort_ack and settled_after_end:
                                     break
                                 continue
-                            if k == "agent_settled" and delayed != "none" and not (root / "release-hook").exists():
+                            if k == "agent_end":
+                                ended = True
+                            if k == "agent_settled" and delayed != "none" and (ended or not release_after_winner):
                                 (root / "release-hook").touch()
                             if scenario.startswith("abort") and k == "agent_settled": break
-                            if acked and events.count("agent_settled") >= (2 if delayed != "none" or multi else 1) and scenario not in ("abort-hook",): break
+                            if acked and events.count("agent_settled") >= required_settlements and scenario not in ("abort-hook",): break
                         if hold_for_abort:
                             assert acked and abort_sent and abort_ack and settled_after_end, events
                         if hold_for_multi:
                             assert acked and ended and settled_after_end, events
+                        if multi:
+                            assert acked and events.count("agent_settled") == required_settlements, events
+                        if release_after_winner:
+                            first, second = (F1, ORIGINAL) if delayed == ORIGINAL else (F2, F1)
+                            assert events.count("agent_end") == 2, (events, requests)
+                            turns = [request[1] for request in requests if request[0] == "turn"]
+                            assert turns == [(first,), (first, second)], (events, requests)
                         rpc.stdin.close(); rc = rpc.wait(timeout=10); err = rpc.stderr.read()
                         return requests, events, hooks(root), rc, err
                     finally:
@@ -200,6 +233,7 @@ def run(binary, scenario, mode="rpc"):
                 server.shutdown(); t.join()
 
 SCENARIOS = [("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
+             ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
              ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
              ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]

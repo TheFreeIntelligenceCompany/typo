@@ -102,7 +102,7 @@ impl Pastes {
 
     fn content(&self, captures: &regex_lite::Captures<'_>) -> Option<&str> {
         let id = captures[1].parse::<usize>().ok()?;
-        self.0.get(id - 1).map(String::as_str)
+        self.0.get(id.checked_sub(1)?).map(String::as_str)
     }
 
     pub fn units<'a>(&self, text: &'a str) -> Box<dyn Iterator<Item = (usize, &'a str)> + 'a> {
@@ -1244,7 +1244,7 @@ impl Editor {
         let limit = self.term.height
             .saturating_sub(3 + self.widgets.height(self.term.height))
             .max(1);
-        self.viewport_height(rows.min(limit))
+        self.viewport_height(rows.min(limit).min(crate::editor_layout::max_visible_lines(self.term.height)))
     }
 
     pub fn show_initial_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
@@ -2229,7 +2229,7 @@ impl Editor {
                         && (page || (up && !layout.at_top()) || (!up && !layout.at_bottom()))
                     {
                         let rows = if page {
-                            (self.term.height * 3 / 10).max(5) as isize
+                            crate::editor_layout::max_visible_lines(self.term.height) as isize
                         } else {
                             1
                         };
@@ -2331,26 +2331,6 @@ impl Editor {
 }
 
 #[cfg(test)]
-fn suite_rows(bytes: &[u8], count: usize) -> Vec<String> {
-    let output = String::from_utf8_lossy(bytes);
-    let output = output.strip_prefix('\r').unwrap_or(&output);
-    output
-        .split("\r\n")
-        .take(count + 2)
-        .enumerate()
-        .map(|(index, row)| {
-            // The bottom border is followed by cursor-repositioning escapes
-            // in the same segment; content rows keep their reverse-video SGR.
-            if index == count + 1 {
-                row.split("\x1b[").next().unwrap_or(row).to_owned()
-            } else {
-                row.to_owned()
-            }
-        })
-        .collect()
-}
-
-#[cfg(test)]
 impl Editor {
     fn suite_snapshot(
         &mut self,
@@ -2364,24 +2344,14 @@ impl Editor {
             let layout =
                 crate::editor_layout::Layout::new(text, cursor, self.layout_width(), pastes);
             let mut output = Vec::new();
-            let mut frame = crate::editor_layout::Frame::default();
-            let count = layout
-                .row_count()
-                .min(self.term.height.saturating_sub(3).max(1));
-            let suggestions = self
-                .widgets
-                .suggestions
-                .len()
-                .min(self.term.height.saturating_sub(3));
             layout
-                .draw(
+                .draw_contents(
                     text,
                     cursor,
                     self.term.width,
                     self.term.height,
                     &self.widgets,
                     self.padding_x,
-                    &mut frame,
                     &mut self.scroll,
                     self.border_color
                         .as_ref()
@@ -2389,7 +2359,7 @@ impl Editor {
                     &mut output,
                 )
                 .unwrap();
-            suite_rows(&output, count + suggestions)
+            String::from_utf8(output).unwrap().split("\r\n").map(str::to_owned).collect()
         } else {
             Vec::new()
         };

@@ -45,7 +45,13 @@ def short_title(full: str) -> str:
 
 def normalize_rows(rows):
     plain = [ANSI.sub("", row) for row in rows]
-    cursor = ["\x1b[7m" in row for row in rows]
+    cursor = []
+    for row in rows:
+        spans = []
+        for inverse in re.finditer(r"\x1b\[7m(.*?)\x1b\[(?:0|27)m", row):
+            start = len(ANSI.sub("", row[:inverse.start()]))
+            spans.append((start, ANSI.sub("", inverse.group(1))))
+        cursor.append(spans)
     return plain, cursor
 
 
@@ -57,8 +63,7 @@ AM_DECOMPOSE = str.maketrans({"\u0e33": "\u0e4d\u0e32", "\u0eb3": "\u0ecd\u0eb2"
 
 
 def normalize_expected_rows(rows):
-    plain, cursor = normalize_rows(rows)
-    return [row.translate(AM_DECOMPOSE) for row in plain], cursor
+    return normalize_rows([row.translate(AM_DECOMPOSE) for row in rows])
 
 
 def provider_bundles(events):
@@ -184,6 +189,7 @@ def convert(exported, lines):
             if op == "setAutocompleteProvider":
                 commands.append(bundles[index])
             elif op == "new":
+                terminal_rows = event["rows"]
                 if first:
                     commands.append({"op": "height", "value": event["rows"]})
                     first = False
@@ -194,6 +200,8 @@ def convert(exported, lines):
                         "height": event["rows"],
                         "padding": event["padding"],
                     })
+                if event.get("border_color"):
+                    commands.append({"op": "border_color", **event["border_color"]})
             elif op == "key":
                 commands.append({"op": "key", "data": event["data"]})
             elif op == "setText":
@@ -210,10 +218,11 @@ def convert(exported, lines):
                 commands.append({
                     "op": "render",
                     "width": event["width"],
-                    "height": len(event["value"]) + 1,
+                    "height": terminal_rows,
                 })
                 plain, cursor = normalize_expected_rows(event["value"])
-                expected.append({"kind": "render", "rows": plain, "cursor": cursor})
+                expected.append({"kind": "render", "rows": plain, "cursor": cursor,
+                                 "top_border": event["value"][0], "bottom_border": event["value"][-1]})
             elif op == "getText":
                 commands.append({"op": "text"})
                 expected.append({"kind": "text", "value": event["value"]})
@@ -288,6 +297,8 @@ def compare(case, snapshots, submitted):
                     f"{plain!r} != {want['rows']!r}",
                 )
                 problems.append(f"render[{index}] {detail}")
+            if got["rows"] and (got["rows"][0], got["rows"][-1]) != (want["top_border"], want["bottom_border"]):
+                problems.append(f"render[{index}] styled border differs: {got['rows'][0]!r}, {got['rows'][-1]!r}")
             if cursor != want["cursor"]:
                 problems.append(f"render[{index}] cursor cells {cursor!r} != {want['cursor']!r}")
     want_submitted = [want["value"] for want in expected if want["kind"] == "submitted"]

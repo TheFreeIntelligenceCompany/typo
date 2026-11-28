@@ -188,9 +188,14 @@ pub(crate) fn status_line(text: &str, width: usize) -> String {
     result
 }
 
+pub(crate) fn max_visible_lines(terminal_rows: usize) -> usize {
+    (terminal_rows * 3 / 10).max(5)
+}
+
 pub struct Layout {
     rows: Vec<Range<usize>>,
     cursor_row: usize,
+    cursor_unit_len: usize,
 }
 
 // Retain the unsnapped position as a byte boundary plus a UTF-16 offset
@@ -212,7 +217,8 @@ impl Layout {
         let cursor_row = rows
             .partition_point(|row| row.start <= cursor)
             .saturating_sub(1);
-        Self { rows, cursor_row }
+        let cursor_unit_len = pastes.motion(&text[cursor..], false, false);
+        Self { rows, cursor_row, cursor_unit_len }
     }
 
     pub fn row_count(&self) -> usize {
@@ -387,6 +393,7 @@ impl Layout {
         let count = height
             .saturating_sub(3 + above.len() + below.len() + suggestions.len())
             .max(1)
+            .min(max_visible_lines(height))
             .min(self.rows.len());
         // Keep the existing scroll offset while the cursor stays in view, then
         // move it just enough to bring the cursor back to the nearest edge.
@@ -425,7 +432,7 @@ impl Layout {
                         width > content_width && padding > 0,
                     )
                 } else {
-                    let grapheme = after.graphemes(true).next().unwrap_or(after);
+                    let grapheme = &after[..self.cursor_unit_len.min(after.len())];
                     (
                         format!(
                             "{before}\x1b[7m{grapheme}\x1b[0m{}",

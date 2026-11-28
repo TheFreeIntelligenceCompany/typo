@@ -12,6 +12,10 @@ plan: native platforms and migrations. It records what was actually run,
 where, and whether the run was native or emulated. Historical results from
 `HANDOFF.md` are labelled as such and are not re-claimed as fresh evidence.
 
+The Windows ConPTY run on the same revision completed 76 checks with zero failures and no semantic differences from the pinned official binary. It exercised regular and fullscreen input, paste, resize, cancellation, editor handoff, and console mode restoration. The session and prompt migration driver passed all 31 official and 32 Rust assertions (one Rust-specific diagnostic). All 11 credential migration cases matched. The remaining manual check covers a physical keyboard, clipboard paste and window drag-resize in Windows Terminal. [Native console and migration run](https://github.com/dennisonbertram/pi-port/actions/runs/46161992873)
+
+The distribution workflow on this revision built and verified clean installs on Linux x86-64, Linux arm64, and macOS arm64. The Windows artifact was blocked by the six unit failures above. [Distribution jobs](https://github.com/dennisonbertram/pi-port/actions/runs/46161992762)
+
 ## Managed update and MCP integration at `1bc189c`
 
 On macOS arm64 the full default Rust suite passed 1,367 tests. On native Linux x86-64 and Linux arm64 it passed 1,368 on each. All three runs ignored 16 tests.

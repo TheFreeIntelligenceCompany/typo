@@ -456,7 +456,7 @@
     },
     {
       "line": 1298,
-      "title": "Alt+Y does nothing if kill ring has \u22641 entry",
+      "title": "Alt+Y does nothing if kill ring has ≤1 entry",
       "status": "verified",
       "evidence": "src/editor.rs::editor_suite_adapter"
     },
@@ -1169,9 +1169,7 @@
     "--rust-tests",
     "{rust_tests}",
     "--report",
-    "tests/reference/upstream-suites/S7c1a0a9c6f.json",
-    "--log",
-    "editor-suite.log"
+    "tests/reference/upstream-suites/S7c1a0a9c6f.json"
   ],
   "rust_test_count": 1
 }

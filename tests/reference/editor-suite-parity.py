@@ -327,7 +327,7 @@ def main():
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--rust-tests", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
-    parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--log", type=argparse.FileType("w"), default=sys.stdout)
     parser.add_argument(
         "--write-report",
         action="store_true",
@@ -341,9 +341,7 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     pin = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
     lines = literal_lines(suite)
-    log_path = args.log
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log = log_path.open("w")
+    log = args.log
 
     code, output, oracle_seconds = run(
         ["node", "--test", "--test-reporter=spec", suite], log, cwd=upstream
@@ -353,7 +351,6 @@ def main():
     total = re.findall(r"^ℹ tests (\d+)$", output, flags=re.MULTILINE)
     if code or failed != ["0"] or not passed or not total:
         log.write("upstream suite did not pass cleanly\n")
-        log.close()
         return 1
 
     with tempfile.TemporaryDirectory(prefix="pi-editor-suite-") as directory:
@@ -375,7 +372,6 @@ def main():
         )
         if code:
             log.write("instrumented upstream export failed\n")
-            log.close()
             return 1
         exported = json.loads(exported_path.read_text())
         cases, wrap_cases, blocked = convert(exported, lines)
@@ -470,8 +466,6 @@ def main():
                 "{rust_tests}",
                 "--report",
                 str(args.report),
-                "--log",
-                "editor-suite.log",
             ]),
             "seconds": round(time.monotonic() - started, 3),
             "cases": report_cases,
@@ -488,8 +482,6 @@ def main():
                 "{rust_tests}",
                 "--report",
                 str(args.report),
-                "--log",
-                "editor-suite.log",
             ],
             "rust_test_count": 1,
         }
@@ -524,7 +516,6 @@ def main():
         )
         for problem in problems:
             log.write(f"MISMATCH {problem}\n")
-        log.close()
         if problems:
             print("\n".join(problems), file=sys.stderr)
             return 1

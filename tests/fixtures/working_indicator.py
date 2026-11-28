@@ -73,7 +73,7 @@ export default pi=>{
                 for(const text of ["DeltaOne","DeltaTwo"]){
                     block.text+=text;
                     stream.push({type:"text_delta",contentIndex:0,delta:text,partial:msg});
-                    if(text==="DeltaOne")await wait("finish");
+                    await wait(text==="DeltaOne" ? "finish" : "settle");
                 }
                 stream.push({type:"text_end",contentIndex:0,partial:msg,content:block.text});
                 stream.push({type:"done",reason:"stop",message:msg});
@@ -139,7 +139,11 @@ for mode in ["regular", "fullscreen"]:
             quiet(b"Working")
             (root/"finish").touch()
             expect(b"DeltaTwo")
-            assert saw_joined_stream[0], (mode, screen.snapshot())
+            deadline = time.monotonic() + 10
+            while not saw_joined_stream[0]:
+                assert select.select([m], [], [], max(0, deadline - time.monotonic()))[0], (mode, screen.snapshot())
+                read_output()
+            (root/"settle").touch()
             expect(b"\x1b[7m \x1b[0m")
             quiet(b"Working")
             os.write(m,b"/quit\r")

@@ -335,10 +335,7 @@ pub(crate) fn hook_payload(
     model: &Value,
     cancel: &Cancellation,
 ) -> Result<Value, Error> {
-    Ok(hooks
-        .on_payload(payload, model, cancel)
-        .map_err(hook_error)?
-        .unwrap_or_else(|| payload.clone()))
+    hooks.on_payload(payload, model, cancel).map_err(hook_error)
 }
 
 fn fetch_headers(connection: &Connection, body: &Value) -> Result<Value, Error> {

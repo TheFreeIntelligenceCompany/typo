@@ -626,15 +626,14 @@ impl ModelHooks {
         payload: &Value,
         model: &Value,
         cancel: &Cancellation,
-    ) -> Result<Option<Value>, HookError> {
-        let reply = self.invoke(
+    ) -> Result<Value, HookError> {
+        self.invoke(
             "onPayload",
             object! {payload:payload.clone(),model:model.clone()},
             cancel,
             None,
             false,
-        )?;
-        Ok((reply["defined"] == true).then(|| reply["value"].clone()))
+        )
     }
 
     pub(crate) fn on_response(

@@ -1857,7 +1857,7 @@ async function runModelHook(request) {
             }
             if (request.hook === "onPayload") {
                 const value = await operation.callbacks.onPayload?.(request.payload,request.model);
-                return {defined:value !== undefined,value:value === undefined ? null : value};
+                return value === undefined ? request.payload : value;
             }
             if (request.hook === "onResponse") {
                 await operation.callbacks.onResponse?.({status:request.status,headers:request.headers},request.model);

@@ -1,8 +1,6 @@
 //! Display the release notes bundled with this build.
 use std::io::{self, Write};
 
-const CHANGELOG: &str = include_str!("../../CHANGELOG.md");
-
 fn version_heading(line: &str) -> bool {
     static VERSION: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(r"^##\s+\[?[0-9]+\.[0-9]+\.[0-9]+").unwrap()
@@ -51,13 +49,7 @@ fn write_notes(out: &mut impl Write, notes: &str, width: usize) -> io::Result<()
 
 pub(super) fn show() -> io::Result<()> {
     let path = crate::package_docs::package_dir().join("CHANGELOG.md");
-    let notes = match std::fs::read_to_string(path) {
-        Ok(notes) => notes,
-        Err(_) if std::env::var_os("PI_PACKAGE_DIR").is_some_and(|dir| !dir.is_empty()) => {
-            String::new()
-        }
-        Err(_) => CHANGELOG.to_owned(),
-    };
+    let notes = std::fs::read_to_string(path).unwrap_or_default();
     write_notes(&mut io::stdout().lock(), &notes, super::terminal_width())
 }
 

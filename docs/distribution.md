@@ -6,6 +6,11 @@ Pi contributors; reference tag `v1.0.0`, pinned commit
 installable artifacts, staged docs/examples and notices, and clean-install
 verification. Start revision: `74acea4a22954981a0ab93d840508980b963b27d`.
 
+The `/changelog` command reads `CHANGELOG.md` from the same package directory
+as the bundled docs. A standalone binary without release notes displays
+“No changelog entries found.” The archive ships the Rust project's own
+release notes as `CHANGELOG.pi-port.md`.
+
 ## Supported matrix and artifacts
 
 | Target | Runner (native) | Archive |

@@ -166,19 +166,33 @@ pub(crate) fn read_input(buf: &mut [u8]) -> io::Result<usize> {
 #[derive(Clone)]
 pub(crate) struct Output {
     stderr: bool,
+    #[cfg(test)]
+    capture: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl Output {
     pub(crate) fn new(stderr: bool) -> Self {
-        Self { stderr }
+        Self { stderr, #[cfg(test)] capture: None }
+    }
+    #[cfg(test)]
+    pub(crate) fn capture(file: std::fs::File) -> Self {
+        Self { stderr: false, capture: Some(std::sync::Arc::new(file)) }
     }
     pub(crate) fn dimensions(&self) -> Option<(usize, usize)> {
+        #[cfg(test)]
+        if self.capture.is_some() {
+            return None;
+        }
         dimensions_for(self.stderr)
     }
 }
 
 impl Write for Output {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        if let Some(mut file) = self.capture.as_deref() {
+            return file.write(buf);
+        }
         if self.stderr {
             io::stderr().write(buf)
         } else {
@@ -186,6 +200,10 @@ impl Write for Output {
         }
     }
     fn flush(&mut self) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(mut file) = self.capture.as_deref() {
+            return file.flush();
+        }
         if self.stderr {
             io::stderr().flush()
         } else {

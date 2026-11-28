@@ -2880,6 +2880,7 @@ fn suite_case(case: &json::JsonValue) -> json::JsonValue {
             }
         })
         .collect::<Vec<_>>();
+    drop(editor);
     let mut screen = String::new();
     File::open(&output_path)
         .unwrap()

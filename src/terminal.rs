@@ -555,6 +555,21 @@ impl Terminal {
             width,
         }
     }
+    #[cfg(all(test, windows))]
+    pub(crate) fn for_suite(
+        _input: std::fs::File, output: std::fs::File, width: usize, height: usize,
+    ) -> Self {
+        let mode = Mode::InlineEditor;
+        let mut terminal = Self::console_reader(false, mode);
+        terminal.bindings = crate::keybindings::Bindings::builtin(mode);
+        terminal.output = crate::windows_console::Output::capture(output);
+        terminal.width = width;
+        terminal.height = height;
+        let mut input = TerminalInput::new();
+        input.eof = true; // Replayed keys are consumed before EOF; never read the live console.
+        terminal.input = Arc::new(Mutex::new(input));
+        terminal
+    }
     #[cfg(all(test, unix))]
     pub(crate) fn for_suite(file: File, output: File, width: usize, height: usize) -> Self {
         let mut readiness = popol::Sources::new();

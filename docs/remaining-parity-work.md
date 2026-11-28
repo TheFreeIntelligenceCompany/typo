@@ -33,6 +33,12 @@ The terminal input checks also exercised an extension consuming just the low sur
 
 The [auth-storage suite](../tests/reference/upstream-suites/S3c6aa63c02.json) verifies eight literal cases for file-backed credential resolution and writes. Two additional POSIX cases cover new-file and existing-file permissions. Interactive key rotation and loopback OAuth refresh preserve an existing file's mode. The [SDK comparison](../tests/reference/package-sdk-surface.py) separately checks raw reads through `readStoredCredential`, including a BOM, command and environment references, and missing or malformed files. Credential-operation cancellation, competing readers and writers across Pi and Rust, and preservation of filesystem ACLs across replacement remain open.
 
+A macOS run on the credential changes marked a shell command cancelled but observed the command's later `touch leaked` side effect. Three isolated replays and a full Cargo rerun with eight test threads passed. Reproduce the failure with explicit parent and child handshakes in the [shell-interception fixture](../tests/fixtures/user_bash.py).
+
+## Faux provider SDK
+
+The [faux-provider candidate](https://github.com/dennisonbertram/pi-port/tree/review/faux-provider) passed all 23 cases from the pinned suite through the two public extension hosts. A separate [registration-order comparison](https://github.com/dennisonbertram/pi-port/blob/f93b86b/tests/reference/faux-registration-order.py) found three differences. Pi reserves the first response and increments the call count before returning the stream, preserves that response when a callback replaces the queue, and keeps a replacement registration active when the previous handle unregisters. The candidate fails all three observations. Its 23 cases remain outside the reviewed ledger pending reconciliation.
+
 ## Interactive dogfood regressions from fe958d3
 
 The macOS report used the Rust binary at `fe958d3`. Direct comparisons below use the official Pi 1.0.0 executable and an isolated agent directory.
@@ -40,6 +46,8 @@ The macOS report used the Rust binary at `fe958d3`. Direct comparisons below use
 At `53b838d`, all 24 cases from the original dogfood suite passed on macOS arm64 with live Morph models. The original report recorded 17 passes. The full macOS Cargo suite passed 1,030 tests with 7 ignored. The active-input comparison produced identical results for official Pi and Rust in all 12 scenarios on macOS. The same Rust revision also reproduced those 12 results on Linux arm64. The footer comparison matched 19 screen snapshots, covering the indexed system theme and a named theme. Terminal-reported RGB palettes have a separate check. These counts describe different suites and are tracked separately from the upstream case inventory.
 
 The same revision passed all 28 suites selected by the reviewed-suite runner, covering 918 upstream literal cases. A Windows x86-64 GNU/LLVM cargo check also passed. Running the interactive and migration tests on native Windows remains open.
+
+At `37f60d1`, all 24 original dogfood cases passed again on macOS arm64 with live Morph models. Against official Pi, the same Rust binary matched 25 theme-menu checks, 24 settings changes, seven restart checks, nine terminal-image settings combinations and 19 footer snapshots. The full native Cargo run passed 1,053 tests with seven ignored. Terminal-reported palette handling is still under review.
 
 | Area | Evidence and remaining work |
 | --- | --- |

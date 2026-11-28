@@ -43,16 +43,11 @@ process starts.
 | Theme | `theme` | persisted setting: `system`, `dark`, `light`, a custom theme name, or an automatic `light/dark` pair | Opens the theme submenu. Single-theme Enter and automatic Apply save immediately, clear an extension-selected active theme, and repaint on the next render. Highlighting previews the theme without writing settings; Esc restores the previous one. |
 
 The theme row shows the effective theme: an extension-selected active theme,
-otherwise the persisted setting. Custom theme files without `/` are appended
-after `system`, `automatic`, `dark`, and `light`; an automatic pair is shown as
-the saved `light/dark` value.
+otherwise the persisted setting. The submenu lists `system` and `automatic` first, then sorts the available named themes. A saved automatic pair appears as `light/dark`.
 
 ## Conditional and platform conditions
 
-- **Show images** and **Image width** are present only when the terminal looks
-  image-capable. Detection mirrors Pi: `TMUX`/`tmux`/`screen` disable it;
-  kitty, ghostty, WezTerm, Warp, iTerm2, and their feature environment variables
-  enable it.
+- **Show images** and **Image width** appear for the Kitty protocol in both modes and for the iTerm2 protocol in regular mode. Pi disables iTerm2 images on the alternate screen. An explicit `terminal.images` setting takes precedence over `PI_IMAGE_PROTOCOL`, which in turn takes precedence over terminal detection. Auto-resize and block-image settings appear in both modes regardless of the image protocol.
 - **Editor padding**, **Autocomplete max items**, and **Skill commands** are
   compiled only for Unix/Windows, matching the terminal-mode code paths.
 - **Default project trust** deliberately reads only global settings. A project
@@ -97,12 +92,12 @@ The theme submenu matches Pi's two-mode selector:
 - **Automatic theme** edits separate `Light theme` and `Dark theme` values,
   previewing the temporary `light/dark` pair as each half changes. `Apply`
   persists the pair. `Change mode` returns to the single-theme list using the
-  half active for the current terminal appearance. Esc at either level cancels
-  the edits and restores the previously persisted theme.
+  half active for the current terminal appearance. Esc inside a light or dark
+  picker returns to the staged pair. Esc from the automatic menu discards that
+  pair and restores the previously persisted theme.
 
 The [theme automatic comparison](../tests/reference/theme-automatic-parity.py)
-drives both binaries through the single menu, live preview colors, staged pair,
-Apply, restart, nested cancel, automatic cancel, and Change mode:
+checks preview colors, Apply, Cancel, restart, wrapping an 18-entry list, and switching back to the active half of a distinct light/dark pair. It exercises the `COLORFGBG` fallback with terminal background replies disabled.
 
 ```sh
 python3 tests/reference/theme-automatic-parity.py \

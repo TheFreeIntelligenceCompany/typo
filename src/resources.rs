@@ -1,13 +1,15 @@
 use crate::Error;
 use json::JsonValue as Value;
-#[cfg(unix)]
-use std::time::SystemTime;
 use std::{
     env, fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::mpsc,
-    time::{Duration, Instant},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant, SystemTime},
 };
 /// Read `auth.json` the way the mutable credential store does: a missing or
 /// zero-length file is an empty store, and a JSON `null` document is rejected
@@ -328,49 +330,81 @@ fn lock_path(path: &Path) -> PathBuf {
 }
 
 /// A configuration lock held the way Pi 1.0.0's `proper-lockfile` holds one:
-/// an atomically created directory at `<file>.lock`, removed on release.
+/// an atomically created, empty directory at `<file>.lock`. The lock
+/// directory itself stays empty for Pi interoperability; ownership is tracked
+/// through the held directory handle and its identity instead of a marker file.
 pub(crate) struct JsonLock {
-    path: PathBuf,
+    held: Arc<HeldLock>,
     heartbeat: Option<Heartbeat>,
+}
+
+impl JsonLock {
+    fn acquire(path: PathBuf) -> Result<Self, Error> {
+        let handle = open_lock_dir(&path)?;
+        let snapshot = snapshot_of(&handle)?;
+        let held = Arc::new(HeldLock {
+            path,
+            identity: snapshot.identity,
+            handle,
+            compromised: AtomicBool::new(false),
+            serial: Mutex::new(()),
+        });
+        let heartbeat = Heartbeat::start(Arc::clone(&held));
+        Ok(Self {
+            held,
+            heartbeat: Some(heartbeat),
+        })
+    }
+
+    /// Refuse to write through a guard whose lock directory was replaced or
+    /// removed. `proper-lockfile` calls this state "compromised": the owner
+    /// must stop touching both the lock and the credential file.
+    pub(crate) fn ensure_owned(&self) -> Result<(), Error> {
+        self.held.ensure_owned()
+    }
+
+    fn release(&mut self) {
+        // Stop the heartbeat before looking at or removing the directory.
+        self.heartbeat.take();
+        self.held.release();
+    }
 }
 
 impl Drop for JsonLock {
     fn drop(&mut self) {
-        // Stop touching the directory before removing it.
-        self.heartbeat.take();
-        let _ = fs::remove_dir(&self.path);
+        self.release();
     }
 }
 
-/// Pi's `proper-lockfile` touches the lock directory every 15 seconds so a
-/// long refresh is not mistaken for a crashed process. Rust does the same at a
-/// slightly shorter interval while the guard is alive.
+/// Pi's `proper-lockfile` touches the lock directory on a timer so a long
+/// refresh is not mistaken for a crashed process. Rust uses the same verifier
+/// and a slightly longer interval while the guard is alive.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
+
 struct Heartbeat {
     stop: Option<mpsc::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Heartbeat {
-    #[cfg(unix)]
-    fn start(path: PathBuf) -> Option<Self> {
+    fn start(held: Arc<HeldLock>) -> Self {
         let (stop, receiver) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             loop {
-                match receiver.recv_timeout(Duration::from_secs(10)) {
+                match receiver.recv_timeout(HEARTBEAT_INTERVAL) {
                     Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                    Err(mpsc::RecvTimeoutError::Timeout) => touch_lock_directory(&path),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if !held.heartbeat() {
+                            return;
+                        }
+                    }
                 }
             }
         });
-        Some(Self {
+        Self {
             stop: Some(stop),
             thread: Some(thread),
-        })
-    }
-
-    #[cfg(not(unix))]
-    fn start(_path: PathBuf) -> Option<Self> {
-        None
+        }
     }
 }
 
@@ -383,10 +417,256 @@ impl Drop for Heartbeat {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LockIdentity {
+    volume: u64,
+    file: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LockSnapshot {
+    identity: LockIdentity,
+    modified: SystemTime,
+    is_dir: bool,
+}
+
+/// The lock directory we created, plus a handle that keeps its identity stable
+/// while the guard is alive. The handle is not used to block other processes;
+/// Pi and Rust coordinate only through the directory itself.
+struct HeldLock {
+    path: PathBuf,
+    identity: LockIdentity,
+    handle: fs::File,
+    compromised: AtomicBool,
+    /// Serializes heartbeat, ownership checks, and release so a heartbeat can
+    /// never touch a replacement after the guard has checked and removed it.
+    serial: Mutex<()>,
+}
+
+impl HeldLock {
+    fn ensure_owned(&self) -> Result<(), Error> {
+        let _serial = self.serial.lock().unwrap();
+        self.verify_locked()
+    }
+
+    fn heartbeat(&self) -> bool {
+        let _serial = self.serial.lock().unwrap();
+        if self.verify_locked().is_err() {
+            return false;
+        }
+        // Touching the held handle updates the directory's mtime at `path`.
+        // If the path was replaced, `verify_locked` has already marked the
+        // guard compromised and we never follow the new directory.
+        if self.handle.set_modified(SystemTime::now()).is_err() {
+            self.mark_compromised();
+            return false;
+        }
+        true
+    }
+
+    fn release(&self) {
+        let _serial = self.serial.lock().unwrap();
+        if self.compromised.load(Ordering::Acquire) {
+            return;
+        }
+        match lock_snapshot(&self.path) {
+            Ok(current) if current.is_dir && current.identity == self.identity => {}
+            Ok(_) | Err(_) => {
+                self.mark_compromised();
+                return;
+            }
+        }
+
+        // Move the directory aside before deleting it. If another owner
+        // replaced the path after the check above, the tombstone reveals the
+        // mismatch and the replacement is put back instead of being deleted.
+        let tombstone = match tombstone_path(&self.path) {
+            Ok(path) => path,
+            Err(_) => {
+                self.mark_compromised();
+                return;
+            }
+        };
+        match fs::rename(&self.path, &tombstone) {
+            Ok(()) => {}
+            Err(_) => {
+                self.mark_compromised();
+                return;
+            }
+        }
+        let owned = lock_snapshot(&tombstone)
+            .is_ok_and(|current| current.is_dir && current.identity == self.identity);
+        if !owned {
+            let _ = restore_displaced(&tombstone, &self.path);
+            self.mark_compromised();
+            return;
+        }
+        match fs::remove_dir(&tombstone) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                let _ = restore_displaced(&tombstone, &self.path);
+                self.mark_compromised();
+            }
+        }
+    }
+
+    fn verify_locked(&self) -> Result<(), Error> {
+        if self.compromised.load(Ordering::Acquire) {
+            return Err(lost_lock(&self.path));
+        }
+        match lock_snapshot(&self.path) {
+            Ok(current) if current.identity == self.identity => Ok(()),
+            Ok(_) | Err(_) => {
+                self.mark_compromised();
+                Err(lost_lock(&self.path))
+            }
+        }
+    }
+
+    fn mark_compromised(&self) {
+        self.compromised.store(true, Ordering::Release);
+    }
+}
+
+fn lost_lock(path: &Path) -> Error {
+    format!("Lost ownership of the {} lock", path.display()).into()
+}
+
 #[cfg(unix)]
-fn touch_lock_directory(path: &Path) {
-    if let Ok(directory) = fs::File::open(path) {
-        let _ = directory.set_modified(SystemTime::now());
+fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
+}
+
+#[cfg(windows)]
+fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, with FILE_FLAG_BACKUP_SEMANTICS
+    // so a directory can be opened. The share mode is left at Rust's default,
+    // which permits read, write and delete sharing.
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
+}
+
+#[cfg(unix)]
+fn identity_of(file: &fs::File) -> std::io::Result<LockIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok(LockIdentity {
+        volume: metadata.dev(),
+        file: metadata.ino(),
+    })
+}
+
+#[cfg(windows)]
+fn identity_of(file: &fs::File) -> std::io::Result<LockIdentity> {
+    let info = winapi_util::file::information(file)?;
+    Ok(LockIdentity {
+        volume: u64::from(info.volume_serial_number()),
+        file: info.file_index(),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn identity_of(_file: &fs::File) -> std::io::Result<LockIdentity> {
+    Ok(LockIdentity { volume: 0, file: 0 })
+}
+
+fn snapshot_of(file: &fs::File) -> std::io::Result<LockSnapshot> {
+    let metadata = file.metadata()?;
+    Ok(LockSnapshot {
+        identity: identity_of(file)?,
+        modified: metadata.modified()?,
+        is_dir: metadata.is_dir(),
+    })
+}
+
+fn lock_snapshot(path: &Path) -> std::io::Result<LockSnapshot> {
+    let file = open_lock_dir(path)?;
+    snapshot_of(&file)
+}
+
+fn is_stale(snapshot: &LockSnapshot) -> bool {
+    snapshot
+        .modified
+        .elapsed()
+        .ok()
+        .is_some_and(|age| age > LOCK_STALE)
+}
+
+fn tombstone_path(path: &Path) -> Result<PathBuf, Error> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::from("lock path has no parent"))?;
+    let name = path
+        .file_name()
+        .map_or_else(|| "auth.json.lock".into(), |name| name.to_string_lossy());
+    let mut nonce = [0; 16];
+    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+    Ok(parent.join(format!(
+        ".{name}-reclaim-{:032x}.tmp",
+        u128::from_be_bytes(nonce)
+    )))
+}
+
+/// Reclaim a stale lock without removing a directory that another process has
+/// just created or renewed. The candidate is first renamed to a unique
+/// tombstone. The tombstone's identity and exact mtime must still match the
+/// snapshot we observed; otherwise it is restored (or left at a recoverable
+/// name if a fresh lock now occupies the original path).
+fn reclaim_stale_lock(path: &Path, observed: &LockSnapshot) -> Result<bool, Error> {
+    let tombstone = tombstone_path(path)?;
+    match fs::rename(path, &tombstone) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(error.into()),
+    }
+
+    let current = lock_snapshot(&tombstone);
+    let unchanged = current.is_ok_and(|current| {
+        current.is_dir
+            && current.identity == observed.identity
+            && current.modified == observed.modified
+    });
+    if !unchanged {
+        restore_displaced(&tombstone, path)?;
+        return Ok(false);
+    }
+
+    match fs::remove_dir(&tombstone) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(_) => {
+            restore_displaced(&tombstone, path)?;
+            Err(format!("Stale lock {} could not be removed", path.display()).into())
+        }
+    }
+}
+
+/// Put a displaced lock back at its original path. If another owner has
+/// already created a fresh lock there, leave that lock alone and fail: the
+/// displaced directory is retained under its tombstone name for inspection.
+fn restore_displaced(tombstone: &Path, path: &Path) -> Result<(), Error> {
+    match rename_without_replacing(tombstone, path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+            "A new lock appeared at {} while reclaiming a stale lock; displaced directory kept at {}",
+            path.display(),
+            tombstone.display()
+        )
+        .into()),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -415,7 +695,8 @@ fn reclaim_legacy_lock_file(path: &Path) -> Result<bool, Error> {
 }
 
 /// Acquire `<dir>/<name>.lock`, waiting for other processes and honoring
-/// cancellation while blocked. The returned guard removes the directory.
+/// cancellation while blocked. The returned guard removes the directory only
+/// while it still owns it.
 pub(crate) fn lock_json(
     dir: &Path,
     name: &str,
@@ -440,32 +721,18 @@ fn lock_json_with_timeout(
             return Err(cancelled.into());
         }
         match fs::create_dir(&path) {
-            Ok(()) => {
-                return Ok(JsonLock {
-                    heartbeat: Heartbeat::start(path.clone()),
-                    path,
-                });
-            }
+            Ok(()) => return JsonLock::acquire(path),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
+        let snapshot = match lock_snapshot(&path) {
+            Ok(snapshot) => snapshot,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
         };
-        if metadata.is_dir() {
-            let stale = metadata
-                .modified()
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age > LOCK_STALE);
-            if stale {
-                match fs::remove_dir(&path) {
-                    Ok(()) => continue,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(error) => return Err(error.into()),
-                }
+        if snapshot.is_dir {
+            if is_stale(&snapshot) && reclaim_stale_lock(&path, &snapshot)? {
+                continue;
             }
         } else if reclaim_legacy_lock_file(&path)? {
             continue;
@@ -510,23 +777,24 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let _lock =
-        lock_json_with_timeout(dir, name, "Lock wait cancelled", SYNC_LOCK_TIMEOUT, || {
-            false
-        })?;
+    let lock = lock_json_with_timeout(dir, name, "Lock wait cancelled", SYNC_LOCK_TIMEOUT, || {
+        false
+    })?;
     let path = json_write_path(dir, name)?;
-    update_json_with_indent_locked(&path, name, read, update)
+    update_json_with_indent_locked(&lock, &path, name, read, update)
 }
 
 /// Write a document while the caller already holds the matching `lock_json`
 /// guard. The refresh path keeps one lock across the provider call and the
 /// write, as Pi does, so it cannot re-acquire here.
 pub(crate) fn update_json_with_indent_locked(
+    lock: &JsonLock,
     path: &Path,
     name: &str,
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
+    lock.ensure_owned()?;
     let (mut settings, indent) = read()?;
     if !update(&mut settings)? {
         return Ok(settings);
@@ -564,6 +832,10 @@ pub(crate) fn update_json_with_indent_locked(
         }
         output.sync_all()?;
         drop(output);
+        // A takeover can replace the lock while the temporary file is being
+        // written. Refuse the atomic replace in that case so a stale rotation
+        // never overwrites the new owner's credential.
+        lock.ensure_owned()?;
         fs::rename(&temp, &path)?;
         Ok(())
     })();
@@ -575,12 +847,13 @@ pub(crate) fn update_json_with_indent_locked(
 
 /// Read under a caller-held lock and replace the file only when requested.
 pub(crate) fn update_json_if_locked(
+    lock: &JsonLock,
     path: &Path,
     name: &str,
     read: impl FnOnce() -> Result<Value, Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    update_json_with_indent_locked(path, name, || Ok((read()?, "  ".to_owned())), update)
+    update_json_with_indent_locked(lock, path, name, || Ok((read()?, "  ".to_owned())), update)
 }
 
 pub(crate) fn save_project_trust(

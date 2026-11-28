@@ -556,9 +556,8 @@ fn synchronous_writer_times_out_like_pi_and_leaves_the_holder_alone() {
     let _ = fs::remove_dir_all(dir);
 }
 
-#[cfg(unix)]
 #[test]
-fn heartbeat_touch_refreshes_a_lock_directory_mtime() {
+fn held_lock_stays_empty_and_heartbeat_refreshes_its_mtime() {
     let dir = temp_dir("heartbeat");
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
@@ -567,7 +566,9 @@ fn heartbeat_touch_refreshes_a_lock_directory_mtime() {
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
 
-    touch_lock_directory(&lock);
+    let guard = JsonLock::acquire(lock.clone()).unwrap();
+    assert_eq!(fs::read_dir(&lock).unwrap().count(), 0);
+    assert!(guard.held.heartbeat());
 
     let age = fs::metadata(&lock)
         .unwrap()
@@ -579,5 +580,184 @@ fn heartbeat_touch_refreshes_a_lock_directory_mtime() {
         age < Duration::from_secs(5),
         "mtime was not refreshed: {age:?}"
     );
+    drop(guard);
+    assert!(!lock.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn drop_does_not_remove_a_replacement_lock() {
+    let dir = temp_dir("drop-replacement");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    let guard = JsonLock::acquire(lock.clone()).unwrap();
+
+    fs::remove_dir(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let replacement = fs::metadata(&lock).unwrap();
+    drop(guard);
+
+    assert!(lock.is_dir(), "the replacement lock must survive");
+    assert_eq!(
+        fs::metadata(&lock).unwrap().modified().unwrap(),
+        replacement.modified().unwrap()
+    );
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ownership_loss_refuses_the_rotated_credential_write() {
+    let dir = temp_dir("write-loss");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let (path, guard) = lock_auth_json(&dir, || false).expect("acquire the credential lock");
+    let lock = lock_path(&path);
+    fs::remove_dir(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let result = update_json_if_locked(
+        &guard,
+        &path,
+        "auth.json",
+        || Ok(read_auth_json(&dir)),
+        |doc| {
+            doc["openai"] = api_key("stale");
+            Ok(true)
+        },
+    );
+
+    assert!(result.is_err(), "a lost owner must not write");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(guard);
+    assert!(
+        lock.is_dir(),
+        "a lost owner must not remove the replacement"
+    );
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn deleted_lock_refuses_write_and_is_not_recreated() {
+    let dir = temp_dir("write-deleted");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let (path, guard) = lock_auth_json(&dir, || false).expect("acquire the credential lock");
+    let lock = lock_path(&path);
+    fs::remove_dir(&lock).unwrap();
+
+    let result = update_json_if_locked(
+        &guard,
+        &path,
+        "auth.json",
+        || Ok(read_auth_json(&dir)),
+        |doc| {
+            doc["openai"] = api_key("stale");
+            Ok(true)
+        },
+    );
+
+    assert!(result.is_err(), "a deleted owner must not write");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(guard);
+    assert!(!lock.exists(), "a deleted owner must not recreate the lock");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_reclaim_restores_a_lock_touched_after_the_snapshot() {
+    let dir = temp_dir("reclaim-touched");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    let snapshot = lock_snapshot(&lock).unwrap();
+
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now())
+        .unwrap();
+    let before = fs::metadata(&lock).unwrap().modified().unwrap();
+    assert!(!reclaim_stale_lock(&lock, &snapshot).unwrap());
+
+    assert!(lock.is_dir());
+    assert_eq!(fs::metadata(&lock).unwrap().modified().unwrap(), before);
+    assert!(!fs::read_dir(&dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("-reclaim-")
+    }));
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_reclaim_restores_a_non_empty_directory() {
+    let dir = temp_dir("reclaim-nonempty");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    fs::write(lock.join("unexpected"), b"x").unwrap();
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    let snapshot = lock_snapshot(&lock).unwrap();
+
+    assert!(reclaim_stale_lock(&lock, &snapshot).is_err());
+    assert!(lock.join("unexpected").is_file());
+    fs::remove_dir_all(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn restore_displaced_keeps_a_fresh_lock() {
+    let dir = temp_dir("reclaim-fresh");
+    let lock = lock_path(&auth_path(&dir));
+    let tombstone = dir.join(".auth.json.lock-reclaim-fresh.tmp");
+    fs::create_dir(&tombstone).unwrap();
+    fs::write(tombstone.join("old"), b"x").unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let result = restore_displaced(&tombstone, &lock);
+
+    assert!(result.is_err(), "restore must not replace a fresh lock");
+    assert!(lock.is_dir());
+    assert!(!lock.join("old").exists());
+    assert!(tombstone.join("old").is_file());
+    fs::remove_dir_all(&tombstone).unwrap();
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_reclaim_leaves_no_tombstones() {
+    let dir = temp_dir("reclaim-clean");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(!lock.exists());
+    assert!(!fs::read_dir(&dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("-reclaim-")
+    }));
     let _ = fs::remove_dir_all(dir);
 }

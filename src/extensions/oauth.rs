@@ -298,7 +298,7 @@ pub(crate) fn credential_with_validity(
     // Pi acquires the auth lock before reading and keeps it across the
     // provider request and the write, so both implementations share one
     // rotation and a concurrent in-place Pi write cannot be read halfway.
-    let (path, _lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
+    let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
     let mut credential = resources::auth_config(dir)?.remove(provider);
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
@@ -327,6 +327,7 @@ pub(crate) fn credential_with_validity(
             operation("oauth_refresh", &credential)?
         };
         let latest = resources::update_json_if_locked(
+            &lock,
             &path,
             "auth.json",
             || resources::auth_config(dir),

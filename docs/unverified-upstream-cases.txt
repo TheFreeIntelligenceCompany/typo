@@ -1447,34 +1447,6 @@ packages/coding-agent/test/settings-selector.test.ts:25 :: cycles through fullsc
 packages/coding-agent/test/settings-selector.test.ts:66 :: keeps the configured fixed theme marked while browsing
 packages/coding-agent/test/settings-selector.test.ts:93 :: keeps a configured automatic theme marked while browsing
 packages/coding-agent/test/settings-selector.test.ts:118 :: keeps the configured per-model thinking level marked while browsing
-packages/coding-agent/test/skills.test.ts:31 :: should load a valid skill
-packages/coding-agent/test/skills.test.ts:44 :: should allow names that don't match parent directory
-packages/coding-agent/test/skills.test.ts:57 :: should warn when name contains invalid characters
-packages/coding-agent/test/skills.test.ts:67 :: should warn when name exceeds 64 characters
-packages/coding-agent/test/skills.test.ts:77 :: should warn and skip skill when description is missing
-packages/coding-agent/test/skills.test.ts:87 :: should ignore unknown frontmatter fields
-packages/coding-agent/test/skills.test.ts:97 :: should load nested skills recursively
-packages/coding-agent/test/skills.test.ts:108 :: should prefer a directory's root SKILL.md over nested SKILL.md files
-packages/coding-agent/test/skills.test.ts:120 :: should skip files without frontmatter
-packages/coding-agent/test/skills.test.ts:131 :: should warn and skip skill when YAML frontmatter is invalid
-packages/coding-agent/test/skills.test.ts:141 :: should preserve multiline descriptions from YAML
-packages/coding-agent/test/skills.test.ts:153 :: should warn when name contains consecutive hyphens
-packages/coding-agent/test/skills.test.ts:163 :: should load all skills from fixture directory
-packages/coding-agent/test/skills.test.ts:175 :: should return empty for non-existent directory
-packages/coding-agent/test/skills.test.ts:185 :: should use parent directory name when name not in frontmatter
-packages/coding-agent/test/skills.test.ts:198 :: should parse disable-model-invocation frontmatter field
-packages/coding-agent/test/skills.test.ts:213 :: should default disableModelInvocation to false when not specified
-packages/coding-agent/test/skills.test.ts:225 :: should return empty string for no skills
-packages/coding-agent/test/skills.test.ts:230 :: should format skills as XML
-packages/coding-agent/test/skills.test.ts:250 :: should include intro text before XML
-packages/coding-agent/test/skills.test.ts:268 :: should escape XML special characters
-packages/coding-agent/test/skills.test.ts:285 :: should format multiple skills
-packages/coding-agent/test/skills.test.ts:308 :: should exclude skills with disableModelInvocation from prompt
-packages/coding-agent/test/skills.test.ts:332 :: should return empty string when all skills have disableModelInvocation
-packages/coding-agent/test/skills.test.ts:352 :: should load from explicit skillPaths
-packages/coding-agent/test/skills.test.ts:364 :: should warn when skill path does not exist
-packages/coding-agent/test/skills.test.ts:375 :: should expand ~ in skillPaths
-packages/coding-agent/test/skills.test.ts:394 :: should detect name collisions and keep first skill
 packages/coding-agent/test/status-indicator.test.ts:20 :: keeps idle status at the same height as standalone status indicators
 packages/coding-agent/test/status-indicator.test.ts:28 :: keeps the top border unchanged unless the editor opts in
 packages/coding-agent/test/status-indicator.test.ts:45 :: embeds the working indicator when the editor opts in

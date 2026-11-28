@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1168 normalized keys
+- Rust tests indexed: 1167 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1883,7 +1883,39 @@ Cases in `packages/coding-agent/test/settings-selector.test.ts`:
 - L93 `keeps a configured automatic theme marked while browsing` → **UNVERIFIED** —
 - L118 `keeps the configured per-model thinking level marked while browsing` → **UNVERIFIED** —
 
-| `skills.test.ts` | 28 | PARTIAL | 0/0/0/0/28 |
+| `skills.test.ts` | 28 | PARTIAL | 28/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/skills.test.ts`:
+
+- L31 `should load a valid skill` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L44 `should allow names that don't match parent directory` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L57 `should warn when name contains invalid characters` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L67 `should warn when name exceeds 64 characters` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L77 `should warn and skip skill when description is missing` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L87 `should ignore unknown frontmatter fields` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L97 `should load nested skills recursively` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L108 `should prefer a directory's root SKILL.md over nested SKILL.md files` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L120 `should skip files without frontmatter` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L131 `should warn and skip skill when YAML frontmatter is invalid` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L141 `should preserve multiline descriptions from YAML` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L153 `should warn when name contains consecutive hyphens` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L163 `should load all skills from fixture directory` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L175 `should return empty for non-existent directory` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L185 `should use parent directory name when name not in frontmatter` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L198 `should parse disable-model-invocation frontmatter field` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L213 `should default disableModelInvocation to false when not specified` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L225 `should return empty string for no skills` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L230 `should format skills as XML` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L250 `should include intro text before XML` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L268 `should escape XML special characters` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L285 `should format multiple skills` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L308 `should exclude skills with disableModelInvocation from prompt` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L332 `should return empty string when all skills have disableModelInvocation` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L352 `should load from explicit skillPaths` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L364 `should warn when skill path does not exist` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L375 `should expand ~ in skillPaths` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+- L394 `should detect name collisions and keep first skill` → **REVIEWED** src/skills.rs::tests::upstream_suite_adapter
+
 | `startup-session-name.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/startup-session-name.test.ts`:
@@ -5627,10 +5659,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1473
+- REVIEWED: 1501
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3306
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3571 entries)
+- UNVERIFIED: 3278
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3543 entries)
 

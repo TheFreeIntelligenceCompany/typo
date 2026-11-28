@@ -437,11 +437,15 @@ printf '%s\n\n' 'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":
             assert.equal(transcript.content[0]?.text,"normalized",transcript.errorMessage);
             const model = ctx.modelRegistry.find("openrouter", "openai/gpt-4o-mini");
             const auth = await ctx.modelRegistry.getApiKeyAndHeaders({
-                ...model, headers:{"X-Unregistered":"must-not-use"}
+                ...model, headers:{"X-Caller":"from-model"}
             });
             assert.equal(auth.ok,true);
             assert.equal(auth.apiKey,"fixture");
-            assert.equal(auth.headers["X-Unregistered"],undefined);
+            assert.equal(auth.headers["X-Caller"],"from-model");
+            const compatibility = await ctx.modelRegistry.getApiKeyAndHeaders({
+                ...model, provider:"fixture-unregistered", headers:{"X-Caller":"from-model"}
+            });
+            assert.deepEqual(compatibility,{ok:true,headers:{"X-Caller":"from-model"}});
             const stream = ctx.modelRegistry.streamSimple(model, {
                 systemPrompt: "fixture system",
                 messages:[{role:"user",content:"fixture prompt",timestamp:0}]

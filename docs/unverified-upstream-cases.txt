@@ -3695,30 +3695,8 @@ packages/tui/test/overlay-non-capturing.test.ts:1112 :: focus() on lower overlay
 packages/tui/test/overlay-non-capturing.test.ts:1130 :: focusing middle overlay places it on top while preserving others relative order
 packages/tui/test/overlay-non-capturing.test.ts:1155 :: capturing overlay hidden and shown again renders on top after unhide
 packages/tui/test/overlay-non-capturing.test.ts:1177 :: unfocus() does not change visual order until another overlay is focused
-packages/tui/test/overlay-options.test.ts:54 :: should truncate overlay lines that exceed declared width
-packages/tui/test/overlay-options.test.ts:75 :: should handle overlay with complex ANSI sequences without crashing
 packages/tui/test/overlay-options.test.ts:96 :: should handle overlay composited on styled base content
-packages/tui/test/overlay-options.test.ts:123 :: should handle wide characters at overlay boundary
-packages/tui/test/overlay-options.test.ts:141 :: should handle overlay positioned at terminal edge
 packages/tui/test/overlay-options.test.ts:159 :: should handle overlay on base content with OSC sequences
-packages/tui/test/overlay-options.test.ts:188 :: should render overlay at percentage of terminal width
-packages/tui/test/overlay-options.test.ts:202 :: should respect minWidth when widthPercent results in smaller width
-packages/tui/test/overlay-options.test.ts:218 :: should position overlay at top-left
-packages/tui/test/overlay-options.test.ts:233 :: should position overlay at bottom-right
-packages/tui/test/overlay-options.test.ts:251 :: should position overlay at top-center
-packages/tui/test/overlay-options.test.ts:273 :: should clamp negative margins to zero
-packages/tui/test/overlay-options.test.ts:294 :: should respect margin as number
-packages/tui/test/overlay-options.test.ts:315 :: should respect margin object
-packages/tui/test/overlay-options.test.ts:338 :: should apply offsetX and offsetY from anchor position
-packages/tui/test/overlay-options.test.ts:357 :: should position with rowPercent and colPercent
-packages/tui/test/overlay-options.test.ts:382 :: rowPercent 0 should position at top
-packages/tui/test/overlay-options.test.ts:397 :: rowPercent 100 should position at bottom
-packages/tui/test/overlay-options.test.ts:414 :: should truncate overlay to maxHeight
-packages/tui/test/overlay-options.test.ts:434 :: should truncate overlay to maxHeightPercent
-packages/tui/test/overlay-options.test.ts:455 :: row and col should override anchor
-packages/tui/test/overlay-options.test.ts:475 :: should render multiple overlays with later ones on top
-packages/tui/test/overlay-options.test.ts:500 :: should handle overlays at different positions without interference
-packages/tui/test/overlay-options.test.ts:524 :: should properly hide overlays in stack order
 packages/tui/test/overlay-options.test.ts:558 :: hideOverlay() leaves the cursor visible
 packages/tui/test/overlay-options.test.ts:570 :: overlay handle hide() leaves the cursor visible
 packages/tui/test/overlay-short-content.test.ts:28 :: should render overlay when content is shorter than terminal height

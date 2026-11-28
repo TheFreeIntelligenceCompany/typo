@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1088 normalized keys
+- Rust tests indexed: 1089 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4994,7 +4994,37 @@ Cases in `packages/tui/test/native-platform.test.ts`:
 - L58 `Linux loads X11 lazily and rechecks DISPLAY` → **UNVERIFIED** —
 
 | `overlay-non-capturing.test.ts` | 44 | PARTIAL | 0/0/0/0/44 |
-| `overlay-options.test.ts` | 26 | PARTIAL | 0/0/0/0/26 |
+| `overlay-options.test.ts` | 26 | PARTIAL | 22/0/0/0/4 |
+
+Cases in `packages/tui/test/overlay-options.test.ts`:
+
+- L54 `should truncate overlay lines that exceed declared width` → **REVIEWED** src/extensions/custom-ui.mjs::show (truncateToWidth to the resolved width) and src/extensions/custom_ui.rs::Views::paint
+- L75 `should handle overlay with complex ANSI sequences without crashing` → **REVIEWED** src/extensions/host.cjs::safeRendererLine and src/extensions/custom-ui.mjs::show
+- L96 `should handle overlay composited on styled base content` → **UNVERIFIED** —
+- L123 `should handle wide characters at overlay boundary` → **REVIEWED** src/extensions/custom-ui.mjs::show (truncateToWidth wide-character path)
+- L141 `should handle overlay positioned at terminal edge` → **REVIEWED** src/extensions/custom-ui.mjs::show (width and col clamping)
+- L159 `should handle overlay on base content with OSC sequences` → **UNVERIFIED** —
+- L188 `should render overlay at percentage of terminal width` → **REVIEWED** src/extensions/custom-ui.mjs::show (size percentage of terminal columns)
+- L202 `should respect minWidth when widthPercent results in smaller width` → **REVIEWED** src/extensions/custom-ui.mjs::show (minWidth applied before clamping)
+- L218 `should position overlay at top-left` → **REVIEWED** src/extensions/custom-ui.mjs::show (position anchor top/left)
+- L233 `should position overlay at bottom-right` → **REVIEWED** src/extensions/custom-ui.mjs::show (position anchor bottom/right)
+- L251 `should position overlay at top-center` → **REVIEWED** src/extensions/custom-ui.mjs::show (position anchor top/center)
+- L273 `should clamp negative margins to zero` → **REVIEWED** src/extensions/custom-ui.mjs::show (margin clamp)
+- L294 `should respect margin as number` → **REVIEWED** src/extensions/custom-ui.mjs::show (scalar margin expansion)
+- L315 `should respect margin object` → **REVIEWED** src/extensions/custom-ui.mjs::show (per-side margin object)
+- L338 `should apply offsetX and offsetY from anchor position` → **REVIEWED** src/extensions/custom-ui.mjs::show (offsetX/offsetY applied in locate)
+- L357 `should position with rowPercent and colPercent` → **REVIEWED** src/extensions/custom-ui.mjs::show (row/col percentage of available space)
+- L382 `rowPercent 0 should position at top` → **REVIEWED** src/extensions/custom-ui.mjs::show (row percentage 0)
+- L397 `rowPercent 100 should position at bottom` → **REVIEWED** src/extensions/custom-ui.mjs::show (row percentage 100)
+- L414 `should truncate overlay to maxHeight` → **REVIEWED** src/extensions/custom-ui.mjs::show (maxHeight slice)
+- L434 `should truncate overlay to maxHeightPercent` → **REVIEWED** src/extensions/custom-ui.mjs::show (maxHeight percentage of terminal rows)
+- L455 `row and col should override anchor` → **REVIEWED** src/extensions/custom-ui.mjs::show (explicit row/col in locate)
+- L475 `should render multiple overlays with later ones on top` → **REVIEWED** src/extensions/custom_ui.rs::Views::apply (layers repainted in creation order)
+- L500 `should handle overlays at different positions without interference` → **REVIEWED** src/extensions/custom_ui.rs::Views::apply (independent layer bounds)
+- L524 `should properly hide overlays in stack order` → **REVIEWED** src/extensions/custom-ui.mjs::show (handle.hide) and src/extensions/custom_ui.rs::Views::apply
+- L558 `hideOverlay() leaves the cursor visible` → **UNVERIFIED** —
+- L570 `overlay handle hide() leaves the cursor visible` → **UNVERIFIED** —
+
 | `overlay-short-content.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
 
 Cases in `packages/tui/test/overlay-short-content.test.ts`:
@@ -5251,10 +5281,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1073
+- REVIEWED: 1095
 - RUST: 1
 - DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3662
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3971 entries)
+- UNVERIFIED: 3640
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3949 entries)
 

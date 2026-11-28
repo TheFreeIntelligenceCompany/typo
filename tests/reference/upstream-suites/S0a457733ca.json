@@ -1,0 +1,1305 @@
+{
+  "suite": "packages/tui/test/overlay-options.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/overlay-options-parity.py",
+    "{suite}",
+    "{pi}",
+    "{rust}"
+  ],
+  "command": "python3 tests/reference/overlay-options-parity.py {suite} {pi} {rust}",
+  "production_path": "src/extensions/custom-ui.mjs::show (overlay width, minWidth, maxHeight, margin, anchor, row/col percentage, offset and handle.hide resolution) with src/extensions/custom_ui.rs::Views::{apply,paint} and src/extensions/host.cjs::safeRendererLine",
+  "oracle": {
+    "seconds": 0.912,
+    "duration_ms": 828.32375,
+    "tests": 26,
+    "suites": 11,
+    "pass": 26,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "generated_cases": 0
+  },
+  "seconds": 122.752,
+  "timing": {
+    "pi": 76.873,
+    "rust": 44.528
+  },
+  "skipped": 0,
+  "generated": 0,
+  "generated_cases": [],
+  "scenarios": [
+    {
+      "scenario": "overflow",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              20
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 30,
+              "width": 20,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "width": 20,
+              "height": 1,
+              "col": 30,
+              "row": 11
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "ansi",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              60
+            ],
+            "bounds": {
+              "row": 10,
+              "col": 10,
+              "width": 60,
+              "height": 3
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              60,
+              60,
+              60
+            ],
+            "bounds": {
+              "width": 60,
+              "height": 3,
+              "col": 10,
+              "row": 10
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "styled",
+      "size": [
+        80,
+        24
+      ],
+      "status": "divergent",
+      "differences": [
+        "phase 1: row 0 lacks 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX': ''"
+      ],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              20
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 30,
+              "width": 20,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "width": 20,
+              "height": 1,
+              "col": 30,
+              "row": 11
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "osc",
+      "size": [
+        80,
+        24
+      ],
+      "status": "divergent",
+      "differences": [
+        "phase 1: row 0 lacks 'See file.ts for details': ''"
+      ],
+      "pi": [
+        {
+          "b": {
+            "widths": [
+              20
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 30,
+              "width": 20,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "b": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "width": 20,
+              "height": 1,
+              "col": 30,
+              "row": 11
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "wide",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              15
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 32,
+              "width": 15,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              15,
+              15,
+              15
+            ],
+            "bounds": {
+              "width": 15,
+              "height": 1,
+              "col": 32,
+              "row": 11
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "edge",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              20
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 60,
+              "width": 20,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "width": 20,
+              "height": 1,
+              "col": 60,
+              "row": 11
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "percent",
+      "size": [
+        100,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              50
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 25,
+              "width": 50,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              50,
+              50
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 25,
+              "width": 50,
+              "height": 1
+            }
+          },
+          "b": {
+            "widths": [
+              30
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 35,
+              "width": 30,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              50,
+              50,
+              50
+            ],
+            "bounds": {
+              "width": 50,
+              "height": 1,
+              "col": 25,
+              "row": 11
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              50,
+              50,
+              50
+            ],
+            "bounds": {
+              "width": 50,
+              "height": 1,
+              "col": 25,
+              "row": 11
+            }
+          },
+          "b": {
+            "widths": [
+              30,
+              30
+            ],
+            "bounds": {
+              "width": 30,
+              "height": 1,
+              "col": 35,
+              "row": 11
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "anchors",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 0,
+              "width": 10,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 23,
+              "col": 70,
+              "width": 10,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10
+            ]
+          },
+          "c": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 35,
+              "width": 10,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 0,
+              "row": 0
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 70,
+              "row": 23
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ]
+          },
+          "c": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 35,
+              "row": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "margins",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              12
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 0,
+              "width": 12,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              12
+            ]
+          },
+          "b": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 5,
+              "col": 5,
+              "width": 10,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              12
+            ]
+          },
+          "b": {
+            "widths": [
+              10
+            ]
+          },
+          "c": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 2,
+              "col": 3,
+              "width": 10,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              12,
+              12,
+              12
+            ],
+            "bounds": {
+              "width": 12,
+              "height": 1,
+              "col": 0,
+              "row": 0
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              12,
+              12,
+              12
+            ]
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 5,
+              "row": 5
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              12,
+              12,
+              12
+            ]
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ]
+          },
+          "c": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 3,
+              "row": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "offset",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 5,
+              "col": 10,
+              "width": 10,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 10,
+              "row": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "percent-pos",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 11,
+              "col": 35,
+              "width": 10,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 35,
+              "width": 10,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10
+            ]
+          },
+          "c": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 23,
+              "col": 35,
+              "width": 10,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 35,
+              "row": 11
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 35,
+              "row": 0
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ]
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ]
+          },
+          "c": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 35,
+              "row": 23
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "maxheight",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              80
+            ],
+            "bounds": {
+              "row": 10,
+              "col": 0,
+              "width": 80,
+              "height": 3
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              80,
+              80,
+              80
+            ],
+            "bounds": {
+              "width": 80,
+              "height": 3,
+              "col": 0,
+              "row": 10
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "maxheight-percent",
+      "size": [
+        80,
+        10
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              80
+            ],
+            "bounds": {
+              "row": 2,
+              "col": 0,
+              "width": 80,
+              "height": 5
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              80,
+              80,
+              80
+            ],
+            "bounds": {
+              "width": 80,
+              "height": 5,
+              "col": 0,
+              "row": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "absolute",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 3,
+              "col": 5,
+              "width": 10,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              10,
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 5,
+              "row": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "stacking",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              20,
+              20
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 0,
+              "width": 20,
+              "height": 1
+            }
+          },
+          "b": {
+            "widths": [
+              10
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 0,
+              "width": 10,
+              "height": 1
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 0,
+              "width": 20,
+              "height": 1
+            }
+          },
+          "b": {
+            "widths": [
+              10
+            ]
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "width": 20,
+              "height": 1,
+              "col": 0,
+              "row": 0
+            }
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ],
+            "bounds": {
+              "width": 10,
+              "height": 1,
+              "col": 0,
+              "row": 0
+            }
+          }
+        },
+        {
+          "a": {
+            "widths": [
+              20,
+              20,
+              20
+            ],
+            "bounds": {
+              "width": 20,
+              "height": 1,
+              "col": 0,
+              "row": 0
+            }
+          },
+          "b": {
+            "widths": [
+              10,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "positions",
+      "size": [
+        80,
+        24
+      ],
+      "status": "verified",
+      "differences": [],
+      "pi": [
+        {
+          "a": {
+            "widths": [
+              15,
+              15
+            ],
+            "bounds": {
+              "row": 0,
+              "col": 0,
+              "width": 15,
+              "height": 1
+            }
+          },
+          "b": {
+            "widths": [
+              15
+            ],
+            "bounds": {
+              "row": 23,
+              "col": 65,
+              "width": 15,
+              "height": 1
+            }
+          }
+        }
+      ],
+      "rust": [
+        {
+          "a": {
+            "widths": [
+              15,
+              15,
+              15
+            ],
+            "bounds": {
+              "width": 15,
+              "height": 1,
+              "col": 0,
+              "row": 0
+            }
+          },
+          "b": {
+            "widths": [
+              15,
+              15
+            ],
+            "bounds": {
+              "width": 15,
+              "height": 1,
+              "col": 65,
+              "row": 23
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "literal_cases": 26,
+    "scenarios": 16,
+    "verified": 22,
+    "divergent": 2,
+    "blocked": 0,
+    "ts_only": 2
+  },
+  "notes": [
+    "The oracle is the unmodified pinned suite: node --test --test-reporter=tap reports 26 literal cases in 11 node:test suites, all passing with no skips, todo entries or generated registrations (26/26).",
+    "The suite drives TuiMainScreen in process with StaticOverlay components, EmptyContent or styled base content and a CursorTrackingTerminal. Each scenario here replays the same OverlayOptions through the public extension API (ctx.ui.custom with overlay:true and overlayOptions) inside a real PTY, once with the official Pi 1.0.0 binary and once with pi-port, and compares the width passed to render(width), the handle's getBounds() row/col/width/height and the visible VT screen rows.",
+    "A case is verified only when pi-port's observations equal the translated suite assertions and the Pi run matched them first; otherwise the adapter reports the exact differing phase. 16 scenarios cover the 24 executable literals.",
+    "The styled and OSC 8 cases install the upstream base lines through an extension header. Their markers must appear before the overlay opens and remain visible while it is shown. Other geometry cases check the overlay bounds and content.",
+    "The two cursor cases need TuiBase.stop() and hideOverlay()/handle.hide() ordering after stop, which the extension host never exposes; they are recorded as ts-only. The port's equivalent end state (cursor restored when the dialog terminal leaves) lives in src/terminal.rs::Terminal::leave.",
+    "Reproduce with a dedicated Cargo target directory (CARGO_TARGET_DIR=<queue>/target-S0a457733ca cargo build --locked --bin pi-port, then pass that executable as {rust}); a queue-wide shared target can contain a pi-port built from another worktree."
+  ],
+  "cases": [
+    {
+      "line": 54,
+      "title": "should truncate overlay lines that exceed declared width",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (truncateToWidth to the resolved width) and src/extensions/custom_ui.rs::Views::paint",
+      "scenario": "overflow"
+    },
+    {
+      "line": 75,
+      "title": "should handle overlay with complex ANSI sequences without crashing",
+      "status": "verified",
+      "evidence": "src/extensions/host.cjs::safeRendererLine and src/extensions/custom-ui.mjs::show",
+      "scenario": "ansi"
+    },
+    {
+      "line": 96,
+      "title": "should handle overlay composited on styled base content",
+      "status": "divergent",
+      "evidence": "src/extensions/custom_ui.rs::Views::apply",
+      "reason": "The styled header renders before the overlay opens. Pi keeps it visible under the overlay; Rust opens a dialog on a blank screen.",
+      "scenario": "styled"
+    },
+    {
+      "line": 123,
+      "title": "should handle wide characters at overlay boundary",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (truncateToWidth wide-character path)",
+      "scenario": "wide"
+    },
+    {
+      "line": 141,
+      "title": "should handle overlay positioned at terminal edge",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (width and col clamping)",
+      "scenario": "edge"
+    },
+    {
+      "line": 159,
+      "title": "should handle overlay on base content with OSC sequences",
+      "status": "divergent",
+      "evidence": "src/extensions/custom_ui.rs::Views::apply",
+      "reason": "Both render the OSC 8 link before opening the overlay. Its label remains visible in Pi and disappears from the Rust screen.",
+      "scenario": "osc"
+    },
+    {
+      "line": 188,
+      "title": "should render overlay at percentage of terminal width",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (size percentage of terminal columns)",
+      "scenario": "percent"
+    },
+    {
+      "line": 202,
+      "title": "should respect minWidth when widthPercent results in smaller width",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (minWidth applied before clamping)",
+      "scenario": "percent"
+    },
+    {
+      "line": 218,
+      "title": "should position overlay at top-left",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (position anchor top/left)",
+      "scenario": "anchors"
+    },
+    {
+      "line": 233,
+      "title": "should position overlay at bottom-right",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (position anchor bottom/right)",
+      "scenario": "anchors"
+    },
+    {
+      "line": 251,
+      "title": "should position overlay at top-center",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (position anchor top/center)",
+      "scenario": "anchors"
+    },
+    {
+      "line": 273,
+      "title": "should clamp negative margins to zero",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (margin clamp)",
+      "scenario": "margins"
+    },
+    {
+      "line": 294,
+      "title": "should respect margin as number",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (scalar margin expansion)",
+      "scenario": "margins"
+    },
+    {
+      "line": 315,
+      "title": "should respect margin object",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (per-side margin object)",
+      "scenario": "margins"
+    },
+    {
+      "line": 338,
+      "title": "should apply offsetX and offsetY from anchor position",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (offsetX/offsetY applied in locate)",
+      "scenario": "offset"
+    },
+    {
+      "line": 357,
+      "title": "should position with rowPercent and colPercent",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (row/col percentage of available space)",
+      "scenario": "percent-pos"
+    },
+    {
+      "line": 382,
+      "title": "rowPercent 0 should position at top",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (row percentage 0)",
+      "scenario": "percent-pos"
+    },
+    {
+      "line": 397,
+      "title": "rowPercent 100 should position at bottom",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (row percentage 100)",
+      "scenario": "percent-pos"
+    },
+    {
+      "line": 414,
+      "title": "should truncate overlay to maxHeight",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (maxHeight slice)",
+      "scenario": "maxheight"
+    },
+    {
+      "line": 434,
+      "title": "should truncate overlay to maxHeightPercent",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (maxHeight percentage of terminal rows)",
+      "scenario": "maxheight-percent"
+    },
+    {
+      "line": 455,
+      "title": "row and col should override anchor",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (explicit row/col in locate)",
+      "scenario": "absolute"
+    },
+    {
+      "line": 475,
+      "title": "should render multiple overlays with later ones on top",
+      "status": "verified",
+      "evidence": "src/extensions/custom_ui.rs::Views::apply (layers repainted in creation order)",
+      "scenario": "stacking"
+    },
+    {
+      "line": 500,
+      "title": "should handle overlays at different positions without interference",
+      "status": "verified",
+      "evidence": "src/extensions/custom_ui.rs::Views::apply (independent layer bounds)",
+      "scenario": "positions"
+    },
+    {
+      "line": 524,
+      "title": "should properly hide overlays in stack order",
+      "status": "verified",
+      "evidence": "src/extensions/custom-ui.mjs::show (handle.hide) and src/extensions/custom_ui.rs::Views::apply",
+      "scenario": "stacking"
+    },
+    {
+      "line": 558,
+      "title": "hideOverlay() leaves the cursor visible",
+      "status": "ts-only",
+      "evidence": "src/terminal.rs::Terminal::leave",
+      "reason": "TuiBase.stop() followed by TuiBase.hideOverlay() is not reachable from the extension host, and the port has no TuiMainScreen stop lifecycle that owns overlay removal. Cursor restore happens when the dialog terminal leaves (src/terminal.rs::Terminal::leave always writes \\x1b[?25h), so the suite's stop-then-hideOverlay ordering cannot be reproduced; parity is not claimed."
+    },
+    {
+      "line": 570,
+      "title": "overlay handle hide() leaves the cursor visible",
+      "status": "ts-only",
+      "evidence": "src/terminal.rs::Terminal::leave",
+      "reason": "OverlayHandle.hide() after TuiBase.stop() is not reachable from the extension host: an extension handle can hide an overlay only while its command owns the terminal, and the port has no stop() lifecycle for the main screen. The observable end state (cursor visible when the dialog closes) is implemented by src/terminal.rs::Terminal::leave, but the ordered stop/hide sequence under test has no Rust equivalent; parity is not claimed."
+    }
+  ]
+}

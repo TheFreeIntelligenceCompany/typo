@@ -516,6 +516,12 @@ enum ModelSource<'a> {
 }
 
 impl Connection {
+    /// Pi's warning check: Anthropic OAuth, or an API key issued for
+    /// subscription/extra-usage auth (`sk-ant-oat...`).
+    pub fn anthropic_subscription_auth(&self) -> bool {
+        self.provider == "anthropic" && (self.oauth.is_some() || self.key.starts_with("sk-ant-oat"))
+    }
+
     pub fn load(
         provider: &str,
         model: &str,

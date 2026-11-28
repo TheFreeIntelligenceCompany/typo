@@ -6,6 +6,7 @@ mod azure;
 mod bedrock;
 #[cfg(any(unix, windows))]
 mod bug_report;
+mod cache_stats;
 mod cache_warmer;
 mod catalog;
 mod chat_reasoning;

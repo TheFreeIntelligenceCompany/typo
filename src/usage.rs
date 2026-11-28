@@ -36,22 +36,25 @@ pub struct Report {
     pub misses: usize,
 }
 impl Report {
-    pub fn from_entries(entries: &[Value], cache_read_price: impl Fn(&Value) -> f64) -> Self {
+    pub fn from_entries(entries: &[Value], cache_read_price: impl Fn(&str, &str) -> f64) -> Self {
         let mut report = Self::default();
         let mut indices = HashMap::new();
-        let mut previous_prompt = 0;
-        let mut reported_cache = false;
+        let mut history = crate::cache_stats::CacheHistory::default();
         for entry in entries {
             let message = &entry["message"];
             let assistant = entry["type"] == "message" && message["role"] == "assistant";
+            if assistant && let Some(miss) = history.miss(message, &cache_read_price) {
+                report.misses += 1;
+                report.missed_tokens = report.missed_tokens.saturating_add(miss.missed_tokens);
+                report.missed_cost += miss.missed_cost;
+            }
+            history.observe(entry);
             let (name, usage) = match entry["type"].as_str() {
                 Some("message") if assistant => (key(message, true), &message["usage"]),
                 Some("message") if message["role"] == "toolResult" => {
                     ("Tools/summaries".into(), &message["usage"])
                 }
                 Some("compaction" | "branch_summary") => {
-                    previous_prompt = 0;
-                    reported_cache = false;
                     ("Tools/summaries".into(), &entry["usage"])
                 }
                 Some("usage") => (key(entry, false), &entry["usage"]),
@@ -78,29 +81,7 @@ impl Report {
                 .saturating_add(prompt)
                 .saturating_add(token(usage, "output"));
             row.cost += cost(usage, "total");
-            if prompt == 0 {
-                continue;
-            }
-            if assistant {
-                reported_cache |= read > 0 || write > 0;
-                let missed = previous_prompt.min(prompt).saturating_sub(read);
-                if reported_cache && missed > 1024 {
-                    let paid_rate = (cost(usage, "input") + cost(usage, "cacheWrite"))
-                        / input.saturating_add(write).max(1) as f64;
-                    let read_rate = if read > 0 {
-                        cost(usage, "cacheRead") / read as f64
-                    } else {
-                        cache_read_price(message) / 1_000_000.
-                    };
-                    report.misses += 1;
-                    report.missed_tokens = report.missed_tokens.saturating_add(missed);
-                    report.missed_cost += missed as f64 * (paid_rate - read_rate).max(0.);
-                }
-                previous_prompt = prompt;
-            } else if entry["type"] == "usage" && entry["kind"] == "cache_warm" {
-                previous_prompt = prompt;
-                reported_cache = true;
-            }
+
         }
         report.models.retain(|r| r.tokens > 0 || r.cost > 0.);
         report.models.sort_by(|a, b| b.cost.total_cmp(&a.cost));
@@ -149,7 +130,7 @@ mod tests {
         entries.push(object! {"type":"compaction",usage:object!{input:3,cost:object!{total:0.1}}});
         entries.push(object!{"type":"message",message:object!{role:"toolResult",usage:object!{cacheWrite:5}}});
         entries.push(object! {"type":"usage",provider:"local",model:"a",usage:object!{output:5}});
-        let report = Report::from_entries(&entries, |_| 0.);
+        let report = Report::from_entries(&entries, |_, _| 0.);
         let rows = report
             .models
             .iter()
@@ -175,7 +156,7 @@ mod tests {
             turn("b", 0, 0, 0.),
             turn("b", 2000, 0, 0.02),
         ];
-        let r = Report::from_entries(&entries, |_| 2.);
+        let r = Report::from_entries(&entries, |_, _| 2.);
         assert_eq!((r.misses, r.missed_tokens), (2, 3600));
         assert!((r.missed_cost - 3600. * 0.000008).abs() < 1e-12);
     }

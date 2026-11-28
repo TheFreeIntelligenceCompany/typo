@@ -2,8 +2,7 @@
 //!
 //! Labels, order, values, and defaults follow Pi 1.0.0's settings selector.
 //! Controls for features the native harness does not implement (Mermaid,
-//! cache-miss notices, changelog collapsing, install telemetry, warning
-//! toggles) still require native implementations.
+//! changelog collapsing, install telemetry) still require native implementations.
 mod theme;
 
 use super::{Agent, Error, Events};
@@ -193,6 +192,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "cache-miss-notices",
+        path: &["showCacheMissNotices"],
+        label: "Cache miss notices",
+        description: "Show transcript notices for cache costs and provider recovery diagnostics",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "quiet-startup",
         path: &["quietStartup"],
         label: "Quiet startup",
@@ -222,6 +229,14 @@ const SETTINGS: &[Setting] = &[
         label: "Tree filter mode",
         description: "Default filter when opening /tree",
         choices: Choices::Static(TREE_FILTER),
+        kind: Kind::Text,
+    },
+    Setting {
+        id: "warnings",
+        path: &["warnings"],
+        label: "Warnings",
+        description: "Enable or disable individual warnings",
+        choices: Choices::Submenu,
         kind: Kind::Text,
     },
     Setting {
@@ -312,6 +327,8 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         .into(),
         "double-escape-action" => settings.double_escape_action.clone(),
         "tree-filter-mode" => settings.tree_filter_mode.clone(),
+        "cache-miss-notices" => settings.show_cache_miss_notices.to_string(),
+        "warnings" => "configure".into(),
         "model-thinking" => super::settings_thinking::summary(agent),
         "tui-mode" => if settings.fullscreen {
             "fullscreen"
@@ -363,12 +380,56 @@ impl SettingsHandler for Handler<'_> {
                 super::settings_thinking::show(self.agent, self.sink, term)?;
                 Ok(Some(value(self.agent, self.active[index])))
             }
+            "warnings" => {
+                warnings(self.agent, term)?;
+                Ok(None)
+            }
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;
                 result
             }
             _ => Ok(None),
+        }
+    }
+}
+
+fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
+    use crate::session_picker::clipped;
+    use crate::terminal::Key;
+    use std::io::Write;
+
+    // The open submenu holds its own value. Reopening it reloads the effective settings.
+    let mut enabled = agent.settings.warn_anthropic_extra_usage;
+    loop {
+        let rule = "─".repeat(term.width);
+        write!(term.output, "\x1b[H\x1b[2J{rule}\r\n")?;
+        for row in [
+            format!("→ Anthropic extra usage  {enabled}"),
+            String::new(),
+            "  Warn when Anthropic subscription auth may use paid extra usage".into(),
+            String::new(),
+            format!("  {}", term.selection_hint("change", false)),
+        ] {
+            writeln!(term.output, "{}\r", clipped(&row, term.width))?;
+        }
+        write!(term.output, "{rule}")?;
+        term.output.flush()?;
+        match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
+            Key::Enter | Key::Text(' ') => {
+                enabled = !enabled;
+                let saved = crate::resources::update_global_settings(|settings| {
+                    if !settings["warnings"].is_object() {
+                        settings["warnings"] = Value::new_object();
+                    }
+                    settings["warnings"]["anthropicExtraUsage"] = enabled.into();
+                    Ok(())
+                })?;
+                agent.settings.set_warn_anthropic_extra_usage_global(enabled);
+                agent.extension_commands().settings_changed(saved, &[&["warnings"]])?;
+            }
+            _ => {}
         }
     }
 }
@@ -464,6 +525,10 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 .reconcile(agent.settings.cache_warming_mode, false);
         }
         "hide-thinking" => agent.settings.hide_thinking = next == "true",
+            "cache-miss-notices" => {
+                agent.settings.set_cache_miss_notices_global(next == "true");
+                sink.set_cache_miss_notices(agent.settings.show_cache_miss_notices);
+            }
         "quiet-startup" => {
             agent.settings.quiet_startup = next.into();
             agent.settings.show_startup_details = agent.settings.verbose || next == "false";

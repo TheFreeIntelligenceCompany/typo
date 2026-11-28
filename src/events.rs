@@ -120,6 +120,7 @@ pub struct Events {
     transcript: Option<std::sync::Mutex<crate::interactive::transcript::Live>>,
     pub hide_thinking: bool,
     pub(crate) interrupt_key: String,
+    show_cache_miss_notices: std::sync::atomic::AtomicBool,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
     shutdown_requested: Arc<std::sync::atomic::AtomicBool>,
     draft: Arc<std::sync::Mutex<Draft>>,
@@ -144,6 +145,7 @@ impl Events {
             transcript: None,
             hide_thinking: false,
             interrupt_key: "escape".into(),
+            show_cache_miss_notices: Default::default(),
             transcript_display: Default::default(),
             shutdown_requested: Default::default(),
             draft: Default::default(),
@@ -170,16 +172,18 @@ impl Events {
             "print"
         }
     }
-    pub fn terminal(fullscreen: bool, hide_thinking: bool) -> Self {
+    pub fn terminal(fullscreen: bool, hide_thinking: bool, show_cache_miss_notices: bool) -> Self {
         Self {
             terminal: true,
             fullscreen,
             transcript: Some(Default::default()),
             hide_thinking,
+            show_cache_miss_notices: show_cache_miss_notices.into(),
             ..Self::new(false)
         }
     }
     pub fn set_transcript_renderers(&self, agent: &crate::agent::Agent) {
+        self.set_cache_miss_notices(agent.settings.show_cache_miss_notices);
         if let Some(live) = &self.transcript {
             let mut live = live.lock().unwrap();
             live.markdown = crate::interactive::markdown::Markdown::for_agent(agent);
@@ -187,6 +191,31 @@ impl Events {
             live.output_pad = agent.settings.output_pad;
             live.images = crate::interactive::transcript::Images::for_agent(agent);
         }
+    }
+    pub fn set_cache_miss_notices(&self, shown: bool) {
+        self.show_cache_miss_notices
+            .store(shown, std::sync::atomic::Ordering::Relaxed);
+        if let Some(live) = &self.transcript {
+            live.lock().unwrap().show_cache_miss_notices = shown;
+        }
+    }
+    /// Terminal-only transcript notice. Not persisted and never sent over RPC
+    /// or JSON mode, matching Pi's derived cache/warning notices.
+    pub fn notice(&self, painted: &str) -> Result<(), Error> {
+        if !self.terminal || painted.is_empty() {
+            return Ok(());
+        }
+        let _output = self.terminal_output.lock().unwrap();
+        let output = format!("\n{painted}\n");
+        #[cfg(any(unix, windows))]
+        crate::working_indicator::output(output.as_bytes())?;
+        #[cfg(not(any(unix, windows)))]
+        {
+            let mut out = io::stdout().lock();
+            out.write_all(output.as_bytes())?;
+            out.flush()?;
+        }
+        Ok(())
     }
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
@@ -313,17 +342,24 @@ impl Events {
                 return Ok(());
             }
             let mut output = Vec::new();
-            if let Some(renderer) = &self.transcript {
-                let display = self.transcript_display.lock().unwrap().clone();
-                renderer.lock().unwrap().render(
-                    &v,
-                    self.fullscreen,
-                    self.hide_thinking,
-                    &display,
-                    &mut output,
-                )?;
-            } else {
-                crate::interactive::render(&v, &mut output)?;
+            let skip = v["type"] == "entry_appended"
+                && crate::cache_warmer::entry_text(&v["entry"]).is_some()
+                && !self
+                    .show_cache_miss_notices
+                    .load(std::sync::atomic::Ordering::Relaxed);
+            if !skip {
+                if let Some(renderer) = &self.transcript {
+                    let display = self.transcript_display.lock().unwrap().clone();
+                    renderer.lock().unwrap().render(
+                        &v,
+                        self.fullscreen,
+                        self.hide_thinking,
+                        &display,
+                        &mut output,
+                    )?;
+                } else {
+                    crate::interactive::render(&v, &mut output)?;
+                }
             }
             #[cfg(any(unix, windows))]
             crate::working_indicator::output(&output)?;

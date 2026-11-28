@@ -210,6 +210,8 @@ pub struct Agent {
     pub connection: Option<Connection>,
     pub scope: Vec<crate::model_scope::ScopedModel>,
     pub(crate) footer_provider_count: usize,
+    pub(crate) anthropic_warning: Option<String>,
+    pub(crate) anthropic_warning_at: Option<usize>,
     pub settings: AgentSettings,
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
@@ -250,6 +252,10 @@ pub struct AgentSettings {
     #[cfg(any(unix, windows))]
     pub editor_padding_x: usize,
     pub hide_thinking: bool,
+    pub show_cache_miss_notices: bool,
+    cache_miss_notices_project: Option<bool>,
+    pub warn_anthropic_extra_usage: bool,
+    warn_anthropic_extra_usage_project: Option<bool>,
     pub output_pad: usize,
     pub show_images: bool,
     pub image_width_cells: usize,
@@ -308,6 +314,16 @@ impl AgentSettings {
             .as_f64()
             .filter(|value| value.is_finite())
             .map_or(60, |value| value.max(1.0).floor() as usize);
+        let cache_miss_notices_global = resources.user_settings["showCacheMissNotices"]
+            .as_bool()
+            .unwrap_or(false);
+        let cache_miss_notices_project = resources.project_settings["showCacheMissNotices"].as_bool();
+        let warn_anthropic_extra_usage_global = resources.user_settings["warnings"]
+            ["anthropicExtraUsage"]
+            .as_bool()
+            .unwrap_or(true);
+        let warn_anthropic_extra_usage_project =
+            resources.project_settings["warnings"]["anthropicExtraUsage"].as_bool();
         Ok(Self {
             shell: crate::shell::Settings::load(resources),
             verbose: args.verbose,
@@ -386,6 +402,11 @@ impl AgentSettings {
                 .as_bool()
                 .unwrap_or_else(|| env_flag("PI_CLEAR_ON_SHRINK")),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
+            show_cache_miss_notices: cache_miss_notices_project.unwrap_or(cache_miss_notices_global),
+            cache_miss_notices_project,
+            warn_anthropic_extra_usage: warn_anthropic_extra_usage_project
+                .unwrap_or(warn_anthropic_extra_usage_global),
+            warn_anthropic_extra_usage_project,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
             image_width_cells,
@@ -426,6 +447,16 @@ impl AgentSettings {
             ),
             compaction: crate::compaction::Settings(resources.setting("compaction").clone()),
         })
+    }
+
+    pub(crate) fn set_cache_miss_notices_global(&mut self, shown: bool) {
+        self.show_cache_miss_notices = self.cache_miss_notices_project.unwrap_or(shown);
+    }
+
+    pub(crate) fn set_warn_anthropic_extra_usage_global(&mut self, enabled: bool) {
+        self.warn_anthropic_extra_usage = self
+            .warn_anthropic_extra_usage_project
+            .unwrap_or(enabled);
     }
 }
 
@@ -696,6 +727,9 @@ fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
     }
 }
 
+const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str =
+    "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -914,6 +948,8 @@ impl Agent {
             connection,
             scope,
             footer_provider_count: 0,
+            anthropic_warning: None,
+            anthropic_warning_at: None,
             cache_warmer: Default::default(),
             settings: AgentSettings::load(&resources, args)?,
             messages,
@@ -1552,6 +1588,71 @@ impl Agent {
                 crate::catalog::login_help()
             )
             .into()
+        })
+    }
+    /// Reference `maybeWarnAboutAnthropicSubscriptionAuth`: once per process,
+    /// only for Anthropic subscription/OAuth credentials.
+    pub(crate) fn maybe_warn_anthropic_subscription_auth(&mut self) -> bool {
+        if !self.settings.warn_anthropic_extra_usage || self.anthropic_warning.is_some() {
+            return false;
+        }
+        if !self
+            .connection
+            .as_ref()
+            .is_some_and(Connection::anthropic_subscription_auth)
+        {
+            return false;
+        }
+        self.anthropic_warning_at = Some(
+            self.session
+                .as_ref()
+                .map_or(0, |session| session.branch_entries().count()),
+        );
+        self.anthropic_warning = Some(ANTHROPIC_SUBSCRIPTION_AUTH_WARNING.into());
+        true
+    }
+    pub(crate) fn warn_anthropic_extra_usage(
+        &mut self,
+        sink: &crate::events::Events,
+    ) -> Result<(), Error> {
+        if self.maybe_warn_anthropic_subscription_auth() {
+            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+            let text = format!(
+                "Warning: {}",
+                self.anthropic_warning.as_deref().unwrap_or_default()
+            );
+            sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
+        }
+        Ok(())
+    }
+    pub(crate) fn model_cache_read_price(&self, provider: &str, model: &str) -> f64 {
+        if let Some(connection) = &self.connection
+            && connection.provider == provider
+            && connection.model == model
+        {
+            return connection.descriptor["cost"]["cacheRead"]
+                .as_f64()
+                .unwrap_or(0.);
+        }
+        crate::catalog::script_models("chat", Some(provider), Some(model), false, &self.prompt_resources.providers)
+            .ok()
+            .and_then(|mut matches| matches.pop())
+            .and_then(|candidate| candidate["cost"]["cacheRead"].as_f64())
+            .unwrap_or(0.)
+    }
+    pub(crate) fn detect_cache_miss(&self, message: &Value) -> Option<crate::cache_stats::CacheMiss> {
+        let entries = &self.session.as_ref()?.transcript;
+        crate::cache_stats::detect(entries, message, |provider, model| {
+            self.model_cache_read_price(provider, model)
+        })
+    }
+    pub(crate) fn collect_cache_misses(
+        &self,
+    ) -> std::collections::HashMap<*const Value, crate::cache_stats::CacheMiss> {
+        self.session.as_ref().map_or_else(Default::default, |session| {
+            crate::cache_stats::collect(&session.transcript, |provider, model| {
+                self.model_cache_read_price(provider, model)
+            })
         })
     }
     fn context_window(&self) -> Option<u64> {
@@ -6643,6 +6744,14 @@ impl Agent {
             self.publish_cache_warms(sink)?;
             self.cache_warmer
                 .tokens(crate::cache_warmer::prompt_tokens(&assistant["usage"]));
+            if sink.mode() == "tui" && self.settings.show_cache_miss_notices
+                && !matches!(assistant["stopReason"].as_str(), Some("aborted" | "error"))
+                && let Some(miss) = self.detect_cache_miss(&assistant)
+                && let Some(text) = crate::cache_stats::notice(&miss)
+            {
+                let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
+            }
             self.record(&assistant, sink)?;
             new_messages.push(assistant.clone())?;
             if transport_failed && matches!(stop, "aborted" | "error") {

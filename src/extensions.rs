@@ -659,6 +659,12 @@ eval(source.toString('utf8'));"#,
                     provider_updates.replace_virtual_models(frame["virtualModels"].clone());
                     continue;
                 }
+                if frame["mcpRegistrationError"]["type"] == "extension_error" {
+                    // Idle extension callbacks have no request route. RPC's frame
+                    // writer serializes their diagnostics with normal responses.
+                    let _ = crate::rpc::write(frame.remove("mcpRegistrationError"));
+                    continue;
+                }
                 if frame["mcpServers"].is_array() {
                     *server_updates.lock().unwrap() = Some(frame["mcpServers"].clone());
                     continue;
@@ -2102,6 +2108,7 @@ impl Extensions {
             .collect::<Vec<_>>();
         let mut request = object! {
             op:"initialize",scopedModels:scoped_models,paths:paths,resourceCommands:commands,
+            builtinMcp:resources.builtin_extension_enabled("builtin:mcp"),
             namespaceBuiltinLlama:args.mode.as_deref() == Some("rpc") && resources.providers().llama
         };
         request["componentBindings"] =

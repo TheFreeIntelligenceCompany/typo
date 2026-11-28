@@ -1912,7 +1912,7 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts`:
 - L163 `adds the listening port to a callback URL without one` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 - L175 `uses credentials from pi mcp login on the next turn` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 
-| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 15/0/0/0/21 |
+| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 17/0/0/0/19 |
 
 Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
 
@@ -1947,8 +1947,8 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
 - L866 `finds nothing to load when every matching tool is already declared` → **REVIEWED** src/mcp/registry.rs::search ignores already-declared direct tools
 - L909 `connects servers registered while extensions load` → **UNVERIFIED** —
 - L920 `connects and disconnects servers registered during the session` → **UNVERIFIED** —
-- L956 `rejects names another extension registered` → **UNVERIFIED** —
-- L982 `reports registered servers when no extension connects them` → **UNVERIFIED** —
+- L956 `rejects names another extension registered` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::reject_names compares both exceptions and the owner path
+- L982 `reports registered servers when no extension connects them` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::orphan compares the complete registration error once in each CLI
 - L1053 `declares tools tool_search loaded again on resume once their server connects` → **UNVERIFIED** —
 - L1095 `does not activate restored tools that register after the next prompt starts` → **UNVERIFIED** —
 - L1110 `declares tools tool_search loaded again after /reload` → **UNVERIFIED** —
@@ -5380,10 +5380,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1157
+- REVIEWED: 1159
 - RUST: 1
 - DIFF: 235
 - TS-ONLY: 37
-- UNVERIFIED: 3614
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3887 entries)
+- UNVERIFIED: 3612
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3885 entries)
 

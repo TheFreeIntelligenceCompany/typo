@@ -61,15 +61,15 @@ export default function extension(pi) {
 """)
 PLUGIN_REJECT_A = plugin("plugin_reject_a.mjs", """
 export default function extension(pi) {
-  pi.registerMcpServer("taken", {url: "http://x.invalid"});
-  pi.registerMcpServer("taken", {url: "http://y.invalid"});
-  pi.registerMcpServer("my-server", {url: "http://x.invalid"});
+  pi.registerMcpServer("taken", {url: process.env.MCP_FIXTURE_URL + "/x"});
+  pi.registerMcpServer("taken", {url: process.env.MCP_FIXTURE_URL + "/y"});
+  pi.registerMcpServer("my-server", {url: process.env.MCP_FIXTURE_URL + "/x"});
 }
 """)
 PLUGIN_REJECT_B = plugin("plugin_reject_b.mjs", """
 export default function extension(pi) {
   for (const name of ["taken", "my_server"]) {
-    try { pi.registerMcpServer(name, {url: "http://z.invalid"}); }
+    try { pi.registerMcpServer(name, {url: process.env.MCP_FIXTURE_URL + "/z"}); }
     catch (error) { console.error(String(error)); }
   }
 }
@@ -77,12 +77,12 @@ export default function extension(pi) {
 PLUGIN_ORPHAN = plugin("plugin_orphan.mjs", """
 export default function extension(pi) {
   pi.registerCommand("mcp", {description: "replacement", handler: async () => {}});
-  pi.registerMcpServer("orphan", {url: "http://orphan.invalid"});
+  pi.registerMcpServer("orphan", {url: process.env.MCP_FIXTURE_URL + "/orphan"});
 }
 """)
 PLUGIN_CONFIG = plugin("plugin_config.mjs", """
 export default function extension(pi) {
-  pi.registerMcpServer(process.env.PLUGIN_NAME, {url: "http://plugin.invalid", exposure: "direct"});
+  pi.registerMcpServer(process.env.PLUGIN_NAME, {url: process.env.MCP_FIXTURE_URL + "/plugin", exposure: "direct"});
 }
 """)
 PLUGIN_ACTIVATE = plugin("plugin_activate.mjs", """
@@ -139,6 +139,9 @@ def run(binary, spec):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
+            if self.path.startswith("/unavailable/"):
+                self.send_error(404)
+                return
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(request)
             calls = spec["requests"][len(requests) - 1] if len(requests) <= len(spec["requests"]) else []
@@ -187,6 +190,7 @@ def run(binary, spec):
             env.update(MCP_PHASE=str(phase), MCP_PHASE_STEPS=",".join(spec["phase_steps"]))
         if spec["turn_delay"] is not None:
             env["MCP_TURN_DELAY"] = str(spec["turn_delay"])
+        env["MCP_FIXTURE_URL"] = f"http://127.0.0.1:{server.server_port}/unavailable"
         env.update(spec["env_extra"])
         argv = [binary, "--mode", "json", "--provider", "local", "--model", "test", "--no-session"]
         if spec["nbt"]:
@@ -769,10 +773,10 @@ def reject_names():
     spec = scenario("reject-names", "direct", extensions=(OBSERVE, PLUGIN_REJECT_A, PLUGIN_REJECT_B),
                     configured=False, settings={"defaultTools": []}, requests=((),))
     pi, rust = pair("reject_names", spec)
-    ok = ('MCP server "taken" is already registered by extension' in rust["stderr"]
-          and 'MCP server "my_server" conflicts with registered server "my-server"' in rust["stderr"])
-    return ("verified" if ok else "divergent",
-            "src/extensions/host.cjs::registerMcpServer duplicate and -/_ conflict diagnostics")
+    expected = [f'Error: MCP server "taken" is already registered by extension "{PLUGIN_REJECT_A}"',
+                'Error: MCP server "my_server" conflicts with registered server "my-server"']
+    ok = all([line for line in o["stderr"].splitlines() if line.startswith("Error: MCP server")] == expected for o in (pi,rust))
+    return ("verified" if ok else "divergent", "tests/reference/agent-session-mcp-suite.py::reject_names compares both exceptions and the owner path")
 
 
 @check("orphan")
@@ -780,10 +784,9 @@ def orphan():
     spec = scenario("orphan", "direct", extensions=(OBSERVE, PLUGIN_ORPHAN), configured=False,
                     settings={"defaultTools": []}, requests=((),))
     pi, rust = pair("orphan", spec)
-    ok = 'MCP server "orphan" is registered, but no loaded extension' in rust["stderr"]
-    stderr = rust["stderr"][-500:].replace(str(PLUGINS.name), "<plugins>")
-    return ("verified" if ok else "divergent",
-            f"src/extensions/host.cjs::registerMcpServer has no unhandled-server report; Pi: ...no loaded extension..., Rust stderr {stderr!r}")
+    message = f'Extension error ({PLUGIN_ORPHAN}): MCP server "orphan" is registered, but no loaded extension connects MCP servers; another extension may have replaced the built-in MCP support'
+    ok = all([line for line in o["stderr"].splitlines() if line.startswith("Extension error (")] == [message] for o in (pi,rust))
+    return ("verified" if ok else "divergent", "tests/reference/agent-session-mcp-suite.py::orphan compares the complete registration error once in each CLI")
 
 
 @check("resume")
@@ -884,6 +887,7 @@ def main():
         assert len(oracle["testResults"]) == 1 and pathlib.Path(oracle["testResults"][0]["name"]).resolve() == suite
         assert sorted(e["title"] for e in oracle["testResults"][0]["assertionResults"]) == sorted(c[1] for c in CASES)
         assert oracle["numPassedTests"] == len(CASES) == 44 and not oracle["numPendingTests"] and not oracle["numTodoTests"]
+    subprocess.run([sys.executable,HERE/"mcp-unhandled.py",PI,RUST],check=True)
     check_script_catalog()
     rows, results = [], {}
     pending = {
@@ -893,7 +897,6 @@ def main():
         "slow_description":"The fixture does not yet witness a description before the connection completes.",
         "ext_server":"The upstream case also observes the registered server scope through the MCP connection callback.",
         "late_server":"Reachability changes on unregister, but connection callbacks and active tools require separate checks.",
-        "reject_names":"Both diagnostics appear, but the fixture does not yet compare the full errors and source paths.",
         "withdraw_direct":"The prompt-boundary observations do not establish immediate withdrawal and restoration after each notification.",
         "config_prefer":"Wire calls select the configured server. The upstream case additionally asserts the complete connection callback list.",
     }

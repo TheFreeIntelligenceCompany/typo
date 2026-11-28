@@ -1630,8 +1630,6 @@ packages/coding-agent/test/suite/agent-session-mcp.test.ts:760 :: holds the firs
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:822 :: activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:909 :: connects servers registered while extensions load
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:920 :: connects and disconnects servers registered during the session
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:956 :: rejects names another extension registered
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:982 :: reports registered servers when no extension connects them
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:1053 :: declares tools tool_search loaded again on resume once their server connects
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:1095 :: does not activate restored tools that register after the next prompt starts
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:1110 :: declares tools tool_search loaded again after /reload

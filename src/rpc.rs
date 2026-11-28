@@ -183,7 +183,7 @@ impl Queues {
     }
 }
 
-fn write(value: Value) -> Result<(), Error> {
+pub(crate) fn write(value: Value) -> Result<(), Error> {
     let mut out = output::frame();
     value.write(&mut *out)?;
     out.write_all(b"\n")?;

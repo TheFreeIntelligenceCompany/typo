@@ -1069,6 +1069,19 @@ const workspace = process.cwd();
 let modulesInstalled = false;
 
 const mcpServers = new Map();
+const reportedMcpServers = new Set();
+let hasMcpConnector = false;
+let boundMcpMode;
+function reportUnhandledMcpServers(ctx, update) {
+    if (hasMcpConnector) return;
+    for (const server of mcpServers.values()) {
+        if (reportedMcpServers.has(server.name)) continue;
+        reportedMcpServers.add(server.name);
+        reportError(server.extensionPath, "register_mcp_server",
+            'MCP server "' + server.name + '" is registered, but no loaded extension connects MCP servers; another extension may have replaced the built-in MCP support',
+            ctx, update);
+    }
+}
 const providers = new Map();
 // The native object follows the same registration, rollback and reload as its
 // serializable config. Symbols are omitted from provider metadata sent to Rust.
@@ -2021,6 +2034,11 @@ function mcpServerApi(path, local) {
         const servers = structuredClone([...mcpServers.values()]);
         write(JSON.stringify({mcpServers:servers}) + "\n");
         const active = extensionContext.getStore();
+        if (active?.ctx && controllers.has(active.requestId)) {
+            reportUnhandledMcpServers(active.ctx, active.update);
+        } else if (boundMcpMode) {
+            reportUnhandledMcpServers({mode:boundMcpMode}, event => write(JSON.stringify({mcpRegistrationError:event}) + "\n"));
+        }
         if (active?.ctx && runtimeState) {
             void (async () => {
                 for (const {path,handler} of hooks.get("mcp_servers_change") ?? []) {
@@ -2152,6 +2170,8 @@ async function initialize(request) {
     markdownTransformers.length = 0;
     activeExtensions = new Set(request.paths.map(info=>info.path));
     mcpServers.clear();
+    reportedMcpServers.clear();
+    boundMcpMode = undefined;
     const previousRefreshableProviders = new Map([...providers].filter(([,config]) => config.refreshModels));
     const previousRefreshedModels = new Map(refreshedProviderModels);
     const previousPendingRefreshes = new Set(pendingProviderRefreshes);
@@ -2425,7 +2445,10 @@ async function initialize(request) {
     publishVirtualModels();
     const renderers=[...tools.values()].filter(t=>typeof t.renderCall==="function" || typeof t.renderResult==="function").map(t=>t.name);
     const mcpReplacement = registeredCommands.find(command => command.name === "mcp")?.sourceInfo.path;
-    return {transformsMarkdown:markdownTransformers.length > 0, messageRenderers:[...messageRenderers.keys()], entryRenderers:[...entryRenderers.keys()], loadedExtensions:reportExtensions,mcpServers:[...mcpServers.values()], mcpReplacement, llamaCommand, renderers, functions, commands:listed, shortcuts:[...shortcuts].map(([key,s]) => ({key, description:s.description ?? s.path})), events:[...hooks.keys()], flags, errors};
+    hasMcpConnector = (request.builtinMcp && !mcpReplacement) || hooks.has("mcp_servers_change");
+    const subscribedEvents = new Set(hooks.keys());
+    if (!hasMcpConnector) subscribedEvents.add("session_start");
+    return {transformsMarkdown:markdownTransformers.length > 0, messageRenderers:[...messageRenderers.keys()], entryRenderers:[...entryRenderers.keys()], loadedExtensions:reportExtensions,mcpServers:[...mcpServers.values()], mcpReplacement, llamaCommand, renderers, functions, commands:listed, shortcuts:[...shortcuts].map(([key,s]) => ({key, description:s.description ?? s.path})), events:[...subscribedEvents], flags, errors};
 }
 
 function promptSkillList(skills, selected) {
@@ -3611,6 +3634,10 @@ async function handle(request) {
                     catch (err) {
                         reportError(path,event.type,err,ctx,update);
                     }
+                }
+                if (event.type === "session_start") {
+                    boundMcpMode = ctx.mode;
+                    reportUnhandledMcpServers(ctx, update);
                 }
                 const promptRejections = extensionContext.getStore().promptRejections;
                 if (promptRejections) await Promise.all(promptRejections);

@@ -771,7 +771,7 @@ impl Registry {
         let builtin_enabled = extension("builtin:mcp");
         if builtin_enabled && let Some(path) = replacement {
             eprintln!(
-                "Warning: Extension {path} registers /mcp, replacing the built-in MCP extension."
+                "Warning: Extension package \"builtin:mcp\": Extension {path} registers command `/mcp`, so built-in extension `mcp` was not loaded. To use `mcp`, run `pi config` and make sure it is enabled under Built-in extensions, then disable or remove the existing extension. We recommend only having one or the other loaded at a time."
             );
         }
         let mut auto = None;

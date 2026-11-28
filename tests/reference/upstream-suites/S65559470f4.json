@@ -1,0 +1,747 @@
+{
+  "suite": "packages/tui/test/input.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-input-sdk.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/tui-input-sdk.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "seconds": 8.5,
+  "surface": "public new Input() from @earendil-works/pi-tui",
+  "production_path": "src/extensions/render-components.mjs::Input (ported packages/tui/src/components/input.ts) with vendor/pi-tui/text.mjs, vendor/pi-tui/keys.mjs and the host shared keybinding manager",
+  "oracle": {
+    "tests": 36,
+    "pass": 36,
+    "fail": 0,
+    "skipped": 0
+  },
+  "summary": {
+    "publicInputCases": 36,
+    "verified": 36,
+    "divergent": 0,
+    "customizedKeyCases": 17,
+    "extraProbes": 3,
+    "comparisons": 112,
+    "dialogValueCases": 33,
+    "dialogValueComparisons": 340
+  },
+  "dependencies": {
+    "component": "src/extensions/render-components.mjs::Input",
+    "kill-ring": "src/extensions/render-components.mjs::KillRing + Input.deleteWordBackwards/deleteWordForward/deleteToLineStart/deleteToLineEnd/yank/yankPop",
+    "undo": "src/extensions/render-components.mjs::UndoStack + Input.pushUndo/undo",
+    "word-navigation": "src/extensions/render-components.mjs::findWordBackward/findWordForward",
+    "render": "src/extensions/render-components.mjs::Input.render + vendor/pi-tui/text.mjs::visibleWidth/sliceByColumn/truncateToWidth",
+    "key-decoding": "vendor/pi-tui/keys.mjs::matchesKey/decodeKittyPrintable",
+    "keybindings": "src/extensions/custom-ui.mjs::createKeybindings via globalThis[Symbol.for('pi-port.select-keybindings')]",
+    "paste": "src/extensions/render-components.mjs::Input.handleInput/handlePaste"
+  },
+  "bundle": {
+    "renderComponentsBytes": 44313,
+    "deltaBytes": 15171,
+    "standaloneDeflatedBytes": 9927,
+    "standaloneDeflatedDeltaBytes": 2980,
+    "baseline": "main:src/extensions/render-components.mjs"
+  },
+  "cases": [
+    {
+      "title": "submits value including backslash on Enter",
+      "line": 7,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "inserts backslash as regular character",
+      "line": 28,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "supports a custom prompt and styled placeholder",
+      "line": 38,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "does not overflow with wide CJK and fullwidth text",
+      "line": 55,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "keeps the cursor visible when horizontally scrolling wide text",
+      "line": 88,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it",
+      "line": 104,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Ctrl+W preserves ASCII punctuation boundaries",
+      "line": 120,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Ctrl+W handles Unicode word boundaries",
+      "line": 134,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Ctrl+U saves deleted text to kill ring",
+      "line": 154,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Ctrl+K saves deleted text to kill ring",
+      "line": 169,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Ctrl+Y does nothing when kill ring is empty",
+      "line": 182,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Alt+Y cycles through kill ring after Ctrl+Y",
+      "line": 191,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Alt+Y does nothing if not preceded by yank",
+      "line": 220,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Alt+Y does nothing if kill ring has one entry",
+      "line": 237,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "consecutive Ctrl+W accumulates into one kill ring entry",
+      "line": 251,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "non-delete actions break kill accumulation",
+      "line": 266,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "non-yank actions break Alt+Y chain",
+      "line": 287,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "kill ring rotation persists after cycling",
+      "line": 308,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "backward deletions prepend, forward deletions append during accumulation",
+      "line": 335,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Alt+D deletes word forward and saves to kill ring",
+      "line": 350,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Alt+D preserves ASCII punctuation boundaries",
+      "line": 367,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "Alt+D handles Unicode word boundaries",
+      "line": 380,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "handles yank in middle of text",
+      "line": 400,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "handles yank-pop in middle of text",
+      "line": 415,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "does nothing when undo stack is empty",
+      "line": 440,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "coalesces consecutive word characters into one undo unit",
+      "line": 447,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes spaces one at a time",
+      "line": 472,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes backspace",
+      "line": 494,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes forward delete",
+      "line": 509,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes Ctrl+W (delete word backward)",
+      "line": 526,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes Ctrl+K (delete to line end)",
+      "line": 549,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes Ctrl+U (delete to line start)",
+      "line": 573,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes yank",
+      "line": 597,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes paste atomically",
+      "line": 614,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "undoes Alt+D (delete word forward)",
+      "line": 630,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    },
+    {
+      "title": "cursor movement starts new undo unit",
+      "line": 643,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::public Input"
+    }
+  ],
+  "customizedKeyCases": [
+    {
+      "title": "custom key: custom submit",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cancel",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom undo",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom delete char backward",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom delete char forward",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom delete word backward",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom delete word forward",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom delete to line start",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom delete to line end",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom yank",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom yank-pop",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cursor left",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cursor right",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cursor line start",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cursor line end",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cursor word left",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "custom key: custom cursor word right",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    }
+  ],
+  "extraProbes": [
+    {
+      "title": "extra: Kitty printable CSI-u inserts text",
+      "dependencies": [
+        "component",
+        "key-decoding"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "extra: bracketed paste is buffered across chunks",
+      "dependencies": [
+        "component",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    },
+    {
+      "title": "extra: focused empty input renders the cursor marker",
+      "dependencies": [
+        "component",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-input-sdk.py::extended probe"
+    }
+  ],
+  "dialogEvidence": {
+    "status": "verified",
+    "modes": [
+      "regular",
+      "fullscreen"
+    ],
+    "valueCases": 33,
+    "renderOnlyCases": 3,
+    "probes": 85,
+    "caseComparisons": 132,
+    "valueComparisons": 340,
+    "evidence": "tests/reference/run-tui-input-suite.py"
+  },
+  "notes": [
+    "The oracle is the unmodified pinned suite: node --test --test-reporter=tap reports 36 literal cases, all passing with no skips or todo entries.",
+    "All 36 cases are replayed unchanged except for import specifiers; new Input() is the public class exported by the host's @earendil-works/pi-tui module.",
+    "The component is a line-for-line port of packages/tui/src/components/input.ts. KillRing, UndoStack and word navigation are private helpers in the same module; width and key helpers reuse the existing vendor/pi-tui/text.mjs and vendor/pi-tui/keys.mjs.",
+    "Input reads the host's shared keybinding manager installed at globalThis[Symbol.for('pi-port.select-keybindings')]. 17 customized-key probes override submit, cancel and every editor action, proving no control bytes are hardcoded.",
+    "Three extra probes cover Kitty CSI-u printable input, buffered bracketed paste across chunks, and the focus cursor marker.",
+    "Dialog evidence is supplemental: the prior ctx.ui.input probe set is replayed through the native dialog entry point in regular and fullscreen modes. It is not used to claim the three Input.render cases; those are verified directly against public Input above.",
+    "Build with an isolated CARGO_TARGET_DIR=<queue>/target/DF49-public-input; a queue-wide shared target can contain a pi-port built from another worktree.",
+    "No edits to main; the runtime change and this evidence live only on the assignment branch."
+  ],
+  "generated_cases": []
+}

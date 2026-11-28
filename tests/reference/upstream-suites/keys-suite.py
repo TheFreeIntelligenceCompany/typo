@@ -505,9 +505,9 @@ MATRIX_NOTES = {
     ),
     "+": (
         "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, "
-        "before the binding lookup - the same normalisation Pi applies in parseKey - so a "
-        "`+` binding matches \\x1b[57413u; Pi's matchesKey compares the raw codepoint and "
-        "does not match"
+        "before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's "
+        "matchesKey reports false for that sequence even though parseKey returns '+', "
+        "because parseKeyId('+') splits the name on '+' and returns null for the empty key"
     ),
 }
 
@@ -523,6 +523,32 @@ def recorded_value(value):
     if value.get("kind") == "undefined":
         return None
     return value.get("value")
+
+
+def pty_sequence_values(pty: dict) -> dict:
+    """Derive each sequence's draft contribution from the aggregate PTY result.
+
+    The fixture frames the draft as ``x<seq1>y<seq2>y<seq3>y<seq4>y<ignored>z``.
+    Splitting the observed text on the ``y`` separators therefore recovers what
+    the production decoder actually contributed for each input, instead of
+    restating the expected values in the report.  A newline is the editor's
+    Newline action, not an observable ``decodePrintableKey`` return, so it is
+    left as ``None`` and the caller reports that assertion as blocked.
+    """
+    observed = pty.get("observed", "") if pty.get("ok") else ""
+    if not (observed.startswith("x") and observed.endswith("z")):
+        return {}
+    parts = observed[1:-1].split("y")
+    sequences = pty.get("sequences", [])
+    if len(parts) != len(sequences) + 1:
+        return {}
+    values = {}
+    for sequence, part in zip(sequences, parts):
+        values[sequence["sequence"]] = None if part == "\n" else part
+    ignored = pty.get("ignored")
+    if ignored:
+        values[ignored] = parts[-1] or None
+    return values
 
 
 def evaluate(
@@ -550,13 +576,7 @@ def evaluate(
     # The PTY fixture frames each sequence with `y`, so its aggregate draft
     # proves the printable value each upstream assertion expects.  The
     # non-printable inputs deliberately contribute no draft text.
-    pty_values = {
-        "\x1b[27;2;69~": "E",
-        "\x1b[27;2;196~": "\u00c4",
-        "\x1b[27;2;32~": " ",
-        "\x1b[27;2;13~": None,
-        "\x1b[27;6;69~": None,
-    }
+    pty_values = pty_sequence_values(pty)
     pty_actions = {
         "\x1b[27;2;69~": "Text('E')",
         "\x1b[27;2;196~": "Text('\u00c4')",
@@ -762,9 +782,12 @@ def evaluate(
             )
 
     self_check = []
+    release_guard = []
     for key, run in rust.items():
         for row in run["self_check"]:
             self_check.append({**row, "env": key})
+        for row in run.get("release_guard", []):
+            release_guard.append({**row, "env": key})
     return {
         "id": "S01758e1bda",
         "suite": SUITE,
@@ -778,6 +801,9 @@ def evaluate(
             "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; "
             "no Windows Terminal or Windows ConPTY process was exercised.",
             "Real-PTY decode evidence was collected on macOS arm64 only.",
+            "The port has no single-return parseKey; a parseKey row verifies that the "
+            "canonical name pinned Pi returns is bound and fires, and observed_names "
+            "records every alias Pi's matchesKey accepts for the same bytes.",
         ],
         "summary": {
             "cases": len(cases),
@@ -786,6 +812,11 @@ def evaluate(
             "matrix_rows": len(fixture["matrix"]["rows"]),
             "matrix_disagreements_kitty_inactive": len(findings),
             "binding_self_check_failures": len(self_check),
+            "release_guard_checked": len(release_guard),
+            "release_guard_armed": sum(
+                row.get("binding_fires_for_ignore", False) for row in release_guard
+            ),
+            "release_guard_failures": sum(not row["suppressed"] for row in release_guard),
             "upstream_tests": oracle_summary["tests"],
             "upstream_skipped": oracle_summary["skipped"],
             "upstream_failed": oracle_summary["fail"],
@@ -843,6 +874,7 @@ def evaluate(
         "timing_ms": {name: round(value, 1) for name, value in timings.items()},
         "matrix_findings_kitty_inactive": findings,
         "binding_self_check_failures": self_check,
+        "release_guard": release_guard,
         "public_replay": public,
         "pty_decode": pty,
         "cases": cases,
@@ -894,6 +926,11 @@ def main() -> int:
             "matrix disagreements (kitty inactive) {matrix_disagreements_kitty_inactive}".format(
                 ts_only=summary["ts-only"], **summary
             )
+        )
+        print(
+            "release guard: {release_guard_checked} checked, "
+            "{release_guard_armed} armed, "
+            "{release_guard_failures} failures".format(**summary)
         )
         if summary["binding_self_check_failures"]:
             print("binding self-check failures:", json.dumps(report["binding_self_check_failures"][:5]))

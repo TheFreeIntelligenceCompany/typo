@@ -9,7 +9,8 @@
  "pty_evidence": "tests/fixtures/key_decoding.py",
  "platform_notes": [
   "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; no Windows Terminal or Windows ConPTY process was exercised.",
-  "Real-PTY decode evidence was collected on macOS arm64 only."
+  "Real-PTY decode evidence was collected on macOS arm64 only.",
+  "The port has no single-return parseKey; a parseKey row verifies that the canonical name pinned Pi returns is bound and fires, and observed_names records every alias Pi's matchesKey accepts for the same bytes."
  ],
  "summary": {
   "cases": 60,
@@ -21,6 +22,9 @@
   "matrix_rows": 58140,
   "matrix_disagreements_kitty_inactive": 6,
   "binding_self_check_failures": 0,
+  "release_guard_checked": 3,
+  "release_guard_armed": 3,
+  "release_guard_failures": 0,
   "upstream_tests": 60,
   "upstream_skipped": 0,
   "upstream_failed": 0,
@@ -37,7 +41,7 @@
   "pass": 60,
   "fail": 0,
   "skipped": 0,
-  "duration_ms": 396.7
+  "duration_ms": 334.1
  },
  "rust_runs": {
   "base": {
@@ -45,7 +49,7 @@
    "wt_session": false,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 796.7,
+   "duration_ms": 66372.1,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   },
   "wt": {
@@ -53,7 +57,7 @@
    "wt_session": true,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 407.3,
+   "duration_ms": 471588.8,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   },
   "wt_ssh": {
@@ -61,16 +65,16 @@
    "wt_session": true,
    "ssh": true,
    "batches": 3,
-   "duration_ms": 441.2,
+   "duration_ms": 142080.4,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   }
  },
  "timing_ms": {
-  "oracle": 396.7,
-  "export": 229.0,
-  "public": 3843.3,
-  "rust": 1645.1,
-  "pty": 1184.0
+  "oracle": 334.1,
+  "export": 216.6,
+  "public": 4684.6,
+  "rust": 680041.4,
+  "pty": 3491.6
  },
  "matrix_findings_kitty_inactive": [
   {
@@ -79,7 +83,7 @@
    "name": "+",
    "pi": false,
    "port": true,
-   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup - the same normalisation Pi applies in parseKey - so a `+` binding matches \\x1b[57413u; Pi's matchesKey compares the raw codepoint and does not match"
+   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
   },
   {
    "env": "base",
@@ -95,7 +99,7 @@
    "name": "+",
    "pi": false,
    "port": true,
-   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup - the same normalisation Pi applies in parseKey - so a `+` binding matches \\x1b[57413u; Pi's matchesKey compares the raw codepoint and does not match"
+   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
   },
   {
    "env": "wt",
@@ -111,7 +115,7 @@
    "name": "+",
    "pi": false,
    "port": true,
-   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup - the same normalisation Pi applies in parseKey - so a `+` binding matches \\x1b[57413u; Pi's matchesKey compares the raw codepoint and does not match"
+   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
   },
   {
    "env": "wt_ssh",
@@ -123,6 +127,32 @@
   }
  ],
  "binding_self_check_failures": [],
+ "release_guard": [
+  {
+   "input": "\u001b[1089::99;5:3u",
+   "name": "ctrl+c",
+   "binding_fires_for_ignore": true,
+   "resolved": "Release",
+   "suppressed": true,
+   "env": "base"
+  },
+  {
+   "input": "\u001b[1089::99;5:3u",
+   "name": "ctrl+c",
+   "binding_fires_for_ignore": true,
+   "resolved": "Release",
+   "suppressed": true,
+   "env": "wt"
+  },
+  {
+   "input": "\u001b[1089::99;5:3u",
+   "name": "ctrl+c",
+   "binding_fires_for_ignore": true,
+   "resolved": "Release",
+   "suppressed": true,
+   "env": "wt_ssh"
+  }
+ ],
  "public_replay": {
   "Pi": {
    "@earendil-works/pi-tui": [
@@ -13270,7 +13300,7 @@
   "fragments_absent": true,
   "ok": true,
   "exit": 0,
-  "duration_ms": 1183.9884580112994,
+  "duration_ms": 3491.6335420275573,
   "evidence": "tests/fixtures/key_decoding.py (real PTY, production decoder)",
   "stdout": "",
   "stderr": ""

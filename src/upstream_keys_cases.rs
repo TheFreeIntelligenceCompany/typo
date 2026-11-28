@@ -12,8 +12,13 @@
 //! `Bindings::resolve(bytes, Key::Ignore)` reports whether a user binding for
 //! that name would fire. That covers `configured()` name lookup, `encodings()`
 //! and the CSI-u / modifyOtherKeys normalization inside `resolve`. The
-//! The `decodePrintableKey` helper is private to the renderer; it is covered by the real
+//! `decodePrintableKey` helper is private to the renderer; it is covered by the real
 //! PTY fixture (`tests/fixtures/key_decoding.py`) rather than this matrix.
+//!
+//! Kitty release events need both checks: `matchesKey` reports a name for them,
+//! but the production editor drops releases before bindings run. The matrix
+//! uses `Key::Ignore` to reproduce the helper answer, and `release_guard`
+//! separately proves that `resolve(..., Key::Release)` never fires a binding.
 //!
 //! The test is `#[ignore]`d and returns immediately unless both environment
 //! variables are set, so a plain `cargo test` never runs it.
@@ -130,6 +135,62 @@ fn upstream_keys_cases() {
         .collect();
     let groups = batches(&representable, &encodings, actions.len());
 
+    // Pi's matchesKey reports a name for Kitty release events, but its TUI
+    // drops releases before the focused component unless it opts in. The port
+    // mirrors that in `Bindings::resolve`: a `Key::Release` fallback must never
+    // be replaced by a configured binding. Record that production guard for
+    // every release input in the exported trace.
+    let release_inputs: Vec<&String> = inputs
+        .iter()
+        .filter(|input| {
+            crate::terminal::decode_escape_sequence(input.as_bytes(), Mode::InlineEditor)
+                == Key::Release
+        })
+        .collect();
+    // Bind the name Pi reports for the release input, so the guard is checked
+    // against a real configured binding rather than an empty config.  The
+    // `binding_fires_for_ignore` flag proves the generated binding is armed;
+    // `suppressed` then proves the production `Key::Release` fallback wins.
+    let release_name = fixture["cases"]
+        .members()
+        .flat_map(|case| case["calls"].members())
+        .find_map(|call| {
+            let input = call["args"][0].as_str()?;
+            let name = call["args"][1].as_str()?;
+            (call["fn"].as_str() == Some("matchesKey")
+                && release_inputs
+                    .iter()
+                    .any(|release| release.as_str() == input))
+            .then(|| name.to_owned())
+        })
+        .unwrap_or_else(|| "ctrl+c".to_owned());
+    let mut release_guard = json::JsonValue::new_array();
+    if let Some(action) = actions.first() {
+        let mut config = json::JsonValue::new_object();
+        config[*action] = release_name.as_str().into();
+        write_config(&agent, &config).expect("write release guard keybindings");
+        let bindings = Bindings::load(Mode::InlineEditor);
+        let target = action_keys[0];
+        for input in &release_inputs {
+            let ignore = bindings.resolve(input.as_bytes(), Key::Ignore);
+            let resolved = bindings.resolve(input.as_bytes(), Key::Release);
+            release_guard
+                .push(json::object! {
+                    input: input.as_str(),
+                    name: release_name.as_str(),
+                    binding_fires_for_ignore: ignore == target,
+                    resolved: if resolved == Key::Release {
+                        "Release"
+                    } else {
+                        "other"
+                    },
+                    suppressed: resolved == Key::Release,
+                })
+                .unwrap();
+        }
+    }
+    write_config(&agent, &json::JsonValue::new_object()).expect("reset keybindings");
+
     let mut fires = BTreeMap::<String, Vec<String>>::new();
     let mut self_check = json::JsonValue::new_array();
     for group in &groups {
@@ -190,6 +251,7 @@ fn upstream_keys_cases() {
         fires: fires_json,
         unsupported: unsupported_json,
         self_check: self_check,
+        release_guard: release_guard,
     };
     std::fs::write(&results_path, report.dump()).expect("write results");
     eprintln!(

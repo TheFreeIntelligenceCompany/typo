@@ -27,6 +27,7 @@ export default function(pi) {
         if (MULTI) pi.sendUserMessage("followup two", { deliverAs: "followUp" });
     });
     if (INPUT_MODE === "transform") pi.on("input", e => ({ action: "transform", text: e.text + " [input]" }));
+    if (INPUT_MODE === "pass") pi.on("input", () => ({ action: "continue" }));
     if (INPUT_MODE === "handled") pi.on("input", e => e.text.includes("followup") ? { action: "handled" } : undefined);
     pi.on("before_agent_start", async event => {
         appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
@@ -114,7 +115,7 @@ def run(binary, scenario, mode="rpc"):
     multi = scenario.startswith("multi"); delayed = ORIGINAL if scenario.endswith("delay-original") else F1 if scenario.endswith("delay-followup") else "none"
     if scenario in ("multi-original-wins", "multi-original-held"):
         delayed = "both"
-    input_mode = "transform" if scenario == "input-transform" else "handled" if scenario == "input-handled" else "none"
+    input_mode = "transform" if scenario == "input-transform" else "handled" if scenario == "input-handled" else "pass" if scenario == "input-pass" else "none"
     throw_for = F1 if scenario == "hook-error" else ""
     requests = []
     with tempfile.TemporaryDirectory() as d:
@@ -254,7 +255,7 @@ def run(binary, scenario, mode="rpc"):
                 release_turn.set()
                 server.shutdown(); t.join()
 
-SCENARIOS = [("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
+SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
              ("multi-original-held", "rpc"), ("multi-original-wins", "rpc"), ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
              ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),

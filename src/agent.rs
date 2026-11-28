@@ -5641,6 +5641,7 @@ impl Agent {
                                 request: sink.preflight_request.clone(),
                                 discarded: discarded.clone(),
                                 arbitrated: true,
+                                acknowledge_before_start: false,
                                 suppressed: Arc::new(AtomicBool::new(false)),
                             },
                         ))
@@ -5676,6 +5677,7 @@ impl Agent {
                 request: sink.preflight_request.clone(),
                 discarded: discarded.clone(),
                 arbitrated: false,
+                acknowledge_before_start: false,
                 suppressed: Arc::new(AtomicBool::new(false)),
             },
             sink.cancel.clone(),
@@ -5781,15 +5783,12 @@ impl Agent {
         let (Some(turns), Some(channel)) = (&sink.preflight_turns, &sink.channel) else {
             return None;
         };
-        if self.extensions.commands.intercepts_input {
-            return None;
-        }
         let multiple = {
             let mut queue = turns.lock().unwrap();
             let queue = queue.as_mut()?;
             if queue.len() <= 1 {
                 None
-            } else if queue.iter().all(|input| {
+            } else if !self.extensions.commands.intercepts_input && queue.iter().all(|input| {
                 matches!(
                     &input.input,
                     crate::rpc::StartedInput::ExtensionUser((_, _), false)
@@ -5815,6 +5814,27 @@ impl Agent {
                 _ => return None,
             }
         };
+        let mut followup = turns.lock().unwrap().as_mut()?.pop_front()?;
+        let (followup_text, followup_images) = if self.extensions.commands.intercepts_input {
+            match self.intercept_prompt(
+                (followup_text, followup_images),
+                "extension",
+                &Value::Null,
+                false,
+                sink,
+            ) {
+                Ok(Some(prompt)) => {
+                    // The nested turn must resume after the input hook. Replaying it
+                    // would transform the text and images a second time.
+                    followup.input = crate::rpc::StartedInput::User(prompt.clone(), false);
+                    prompt
+                }
+                Ok(None) => return None,
+                Err(error) => return Some(Err(error)),
+            }
+        } else {
+            (followup_text, followup_images)
+        };
         let followup_event = match self.before_agent_start_event(&followup_text, &followup_images) {
             Ok(event) => event,
             Err(error) => return Some(Err(error)),
@@ -5823,7 +5843,6 @@ impl Agent {
             Ok(context) => context,
             Err(error) => return Some(Err(error)),
         };
-        let followup = turns.lock().unwrap().as_mut()?.pop_front()?;
         let commands = self.extension_commands().clone();
         let (service_tx, service_rx) = std::sync::mpsc::channel::<HookService>();
         let (sent_tx, sent_rx) = std::sync::mpsc::channel::<()>();
@@ -5853,6 +5872,7 @@ impl Agent {
             request: sink.preflight_request.clone(),
             discarded: discarded.clone(),
             arbitrated: true,
+            acknowledge_before_start: !sink.preflight_turn && self.extensions.commands.intercepts_input,
             suppressed: Arc::new(AtomicBool::new(false)),
         };
         let (original_sent_tx, original_sent_rx) = std::sync::mpsc::channel::<()>();
@@ -6023,6 +6043,7 @@ impl Agent {
                     },
                     discarded: Default::default(),
                     arbitrated: true,
+                    acknowledge_before_start: false,
                     suppressed: Default::default(),
                 };
                 let ordered = crate::extensions::OrderedHookCompletion {
@@ -6169,7 +6190,8 @@ impl Agent {
             let Ok(value) = result else {
                 continue;
             };
-            if let crate::rpc::StartedInput::ExtensionUser((text, _), _) = &input.input {
+            if let crate::rpc::StartedInput::ExtensionUser((text, _), _)
+                | crate::rpc::StartedInput::User((text, _), _) = &input.input {
                 self.hook_stash = Some((text.clone(), value));
             }
             self.run_preflight_turn(input, sink)?;

@@ -58,6 +58,10 @@ def stdio():
                         "label": {"type": "string"}}}}]}})
         elif method == "tools/call":
             label = request["params"]["arguments"].get("label", "ok")
+            if label == "write-log":
+                for fields in ({"level": "warning", "logger": "db", "data": "slow\nquery"},
+                               {"level": "error", "data": {"code": 7}}):
+                    send({"method": "notifications/message", "params": fields})
             text = os.getcwd() if label == "cwd" else label
             send({"id": request["id"], "result": {
                 "content": [{"type": "text", "text": text}]}})

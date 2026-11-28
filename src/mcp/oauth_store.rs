@@ -15,6 +15,7 @@ fn has_state(value: &Value) -> bool {
 
 #[derive(Clone)]
 pub(super) struct Store {
+    name: String,
     dir: PathBuf,
     key: String,
     legacy: String,
@@ -22,11 +23,27 @@ pub(super) struct Store {
 impl Store {
     pub fn new(name: &str, url: &url::Url) -> Result<Self, Error> {
         Ok(Self {
+            name: name.to_owned(),
             dir: resources::agent_dir()?,
             key: format!("mcp__{}|{url}", name.replace('-', "_")),
             legacy: url.to_string(),
         })
     }
+    /// Resolve command and environment references only when OAuth settings are requested.
+    pub(super) fn resolve_settings(&self, settings: &Value) -> Result<Value, Error> {
+        let mut resolved = settings.clone();
+        if let Some(spec) = settings["clientSecret"].as_str() {
+            resolved["clientSecret"] = crate::connection::resolve_described(
+                spec,
+                &Value::Null,
+                false,
+                &format!("MCP server \"{}\" oauth.clientSecret", self.name),
+            )?
+            .into();
+        }
+        Ok(resolved)
+    }
+
     fn states(&self) -> Result<Value, Error> {
         let path = self.dir.join(FILE);
         let text = match fs::read_to_string(&path) {
@@ -138,7 +155,8 @@ impl Store {
         if stale != current {
             return Ok(current.map(str::to_owned));
         }
-        let Some(exchange) = super::oauth_refresh::exchange(&self.legacy, state, settings, hint)?
+        let settings = self.resolve_settings(settings)?;
+        let Some(exchange) = super::oauth_refresh::exchange(&self.legacy, state, &settings, hint)?
         else {
             return Ok(None);
         };
@@ -300,6 +318,7 @@ mod tests {
             let workers: Vec<_> = (0..8)
                 .map(|i| {
                     let store = Store {
+                        name: "fixture".into(),
                         dir: dir.clone(),
                         key: format!("mcp__{i}|{legacy}"),
                         legacy: legacy.into(),

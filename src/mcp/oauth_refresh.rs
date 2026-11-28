@@ -61,10 +61,7 @@ pub(super) fn token_request(
         return Ok(None);
     };
     let secret = if configured.is_some() {
-        settings["clientSecret"]
-            .as_str()
-            .map(|v| crate::connection::resolve_value(v, &Value::Null, false))
-            .transpose()?
+        settings["clientSecret"].as_str().map(str::to_owned)
     } else {
         stored["client_secret"].as_str().map(str::to_owned)
     };

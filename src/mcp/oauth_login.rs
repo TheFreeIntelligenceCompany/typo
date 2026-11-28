@@ -269,11 +269,12 @@ pub(super) fn sign_in_with_cancel(
     cancel: Option<&crate::provider::Cancellation>,
 ) -> Result<(), Error> {
     let store = Store::new(name, server)?;
+    let settings = store.resolve_settings(settings)?;
     let previous = store.load()?;
-    let (listener, redirect) = callback(settings, &previous)?;
+    let (listener, redirect) = callback(&settings, &previous)?;
     let next = authorize(
         server,
-        settings,
+        &settings,
         challenge,
         &previous,
         &redirect,

@@ -7,7 +7,7 @@
 //! production entry points.
 
 use super::*;
-use crate::mcp::{client::Client, list, log, result};
+use crate::mcp::{client::Client, list, result};
 use json::{JsonValue as Value, array, object};
 use std::{
     fs,
@@ -37,6 +37,31 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Run code which reads HOME and the Pi agent directory in a clean child process.
+fn isolated_agent(run: impl FnOnce(&Path)) {
+    const CHILD: &str = "PI_TEST_MCP_ISOLATED_AGENT";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        run(Path::new(&dir));
+        return;
+    }
+    let dir = unique("test home");
+    let _cleanup = Cleanup(dir.clone());
+    let name = std::thread::current().name().unwrap().to_owned();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name])
+        .env("HOME", &dir)
+        .env("USERPROFILE", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .env(CHILD, &dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 fn write_config(dir: &Path, value: Value) {
@@ -683,54 +708,35 @@ fn session_expiry_recovers_concurrent_calls() {
 #[test]
 fn stdio_expands_home_in_command_arguments_and_cwd() {
     use std::os::unix::fs::PermissionsExt;
-    const TEST: &str =
-        "mcp::registry::extension_suite::stdio_expands_home_in_command_arguments_and_cwd";
-    const CHILD: &str = "PI_TEST_MCP_TILDE_HOME";
-    if std::env::var_os(CHILD).is_none() {
-        let home = unique("stdio home");
-        let _cleanup = Cleanup(home.clone());
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST])
-            .env("HOME", &home)
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        return;
-    }
-
-    let home = crate::path_input::home_dir().unwrap();
-    let work = home.join("work");
-    fs::create_dir(&work).unwrap();
-    let executable = home.join("test-interpreter");
-    fs::write(&executable, "#!/bin/sh\nexec python3 \"$@\"\n").unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::copy(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/mcp_extension.py"
-        ),
-        home.join("fixture.py"),
-    )
-    .unwrap();
-    let config = object! {
-        command:"~/test-interpreter",args:["~/fixture.py","stdio"],cwd:"~/work",
-        env:{MCP_STATE:home.to_string_lossy().into_owned()},timeout:5,exposure:"direct"
-    };
-    let (mut client, _, tools) = Client::connect("home", &config, None, &home).unwrap();
-    assert!(tools.iter().any(|tool| tool["name"] == "probe"));
-    let result = client
-        .request("tools/call", object! {name:"probe",arguments:{label:"cwd"}})
+    isolated_agent(|home| {
+        let work = home.join("work");
+        fs::create_dir(&work).unwrap();
+        let executable = home.join("test-interpreter");
+        fs::write(&executable, "#!/bin/sh\nexec python3 \"$@\"\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/mcp_extension.py"
+            ),
+            home.join("fixture.py"),
+        )
         .unwrap();
-    let actual = result["content"][0]["text"].as_str().unwrap();
-    assert_eq!(
-        fs::canonicalize(actual).unwrap(),
-        fs::canonicalize(work).unwrap()
-    );
+        let config = object! {
+            command:"~/test-interpreter",args:["~/fixture.py","stdio"],cwd:"~/work",
+            env:{MCP_STATE:home.to_string_lossy().into_owned()},timeout:5,exposure:"direct"
+        };
+        let (mut client, _, tools) = Client::connect("home", &config, None, &home).unwrap();
+        assert!(tools.iter().any(|tool| tool["name"] == "probe"));
+        let result = client
+            .request("tools/call", object! {name:"probe",arguments:{label:"cwd"}})
+            .unwrap();
+        let actual = result["content"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            fs::canonicalize(actual).unwrap(),
+            fs::canonicalize(work).unwrap()
+        );
+    });
 }
 
 #[test]
@@ -887,10 +893,7 @@ fn provider_auth_asks_for_the_provider_login() {
 }
 
 fn check_rejected_auth(name: &str, provider: Option<&str>) {
-    const CHILD: &str = "PI_TEST_MCP_AUTH_HOME";
-    if std::env::var_os(CHILD).is_none() {
-        let dir = unique("auth");
-        let _cleanup = Cleanup(dir.clone());
+    isolated_agent(|dir| {
         fs::write(
             dir.join("models.json"),
             r#"{"providers":{"radius":{"apiKey":"dummy"}}}"#,
@@ -901,102 +904,82 @@ fn check_rejected_auth(name: &str, provider: Option<&str>) {
             r#"{"radius":{"type":"api_key","key":"tok"}}"#,
         )
         .unwrap();
-        let test = std::thread::current().name().unwrap().to_owned();
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &test])
-            .env("PI_CODING_AGENT_DIR", &dir)
-            .env("HOME", &dir)
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
+        let peer = HttpServer::start("oauth");
+        let mut config = peer.config();
+        if let Some(provider) = provider {
+            config["auth"] = object! {provider:provider};
+        }
+        let mut registry = Registry::default();
+        registry.cwd = peer.dir.clone();
+        registry.extension_servers = Some(ExtensionServers::default());
+        let server = list::Server {
+            name: name.into(),
+            config,
+            scope: "global",
+            source: "test".into(),
+        };
+        assert_eq!(oauth_url(&server.config).is_none(), provider.is_some());
+        registry.connect_servers(
+            vec![(0, server)],
+            &mut Value::new_array(),
+            &mut Vec::new(),
+            true,
+            false,
         );
-        return;
-    }
-    let peer = HttpServer::start("oauth");
-    let mut config = peer.config();
-    if let Some(provider) = provider {
-        config["auth"] = object! {provider:provider};
-    }
-    let mut registry = Registry::default();
-    registry.cwd = peer.dir.clone();
-    registry.extension_servers = Some(ExtensionServers::default());
-    let server = list::Server {
-        name: name.into(),
-        config,
-        scope: "global",
-        source: "test".into(),
-    };
-    assert_eq!(oauth_url(&server.config).is_none(), provider.is_some());
-    registry.connect_servers(
-        vec![(0, server)],
-        &mut Value::new_array(),
-        &mut Vec::new(),
-        true,
-        false,
-    );
-    assert_eq!(
-        registry.status().unwrap(),
-        format!("{name}: needs sign-in, run /mcp login {name} (direct)")
-    );
-    let requests = fs::read_to_string(peer.dir.join("requests")).unwrap();
-    let init: Vec<_> = requests
-        .lines()
-        .map(|s| json::parse(s).unwrap())
-        .filter(|row| row["method"] == "initialize")
-        .collect();
-    assert_eq!(init.len(), 1);
-    assert_eq!(
-        init[0]["authorization"].as_str(),
-        provider.map(|_| "Bearer tok")
-    );
-    let expected = provider.map_or_else(
-        || "Run /mcp to sign in.".to_owned(),
-        |p| format!("Run /login {p} to sign in."),
-    );
-    assert_eq!(
-        registry.ensure_connection(name).unwrap_err(),
-        format!("MCP server \"{name}\" requires sign-in. {expected}")
-    );
+        assert_eq!(
+            registry.status().unwrap(),
+            format!("{name}: needs sign-in, run /mcp login {name} (direct)")
+        );
+        let requests = fs::read_to_string(peer.dir.join("requests")).unwrap();
+        let init: Vec<_> = requests
+            .lines()
+            .map(|s| json::parse(s).unwrap())
+            .filter(|row| row["method"] == "initialize")
+            .collect();
+        assert_eq!(init.len(), 1);
+        assert_eq!(
+            init[0]["authorization"].as_str(),
+            provider.map(|_| "Bearer tok")
+        );
+        let expected = provider.map_or_else(
+            || "Run /mcp to sign in.".to_owned(),
+            |p| format!("Run /login {p} to sign in."),
+        );
+        assert_eq!(
+            registry.ensure_connection(name).unwrap_err(),
+            format!("MCP server \"{name}\" requires sign-in. {expected}")
+        );
+    });
 }
 
 #[test]
 fn server_log_messages_are_appended() {
-    let dir = unique("log");
-    let _cleanup = Cleanup(dir.clone());
-    log::append(
-        &dir,
-        "fake",
-        &object! {
-            jsonrpc:"2.0",method:"notifications/message",
-            params:{level:"warning",logger:"db",data:"slow\nquery"}
-        },
-    )
-    .unwrap();
-    log::append(
-        &dir,
-        "fake",
-        &object! {
-            jsonrpc:"2.0",method:"notifications/message",
-            params:{level:"error",data:{code:7}}
-        },
-    )
-    .unwrap();
-    let text = fs::read_to_string(dir.join("mcp.log")).unwrap();
-    let mut lines: Vec<String> = Vec::new();
-    for line in text.lines() {
-        if let Some((_, message)) = line.split_once(" [fake] ") {
-            lines.push(message.to_owned());
-        } else {
-            let previous = lines.last_mut().expect("continuation follows a log line");
-            previous.push('\n');
-            previous.push_str(line);
+    isolated_agent(|dir| {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_extension.py"
+        );
+        let config = object! {command:PYTHON,args:[fixture,"stdio"],env:{MCP_STATE:dir.to_string_lossy().into_owned()}};
+        let (mut client, _, _) = Client::connect("fake", &config, None, dir).unwrap();
+        client
+            .request(
+                "tools/call",
+                object! {name:"probe",arguments:{label:"write-log"}},
+            )
+            .unwrap();
+        let text = fs::read_to_string(dir.join("mcp.log")).unwrap();
+        let mut lines: Vec<String> = Vec::new();
+        for line in text.lines() {
+            if let Some((_, message)) = line.split_once(" [fake] ") {
+                lines.push(message.to_owned());
+            } else {
+                let previous = lines.last_mut().expect("continuation follows a log line");
+                previous.push('\n');
+                previous.push_str(line);
+            }
         }
-    }
-    assert_eq!(lines, ["warning db: slow\n    query", "error {\"code\":7}"]);
+        assert_eq!(lines, ["warning db: slow\n    query", "error {\"code\":7}"]);
+    });
 }
 
 #[test]
@@ -1008,25 +991,18 @@ fn oauth_client_secret_is_resolved_lazily() {
     let server = HttpServer::start("ok");
     let mut config = server.config();
     config["oauth"] = object! {clientSecret:"!exit 1"};
-    let (_, _, tools) = Client::connect("fake", &config, None, &server.dir).unwrap();
-    assert!(tools.iter().any(|tool| tool["name"] == "probe"));
-
-    let result = crate::mcp::oauth_refresh::token_request(
-        "fake",
-        &Value::Null,
-        &object! {clientId:"client",clientSecret:"!exit 1"},
-        object! {
-            authorizationServerMetadata:{token_endpoint:"https://issuer.invalid/token"},
-            authorizationServerUrl:"https://issuer.invalid"
-        },
-        url::form_urlencoded::Serializer::new(String::new()),
-        |_| -> Result<(u16, String), Error> { panic!("must not post before resolving the secret") },
+    let (mut client, _, _) = Client::connect("fake", &config, None, &server.dir).unwrap();
+    let result = client
+        .request("tools/call", object! {name:"probe", arguments:{label:"ok"}})
+        .unwrap();
+    assert_eq!(result["content"], array![object! {"type":"text",text:"ok"}]);
+    let url = super::super::http::server_url(config["url"].as_str().unwrap()).unwrap();
+    let store = super::super::oauth_store::Store::new("fake", &url).unwrap();
+    let error = store.resolve_settings(&config["oauth"]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Failed to resolve MCP server \"fake\" oauth.clientSecret from shell command: exit 1"
     );
-    let error = match result {
-        Err(error) => error,
-        Ok(_) => panic!("a failing clientSecret command must fail token exchange"),
-    };
-    assert_eq!(error.to_string(), "Provider credential command failed");
 }
 
 fn section_for(servers: &[(&str, Option<&str>, Option<&str>, Option<&str>)]) -> Option<String> {

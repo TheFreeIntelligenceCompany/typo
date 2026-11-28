@@ -205,14 +205,14 @@
       "title": "appends server log messages to the log file",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::server_log_messages_are_appended",
-      "reason": "Appends warning and error notifications and asserts the timestamp-stripped [server] lines, including indented continuation text and JSON data."
+      "reason": "A real stdio peer sends two log notifications before its tool reply. The test reads the agent log and checks both formatted messages and line breaks."
     },
     {
       "line": 637,
       "title": "resolves the OAuth client secret lazily",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::oauth_client_secret_is_resolved_lazily",
-      "reason": "Connects with a failing !clientSecret command without running it, then asserts token exchange fails with the provider-credential command error before any POST."
+      "reason": "Calls a real tool with a failing clientSecret command configured, then explicitly resolves the OAuth settings and checks the complete server-specific error message."
     },
     {
       "line": 661,

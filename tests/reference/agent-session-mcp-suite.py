@@ -131,7 +131,7 @@ def scenario(name, exposure="direct", *, requests=((),), timeout=10, args=(), ex
             "release_after_request": release_after_request, "wait_ready": wait_ready}
 
 
-def run(binary, spec, *, rpc=False, save_session=False):
+def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
     temporary = tempfile.TemporaryDirectory(prefix="mcp-suite-")
     root = pathlib.Path(temporary.name)
     agent = root / "agent"
@@ -210,6 +210,9 @@ def run(binary, spec, *, rpc=False, save_session=False):
         env["MCP_FIXTURE_URL"] = f"http://127.0.0.1:{server.server_port}/unavailable"
         env.update(spec["env_extra"])
         session = root / "session.jsonl"
+        if resume is not None:
+            session.write_text(resume)
+            save_session = True
         argv = [binary, "--mode", "rpc" if rpc else "json", "--provider", "local", "--model", "test"]
         argv += ["--session", str(session)] if save_session else ["--no-session"]
         if spec["nbt"]:
@@ -220,7 +223,7 @@ def run(binary, spec, *, rpc=False, save_session=False):
         if not rpc:
             argv += spec["prompts"]
         with tempfile.TemporaryFile(mode="w+") as errors:
-            process = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE if rpc else subprocess.DEVNULL,
+            process = subprocess.Popen(argv, cwd=cwd or root, env=env, stdin=subprocess.PIPE if rpc else subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=errors, text=True, start_new_session=True)
             lines = []
             if rpc:
@@ -273,7 +276,8 @@ def run(binary, spec, *, rpc=False, save_session=False):
                 entry = json.loads(line)
                 if entry.get("type") == "message":
                     saved.append(entry["message"])
-        return {"saved": saved, "results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
+        return {"session": session.read_text() if session.exists() else None,
+                "saved": saved, "results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
                 "systems": systems, "calls": calls, "observed": observed,
                 "stderr": stderr[-3000:], "assistant_at": assistant_at,
                 "events": events, "exited": finished, "request_count": len(requests),

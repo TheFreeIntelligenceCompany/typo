@@ -2520,7 +2520,7 @@ impl Agent {
             .transpose()?;
         // The tools `ctx.executeTool()` and `ctx.tools` see, with the active built-ins and
         // MCP tools first and the extension script functions last.
-        let callable_tools = if jobs
+        let mut callable_tools = if jobs
             .iter()
             .any(|(_, _, _, kind)| matches!(kind, ParallelToolKind::Extension | ParallelToolKind::CodeMode))
         {
@@ -2632,6 +2632,7 @@ impl Agent {
                         .wait_for_script(&self.definitions, source, &sink.cancel);
                     self.apply_mcp_changes(next, sink)?;
                     let bindings = self.codemode_bindings();
+                    callable_tools.clone_from(&bindings.tools);
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
                     let parent_id = call["id"].clone();

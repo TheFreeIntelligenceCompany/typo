@@ -444,13 +444,6 @@ fn file_paths_reject_control_characters_and_quote_in_bash_mode() {
         Err("Clipboard file path contains control characters".to_owned())
     );
 
-    // Finder paths arrive as JSON so an embedded newline is preserved for the
-    // control-character check instead of being mistaken for a second path.
-    assert_eq!(
-        super::parse_native_paths(r#"["/tmp/bad\nname"]"#),
-        Some(vec!["/tmp/bad\nname".to_owned()])
-    );
-    assert_eq!(super::parse_native_paths("PI_CLIPBOARD_NO_FILES"), None);
 }
 
 #[test]

@@ -96,6 +96,11 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
         pty.send(b"!echo ")
         pty.send(b"\x16")
         wait_for(lambda: "!echo '/tmp/My File.png'" in screen(), "quoted file URL")
+
+        appkit(r"pb.clearContents; pb.writeObjects($.NSArray.arrayWithObject($.NSURL.fileURLWithPath('/tmp/bad\nname')))")
+        pty.send(b"\x16")
+        wait_for(lambda: b"Clipboard file path contains control characters" in pty.raw, "embedded newline")
+        assert "!echo '/tmp/My File.png'" in screen()
     finally:
         pty.close()
         appkit("pb.releaseGlobally")

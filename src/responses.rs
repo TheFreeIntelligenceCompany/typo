@@ -408,7 +408,10 @@ pub(super) fn request(
             .into();
         body["text"] = object! {verbosity:"low"};
         body["include"] = vec!["reasoning.encrypted_content"].into();
-        body["tool_choice"] = "auto".into();
+        body["tool_choice"] = conn
+            .operation_tool_choice
+            .clone()
+            .unwrap_or_else(|| "auto".into());
         body["parallel_tool_calls"] = true.into();
     } else if !direct_chatgpt && (azure || compat["supportsMaxOutputTokens"] != false) {
         body["max_output_tokens"] = options.output_limit.max(16).into();
@@ -439,8 +442,10 @@ pub(super) fn request(
     if !codex && let Some(choice) = &conn.operation_tool_choice {
         body["tool_choice"] = choice.clone();
     }
-    if model["api"] == "openai-responses"
-        && let Some(tier) = &conn.operation_service_tier
+    if matches!(
+        model["api"].as_str(),
+        Some("openai-responses" | "openai-codex-responses")
+    ) && let Some(tier) = &conn.operation_service_tier
     {
         body["service_tier"] = tier.clone();
     }
@@ -872,9 +877,15 @@ impl Response {
                     crate::session_message::price_usage(&mut usage, &model["cost"]);
                     let openai = model["api"] == "openai-responses";
                     if openai || codex {
-                        let tier = response["service_tier"]
-                            .as_str()
-                            .or(self.requested_service_tier.as_deref());
+                        let requested = self.requested_service_tier.as_deref();
+                        let tier = match response["service_tier"].as_str() {
+                            Some("default")
+                                if codex && matches!(requested, Some("flex" | "priority")) =>
+                            {
+                                requested
+                            }
+                            tier => tier.or(requested),
+                        };
                         let multiplier = match tier {
                             Some("flex") => 0.5,
                             Some("fast") if !openai => 1.0,
@@ -1008,7 +1019,10 @@ impl Response {
                 block[field] = buffer.as_str().into();
             }
         }
-        let msg = object! {role:"assistant",api:model["api"].clone(),provider:model["provider"].clone(),model:model["id"].clone(),content:blocks};
+        let mut msg = object! {role:"assistant",api:model["api"].clone(),provider:model["provider"].clone(),model:model["id"].clone(),content:blocks};
+        if let Some(end) = self.end_turn {
+            msg["endTurn"] = end.into();
+        }
         Ok((
             crate::session_message::decode(&msg)?.ok_or("Missing assistant message")?,
             reason.into(),

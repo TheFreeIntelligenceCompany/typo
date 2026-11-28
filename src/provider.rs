@@ -1044,7 +1044,10 @@ fn complete_inner(
         crate::pi_messages::request(connection, messages, options)
     } else if crate::responses::uses_api(model) {
         stream.responses.grammars = crate::responses::GrammarTools::resolve(model, definitions)?;
-        if model["api"] == "openai-responses" {
+        if matches!(
+            model["api"].as_str(),
+            Some("openai-responses" | "openai-codex-responses")
+        ) {
             stream.responses.requested_service_tier = connection
                 .operation_service_tier
                 .as_ref()
@@ -1185,12 +1188,15 @@ fn complete_inner(
             return Ok(result);
         }
     }
-    // These SDKs share Pi’s initial request retry policy. Codex handles retries in its transport.
     let retry_provider_request = crate::google::uses_api(model)
         || matches!(
             model["api"].as_str(),
             Some(
-                "anthropic-messages" | "openai-completions" | "openai-responses" | "azure-openai-responses"
+                "anthropic-messages"
+                    | "openai-completions"
+                    | "openai-responses"
+                    | "azure-openai-responses"
+                    | "openai-codex-responses"
             )
         );
     let max_retries = if retry_provider_request && !warming {
@@ -1206,6 +1212,7 @@ fn complete_inner(
     for attempt in 0..=max_retries {
         let mut retry = false;
         let mut server_delay = None;
+        let mut saw_http_error = false;
         let response;
         {
             let mut read_response = |reader: &mut dyn BufRead,
@@ -1260,19 +1267,24 @@ fn complete_inner(
                         )?;
                     }
                     if !accepted {
+                        saw_http_error = true;
+                        let mut body = Vec::new();
+                        reader.read_to_end(&mut body)?;
+                        let body = String::from_utf8_lossy(&body);
                         if retry_provider_request && attempt < max_retries {
-                            retry = match headers["x-should-retry"].as_str() {
-                                Some("true") => true,
-                                Some("false") => false,
-                                _ => matches!(status, 408 | 409 | 429 | 500..),
+                            retry = if codex {
+                                codex_retryable_error(status, &body)
+                            } else {
+                                match headers["x-should-retry"].as_str() {
+                                    Some("true") => true,
+                                    Some("false") => false,
+                                    _ => matches!(status, 408 | 409 | 429 | 500..),
+                                }
                             };
                             if retry {
                                 server_delay = classifier_http::server_delay(&headers);
                             }
                         }
-                        let mut body = Vec::new();
-                        reader.read_to_end(&mut body)?;
-                        let body = String::from_utf8_lossy(&body);
                         return Err(if pi_messages {
                             stream
                                 .pi_messages
@@ -1354,9 +1366,21 @@ fn complete_inner(
                     },
                 )
             };
-            if response.is_ok() || !retry || cancel.aborted() {
-                return response;
-            }
+        }
+        if cancel.aborted() {
+            return response.map_err(|_| {
+                if codex {
+                    "Request was aborted".into()
+                } else {
+                    "Request aborted".into()
+                }
+            });
+        }
+        if response.is_ok() {
+            return response;
+        }
+        if !retry && !(codex && !saw_http_error && attempt < max_retries) {
+            return response;
         }
         let max_delay = connection.provider_retries.max_delay_ms;
         if let Some(delay) = server_delay
@@ -1364,17 +1388,29 @@ fn complete_inner(
             && delay > max_delay as f64
         {
             let error = response.unwrap_err();
-            return Err(format!(
-                "Server requested {}s retry delay (max: {}s). {error}",
-                (delay / 1000.0).ceil(),
-                max_delay.div_ceil(1000)
-            )
-            .into());
+            let message = if codex {
+                format!(
+                    "Server requested {}s retry delay (max: {}s)",
+                    (delay / 1000.0).ceil(),
+                    max_delay.div_ceil(1000)
+                )
+            } else {
+                format!(
+                    "Server requested {}s retry delay (max: {}s). {error}",
+                    (delay / 1000.0).ceil(),
+                    max_delay.div_ceil(1000)
+                )
+            };
+            return Err(message.into());
         }
         let delay = server_delay.unwrap_or_else(|| {
-            let mut random = [0u8];
-            let _ = getrandom::getrandom(&mut random);
-            f64::from(500 << attempt.min(4)) * (1.0 - f64::from(random[0]) / 1020.0)
+            if codex {
+                codex_backoff_delay(attempt) as f64
+            } else {
+                let mut random = [0u8];
+                let _ = getrandom::getrandom(&mut random);
+                f64::from(500 << attempt.min(4)) * (1.0 - f64::from(random[0]) / 1020.0)
+            }
         }) as u64;
         cancel.begin_retry();
         if !cancel.wait_for_retry(delay) {
@@ -1447,6 +1483,49 @@ pub(crate) fn response_headers(
     }
 }
 
+pub(crate) fn codex_backoff_delay(attempt: u32) -> u64 {
+    (1000.0 * 2f64.powi(attempt as i32)) as u64
+}
+
+fn codex_retryable_error(status: u16, body: &str) -> bool {
+    let terminal = [
+        "gousagelimiterror",
+        "freeusagelimiterror",
+        "monthly usage limit reached",
+        "available balance",
+        "insufficient_quota",
+        "out of budget",
+        "quota exceeded",
+        "billing",
+    ];
+    let lower = body.to_ascii_lowercase();
+    if status == 429 && terminal.iter().any(|pattern| lower.contains(pattern)) {
+        return false;
+    }
+    if matches!(status, 429 | 500 | 502 | 503 | 504) {
+        return true;
+    }
+    [
+        "rate limit",
+        "rate_limit",
+        "ratelimit",
+        "overloaded",
+        "service unavailable",
+        "upstream connect",
+        "connection refused",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+}
+
+static COMPRESSED_BODY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+struct TempBody(std::path::PathBuf);
+impl Drop for TempBody {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn post_with_headers<T>(
     connection: &crate::connection::Connection,
     url: &str,
@@ -1471,7 +1550,28 @@ fn post_with_headers<T>(
     for h in headers {
         config.push_str(&format!("header = {}\n", config_value(&h)))
     }
-    config.push_str(&format!("data-binary = {}\n", config_value(&payload)));
+    let mut compressed_body = None;
+    if connection.descriptor["api"] == "openai-codex-responses" {
+        let compressed = zstd::bulk::compress(payload.as_bytes(), 3)?;
+        let path = std::env::temp_dir().join(format!(
+            "pi-codex-body-{}-{}.zst",
+            std::process::id(),
+            COMPRESSED_BODY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::write(&path, compressed)?;
+        config.push_str(&format!(
+            "header = {}\n",
+            config_value("content-encoding: zstd")
+        ));
+        config.push_str(&format!(
+            "data-binary = {}\n",
+            config_value(&format!("@{}", path.display()))
+        ));
+        compressed_body = Some(TempBody(path));
+    } else {
+        config.push_str(&format!("data-binary = {}\n", config_value(&payload)));
+    }
+    let _keep_compressed_body = compressed_body;
     let mut command = crate::process_env::command("curl");
     command.arg("--disable");
     if include_headers {
@@ -1548,6 +1648,12 @@ fn post_with_headers<T>(
         return Err("Request aborted".into());
     }
     if let Some(failure) = watch.failure() {
+        if connection.descriptor["api"] == "openai-codex-responses"
+            && failure.starts_with("HTTP response headers timed out")
+        {
+            let ms = connection.http_timeouts.provider.unwrap_or_default();
+            return Err(format!("Codex SSE response headers timed out after {ms}ms").into());
+        }
         return Err(failure.into());
     }
     if !status.success() && response.is_ok() && !terminal_event_received {

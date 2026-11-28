@@ -19,7 +19,7 @@ pub(crate) fn date_delay(value: &str, now: u64) -> Option<f64> {
     Some(timestamp.saturating_sub(now) as f64)
 }
 
-pub(crate) fn server_delay(headers: &Value) -> Option<f64> {
+pub(crate) fn server_delay_at(headers: &Value, now: u64) -> Option<f64> {
     let number = |v: &str| v.parse::<f64>().ok().filter(|n| n.is_finite());
     if let Some(ms) = headers["retry-after-ms"].as_str().and_then(number) {
         return Some(ms);
@@ -27,7 +27,11 @@ pub(crate) fn server_delay(headers: &Value) -> Option<f64> {
     let value = headers["retry-after"].as_str()?;
     number(value)
         .map(|seconds| seconds * 1000.)
-        .or_else(|| date_delay(value, crate::session::millis()))
+        .or_else(|| date_delay(value, now))
+}
+
+pub(crate) fn server_delay(headers: &Value) -> Option<f64> {
+    server_delay_at(headers, crate::session::millis())
 }
 
 pub(crate) fn post(

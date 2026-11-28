@@ -2473,21 +2473,44 @@ impl Commands {
 /// when the provider produces hundreds of streaming events.
 pub struct ProviderObserver<'a> {
     events: &'a HashSet<String>,
-    context: Arc<RetainedContext>,
+    context: Option<Arc<RetainedContext>>,
+    #[cfg(test)]
+    captured: Option<Arc<Mutex<Vec<Value>>>>,
 }
 pub(crate) struct RetainedContext {
     host: Arc<Host>,
     context_id: Value,
 }
-impl ProviderObserver<'_> {
+impl<'a> ProviderObserver<'a> {
+    #[cfg(test)]
+    pub(crate) fn for_capture(
+        events: &'a HashSet<String>,
+        captured: Arc<Mutex<Vec<Value>>>,
+    ) -> Self {
+        Self {
+            events,
+            context: None,
+            captured: Some(captured),
+        }
+    }
     pub fn listens(&self, kind: &str) -> bool {
         self.events.contains(kind)
     }
     pub fn dispatch(&self, event: &Value, sink: &crate::events::Events) -> Result<Value, Error> {
-        self.context.dispatch(event, sink)
+        #[cfg(test)]
+        if let Some(captured) = &self.captured {
+            captured.lock().unwrap().push(event.clone());
+            return Ok(event.clone());
+        }
+        self.context
+            .as_ref()
+            .ok_or("Missing extension observer context")?
+            .dispatch(event, sink)
     }
     pub(crate) fn message_update_context(&self) -> Option<Arc<RetainedContext>> {
-        self.listens("message_update").then(|| self.context.clone())
+        self.listens("message_update")
+            .then(|| self.context.clone())
+            .flatten()
     }
 }
 impl RetainedContext {
@@ -3134,10 +3157,12 @@ impl Extensions {
         )?;
         Ok(Some(ProviderObserver {
             events: &self.events,
-            context: Arc::new(RetainedContext {
+            context: Some(Arc::new(RetainedContext {
                 host: host.clone(),
                 context_id,
-            }),
+            })),
+            #[cfg(test)]
+            captured: None,
         }))
     }
     pub fn lifecycle(

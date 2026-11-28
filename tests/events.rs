@@ -8209,7 +8209,24 @@ assert sys.argv[-1]=="https://chatgpt.com/backend-api/codex/responses"
 assert "chatgpt-account-id: test-account" in config and "originator: pi" in config
 assert "OpenAI-Beta: responses=experimental" in config and "session-id: event-test" in config
 assert "x-client-request-id: event-test" in config and "forbidden" not in config
-body=json.loads(json.loads(next(l.split(" = ",1)[1] for l in config.splitlines() if l.startswith("data-binary = "))))
+value=json.loads(next(l.split(" = ",1)[1] for l in config.splitlines() if l.startswith("data-binary = ")))
+if value.startswith("@"):
+    import ctypes,ctypes.util
+    data=open(value[1:],"rb").read()
+    lib=None
+    for name in [ctypes.util.find_library("zstd"),"libzstd.1.dylib","libzstd.so.1","/opt/homebrew/lib/libzstd.dylib"]:
+        if name:
+            try:
+                lib=ctypes.CDLL(name); break
+            except OSError:
+                pass
+    assert lib is not None
+    size=lib.ZSTD_getFrameContentSize(data,len(data))
+    out=ctypes.create_string_buffer(size)
+    assert lib.ZSTD_decompress(out,size,data,len(data))==size
+    body=json.loads(out.raw)
+else:
+    body=json.loads(value)
 assert "max_output_tokens" not in body and "prompt_cache_retention" not in body
 assert body["instructions"]=="original instructions" and body["text"]=={"verbosity":"low"}
 assert body["parallel_tool_calls"] and body["include"]==["reasoning.encrypted_content"] and body["tool_choice"]=="auto"

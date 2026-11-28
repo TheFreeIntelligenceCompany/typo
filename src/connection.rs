@@ -509,6 +509,7 @@ pub struct Connection {
     pub thinking: &'static str,
     pub transport: String,
     pub(crate) http_timeouts: crate::provider::http_idle::Timeouts,
+    pub(crate) websocket_connect_timeout_ms: Option<u64>,
     pub(crate) provider_retries: crate::provider::RetrySettings,
     pub model_default_thinking: Option<String>,
     pub global_thinking: Option<String>,
@@ -777,6 +778,7 @@ impl Connection {
         let mut connection = Self {
             codex_socket: (api == "openai-codex-responses").then(Default::default),
             http_timeouts: crate::provider::http_idle::Timeouts::load(&settings)?,
+            websocket_connect_timeout_ms: None,
             provider_retries: crate::provider::RetrySettings::load(&settings),
             transport: settings["transport"].as_str().unwrap_or("auto").into(),
             thinking_budgets: settings["thinkingBudgets"].clone(),
@@ -1089,6 +1091,9 @@ impl Connection {
             .has_key("serviceTier")
             .then(|| options["serviceTier"].clone());
         self.provider_retries.apply(options);
+        if let Some(timeout) = options["websocketConnectTimeoutMs"].as_u64() {
+            self.websocket_connect_timeout_ms = Some(timeout);
+        }
         for (key, value) in options["env"].entries() {
             self.credential_env[key] = value.clone();
         }
@@ -1260,7 +1265,7 @@ impl Connection {
             .unwrap_or("https://example.invalid/v1")
             .trim_end_matches('/');
         Self {
-            codex_socket: None,
+            codex_socket: (entry["api"] == "openai-codex-responses").then(Default::default),
             stream_host: None,
             registration: Value::Null,
             extension: false,
@@ -1279,6 +1284,7 @@ impl Connection {
             thinking,
             transport: "auto".into(),
             http_timeouts: crate::provider::http_idle::Timeouts::load(&Value::Null).unwrap(),
+            websocket_connect_timeout_ms: None,
             provider_retries: crate::provider::RetrySettings::load(&Value::Null),
             model_default_thinking: None,
             global_thinking: None,
@@ -1296,6 +1302,11 @@ impl Connection {
             headers: Vec::new(),
             operation_headers: Value::Null,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_key(&mut self, key: &str) {
+        self.key = key.to_owned();
     }
 }
 

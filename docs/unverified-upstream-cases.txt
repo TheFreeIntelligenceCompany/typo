@@ -1520,22 +1520,6 @@ packages/ai/test/anthropic-tool-name-normalization.test.ts:28 :: should normaliz
 packages/ai/test/anthropic-tool-name-normalization.test.ts:70 :: should handle pi's built-in tools (read, write, edit, bash)
 packages/ai/test/anthropic-tool-name-normalization.test.ts:111 :: should NOT map find to Glob - find is not a CC tool name
 packages/ai/test/anthropic-tool-name-normalization.test.ts:164 :: should handle custom tools that don't match any CC tool names
-packages/ai/test/azure-openai-base-url.test.ts:122 :: normalizes Cognitive Services root endpoints to /openai/v1
-packages/ai/test/azure-openai-base-url.test.ts:127 :: normalizes Microsoft Foundry root endpoints to /openai/v1
-packages/ai/test/azure-openai-base-url.test.ts:132 :: normalizes Azure OpenAI root endpoints to /openai/v1
-packages/ai/test/azure-openai-base-url.test.ts:137 :: normalizes /openai to /openai/v1
-packages/ai/test/azure-openai-base-url.test.ts:142 :: preserves /openai/v1 endpoints
-packages/ai/test/azure-openai-base-url.test.ts:147 :: normalizes /openai/v1/responses to /openai/v1
-packages/ai/test/azure-openai-base-url.test.ts:152 :: preserves explicit non-Azure proxy paths
-packages/ai/test/azure-openai-base-url.test.ts:157 :: strips query params when normalizing Azure host URLs
-packages/ai/test/azure-openai-base-url.test.ts:162 :: preserves query params on non-Azure proxy URLs
-packages/ai/test/azure-openai-base-url.test.ts:167 :: throws on invalid URLs
-packages/ai/test/azure-openai-base-url.test.ts:188 :: disables server-side response storage
-packages/ai/test/azure-openai-base-url.test.ts:198 :: honors supportsStrictMode: false
-packages/ai/test/azure-openai-base-url.test.ts:224 :: builds correct default URL from AZURE_OPENAI_RESOURCE_NAME
-packages/ai/test/azure-openai-base-url.test.ts:234 :: forwards parsed events in order before normalizing the response
-packages/ai/test/azure-openai-base-url.test.ts:266 :: uses pi's User-Agent by default
-packages/ai/test/azure-openai-base-url.test.ts:270 :: lets explicit headers override the default User-Agent
 packages/ai/test/azure-openai-responses-reasoning-replay.test.ts:83 :: preserves existing encrypted_content from output_item.done
 packages/ai/test/azure-openai-responses-reasoning-replay.test.ts:111 :: fills encrypted_content when output_item.done omitted it
 packages/ai/test/azure-openai-tool-choice.test.ts:21 :: forwards provider-specific tool choice while preserving tool definitions

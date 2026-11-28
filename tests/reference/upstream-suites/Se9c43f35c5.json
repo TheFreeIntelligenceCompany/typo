@@ -1,0 +1,422 @@
+{
+  "suite": "packages/ai/test/azure-openai-base-url.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/azure-openai-base-url.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/azure-openai-base-url.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "oracle": {
+    "passed": 17,
+    "skipped": 0
+  },
+  "cases": [
+    {
+      "line": 122,
+      "title": "normalizes Cognitive Services root endpoints to /openai/v1",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::normalizes_cognitive_services_root_endpoints",
+      "observed": {
+        "connect": "marc-quicktests-resource.cognitiveservices.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 127,
+      "title": "normalizes Microsoft Foundry root endpoints to /openai/v1",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::normalizes_microsoft_foundry_root_endpoints",
+      "observed": {
+        "connect": "marc-quicktests-resource.ai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 132,
+      "title": "normalizes Azure OpenAI root endpoints to /openai/v1",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::normalizes_azure_openai_root_endpoints",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 137,
+      "title": "normalizes /openai to /openai/v1",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::normalizes_openai_path_to_v1",
+      "observed": {
+        "connect": "my-resource.cognitiveservices.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 142,
+      "title": "preserves /openai/v1 endpoints",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::preserves_openai_v1_endpoints",
+      "observed": {
+        "connect": "my-resource.cognitiveservices.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 147,
+      "title": "normalizes /openai/v1/responses to /openai/v1",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::normalizes_openai_v1_responses_to_v1",
+      "observed": {
+        "connect": "my-resource.services.ai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 152,
+      "title": "preserves explicit non-Azure proxy paths",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::preserves_explicit_non_azure_proxy_paths",
+      "observed": {
+        "connect": "my-proxy.example.com:443",
+        "path": "/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 157,
+      "title": "strips query params when normalizing Azure host URLs",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::strips_query_params_when_normalizing_azure_host_urls",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 162,
+      "title": "preserves query params on non-Azure proxy URLs",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::preserves_query_params_on_non_azure_proxy_urls",
+      "observed": {
+        "connect": "my-proxy.example.com:443",
+        "path": "/v1",
+        "query": "custom=true%2Fresponses&api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 167,
+      "title": "throws on invalid URLs",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::throws_on_invalid_urls",
+      "observed": {
+        "pi_error": "Invalid Azure OpenAI base URL: not-a-url",
+        "rust_error": "Invalid Azure OpenAI base URL: not-a-url"
+      }
+    },
+    {
+      "line": 177,
+      "title": "clamps prompt_cache_key to OpenAI's 64-character limit",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::clamps_prompt_cache_key",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 64,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 188,
+      "title": "disables server-side response storage",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::disables_server_side_response_storage",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 198,
+      "title": "honors supportsStrictMode: false",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::honors_supports_strict_mode_false",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 0,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 224,
+      "title": "builds correct default URL from AZURE_OPENAI_RESOURCE_NAME",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::builds_default_url_from_resource_name",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 234,
+      "title": "forwards parsed events in order before normalizing the response",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::forwards_provider_stream_events",
+      "observed": {
+        "response_ids": [
+          "resp_azure",
+          "resp_hook"
+        ]
+      }
+    },
+    {
+      "line": 266,
+      "title": "uses pi's User-Agent by default",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::uses_pi_user_agent_by_default",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "line": 270,
+      "title": "lets explicit headers override the default User-Agent",
+      "status": "verified",
+      "evidence": "tests/reference/azure-openai-base-url.py::lets_explicit_headers_override_user_agent",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "custom-agent",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    }
+  ],
+  "probes": [
+    {
+      "title": "deployment map falls back to the catalog model id",
+      "evidence": "tests/reference/azure-openai-base-url.py::probe_deployment_fallback",
+      "observed": {
+        "model": "fixture-model",
+        "map": null
+      }
+    },
+    {
+      "title": "deployment map uses the last entry and trims whitespace",
+      "evidence": "tests/reference/azure-openai-base-url.py::probe_deployment_last_entry",
+      "observed": {
+        "model": "second",
+        "map": "fixture-model=first, fixture-model = second "
+      }
+    },
+    {
+      "title": "deployment map ignores empty values and malformed entries",
+      "evidence": "tests/reference/azure-openai-base-url.py::probe_deployment_empty_entries",
+      "observed": {
+        "model": "fixture-model",
+        "map": ",, other=deploy, fixture-model="
+      }
+    },
+    {
+      "title": "honors a custom AZURE_OPENAI_API_VERSION",
+      "evidence": "tests/reference/azure-openai-base-url.py::probe_custom_api_version",
+      "observed": {
+        "connect": "my-resource.openai.azure.com:443",
+        "path": "/openai/v1/responses",
+        "query": "api-version=preview-2025",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "title": "serializes duplicate and numeric proxy query keys",
+      "evidence": "tests/reference/azure-openai-base-url.py::probe_proxy_query_encoding",
+      "observed": {
+        "connect": "my-proxy.example.com:443",
+        "path": "/v1",
+        "query": "2=early&z=last%2A%20~&route=x&api-version=v1",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    }
+  ]
+}

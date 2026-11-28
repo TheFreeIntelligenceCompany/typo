@@ -473,14 +473,15 @@ impl Response {
                 json::parse(std::str::from_utf8(payload)?)?
             };
             let mut packet = Value::new_object();
-            packet[name] = body.clone();
+            packet[name] = body;
             if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
-                hook.on_stream_event(&packet, model, &events.cancel)
+                hook.on_stream_event(&mut packet, model, &events.cancel)
                     .map_err(crate::model_call::hook_error)?;
             }
             if let Some(hook) = observer.filter(|h| h.listens("provider_stream_event")) {
-                hook.dispatch(&object!{"type":"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:packet},events)?;
+                hook.dispatch(&object!{"type":"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:packet.clone()},events)?;
             }
+            let body = &packet[name];
             if headers.kind == "exception" || name.ends_with("Exception") {
                 return Err(self.exception(name, body["message"].as_str().unwrap_or("")));
             }
@@ -490,7 +491,7 @@ impl Response {
             {
                 start.publish(None, events)?;
             }
-            let result = self.event(name, &body, model, events);
+            let result = self.event(name, body, model, events);
             self.publish_partial(events, None)?;
             result?;
         }

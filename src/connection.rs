@@ -1179,6 +1179,9 @@ impl Connection {
         if self.descriptor["api"] == "pi-messages" {
             headers.push("Accept: text/event-stream".into());
         }
+        if self.descriptor["api"] == "azure-openai-responses" {
+            headers.push(format!("User-Agent: {}", user_agent()));
+        }
         if self.descriptor["api"] == "mistral-conversations" {
             headers.push("Accept: text/event-stream".into());
             headers.push(format!("User-Agent: {}", user_agent()));

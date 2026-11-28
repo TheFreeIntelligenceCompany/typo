@@ -738,11 +738,11 @@ impl ModelHooks {
 
     pub(crate) fn on_stream_event(
         &self,
-        data: &Value,
+        data: &mut Value,
         model: &Value,
         cancel: &Cancellation,
     ) -> Result<(), HookError> {
-        self.invoke(
+        *data = self.invoke(
             "onProviderStreamEvent",
             object! {data:data.clone(),model:model.clone()},
             cancel,

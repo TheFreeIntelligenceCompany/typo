@@ -41,6 +41,10 @@ def main():
     for case in cases:
         if case["status"] != "verified":
             continue
+        if case["evidence"].startswith("tests/reference/resource-loader-sdk.py::"):
+            # The resource-loader SDK runner checks these cases against both
+            # public extension hosts; there is no native Rust test to run.
+            continue
         if "fullName" in case:
             name = case["fullName"]
         else:

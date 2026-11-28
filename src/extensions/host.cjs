@@ -1445,7 +1445,14 @@ export default exports_value;
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
             const coreApi=globalThis[Symbol.for("pi-port.core-api")];
             const packageManager=globalThis[Symbol.for("pi-port.package-manager")];
+            const resourceLoader=globalThis[Symbol.for("pi-port.resource-loader")];
             export const DefaultPackageManager=packageManager.DefaultPackageManager;
+            export const {
+                DefaultResourceLoader, ExtensionRunner,
+                loadProjectContextFiles, loadExtensionFromFactory, loadExtensions, loadExtensionsCached,
+                clearExtensionCache, createEventBus, createExtensionRuntime,
+                createSourceInfo, createSyntheticSourceInfo, getSyntheticPathSource, isSyntheticPath,
+            }=resourceLoader;
             export const {
                 VERSION, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH,
                 formatSize, truncateHead, truncateTail, truncateLine,
@@ -2841,6 +2848,8 @@ async function initialize(request) {
         globalThis[Symbol.for("pi-port.core-api")]=coreApi;
         const packageManager=await import("data:text/javascript;base64,"+Buffer.from(request.packageManager).toString("base64"));
         globalThis[Symbol.for("pi-port.package-manager")]=packageManager;
+        const resourceLoader=await import("data:text/javascript;base64,"+Buffer.from(request.resourceLoader).toString("base64"));
+        globalThis[Symbol.for("pi-port.resource-loader")]=resourceLoader;
         const transcriptUrl="data:text/javascript;base64,"+Buffer.from(request.transcriptHelpers).toString("base64");
         transcriptApi=await import(transcriptUrl);
         modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));

@@ -106,6 +106,7 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
         ("agentCore", &["src/extensions/agent-core.mjs"]),
         ("modelStream", &["src/extensions/model-stream.mjs"]),
         ("packageManager", &["src/extensions/package-manager.mjs"]),
+        ("resourceLoader", &["src/extensions/resource-loader.mjs"]),
         ("typebox", &["vendor/typebox/index.mjs"]),
     ];
     let mut sources = json::JsonValue::new_object();

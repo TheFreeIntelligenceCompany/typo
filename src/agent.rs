@@ -7139,6 +7139,7 @@ impl Agent {
         &mut self,
         next_index: usize,
         message: &Value,
+        assistant_id: Option<&Value>,
         results: Value,
         sink: &Events,
     ) -> Result<bool, Error> {
@@ -7158,14 +7159,7 @@ impl Agent {
                 }
                 entry["message"]["role"] == "assistant"
             });
-            if let Some(entry) = assistant.filter(|entry| {
-                // Tool preparation can mutate the live message after it was persisted
-                // (Pi's `prepareArguments` contract), so fall back to the timestamp
-                // that both the stored entry and the live message carry.
-                entry["message"] == *message
-                    || (message["timestamp"].is_number()
-                        && entry["message"]["timestamp"] == message["timestamp"])
-            }) {
+            if let Some(entry) = assistant.filter(|entry| Some(&entry["id"]) == assistant_id) {
                 let id = entry["id"].clone();
                 result_ids.reverse();
                 let outcome = match message["stopReason"].as_str() {
@@ -7473,6 +7467,9 @@ impl Agent {
                 }
             }
             self.record(&assistant, sink)?;
+            let assistant_id = self.session.as_ref()
+                .and_then(|session| session.transcript.last())
+                .map(|entry| entry["id"].clone());
             // Pi's `prepareArguments` shims mutate the assistant tool call in place, so
             // the next request and boundary events see the prepared shape while the
             // session entry and `message_end` event keep the raw model output.
@@ -7484,7 +7481,7 @@ impl Agent {
                 if virtual_model {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
-                self.finish_turn(turn_index, &assistant, Value::new_array(), sink)?;
+                self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
                 let error = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
@@ -7571,7 +7568,7 @@ impl Agent {
                 )?;
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
-                let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
+                let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
                 if cut_short || overflow {
                     if self.recover_overflow(
                         sink,
@@ -7688,7 +7685,7 @@ impl Agent {
                 new_messages.push(result)?;
                 self.messages.push(tool)?;
             }
-            let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
+            let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
             let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
                 self.end_agent_run(new_messages, false, sink)?;

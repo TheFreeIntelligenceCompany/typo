@@ -46,7 +46,7 @@ for mode in ("fullscreen", "regular"):
         curl = root / "curl"
         curl.write_text("""#!/bin/sh
 cat > request
-printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fork response"},"finish_reason":"stop"}]}'
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fork response"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":34567}}'
 """)
         curl.chmod(0o700)
         env = dict(PATH=folder + os.pathsep + os.environ["PATH"], HOME=folder,
@@ -115,7 +115,10 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             until(b"second line")
             assert not (root / "request").exists()
             os.write(master, b" revised\r")
-            until(b"fork response", timeout=30)
+            # Both editors can show the streamed reply. The refreshed footer first
+            # includes its 34,567 output tokens when the idle editor takes over.
+            completed = until("↓37k".encode(), timeout=30)
+            assert b"fork response" in completed, completed
             req = (root / "request").read_text().splitlines()[-1]
             prompt = json.loads(json.loads(req.removeprefix("data-binary = ")))["messages"]
             assert prompt[-1]["content"][0]["text"] == "sibling question\nsecond line revised", prompt

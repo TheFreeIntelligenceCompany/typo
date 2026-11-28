@@ -29,7 +29,7 @@ count=0
 if test -f request-count; then read -r count < request-count; fi
 count=$((count + 1))
 echo "$count" > request-count
-printf 'data: {"choices":[{"delta":{"content":"fixture answer%03d"},"finish_reason":"stop"}]}\n\n' "$count"
+printf 'data: {"choices":[{"delta":{"content":"fixture answer%03d"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1}}\n\n' "$count"
 """)
     curl.chmod(0o700)
     env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp,
@@ -79,6 +79,7 @@ sys.exit(int(text == "retain"))
         original = termios.tcgetattr(slave)
         proc = subprocess.Popen([sys.argv[1], "--session-dir", str(root / "transcripts"), *flag], env=env, cwd=tmp,
                                 stdin=slave, stdout=slave, stderr=slave)
+        session_first_request = answer_count
         incoming.clear()
         reading = [True]
 
@@ -107,10 +108,17 @@ sys.exit(int(text == "retain"))
                 assert time.monotonic() < deadline, (marker, proc.poll(), bytes(incoming))
                 time.sleep(0.005)
 
-        def next_answer(marker=b"fixture answer"):
+        def next_answer(marker=b"fixture answer", *, wait_for_idle=False):
             global answer_count
             answer_count += 1
-            return until(marker + f"{answer_count:03}".encode(), timeout=30)
+            answer = marker + f"{answer_count:03}".encode()
+            if wait_for_idle:
+                # Only the idle editor's refreshed footer includes the just-finished
+                # request. A live reply can precede the handoff to nested selectors.
+                output = until(f"↓{answer_count - session_first_request} ".encode(), timeout=30)
+                assert answer in output, output
+                return output
+            return until(answer, timeout=30)
 
         try:
             assert (ENTER in until(PROMPT, timeout=30)) == fullscreen
@@ -357,9 +365,9 @@ sys.exit(int(text == "retain"))
                 start, end = b"\x1b[200~", b"\x1b[201~"
                 cases.append((start + long_text.encode() + end + start + b"more" + end + b"!",
                               long_text + "more!"))
-                for keys, prompt in cases:
+                for index, (keys, prompt) in enumerate(cases):
                     os.write(master, keys + b"\r")
-                    next_answer()
+                    next_answer(wait_for_idle=index == len(cases) - 1)
                     line = (root / "request").read_text().splitlines()[-1]
                     body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                     assert body["messages"][-1]["content"][0]["text"] == prompt, (keys, body["messages"][-1])

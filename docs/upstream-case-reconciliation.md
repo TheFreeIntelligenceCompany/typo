@@ -3380,16 +3380,16 @@ Cases in `packages/ai/test/anthropic-long-cache-retention-e2e.test.ts`:
 
 - L111 `covers every generated anthropic-messages model` → **UNVERIFIED** —
 
-| `anthropic-mid-conversation-effort.test.ts` | 6 | RUST | 0/0/0/0/6 |
+| `anthropic-mid-conversation-effort.test.ts` | 6 | RUST | 6/0/0/0/0 |
 
 Cases in `packages/ai/test/anthropic-mid-conversation-effort.test.ts`:
 
-- L92 `reconstructs an exact historical marker prefix and appends the current marker` → **UNVERIFIED** —
-- L128 `defaults omitted effort to high and still enables drop_block` → **UNVERIFIED** —
-- L139 `does not invent markers for legacy or other-provider assistants` → **UNVERIFIED** —
-- L151 `leaves unsupported models on top-level effort` → **UNVERIFIED** —
-- L161 `sends the effort and binding beta headers` → **UNVERIFIED** —
-- L196 `generates exact model and transport gates` → **UNVERIFIED** —
+- L92 `reconstructs an exact historical marker prefix and appends the current marker` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L128 `defaults omitted effort to high and still enables drop_block` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L139 `does not invent markers for legacy or other-provider assistants` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L151 `leaves unsupported models on top-level effort` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L161 `sends the effort and binding beta headers` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L196 `generates exact model and transport gates` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `anthropic-oauth.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
 
@@ -5992,10 +5992,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1849
+- REVIEWED: 1855
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 2953
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3195 entries)
+- UNVERIFIED: 2947
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3189 entries)
 

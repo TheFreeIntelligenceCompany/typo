@@ -323,6 +323,8 @@ At `2ec1970`, all 1,157 default Rust tests passed on an Ubuntu 24.04.5 x86-64 VM
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.
 
-Four additional upstream suites cover image-capable model catalogs, transcript tool changes, forced adaptive thinking and disabling thinking. Together they add 36 verified literal cases. Three generated adaptive-thinking rows also passed. Both hosts skipped the credentialed Anthropic case. The ledger now covers **1,849 of 5,044 literal cases**, with **3,195 open**.
+Four additional upstream suites cover image-capable model catalogs, transcript tool changes, forced adaptive thinking and disabling thinking. Together they add 36 verified literal cases. Three generated adaptive-thinking rows also passed. Both hosts skipped the credentialed Anthropic case. This brought the ledger to 1,849 reviewed literal cases.
 
 Alt+Up during a streaming turn now preserves fullscreen scrollback. After restoring a queued draft, the official and Rust CLIs both let the user page back to the first message. [Terminal history comparison](../tests/reference/interactive-turn-history.py)
+
+The Anthropic mid-conversation suite exposed a discrepancy in returned assistant messages. The outgoing request used the requested effort, but the assistant stored the default level. Rust now shares the selected value between the wire marker and the assistant message used for replay. All 11 original assertions passed on both executables, including omitted effort, the five explicit levels, historical marker ordering, and beta headers. Six are literal cases, bringing the ledger to **1,855 of 5,044 reviewed**, with **3,189 open**. [Mid-conversation effort evidence](../tests/reference/upstream-suites/S2985454158.json)

@@ -1905,12 +1905,6 @@ packages/ai/test/anthropic-federation.test.ts:159 :: threads authContext federat
 packages/ai/test/anthropic-federation.test.ts:174 :: lets an explicit API key win over federation env
 packages/ai/test/anthropic-federation.test.ts:181 :: does not federate other anthropic-messages providers
 packages/ai/test/anthropic-long-cache-retention-e2e.test.ts:111 :: covers every generated anthropic-messages model
-packages/ai/test/anthropic-mid-conversation-effort.test.ts:92 :: reconstructs an exact historical marker prefix and appends the current marker
-packages/ai/test/anthropic-mid-conversation-effort.test.ts:128 :: defaults omitted effort to high and still enables drop_block
-packages/ai/test/anthropic-mid-conversation-effort.test.ts:139 :: does not invent markers for legacy or other-provider assistants
-packages/ai/test/anthropic-mid-conversation-effort.test.ts:151 :: leaves unsupported models on top-level effort
-packages/ai/test/anthropic-mid-conversation-effort.test.ts:161 :: sends the effort and binding beta headers
-packages/ai/test/anthropic-mid-conversation-effort.test.ts:196 :: generates exact model and transport gates
 packages/ai/test/anthropic-oauth.test.ts:42 :: keeps the localhost redirect_uri for manual callback login
 packages/ai/test/anthropic-oauth.test.ts:80 :: offers browser login first and uses the selected Anthropic copy code flow
 packages/ai/test/anthropic-oauth.test.ts:132 :: cancels when Anthropic login method selection is cancelled

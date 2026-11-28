@@ -1196,11 +1196,8 @@ packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:163 :: adds the
 packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:175 :: uses credentials from pi mcp login on the next turn
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:269 :: keeps codemode-only MCP tools callable across tree navigation
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:414 :: makes the resource tools callable from codemode for codemode servers
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:453 :: describes the server with its configured description and returns its instructions to scripts
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:494 :: lists servers by the first line of their instructions without a configured description
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:505 :: does not activate codemode when autoEnableCodemode is false
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:517 :: treats codemode MCP tools as reachable through an active tool_search
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:536 :: reaches deferred MCP tools through codemode when tool_search is not available
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:549 :: warns when deferred MCP tools have neither tool_search nor codemode
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:822 :: activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:909 :: connects servers registered while extensions load

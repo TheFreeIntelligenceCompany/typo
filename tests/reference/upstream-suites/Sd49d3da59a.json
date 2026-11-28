@@ -21,11 +21,11 @@
     "{rust}"
   ],
   "command": "{python} tests/reference/agent-session-mcp-suite.py --upstream {upstream} --suite {suite} --pi {pi} --rust {rust}",
-  "seconds": 190.407,
+  "seconds": 191.503,
   "summary": {
-    "verified": 24,
+    "verified": 27,
     "divergent": 0,
-    "blocked": 20
+    "blocked": 17
   },
   "literal_count": 36,
   "generated_count": 8,
@@ -84,10 +84,9 @@
     {
       "line": 453,
       "title": "describes the server with its configured description and returns its instructions to scripts",
-      "status": "blocked",
-      "seconds": 2.262,
-      "reason": "The namespace comparison does not yet cover the exact tool_search description.",
-      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::script_tools order/declaration -> configured description, instructions, server order",
+      "seconds": 3.0
     },
     {
       "line": 494,
@@ -108,18 +107,16 @@
     {
       "line": 517,
       "title": "treats codemode MCP tools as reachable through an active tool_search",
-      "status": "blocked",
-      "seconds": 2.529,
-      "reason": "The upstream case also checks UI notifications during discovery.",
-      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::activate/search -> tool_search load then direct call succeeds",
+      "seconds": 2.985
     },
     {
       "line": 536,
       "title": "reaches deferred MCP tools through codemode when tool_search is not available",
-      "status": "blocked",
-      "seconds": 2.696,
-      "reason": "The script sees the deferred tool; the upstream case also checks the activation notification stream.",
-      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+      "status": "verified",
+      "evidence": "src/mcp/registry.rs::script_tools -> deferred tools callable through codemode without tool_search",
+      "seconds": 3.183
     },
     {
       "line": 549,

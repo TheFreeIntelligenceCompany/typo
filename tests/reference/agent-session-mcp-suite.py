@@ -507,7 +507,7 @@ text(JSON.stringify({names, image: shot.content[0].type, fail}));'''
 def describe():
     code = '''const docs=await describeNamespace("mcp__docs");
       const aliases=await Promise.all(["docs","mcp__docs"].map(n=>describeNamespace(n)));
-      return {docs,sameForAliases:aliases.every(a=>JSON.stringify(a)===JSON.stringify(docs))};'''
+      return {docs,sameForAliases:aliases.every(a=>JSON.stringify(a)===JSON.stringify(docs)),none:await describeNamespace("mcp__nope")};'''
     spec = scenario("describe", "codemode", description="Search the product docs",
                     instructions="Always search before reading.", settings={"defaultTools": ["tool_search"]},
                     requests=((("c", "codemode", {"code": code}),), ()))
@@ -516,8 +516,21 @@ def describe():
                          "instructions": "Always search before reading.",
                          "tools": ["mcp__docs__search", "mcp__docs__fail", "mcp__docs__shot"]},
                 "sameForAliases": True}
-    ok = (json.loads(last_text(rust["results"][0])) == expected
-          and "Search the product docs" in section(rust["systems"][0]))
+    # The pinned upstream test compares the literal TOOL_SEARCH_DESCRIPTION.
+    search_description = (
+        "# Tool discovery\n\nSearches over deferred tool metadata with BM25 and exposes matching tools "
+        "for the next model call.\n\nSome of the tools, such as tools of MCP servers, may not have "
+        "been provided to you upfront, and you should use this tool (`tool_search`) to search for "
+        "the required tools. For MCP tool discovery, always use `tool_search`."
+    )
+    ok = all(
+        json.loads(last_text(o["results"][0])) == expected
+        and o["descriptions"][0].get("tool_search") == search_description
+        and "mcp__docs" not in o["descriptions"][0]["codemode"]
+        and "Always search" not in o["descriptions"][0]["codemode"]
+        and "- mcp__docs (codemode): Search the product docs" in section(o["systems"][0])
+        for o in (pi, rust)
+    )
     return ("verified" if ok else "divergent",
             "src/mcp/registry.rs::script_tools order/declaration -> configured description, instructions, server order")
 
@@ -543,15 +556,24 @@ def auto_false():
     return ("blocked", f"active tools match ([]) but the suite also asserts a UI notification; --mode json has no notification event: Rust declared {rust['declared']}")
 
 
+def final_active(observed):
+    return next(e["active"] for e in reversed(observed["observed"]) if e["label"] == "agent_end")
+
+
+def ui_notices(observed):
+    return [(e["notifyType"], e["message"]) for e in observed["events"] if e.get("method") == "notify"]
+
+
 @check("reachable")
 def reachable():
     spec = scenario("reachable", "codemode", extra={"autoEnableCodemode": False},
                     settings={"defaultTools": ["tool_search"]},
                     requests=((("s", "tool_search", {"query": "search the docs", "limit": 1}),),
                               (("c", "mcp__docs__search", {"query": "loaded"}),), ()))
-    pi, rust = pair("reachable", spec)
-    ok = (text(rust["results"][1]) == "loaded guide\nloaded faq"
-          and {"tool_search", "mcp__docs__search"} <= set(rust["declared"][-1]))
+    pi, rust = pair("reachable", spec, rpc=True)
+    ok = all(text(o["results"][1]) == "loaded guide\nloaded faq"
+             and final_active(o) == ["tool_search", "mcp__docs__search"]
+             and ui_notices(o) == [] for o in (pi, rust))
     return ("verified" if ok else "divergent",
             "src/mcp/registry.rs::activate/search -> tool_search load then direct call succeeds")
 
@@ -562,8 +584,9 @@ def deferred_codemode():
     spec = scenario("deferred-codemode", "deferred", args=("-xt", "tool_search"),
                     settings={"defaultTools": ["codemode"]},
                     requests=((("c", "codemode", {"code": code}),), ()))
-    pi, rust = pair("deferred_codemode", spec)
-    ok = "mcp__docs__search" in json.loads(last_text(rust["results"][0]))
+    pi, rust = pair("deferred_codemode", spec, rpc=True)
+    ok = all("mcp__docs__search" in json.loads(last_text(o["results"][0]))
+             and final_active(o) == ["codemode"] and ui_notices(o) == [] for o in (pi, rust))
     return ("verified" if ok else "divergent",
             "src/mcp/registry.rs::script_tools -> deferred tools callable through codemode without tool_search")
 
@@ -766,6 +789,12 @@ def startup_wait():
           and pi["declared"] == rust["declared"]
           and section(pi["systems"][0]) == section(rust["systems"][0])
           and event_types(pi) == event_types(rust))
+    if not ok:
+        for name, observed in (("Pi", pi), ("Rust", rust)):
+            details = {k: observed[k] for k in ("exited", "assistant_at", "gated_requests", "declared", "request_count")}
+            print("MCP startup wait", name, details, event_types(observed), ui_notices(observed),
+                  [text(e["message"]) for e in observed["events"] if e["type"] == "message_end" and e["message"]["role"] == "assistant"],
+                  section(observed["systems"][0]) if observed["systems"] else None, flush=True)
     return ("verified" if ok else "divergent",
             "src/mcp/registry.rs::refresh waits only DEFAULT_STARTUP_WAIT_MS (10s) for direct servers; the first request then goes out with no direct tools while initialize is still held")
 
@@ -1067,9 +1096,6 @@ def main():
     check_resumed_declarations()
     rows, results = [], {}
     pending = {
-        "reachable":"The upstream case also checks UI notifications during discovery.",
-        "deferred_codemode":"The script sees the deferred tool; the upstream case also checks the activation notification stream.",
-        "describe":"The namespace comparison does not yet cover the exact tool_search description.",
         "ext_server":"The upstream case also observes the registered server scope through the MCP connection callback.",
         "late_server":"Reachability changes on unregister, but connection callbacks and active tools require separate checks.",
         "withdraw_direct":"The prompt-boundary observations do not establish immediate withdrawal and restoration after each notification.",

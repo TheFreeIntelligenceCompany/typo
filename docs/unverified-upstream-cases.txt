@@ -1590,11 +1590,6 @@ packages/coding-agent/test/suite/agent-session-mcp.test.ts:505 :: does not activ
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:517 :: treats codemode MCP tools as reachable through an active tool_search
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:536 :: reaches deferred MCP tools through codemode when tool_search is not available
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:549 :: warns when deferred MCP tools have neither tool_search nor codemode
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:617 :: does not hold the first prompt for codemode servers that are still connecting
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:629 :: keeps the codemode description unchanged when the server connects
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:638 :: lists a server before it connects and appends its summary with the next prompt
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:724 :: does not wait for servers a codemode script does not name
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:760 :: holds the first prompt for servers with direct tools only up to startupWaitMs
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:822 :: activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:909 :: connects servers registered while extensions load
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:920 :: connects and disconnects servers registered during the session

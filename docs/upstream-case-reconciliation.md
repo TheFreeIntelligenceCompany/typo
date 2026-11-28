@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1139 normalized keys
+- Rust tests indexed: 1142 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1970,7 +1970,7 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts`:
 - L163 `adds the listening port to a callback URL without one` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 - L175 `uses credentials from pi mcp login on the next turn` → **DIFF** [tests/rpc.rs::running_session_connects_mcp_tools_after_external_oauth_sign_in](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 
-| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 17/0/0/0/19 |
+| `suite/agent-session-mcp.test.ts` | 36 | PARTIAL | 22/0/0/0/14 |
 
 Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
 
@@ -1988,17 +1988,17 @@ Cases in `packages/coding-agent/test/suite/agent-session-mcp.test.ts`:
 - L536 `reaches deferred MCP tools through codemode when tool_search is not available` → **UNVERIFIED** —
 - L549 `warns when deferred MCP tools have neither tool_search nor codemode` → **UNVERIFIED** —
 - L560 `does not activate another extension's tool named codemode` → **REVIEWED** src/extensions/host.cjs::mcpReplacement -> another extension's defaultActive:false codemode is not activated
-- L617 `does not hold the first prompt for codemode servers that are still connecting` → **UNVERIFIED** —
-- L629 `keeps the codemode description unchanged when the server connects` → **UNVERIFIED** —
-- L638 `lists a server before it connects and appends its summary with the next prompt` → **UNVERIFIED** —
+- L617 `does not hold the first prompt for codemode servers that are still connecting` → **REVIEWED** src/mcp/registry.rs::load starts background handshakes; the first request is emitted while initialize is held, and a failing handshake does not block it
+- L629 `keeps the codemode description unchanged when the server connects` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::slow_description captures the declared description while initialize is held and after a successful nested call
+- L638 `lists a server before it connects and appends its summary with the next prompt` → **REVIEWED** src/mcp/registry.rs::load lists the connecting server without a summary, then appends the server instructions on the prompt after its handshake completes
 - L660 `waits for servers with direct tools before listing the servers` → **REVIEWED** src/mcp/registry.rs::load waits for direct server before append_servers_section
 - L672 `leaves servers with only direct tools out of the servers section` → **REVIEWED** src/mcp/registry.rs::append_servers_section omits servers with only direct tools
 - L681 `waits for the servers a codemode script names` → **REVIEWED** src/mcp/registry.rs::load connects before codemode script execution
 - L703 `waits for servers whose script identifiers differ from their names` → **REVIEWED** src/mcp/registry.rs::script_tools alias -> mcp__slow_docs; script call succeeds
-- L724 `does not wait for servers a codemode script does not name` → **UNVERIFIED** —
+- L724 `does not wait for servers a codemode script does not name` → **REVIEWED** src/mcp/registry.rs::wait_for_script does not wait when the script names no server; the second request arrives while initialize is still held
 - L736 `waits for servers before tool_search searches` → **REVIEWED** src/mcp/registry.rs::search -> waited server is loaded and callable
 - L751 `holds the first prompt for servers with direct tools` → **REVIEWED** src/mcp/registry.rs::load holds first prompt for direct servers
-- L760 `holds the first prompt for servers with direct tools only up to startupWaitMs` → **UNVERIFIED** —
+- L760 `holds the first prompt for servers with direct tools only up to startupWaitMs` → **REVIEWED** src/mcp/registry.rs::refresh waits only DEFAULT_STARTUP_WAIT_MS (10s) for direct servers; the first request then goes out with no direct tools while initialize is still held
 - L771 `does not let codemode call itself or inactive direct tools` → **REVIEWED** src/mcp/registry.rs::script_tools(declared) excludes codemode and inactive direct tools
 - L780 `finds tools from scripts with searchTools() and describeTool()` → **REVIEWED** tests/reference/agent-session-mcp-suite.py::search_tools compares the result and exact server call in both CLIs
 - L822 `activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch` → **UNVERIFIED** —
@@ -5438,10 +5438,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1197
+- REVIEWED: 1202
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3582
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3847 entries)
+- UNVERIFIED: 3577
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3842 entries)
 

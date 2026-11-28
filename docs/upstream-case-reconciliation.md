@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1320 normalized keys
+- Rust tests indexed: 1333 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1886,14 +1886,14 @@ Cases in `packages/coding-agent/test/resource-loader-theme.test.ts`:
 
 - L76 `returns to automatic detection after an explicit setting is removed` → **UNVERIFIED** —
 
-| `resource-loader.test.ts` | 50 | PARTIAL | 39/0/0/0/11 |
+| `resource-loader.test.ts` | 50 | PARTIAL | 50/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/resource-loader.test.ts`:
 
-- L34 `should initialize with empty results before reload` → **UNVERIFIED** —
+- L34 `should initialize with empty results before reload` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > reload > should initialize with empty results before reload
 - L43 `should not treat a project manifest as the owner of a project extension` → **REVIEWED** src/resource_loader_cases.rs::project_manifest_is_not_the_extension_package_owner
 - L59 `should warn about host dependencies in an extension package manifest` → **REVIEWED** src/resource_loader_cases.rs::warn_about_host_dependencies_in_extension_package_manifest
-- L87 `should fail when an extension package manifest cannot be parsed` → **UNVERIFIED** —
+- L87 `should fail when an extension package manifest cannot be parsed` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > reload > should fail when an extension package manifest cannot be parsed
 - L103 `should discover skills from agentDir` → **REVIEWED** src/resource_loader_cases.rs::discover_skills_from_agent_dir
 - L122 `should ignore extra markdown files in auto-discovered skill dirs` → **REVIEWED** src/resource_loader_cases.rs::ignore_extra_markdown_files_in_auto_discovered_skill_dirs
 - L143 `should discover prompts from agentDir` → **REVIEWED** src/resource_loader_cases.rs::discover_prompts_from_agent_dir
@@ -1905,7 +1905,7 @@ Cases in `packages/coding-agent/test/resource-loader.test.ts`:
 - L386 `should honor overrides for auto-discovered resources` → **REVIEWED** src/resource_loader_cases.rs::honor_overrides_for_auto_discovered_resources
 - L430 `should discover AGENTS.md context files` → **REVIEWED** src/resource_loader_cases.rs::discover_agents_md_context_files
 - L440 `should prefer AGENTS.override.md within each directory while preserving ancestor layering` → **REVIEWED** src/resource_loader_cases.rs::prefer_agents_override_md_within_each_directory
-- L459 `should ignore context file candidates that are directories` → **UNVERIFIED** —
+- L459 `should ignore context file candidates that are directories` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > reload > should ignore context file candidates that are directories
 - L477 `should skip context file discovery when noContextFiles is true` → **REVIEWED** src/resource_loader_cases.rs::skip_context_file_discovery_when_no_context_files_is_true
 - L489 `should discover SYSTEM.md from cwd/.pi` → **REVIEWED** src/resource_loader_cases.rs::discover_system_md_from_cwd_pi
 - L500 `should skip project resources that require trust when project is not trusted` → **REVIEWED** src/resource_loader_cases.rs::skip_project_resources_that_require_trust_when_not_trusted
@@ -1919,18 +1919,18 @@ Cases in `packages/coding-agent/test/resource-loader.test.ts`:
 - L623 `only exposes file-backed append system prompt options as sources` → **REVIEWED** src/resource_loader_cases.rs::only_exposes_file_backed_append_system_prompt_options_as_sources
 - L640 `should load skills and prompts with extension metadata` → **REVIEWED** src/resource_loader_cases.rs::load_skills_and_prompts_with_extension_metadata
 - L705 `should load extension resources returned as file URLs` → **REVIEWED** src/resource_loader_cases.rs::load_extension_resources_returned_as_file_urls
-- L745 `should keep package metadata for skills, prompts, and themes` → **UNVERIFIED** —
+- L745 `should keep package metadata for skills, prompts, and themes` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > extendResources > should keep package metadata for skills, prompts, and themes
 - L846 `should skip skill discovery when noSkills is true` → **REVIEWED** src/resource_loader_cases.rs::skip_skill_discovery_when_no_skills_is_true
 - L865 `should still load additional skill paths when noSkills is true` → **REVIEWED** src/resource_loader_cases.rs::still_load_additional_skill_paths_when_no_skills_is_true
-- L891 `should apply skillsOverride` → **UNVERIFIED** —
-- L915 `should apply systemPromptOverride` → **UNVERIFIED** —
+- L891 `should apply skillsOverride` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > override functions > should apply skillsOverride
+- L915 `should apply systemPromptOverride` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > override functions > should apply systemPromptOverride
 - L928 `should detect tool conflicts between extensions` → **REVIEWED** src/resource_loader_cases.rs::detect_tool_conflicts_between_extensions
 - L972 `should prefer explicit CLI extensions over discovered extensions when commands and tools conflict` → **REVIEWED** src/resource_loader_cases.rs::prefer_explicit_cli_extensions_over_discovered_extensions
-- L1041 `should leave out replaceable extensions whose names another extension registers` → **UNVERIFIED** —
-- L1091 `should skip built-in extensions disabled in settings` → **UNVERIFIED** —
-- L1113 `should load built-in extensions after file extensions with and without trust resolution` → **UNVERIFIED** —
-- L1133 `should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>` → **UNVERIFIED** —
-- L1154 `should apply project built-in extension overrides after trust resolves` → **UNVERIFIED** —
+- L1041 `should leave out replaceable extensions whose names another extension registers` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > extension conflict detection > should leave out replaceable extensions whose names another extension registers
+- L1091 `should skip built-in extensions disabled in settings` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > extension conflict detection > should skip built-in extensions disabled in settings
+- L1113 `should load built-in extensions after file extensions with and without trust resolution` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > extension conflict detection > should load built-in extensions after file extensions with and without trust resolution
+- L1133 `should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > extension conflict detection > should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>
+- L1154 `should apply project built-in extension overrides after trust resolves` → **REVIEWED** tests/reference/resource-loader-sdk.py::DefaultResourceLoader > extension conflict detection > should apply project built-in extension overrides after trust resolves
 - L1215 `should skip the main repo's duplicate when the worktree root has its own context` → **REVIEWED** src/resource_loader_cases.rs::skip_main_repo_duplicate_when_worktree_root_has_own_context
 - L1225 `should still inherit the main repo's context when the worktree root has none` → **REVIEWED** src/resource_loader_cases.rs::still_inherit_main_repo_context_when_worktree_root_has_none
 - L1234 `should only skip the same filename, not a differently named context file` → **REVIEWED** src/resource_loader_cases.rs::only_skip_same_filename_not_differently_named_context_file
@@ -6285,10 +6285,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2168
+- REVIEWED: 2179
 - RUST: 2
 - DIFF: 204
 - TS-ONLY: 29
-- UNVERIFIED: 2641
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2876 entries)
+- UNVERIFIED: 2630
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2865 entries)
 

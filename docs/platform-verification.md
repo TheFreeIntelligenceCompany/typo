@@ -6,6 +6,12 @@ plan: native platforms and migrations. It records what was actually run,
 where, and whether the run was native or emulated. Historical results from
 `HANDOFF.md` are labelled as such and are not re-claimed as fresh evidence.
 
+## Native arm64 and provider verification at `bbe205e`
+
+The complete default Rust suite passed on macOS arm64 (1,170 tests) and Linux arm64 (1,171 tests), with 14 ignored on each. The separate live OpenRouter run passed both tests for text, streamed tool use and resumed sessions. All 68 reviewed upstream suites passed together on macOS, covering 1,754 literal cases in that run. The broader ledger records 2,023 of 5,044 cases reviewed.
+
+The x86-64 Windows GNU/LLVM executable cross-built at the same revision. GitHub declined to allocate a native Windows runner because of the repository's Actions budget. The native console and migration checks remain open. [Windows ConPTY run](https://github.com/dennisonbertram/pi-port/actions/runs/46132629759)
+
 ## Native Linux x86-64 verification at `2ec1970`
 
 On November 28, the complete default Rust suite passed **1,157 tests** and ignored 12 on an Instabox Ubuntu 24.04.5 x86-64 VM. The run used Rust 1.99.0, Node 24.11.1, ripgrep 14.1.0 and fd 10.4.2. Run `cargo test --locked --no-fail-fast -- --test-threads=3` from this revision. At the preceding revision, the SSH session exposed two PTY test fixtures that expected a local 10 ms Escape timeout. The updated fixtures exercise that local timing independently of the host's SSH environment. The CLI still uses Pi's 100 ms SSH default.

@@ -334,3 +334,6 @@ The package-manager suite now accounts for 119 reviewed literal cases. Both the 
 The extension runner adds 49 reviewed literal cases and six generated rows. Both shipped executables also exercised RPC fork options and pre-settlement hooks, including rejected context edits, validation error precedence, and continued dispatch after a handler fails. [Extension-runner evidence](../tests/reference/upstream-suites/S1aaa1f91e0.json)
 
 The ledger covers **2,023 of 5,044 literal cases**, with **3,021 open**.
+
+
+The local mock-provider dogfood suite passed 81 of 82 checks at `bbe205e` with the pinned upstream session fixtures and an isolated tmux socket. With `NO_COLOR=1`, dark and light produced identical captured output in the Rust theme test. Official Pi passed the same case. A rerun on `37e7bc1` also reproduced the difference.

@@ -91,16 +91,21 @@ fn session_selection_on_a_pseudoterminal() {
     assert!(status.success());
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-fn clipboard_image_paste_uses_native_helpers_and_preserves_drafts_on_error() {
+fn clipboard_image_paste_through_the_terminal() {
+    let fixture = if cfg!(target_os = "macos") {
+        "clipboard_image.py"
+    } else {
+        "clipboard_wayland.py"
+    };
     let status = Command::new("python3")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/clipboard_image.py"
-            ),
-            env!("CARGO_BIN_EXE_pi-port"),
-        ])
+        .arg(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(fixture),
+        )
+        .arg(env!("CARGO_BIN_EXE_pi-port"))
         .status()
         .unwrap();
     assert!(status.success());

@@ -168,7 +168,7 @@
   ],
   "notes": [
     "The 24 upstream cases run as focused Rust tests against the in-process ClipboardBackend; platform adapter calls, fallback order, empty-versus-failed distinctions, the WSL PowerShell route, and Termux suppression are asserted directly.",
-    "Real macOS AppKit/JXA and Windows PowerShell clipboard transfers are not executed; the public PTY fixture replaces those helpers so automated tests never read or write the developer clipboard.",
+    "The macOS PTY regression uses real AppKit on a private pasteboard for PNG, TIFF, file URLs and text. Windows PowerShell transfers and the Linux native fallback remain unverified.",
     "Unsupported native-image conversion is exercised with a real BMP payload and PNG encoding."
   ]
 }

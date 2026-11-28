@@ -19,7 +19,6 @@ const LIST_TIMEOUT: Duration = Duration::from_millis(1000);
 const COMMAND_TIMEOUT: Duration = Duration::from_millis(3000);
 const TEXT_TIMEOUT: Duration = Duration::from_millis(5000);
 const POWERSHELL_TIMEOUT: Duration = Duration::from_millis(5000);
-const NO_FILES: &str = "PI_CLIPBOARD_NO_FILES";
 const NATIVE_ERROR: &str = "Native clipboard operation failed";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,8 +56,10 @@ impl ClipboardEnv {
         let wsl = configured("WSL_DISTRO_NAME")
             || configured("WSLENV")
             || (host == Host::Linux
-                && fs::read_to_string("/proc/version")
-                    .is_ok_and(|version| version.to_ascii_lowercase().contains("microsoft")));
+                && fs::read_to_string("/proc/version").is_ok_and(|version| {
+                    let release = version.to_ascii_lowercase();
+                    release.contains("microsoft") || release.contains("wsl")
+                }));
         Self {
             host,
             termux: configured("TERMUX_VERSION"),
@@ -99,19 +100,23 @@ impl ClipboardBackend for SystemBackend {
         if cfg!(target_os = "macos") {
             return read_macos_file_paths();
         }
-        if cfg!(target_os = "windows") {
-            return read_windows_file_paths();
-        }
         Ok(None)
     }
 
     fn native_text(&mut self) -> Option<String> {
         let bytes = if cfg!(target_os = "macos") {
-            crate::clipboard_command::run("pbpaste", &[], TEXT_TIMEOUT)?
+            let script = r#"ObjC.import('AppKit');
+const text = $.NSPasteboard.generalPasteboard.stringForType($.NSPasteboardTypeString);
+JSON.stringify(ObjC.unwrap(text) ?? null)"#;
+            return serde_json::from_slice(&macos_script_output(script)?).ok()?;
         } else if cfg!(target_os = "windows") {
             crate::clipboard_command::run(
                 "powershell.exe",
-                &["-NoProfile", "-Command", "Get-Clipboard -Raw"],
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::Write((Get-Clipboard -Raw))",
+                ],
                 TEXT_TIMEOUT,
             )?
         } else {
@@ -126,7 +131,11 @@ impl ClipboardBackend for SystemBackend {
 }
 
 fn macos_script_output(script: &str) -> Option<Vec<u8>> {
-    crate::clipboard_command::run("osascript", &["-e", script], COMMAND_TIMEOUT)
+    crate::clipboard_command::run(
+        "osascript",
+        &["-l", "JavaScript", "-e", script],
+        COMMAND_TIMEOUT,
+    )
 }
 
 fn read_macos_image() -> Result<Option<Vec<u8>>, String> {
@@ -134,22 +143,22 @@ fn read_macos_image() -> Result<Option<Vec<u8>>, String> {
         "pi-clipboard-native-{}.png",
         random_hex(12).map_err(|_| NATIVE_ERROR.to_owned())?
     ));
-    let path = js_string(&temp.to_string_lossy());
+    let path = serde_json::Value::String(temp.to_string_lossy().into_owned());
     let script = format!(
         r#"ObjC.import('AppKit');
 function run() {{
   const pb = $.NSPasteboard.generalPasteboard;
   let data = pb.dataForType('public.png');
-  if (!data) {{
+  if (data.isNil()) {{
     const tiff = pb.dataForType('public.tiff');
-    if (tiff) {{
+    if (!tiff.isNil()) {{
       const rep = $.NSBitmapImageRep.imageRepWithData(tiff);
-      if (rep) data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({{
-        NSImageInterlaced: false
-      }}));
+      if (!rep.isNil()) data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({{}}));
+      if (data.isNil()) return 'invalid';
     }}
   }}
-  if (!data || !data.writeToFileAtomically({path}, true)) return 'empty';
+  if (data.isNil()) return 'empty';
+  if (!data.writeToFileAtomically({path}, true)) throw Error('Cannot write clipboard image');
   return 'ok';
 }}"#
     );
@@ -157,6 +166,9 @@ function run() {{
     let result = result
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or_else(|| NATIVE_ERROR.to_owned())?;
+    if result.trim() == "invalid" {
+        return Err("Clipboard does not contain an image".into());
+    }
     if result.trim() != "ok" {
         let _ = fs::remove_file(&temp);
         return Ok(None);
@@ -170,15 +182,16 @@ fn read_macos_file_paths() -> Result<Option<Vec<String>>, String> {
     let script = r#"ObjC.import('AppKit');
 function run() {
   const pb = $.NSPasteboard.generalPasteboard;
-  const urls = pb.readObjectsForClassesOptions([$.NSURL], $({NSPasteboardURLReadingFileURLsOnlyKey: true}));
-  if (!urls || urls.count === 0) return 'PI_CLIPBOARD_NO_FILES';
+  const classes = $.NSArray.arrayWithObject($.NSURL.class);
+  const options = $.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithBool(true), $.NSPasteboardURLReadingFileURLsOnlyKey);
+  const urls = pb.readObjectsForClassesOptions(classes, options);
   const paths = [];
   for (let i = 0; i < urls.count; i++) paths.push(ObjC.unwrap(urls.objectAtIndex(i).path));
   return JSON.stringify(paths);
 }"#;
     let bytes = macos_script_output(script).ok_or_else(|| NATIVE_ERROR.to_owned())?;
-    let text = String::from_utf8(bytes).map_err(|_| NATIVE_ERROR.to_owned())?;
-    Ok(parse_native_paths(&text))
+    let paths: Vec<String> = serde_json::from_slice(&bytes).map_err(|_| NATIVE_ERROR.to_owned())?;
+    Ok((!paths.is_empty()).then_some(paths))
 }
 
 fn read_windows_image() -> Result<Option<Vec<u8>>, String> {
@@ -207,40 +220,6 @@ fn read_windows_image() -> Result<Option<Vec<u8>>, String> {
     let bytes = fs::read(&temp).map_err(|_| NATIVE_ERROR.to_owned())?;
     let _ = fs::remove_file(&temp);
     Ok((!bytes.is_empty()).then_some(bytes))
-}
-
-fn read_windows_file_paths() -> Result<Option<Vec<String>>, String> {
-    let script = "Add-Type -AssemblyName System.Windows.Forms; \
-                  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-                  $files = [System.Windows.Forms.Clipboard]::GetFileDropList(); \
-                  if ($files.Count -eq 0) { 'PI_CLIPBOARD_NO_FILES' } \
-                  else { $files | ForEach-Object { $_ } }";
-    let bytes = crate::clipboard_command::run(
-        "powershell.exe",
-        &["-NoProfile", "-Command", script],
-        POWERSHELL_TIMEOUT,
-    )
-    .ok_or_else(|| NATIVE_ERROR.to_owned())?;
-    let text = String::from_utf8(bytes).map_err(|_| NATIVE_ERROR.to_owned())?;
-    Ok(parse_native_paths(&text))
-}
-
-fn parse_native_paths(text: &str) -> Option<Vec<String>> {
-    if text.trim() == NO_FILES {
-        return None;
-    }
-    // macOS serializes paths as JSON so a path containing a newline survives;
-    // Windows' file-drop list is line-oriented and cannot contain newlines.
-    if let Ok(paths) = serde_json::from_str::<Vec<String>>(text.trim()) {
-        return (!paths.is_empty()).then_some(paths);
-    }
-    let paths: Vec<_> = text
-        .split('\n')
-        .map(|path| path.strip_suffix('\r').unwrap_or(path))
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .collect();
-    (!paths.is_empty()).then_some(paths)
 }
 
 fn random_hex(length: usize) -> Result<String, ()> {
@@ -273,25 +252,6 @@ fn random_uuid() -> Result<String, String> {
         bytes[14],
         bytes[15],
     ))
-}
-
-fn js_string(value: &str) -> String {
-    let mut quoted = String::from("\"");
-    for character in value.chars() {
-        match character {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\t' => quoted.push_str("\\t"),
-            character if character.is_control() => {
-                quoted.push_str(&format!("\\u{:04x}", character as u32))
-            }
-            character => quoted.push(character),
-        }
-    }
-    quoted.push('"');
-    quoted
 }
 
 fn base_mime_type(mime_type: &str) -> String {

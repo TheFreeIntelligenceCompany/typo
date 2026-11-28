@@ -1307,7 +1307,9 @@ fn control_key(byte: u8, mode: Mode) -> Key {
         11 => Key::Edit(EditKey::KillEnd),
         12 if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::SelectModel)),
         24 if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::CopyMessage)),
-        22 if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+        22 if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
+            && !crate::keybindings::use_windows_keybindings() =>
+        {
             Key::Edit(EditKey::App(EditorEvent::PasteImage))
         }
         25 => Key::Edit(EditKey::Yank),

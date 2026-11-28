@@ -31,6 +31,6 @@
   "notes": [
     "The focused Rust regression mirrors upstream's mocked native getImage() failure: it returns the exact error, does not read text, and queues no editor change.",
     "The public PTY fixture additionally asserts that the TUI prints 'Failed to paste from clipboard: Native clipboard operation failed' and preserves the prior draft.",
-    "No real OS clipboard is touched; real AppKit/PowerShell failure integration remains a native-platform gap."
+    "The macOS PTY test injects a failing image helper and verifies the draft and text-read count. Its success cases use real AppKit on a private pasteboard. Windows PowerShell failure handling still needs native verification."
   ]
 }

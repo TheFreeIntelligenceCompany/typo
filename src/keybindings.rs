@@ -6,8 +6,10 @@ use std::collections::{HashMap, HashSet};
 /// Ctrl+V for their own paste handling.
 pub(crate) fn use_windows_keybindings() -> bool {
     cfg!(windows)
-        || std::env::var_os("WSL_DISTRO_NAME").is_some()
-        || std::env::var_os("WSL_INTEROP").is_some()
+        || (cfg!(target_os = "linux")
+            && ["WSL_DISTRO_NAME", "WSL_INTEROP"]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())))
 }
 
 const EDITOR: &[(&str, Key)] = &[
@@ -826,7 +828,8 @@ pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
             key.trim()
                 .split('+')
                 .map(|part| {
-                    let mut text = if cfg!(target_os = "macos") && part.eq_ignore_ascii_case("alt") {
+                    let mut text = if cfg!(target_os = "macos") && part.eq_ignore_ascii_case("alt")
+                    {
                         "option".to_owned()
                     } else {
                         part.to_owned()

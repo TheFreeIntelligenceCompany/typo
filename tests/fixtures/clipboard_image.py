@@ -1,15 +1,13 @@
-"""Drive app.clipboard.pasteImage through the public TUI on a real PTY.
-
-macOS-native helpers are replaced with fixture scripts on PATH so the test
-never reads or writes the developer's actual clipboard.
-"""
+"""Drive the real macOS clipboard readers on a private AppKit pasteboard."""
 import base64
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "reference"))
 from pty_cells import Pty, base_env
@@ -17,84 +15,87 @@ from pty_cells import Pty, base_env
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
+name = "pi-port-test-" + uuid.uuid4().hex
+board = "$.NSPasteboard.pasteboardWithName(" + json.dumps(name) + ")"
 
-with tempfile.TemporaryDirectory() as tmp:
+
+def appkit(script):
+    subprocess.run(
+        ["/usr/bin/osascript", "-l", "JavaScript", "-e",
+         "ObjC.import('AppKit'); const pb = " + board + ";\n" + script],
+        check=True, capture_output=True,
+    )
+
+
+with tempfile.TemporaryDirectory(dir="/tmp", prefix="piclip-") as tmp:
     root = pathlib.Path(tmp)
-    (root / "settings.json").write_text(json.dumps({}))
-    (root / "mode").write_text("text")
-    (root / "text").write_text("clipboard text")
-    (root / "file-path").write_text("/tmp/My File.png")
-
+    (root / "settings.json").write_text("{}")
+    # Redirect just the pasteboard lookup. AppKit executes the runtime's exact
+    # script with its original language and arguments. Keep error injection
+    # separate so a real ObjC bridge failure fails the positive scenarios.
     osascript = root / "osascript"
     osascript.write_text(f"""#!{sys.executable}
-import pathlib, re, sys
-root = pathlib.Path({str(root)!r})
-script = sys.argv[-1]
-mode = (root / "mode").read_text().strip()
-if "readObjectsForClassesOptions" in script:
-    path = root / "file-path"
-    print(path.read_text() if mode == "path" else "PI_CLIPBOARD_NO_FILES")
-elif "writeToFileAtomically" in script:
-    if mode == "error":
-        sys.exit(1)
-    if mode != "image":
-        print("empty")
-        sys.exit(0)
-    encoded = re.search(r'writeToFileAtomically\\("((?:[^"\\\\]|\\\\.)*)"', script).group(1)
-    target = pathlib.Path(bytes(encoded, "utf-8").decode("unicode_escape"))
-    target.write_bytes(bytes.fromhex({PNG.hex()!r}))
-    print("ok")
-else:
+import os, pathlib, sys
+args = sys.argv[1:]
+assert '$.NSPasteboard.generalPasteboard' in args[-1]
+if 'stringForType($.NSPasteboardTypeString)' in args[-1]:
+    pathlib.Path({str(root / 'text-read')!r}).touch()
+if pathlib.Path({str(root / 'fail')!r}).exists() and 'public.png' in args[-1]:
     sys.exit(1)
+args[-1] = args[-1].replace('$.NSPasteboard.generalPasteboard', {board!r})
+os.execv('/usr/bin/osascript', ['osascript', *args])
 """)
     osascript.chmod(0o700)
-    pbpaste = root / "pbpaste"
-    pbpaste.write_text(f"""#!{sys.executable}
-import pathlib, sys
-sys.stdout.write((pathlib.Path({str(root)!r}) / "text").read_text())
-""")
-    pbpaste.chmod(0o700)
-
-    env = base_env(root, {"OPENROUTER_API_KEY": "fixture", "PATH": str(root) + os.pathsep + os.environ["PATH"]})
+    env = base_env(root, {"OPENROUTER_API_KEY": "fixture", "TMPDIR": tmp,
+                          "PATH": str(root) + os.pathsep + os.environ["PATH"]})
     pty = Pty(sys.argv[1], ["--no-session"], env, tmp)
 
-    def view():
+    def screen():
         return "\n".join(row["text"] for row in pty.screen.all_rows())
 
-    def wait_for(text, timeout=30):
-        deadline = time.monotonic() + timeout
-        while text not in view():
-            assert time.monotonic() < deadline, view()
+    def wait_for(condition, message):
+        deadline = time.monotonic() + 12
+        while not condition():
+            assert time.monotonic() < deadline, (message, screen())
             pty.read_some(0.05)
-        return view()
 
     try:
-        assert pty.settle(), pty.screen.all_rows()
-        wait_for("(auto)")
-
+        appkit("pb.clearContents; pb.setStringForType('clipboard text', $.NSPasteboardTypeString)")
+        wait_for(lambda: "(auto)" in screen(), "editor startup")
         pty.send(b"draft ")
         pty.send(b"\x16")
-        screen = wait_for("draft clipboard text")
-        assert (root / "text").read_text() == "clipboard text"
+        wait_for(lambda: "draft clipboard text" in screen(), "text fallback")
 
-        (root / "mode").write_text("error")
+        (root / "text-read").unlink()
+        (root / "fail").touch()
         pty.send(b"\x16")
-        error = bytes(pty.raw)
-        assert b"Failed to paste from clipboard: Native clipboard operation failed" in error, error[-2000:]
-        screen = wait_for("draft clipboard text")
-        assert "draft clipboard text" in screen, screen
-        assert not any("pi-clipboard-" in row["text"] for row in pty.screen.all_rows())
+        wait_for(lambda: b"Failed to paste from clipboard: Native clipboard operation failed" in pty.raw,
+                 "native error")
+        assert "draft clipboard text" in screen() and not (root / "text-read").exists()
+        (root / "fail").unlink()
 
-        (root / "mode").write_text("image")
-        pty.send(b"\x16")
-        screen = wait_for("pi-clipboard-")
-        assert ".png" in screen, screen
+        (root / "input.png").write_bytes(PNG)
+        load_png = "$.NSData.dataWithContentsOfFile(" + json.dumps(str(root / "input.png")) + ")"
+        for mime, data in (("public.png", load_png),
+                           ("public.tiff", "$.NSBitmapImageRep.imageRepWithData(" + load_png + ").TIFFRepresentation")):
+            appkit("pb.clearContents; if (!pb.setDataForType(" + data + ", '" + mime + "')) throw Error('seed image')")
+            pty.send(b"\x15")
+            files = set(root.glob("pi-clipboard-????????-????-????-????-????????????.png"))
+            pty.send(b"\x16")
+            wait_for(lambda: bool(set(root.glob("pi-clipboard-????????-????-????-????-????????????.png")) - files), mime)
+            path, = set(root.glob("pi-clipboard-????????-????-????-????-????????????.png")) - files
+            wait_for(lambda: path.name in screen(), "inserted image path")
+            result = path.read_bytes()
+            if mime == "public.png":
+                assert result == PNG
+            else:
+                assert result.startswith(b"\x89PNG\r\n\x1a\n")
 
+        appkit("pb.clearContents; pb.writeObjects($.NSArray.arrayWithObject($.NSURL.fileURLWithPath('/tmp/My File.png')))")
         pty.send(b"\x15")
         pty.send(b"!echo ")
-        (root / "mode").write_text("path")
         pty.send(b"\x16")
-        screen = wait_for("!echo '/tmp/My File.png'")
-        assert "!echo '/tmp/My File.png'" in screen, screen
+        wait_for(lambda: "!echo '/tmp/My File.png'" in screen(), "quoted file URL")
     finally:
         pty.close()
+        appkit("pb.releaseGlobally")

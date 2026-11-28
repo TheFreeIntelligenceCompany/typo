@@ -17,6 +17,11 @@ pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Option<Vec
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -25,29 +30,56 @@ pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Option<Vec
     }
     let mut child = command.spawn().ok()?;
     let stdout = child.stdout.take()?;
-    let reader = thread::spawn(move || {
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || {
         let mut bytes = Vec::new();
-        let _ = stdout
+        let result = stdout
             .take((MAX_OUTPUT_BYTES + 1) as u64)
             .read_to_end(&mut bytes);
-        bytes
+        let _ = send.send(
+            result
+                .ok()
+                .filter(|len| *len <= MAX_OUTPUT_BYTES)
+                .map(|_| bytes),
+        );
     });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let bytes = reader.join().ok()?;
-                return (status.success() && bytes.len() <= MAX_OUTPUT_BYTES).then_some(bytes);
-            }
-            Ok(None) if start.elapsed() < timeout => {
-                thread::sleep(Duration::from_millis(5));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return None;
+    let deadline = Instant::now() + timeout;
+    if let Ok(Some(bytes)) = receive.recv_timeout(timeout) {
+        // A helper can close stdout before it exits.
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success().then_some(bytes),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                _ => break,
             }
         }
+    }
+    // Descendants can hold the pipe open after the direct helper exits.
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inherited_stdout_respects_the_deadline() {
+        let start = Instant::now();
+        assert!(
+            run(
+                "sh",
+                &["-c", "sleep 10 & exit 0"],
+                Duration::from_millis(100)
+            )
+            .is_none()
+        );
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 }

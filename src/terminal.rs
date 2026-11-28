@@ -1829,6 +1829,13 @@ mod tests {
     #[test]
     fn idle_timeout_returns_none_and_eof_flushes_the_buffer() {
         let (mut term, mut master) = pty_terminal();
+        // Exercise EOF flushing while the escape sequence is still pending.
+        // The scheduler can otherwise exhaust the default sequence timeout
+        // before this thread gets to close the PTY master.
+        term.input.lock().unwrap().stdin = StdinBuffer::new(InputOptions {
+            timeout: Some(60_000),
+            escape_timeout: Some(60_000),
+        });
         let (key, _) = next_key(&mut term, Duration::from_millis(20));
         assert!(key.is_none());
         send(&mut master, b"\x1b[<35");

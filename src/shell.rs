@@ -1429,12 +1429,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn powershell_command_transport() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("pi-powershell-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let executable = dir.join("pwsh.exe");
-        std::fs::write(&executable, "#!/bin/sh\nprintf '%s\\0' \"$@\"\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/powershell-argv.sh");
         let script = "Write-Output 'two words'\nWrite-Output $env:PI_MODEL";
         let out = powershell_command(&executable, script).output().unwrap();
         assert!(out.status.success());
@@ -1458,7 +1453,6 @@ mod tests {
                 "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{script}"
             )]
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

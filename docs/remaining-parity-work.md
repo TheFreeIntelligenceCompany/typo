@@ -287,7 +287,13 @@ Published revision `fdb2b38` passed 1,146 Rust tests on macOS arm64 and 1,147 on
 
 Credential printing and `auth check` were compared with Pi on macOS and Linux arm64 using fresh and stale locks. The full Linux run during integration exposed a separate contention issue when eight clients tried to migrate one legacy MCP credential. The fixed build passed the competing-accounts regression 80 consecutive times. Five additional runs held a local writer past the cross-process retry window and verified that the next local writer could finish.
 
-The distribution includes both changelogs and records Pi's release version in shared settings. Eleven startup scenarios matched on macOS, including read-only settings. Both pinned changelog URL cases passed. The ledger covers **1,608 of 5,044 cases**, with **3,436 open**.
+The distribution includes both changelogs and records Pi's release version in shared settings. Eleven startup scenarios matched on macOS, including read-only settings. Both pinned changelog URL cases passed. All 57 reviewed suites passed together on that revision, covering 1,339 literal cases.
+
+### Fullscreen reload and wheel scrolling
+
+At `c912a07`, the full Rust suite passed on macOS arm64 (1,146 tests) and Linux arm64 (1,147). Ten tests were ignored on each platform. The Windows x86-64 cross-build succeeded. All 12 terminal-history scenarios passed against each CLI on each arm64 platform. Reload kept the earlier turns and showed the same notice in regular and fullscreen mode on fresh and resumed sessions. A second consecutive fullscreen reload also matched on macOS. The Linux credential interoperability comparison and all 11 changelog startup comparisons passed on the combined revision.
+
+At `ce937f9`, **58 reviewed suites passed together on macOS, covering 1,345 literal cases**. The six pinned wheel-scroll cases called the Rust accelerator 47 times. They covered fixed line counts, acceleration, event bursts, gesture resets and fractional carry. The full reconciliation ledger records **1,614 of 5,044 cases reviewed**, with **3,430 open**. [Wheel suite](../tests/reference/upstream-suites/Seae092c96a.json)
 
 ### Work awaiting integration
 

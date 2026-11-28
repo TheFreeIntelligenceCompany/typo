@@ -15,6 +15,7 @@
   ],
   "renderComponents": [
     "vendor/pi-tui/text.mjs",
+    "vendor/pi-tui/latex.mjs",
     "vendor/pi-tui/keys.mjs",
     "vendor/pi-tui/editor.mjs",
     "src/extensions/render-components.mjs",

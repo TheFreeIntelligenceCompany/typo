@@ -1,0 +1,4715 @@
+{
+  "suite": "packages/tui/test/latex.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-latex-sdk.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--rust-tests",
+    "{rust_tests}",
+    "--output",
+    "tests/reference/upstream-suites/DF107.json"
+  ],
+  "command": "python3 tests/reference/tui-latex-sdk.py --upstream /private/tmp/pi-v100-tag-current --pi /private/tmp/pi-v100-darwin-reference/pi/pi --rust /private/tmp/DF107-pi-port --rust-tests /tmp/DF107-pi-port-tests --output tests/reference/upstream-suites/DF107.json",
+  "seconds": 3.709,
+  "cases": [
+    {
+      "line": 9,
+      "title": "renders ${JSON.stringify(source)}",
+      "status": "verified",
+      "generated": 92,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py"
+    },
+    {
+      "line": 295,
+      "title": "renders common symbols, roots, sums, and integrals",
+      "status": "verified",
+      "runtime_index": 92,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "∑ᵢ₌₀ⁿ αᵢ + ∫₀^∞ e^(-x²) dx = √π",
+      "expected_defined": true,
+      "observed": "∑ᵢ₌₀ⁿ αᵢ + ∫₀^∞ e^(-x²) dx = √π",
+      "observed_defined": true
+    },
+    {
+      "line": 302,
+      "title": "renders common accents and binomial notation",
+      "status": "verified",
+      "runtime_index": 93,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "(n choose k)+x⃗+ŷ+overline(AB)",
+      "expected_defined": true,
+      "observed": "(n choose k)+x⃗+ŷ+overline(AB)",
+      "observed_defined": true
+    },
+    {
+      "line": 309,
+      "title": "renders extended symbols and negated relations",
+      "status": "verified",
+      "runtime_index": 94,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "ϵ+ε+ς+ϰ+⊕+⊗+∴+∵",
+      "expected_defined": true,
+      "observed": "ϵ+ε+ς+ϰ+⊕+⊗+∴+∵",
+      "observed_defined": true
+    },
+    {
+      "line": 317,
+      "title": "renders relational algebra join operators",
+      "status": "verified",
+      "runtime_index": 95,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "R ⋈ S, R ⋈ S",
+      "expected_defined": true,
+      "observed": "R ⋈ S, R ⋈ S",
+      "observed_defined": true
+    },
+    {
+      "line": 326,
+      "title": "renders delimiter commands and invisible delimiters",
+      "status": "verified",
+      "runtime_index": 96,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "|x|+‖v‖+dy/(dx)|ₓ₌₀",
+      "expected_defined": true,
+      "observed": "|x|+‖v‖+dy/(dx)|ₓ₌₀",
+      "observed_defined": true
+    },
+    {
+      "line": 334,
+      "title": "renders named, modular, overlaid, and underlaid operators",
+      "status": "verified",
+      "runtime_index": 97,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "arg max[x∈X] f(x)",
+      "expected_defined": true,
+      "observed": "arg max[x∈X] f(x)",
+      "observed_defined": true
+    },
+    {
+      "line": 340,
+      "title": "renders indexed roots and additional accents and wrappers",
+      "status": "verified",
+      "runtime_index": 98,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "√x+∛x+∜x+ⁿ√x+ᵏ√(x+1)",
+      "expected_defined": true,
+      "observed": "√x+∛x+∜x+ⁿ√x+ᵏ√(x+1)",
+      "observed_defined": true
+    },
+    {
+      "line": 357,
+      "title": "renders additional display environments",
+      "status": "verified",
+      "runtime_index": 99,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "a = b\n= c",
+      "expected_defined": true,
+      "observed": "a = b\n= c",
+      "observed_defined": true
+    },
+    {
+      "line": 368,
+      "title": "uses natural case conditions and aligns matrix columns",
+      "status": "verified",
+      "runtime_index": 100,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "       ⎧ a if x < 0\nf(x) = ⎨ b if x = 0\n       ⎩ c otherwise",
+      "expected_defined": true,
+      "observed": "       ⎧ a if x < 0\nf(x) = ⎨ b if x = 0\n       ⎩ c otherwise",
+      "observed_defined": true
+    },
+    {
+      "line": 379,
+      "title": "composes matrices with fractions and adjacent matrices",
+      "status": "verified",
+      "runtime_index": 101,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "   π\nR( ─ ) = ⎛ (√2)/2 │ -(√2)/2 ⎞\n   4     ⎝ (√2)/2 │ (√2)/2  ⎠.",
+      "expected_defined": true,
+      "observed": "   π\nR( ─ ) = ⎛ (√2)/2 │ -(√2)/2 ⎞\n   4     ⎝ (√2)/2 │ (√2)/2  ⎠.",
+      "observed_defined": true
+    },
+    {
+      "line": 417,
+      "title": "normalizes relation, multiplication, and named-operator spacing",
+      "status": "verified",
+      "runtime_index": 102,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "x = y",
+      "expected_defined": true,
+      "observed": "x = y",
+      "observed_defined": true
+    },
+    {
+      "line": 432,
+      "title": "treats a backslash followed by a line ending as control space",
+      "status": "verified",
+      "runtime_index": 103,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), (1,34,89)].",
+      "expected_defined": true,
+      "observed": "[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), (1,34,89)].",
+      "observed_defined": true
+    },
+    {
+      "line": 444,
+      "title": "stacks operator limits in display mode",
+      "status": "verified",
+      "runtime_index": 104,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": " n\n ∑  xᵢ\ni=0",
+      "expected_defined": true,
+      "observed": " n\n ∑  xᵢ\ni=0",
+      "observed_defined": true
+    },
+    {
+      "line": 457,
+      "title": "centers even case rows around a middle brace",
+      "status": "verified",
+      "runtime_index": 105,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "       ⎧ x² if x ≥ 0\nf(x) = ⎨\n       ⎩ -x if x < 0",
+      "expected_defined": true,
+      "observed": "       ⎧ x² if x ≥ 0\nf(x) = ⎨\n       ⎩ -x if x < 0",
+      "observed_defined": true
+    },
+    {
+      "line": 464,
+      "title": "stacks fractions in display mode",
+      "status": "verified",
+      "runtime_index": 106,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "    -b±√(b²-4ac)\nx = ────────────\n         2a",
+      "expected_defined": true,
+      "observed": "    -b±√(b²-4ac)\nx = ────────────\n         2a",
+      "observed_defined": true
+    },
+    {
+      "line": 475,
+      "title": "keeps nested display fractions linear",
+      "status": "verified",
+      "runtime_index": 107,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "(x²+1)/(x-1)-2x/(x+1)\n─────────────────────\n      x/(x²-1)",
+      "expected_defined": true,
+      "observed": "(x²+1)/(x-1)-2x/(x+1)\n─────────────────────\n      x/(x²-1)",
+      "observed_defined": true
+    },
+    {
+      "line": 495,
+      "title": "lays out unsupported and nested scripts while keeping script fractions linear",
+      "status": "verified",
+      "runtime_index": 108,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": "                            2\n                    -A-1   n\n∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n              *                i\n                                j",
+      "expected_defined": true,
+      "observed": "                            2\n                    -A-1   n\n∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n              *                i\n                                j",
+      "observed_defined": true
+    },
+    {
+      "line": 505,
+      "title": "returns undefined for unsupported commands",
+      "status": "verified",
+      "runtime_index": 109,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": null,
+      "expected_defined": false,
+      "observed": null,
+      "observed_defined": false
+    },
+    {
+      "line": 509,
+      "title": "returns undefined for malformed groups and environments",
+      "status": "verified",
+      "runtime_index": 110,
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "expected": null,
+      "expected_defined": false,
+      "observed": null,
+      "observed_defined": false
+    }
+  ],
+  "generated_cases": [
+    {
+      "index": 0,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\mathbb{C}^3 \\\\to \\\\mathbb{C}^3\"",
+      "title": "renders \"\\\\mathbb{C}^3 \\\\to \\\\mathbb{C}^3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\mathbb{C}^3 \\to \\mathbb{C}^3",
+          "options": null,
+          "defined": true,
+          "observed": "ℂ³ → ℂ³"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "ℂ³ → ℂ³"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "ℂ³ → ℂ³"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 1,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\{3x+2y,\\\\; 27x^2-4z-1,\\\\; x(x-1)(x+1)\\\\} \\\\quad\\\\Rightarrow\\\\quad x \\\\in \\\\{0, \\\\pm 1\\\\},\"",
+      "title": "renders \"\\\\{3x+2y,\\\\; 27x^2-4z-1,\\\\; x(x-1)(x+1)\\\\} \\\\quad\\\\Rightarrow\\\\quad x \\\\in \\\\{0, \\\\pm 1\\\\},\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\{3x+2y,\\; 27x^2-4z-1,\\; x(x-1)(x+1)\\} \\quad\\Rightarrow\\quad x \\in \\{0, \\pm 1\\},",
+          "options": null,
+          "defined": true,
+          "observed": "{3x+2y, 27x²-4z-1, x(x-1)(x+1)} ⇒ x ∈ {0, ± 1},"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "{3x+2y, 27x²-4z-1, x(x-1)(x+1)} ⇒ x ∈ {0, ± 1},"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "{3x+2y, 27x²-4z-1, x(x-1)(x+1)} ⇒ x ∈ {0, ± 1},"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 2,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"F_1 = -\\\\frac{1}{4x^2}.\"",
+      "title": "renders \"F_1 = -\\\\frac{1}{4x^2}.\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F_1 = -\\frac{1}{4x^2}.",
+          "options": null,
+          "defined": true,
+          "observed": "F₁ = -1/(4x²)."
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F₁ = -1/(4x²)."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F₁ = -1/(4x²)."
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 3,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"-2\"",
+      "title": "renders \"-2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "-2",
+          "options": null,
+          "defined": true,
+          "observed": "-2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "-2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "-2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 4,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(0,0,-1/4)\"",
+      "title": "renders \"(0,0,-1/4)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(0,0,-1/4)",
+          "options": null,
+          "defined": true,
+          "observed": "(0,0,-1/4)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(0,0,-1/4)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(0,0,-1/4)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 5,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(1,-3/2,13/2)\"",
+      "title": "renders \"(1,-3/2,13/2)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(1,-3/2,13/2)",
+          "options": null,
+          "defined": true,
+          "observed": "(1,-3/2,13/2)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(1,-3/2,13/2)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(1,-3/2,13/2)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 6,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(1,1,1)\"",
+      "title": "renders \"(1,1,1)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(1,1,1)",
+          "options": null,
+          "defined": true,
+          "observed": "(1,1,1)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(1,1,1)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(1,1,1)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 7,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(2,1,0)\"",
+      "title": "renders \"(2,1,0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(2,1,0)",
+          "options": null,
+          "defined": true,
+          "observed": "(2,1,0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(2,1,0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(2,1,0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 8,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(-1/4, 0, 0)\"",
+      "title": "renders \"(-1/4, 0, 0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(-1/4, 0, 0)",
+          "options": null,
+          "defined": true,
+          "observed": "(-1/4, 0, 0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 9,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\{(0,0,-1/4), (1,-3/2,13/2), (-1,3/2,13/2)\\\\}\"",
+      "title": "renders \"\\\\{(0,0,-1/4), (1,-3/2,13/2), (-1,3/2,13/2)\\\\}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\{(0,0,-1/4), (1,-3/2,13/2), (-1,3/2,13/2)\\}",
+          "options": null,
+          "defined": true,
+          "observed": "{(0,0,-1/4), (1,-3/2,13/2), (-1,3/2,13/2)}"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "{(0,0,-1/4), (1,-3/2,13/2), (-1,3/2,13/2)}"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "{(0,0,-1/4), (1,-3/2,13/2), (-1,3/2,13/2)}"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 10,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(2,1,1)\"",
+      "title": "renders \"(2,1,1)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(2,1,1)",
+          "options": null,
+          "defined": true,
+          "observed": "(2,1,1)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(2,1,1)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(2,1,1)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 11,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(7/3,-2/5,11/7)\"",
+      "title": "renders \"(7/3,-2/5,11/7)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(7/3,-2/5,11/7)",
+          "options": null,
+          "defined": true,
+          "observed": "(7/3,-2/5,11/7)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(7/3,-2/5,11/7)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(7/3,-2/5,11/7)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 12,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\{y - p(x),\\\\; q(x)\\\\}\"",
+      "title": "renders \"\\\\{y - p(x),\\\\; q(x)\\\\}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\{y - p(x),\\; q(x)\\}",
+          "options": null,
+          "defined": true,
+          "observed": "{y - p(x), q(x)}"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "{y - p(x), q(x)}"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "{y - p(x), q(x)}"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 13,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\deg q = 3\"",
+      "title": "renders \"\\\\deg q = 3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\deg q = 3",
+          "options": null,
+          "defined": true,
+          "observed": "deg q = 3"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "deg q = 3"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "deg q = 3"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 14,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"[\\\\mathbb{C}(x,y,z):\\\\mathbb{C}(F_1,F_2,F_3)] = 3\"",
+      "title": "renders \"[\\\\mathbb{C}(x,y,z):\\\\mathbb{C}(F_1,F_2,F_3)] = 3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "[\\mathbb{C}(x,y,z):\\mathbb{C}(F_1,F_2,F_3)] = 3",
+          "options": null,
+          "defined": true,
+          "observed": "[ℂ(x,y,z):ℂ(F₁,F₂,F₃)] = 3"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "[ℂ(x,y,z):ℂ(F₁,F₂,F₃)] = 3"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "[ℂ(x,y,z):ℂ(F₁,F₂,F₃)] = 3"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 15,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"u = 1+xy\"",
+      "title": "renders \"u = 1+xy\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "u = 1+xy",
+          "options": null,
+          "defined": true,
+          "observed": "u = 1+xy"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "u = 1+xy"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "u = 1+xy"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 16,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"G = u^2 z + y^2(4+3xy)\"",
+      "title": "renders \"G = u^2 z + y^2(4+3xy)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "G = u^2 z + y^2(4+3xy)",
+          "options": null,
+          "defined": true,
+          "observed": "G = u² z + y²(4+3xy)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "G = u² z + y²(4+3xy)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "G = u² z + y²(4+3xy)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 17,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"F_1 = uG\"",
+      "title": "renders \"F_1 = uG\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F_1 = uG",
+          "options": null,
+          "defined": true,
+          "observed": "F₁ = uG"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F₁ = uG"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F₁ = uG"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 18,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"F_2 = y + 3xG\"",
+      "title": "renders \"F_2 = y + 3xG\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F_2 = y + 3xG",
+          "options": null,
+          "defined": true,
+          "observed": "F₂ = y + 3xG"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F₂ = y + 3xG"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F₂ = y + 3xG"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 19,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"x=0\"",
+      "title": "renders \"x=0\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x=0",
+          "options": null,
+          "defined": true,
+          "observed": "x = 0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x = 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x = 0"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 20,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"F_2 = F_3 = 0\"",
+      "title": "renders \"F_2 = F_3 = 0\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F_2 = F_3 = 0",
+          "options": null,
+          "defined": true,
+          "observed": "F₂ = F₃ = 0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F₂ = F₃ = 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F₂ = F₃ = 0"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 21,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"xy = -3/2\"",
+      "title": "renders \"xy = -3/2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "xy = -3/2",
+          "options": null,
+          "defined": true,
+          "observed": "xy = -3/2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "xy = -3/2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "xy = -3/2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 22,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"x^2 z = 13/2\"",
+      "title": "renders \"x^2 z = 13/2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x^2 z = 13/2",
+          "options": null,
+          "defined": true,
+          "observed": "x² z = 13/2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x² z = 13/2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x² z = 13/2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 23,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\mathbb{C}^*\"",
+      "title": "renders \"\\\\mathbb{C}^*\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\mathbb{C}^*",
+          "options": null,
+          "defined": true,
+          "observed": "ℂ^*"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "ℂ^*"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "ℂ^*"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 24,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"s \\\\mapsto (s,\\\\, -\\\\tfrac{3}{2s},\\\\, \\\\tfrac{13}{2s^2})\"",
+      "title": "renders \"s \\\\mapsto (s,\\\\, -\\\\tfrac{3}{2s},\\\\, \\\\tfrac{13}{2s^2})\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "s \\mapsto (s,\\, -\\tfrac{3}{2s},\\, \\tfrac{13}{2s^2})",
+          "options": null,
+          "defined": true,
+          "observed": "s ↦ (s, -3/(2s), 13/(2s²))"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "s ↦ (s, -3/(2s), 13/(2s²))"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "s ↦ (s, -3/(2s), 13/(2s²))"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 25,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"X\"",
+      "title": "renders \"X\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "X",
+          "options": null,
+          "defined": true,
+          "observed": "X"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "X"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "X"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 26,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"p_\\\\pm\"",
+      "title": "renders \"p_\\\\pm\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "p_\\pm",
+          "options": null,
+          "defined": true,
+          "observed": "p_±"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "p_±"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "p_±"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 27,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"F(-x,-y,z) = (F_1, -F_2, -F_3)\"",
+      "title": "renders \"F(-x,-y,z) = (F_1, -F_2, -F_3)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F(-x,-y,z) = (F_1, -F_2, -F_3)",
+          "options": null,
+          "defined": true,
+          "observed": "F(-x,-y,z) = (F₁, -F₂, -F₃)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F(-x,-y,z) = (F₁, -F₂, -F₃)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F(-x,-y,z) = (F₁, -F₂, -F₃)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 28,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"p_0\"",
+      "title": "renders \"p_0\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "p_0",
+          "options": null,
+          "defined": true,
+          "observed": "p₀"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "p₀"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "p₀"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 29,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"s \\\\to \\\\infty\"",
+      "title": "renders \"s \\\\to \\\\infty\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "s \\to \\infty",
+          "options": null,
+          "defined": true,
+          "observed": "s → ∞"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "s → ∞"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "s → ∞"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 30,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"(0,0,0)\"",
+      "title": "renders \"(0,0,0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(0,0,0)",
+          "options": null,
+          "defined": true,
+          "observed": "(0,0,0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(0,0,0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(0,0,0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 31,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\Rightarrow\"",
+      "title": "renders \"\\\\Rightarrow\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\Rightarrow",
+          "options": null,
+          "defined": true,
+          "observed": "⇒"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "⇒"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "⇒"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 32,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\ge 2\"",
+      "title": "renders \"\\\\ge 2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\ge 2",
+          "options": null,
+          "defined": true,
+          "observed": "≥ 2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "≥ 2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "≥ 2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 33,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\ge 3\"",
+      "title": "renders \"\\\\ge 3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\ge 3",
+          "options": null,
+          "defined": true,
+          "observed": "≥ 3"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "≥ 3"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "≥ 3"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 34,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"1\"",
+      "title": "renders \"1\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "1",
+          "options": null,
+          "defined": true,
+          "observed": "1"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "1"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "1"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 35,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"\\\\mathrm{diag}(-1/2,1,1),\\\\quad F_{\\\\rm intrinsic}(\\\\lambda)\"",
+      "title": "renders \"\\\\mathrm{diag}(-1/2,1,1),\\\\quad F_{\\\\rm intrinsic}(\\\\lambda)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\mathrm{diag}(-1/2,1,1),\\quad F_{\\rm intrinsic}(\\lambda)",
+          "options": null,
+          "defined": true,
+          "observed": "diag(-1/2,1,1), F_intrinsic(λ)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "diag(-1/2,1,1), F_intrinsic(λ)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "diag(-1/2,1,1), F_intrinsic(λ)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 36,
+      "fullName": "renderLatex > Jacobian conjecture session using dollar delimiters > renders \"4+3xy\"",
+      "title": "renders \"4+3xy\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "4+3xy",
+          "options": null,
+          "defined": true,
+          "observed": "4+3xy"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "4+3xy"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "4+3xy"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 37,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"E \\\\approx \\\\frac{0.1\\\\ \\\\text{lux}}{100\\\\ \\\\text{lm/W}} = 0.001\\\\ \\\\text{W/m}^2\"",
+      "title": "renders \"E \\\\approx \\\\frac{0.1\\\\ \\\\text{lux}}{100\\\\ \\\\text{lm/W}} = 0.001\\\\ \\\\text{W/m}^2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "E \\approx \\frac{0.1\\ \\text{lux}}{100\\ \\text{lm/W}} = 0.001\\ \\text{W/m}^2",
+          "options": null,
+          "defined": true,
+          "observed": "E ≈ (0.1 lux)/(100 lm/W) = 0.001 W/m²"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "E ≈ (0.1 lux)/(100 lm/W) = 0.001 W/m²"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "E ≈ (0.1 lux)/(100 lm/W) = 0.001 W/m²"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 38,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"\\\\boxed{1\\\\ \\\\text{milliwatt per square metre}}\"",
+      "title": "renders \"\\\\boxed{1\\\\ \\\\text{milliwatt per square metre}}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\boxed{1\\ \\text{milliwatt per square metre}}",
+          "options": null,
+          "defined": true,
+          "observed": "[1 milliwatt per square metre]"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "[1 milliwatt per square metre]"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "[1 milliwatt per square metre]"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 39,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"5\\\\ \\\\text{km}^2 = 5{,}000{,}000\\\\ \\\\text{m}^2\"",
+      "title": "renders \"5\\\\ \\\\text{km}^2 = 5{,}000{,}000\\\\ \\\\text{m}^2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "5\\ \\text{km}^2 = 5{,}000{,}000\\ \\text{m}^2",
+          "options": null,
+          "defined": true,
+          "observed": "5 km² = 5,000,000 m²"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "5 km² = 5,000,000 m²"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "5 km² = 5,000,000 m²"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 40,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"P_{\\\\text{light}} = 0.001 \\\\times 5{,}000{,}000\\n= \\\\boxed{5{,}000\\\\ \\\\text{W}}\"",
+      "title": "renders \"P_{\\\\text{light}} = 0.001 \\\\times 5{,}000{,}000\\n= \\\\boxed{5{,}000\\\\ \\\\text{W}}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "P_{\\text{light}} = 0.001 \\times 5{,}000{,}000\n= \\boxed{5{,}000\\ \\text{W}}",
+          "options": null,
+          "defined": true,
+          "observed": "P_light = 0.001 × 5,000,000 = [5,000 W]"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "P_light = 0.001 × 5,000,000 = [5,000 W]"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "P_light = 0.001 × 5,000,000 = [5,000 W]"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 41,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"P_{\\\\text{electric}} = 5\\\\ \\\\text{kW} \\\\times 0.2\\n= \\\\boxed{1\\\\ \\\\text{kW}}\"",
+      "title": "renders \"P_{\\\\text{electric}} = 5\\\\ \\\\text{kW} \\\\times 0.2\\n= \\\\boxed{1\\\\ \\\\text{kW}}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "P_{\\text{electric}} = 5\\ \\text{kW} \\times 0.2\n= \\boxed{1\\ \\text{kW}}",
+          "options": null,
+          "defined": true,
+          "observed": "P_electric = 5 kW × 0.2 = [1 kW]"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "P_electric = 5 kW × 0.2 = [1 kW]"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "P_electric = 5 kW × 0.2 = [1 kW]"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 42,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"\\\\pi(2.5\\\\ \\\\text{km})^2 = 19.6\\\\ \\\\text{km}^2\"",
+      "title": "renders \"\\\\pi(2.5\\\\ \\\\text{km})^2 = 19.6\\\\ \\\\text{km}^2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\pi(2.5\\ \\text{km})^2 = 19.6\\ \\text{km}^2",
+          "options": null,
+          "defined": true,
+          "observed": "π(2.5 km)² = 19.6 km²"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "π(2.5 km)² = 19.6 km²"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "π(2.5 km)² = 19.6 km²"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 43,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"0.001\\\\ \\\\text{W/m}^2 \\\\times 19.6 \\\\times 10^6\\\\ \\\\text{m}^2\\n\\\\approx \\\\boxed{20\\\\ \\\\text{kW optical}}\"",
+      "title": "renders \"0.001\\\\ \\\\text{W/m}^2 \\\\times 19.6 \\\\times 10^6\\\\ \\\\text{m}^2\\n\\\\approx \\\\boxed{20\\\\ \\\\text{kW optical}}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "0.001\\ \\text{W/m}^2 \\times 19.6 \\times 10^6\\ \\text{m}^2\n\\approx \\boxed{20\\ \\text{kW optical}}",
+          "options": null,
+          "defined": true,
+          "observed": "0.001 W/m² × 19.6 × 10⁶ m² ≈ [20 kW optical]"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "0.001 W/m² × 19.6 × 10⁶ m² ≈ [20 kW optical]"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "0.001 W/m² × 19.6 × 10⁶ m² ≈ [20 kW optical]"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 44,
+      "fullName": "renderLatex > satellite calculation session using bracket delimiters > renders \"1\\\\ \\\\text{kW} \\\\times \\\\frac{1}{3600}\\\\ \\\\text{hour}\\n= \\\\boxed{0.28\\\\ \\\\text{Wh}}\"",
+      "title": "renders \"1\\\\ \\\\text{kW} \\\\times \\\\frac{1}{3600}\\\\ \\\\text{hour}\\n= \\\\boxed{0.28\\\\ \\\\text{Wh}}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "1\\ \\text{kW} \\times \\frac{1}{3600}\\ \\text{hour}\n= \\boxed{0.28\\ \\text{Wh}}",
+          "options": null,
+          "defined": true,
+          "observed": "1 kW × 1/3600 hour = [0.28 Wh]"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "1 kW × 1/3600 hour = [0.28 Wh]"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "1 kW × 1/3600 hour = [0.28 Wh]"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 45,
+      "fullName": "renderLatex > Jacobian conjecture sessions using parenthesis and bracket delimiters > renders \"\\\\det\\\\!\\\\left(\\\\frac{\\\\partial(F_1,F_2,F_3)}{\\\\partial(x,y,z)}\\\\right)=-2.\"",
+      "title": "renders \"\\\\det\\\\!\\\\left(\\\\frac{\\\\partial(F_1,F_2,F_3)}{\\\\partial(x,y,z)}\\\\right)=-2.\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\det\\!\\left(\\frac{\\partial(F_1,F_2,F_3)}{\\partial(x,y,z)}\\right)=-2.",
+          "options": null,
+          "defined": true,
+          "observed": "det((∂(F₁,F₂,F₃))/(∂(x,y,z))) = -2."
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "det((∂(F₁,F₂,F₃))/(∂(x,y,z))) = -2."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "det((∂(F₁,F₂,F₃))/(∂(x,y,z))) = -2."
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 46,
+      "fullName": "renderLatex > Jacobian conjecture sessions using parenthesis and bracket delimiters > renders \"\\\\begin{aligned}\\nF(0,0,-\\\\tfrac14)&=(-\\\\tfrac14,0,0),\\\\\\\\\\nF(1,-\\\\tfrac32,\\\\tfrac{13}2)&=(-\\\\tfrac14,0,0),\\\\\\\\\\nF(-1,\\\\tfrac32,\\\\tfrac{13}2)&=(-\\\\tfrac14,0,0).\\n\\\\end{aligned}\"",
+      "title": "renders \"\\\\begin{aligned}\\nF(0,0,-\\\\tfrac14)&=(-\\\\tfrac14,0,0),\\\\\\\\\\nF(1,-\\\\tfrac32,\\\\tfrac{13}2)&=(-\\\\tfrac14,0,0),\\\\\\\\\\nF(-1,\\\\tfrac32,\\\\tfrac{13}2)&=(-\\\\tfrac14,0,0).\\n\\\\end{aligned}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\begin{aligned}\nF(0,0,-\\tfrac14)&=(-\\tfrac14,0,0),\\\\\nF(1,-\\tfrac32,\\tfrac{13}2)&=(-\\tfrac14,0,0),\\\\\nF(-1,\\tfrac32,\\tfrac{13}2)&=(-\\tfrac14,0,0).\n\\end{aligned}",
+          "options": null,
+          "defined": true,
+          "observed": "F(0,0,-1/4) = (-1/4,0,0),\nF(1,-3/2,13/2) = (-1/4,0,0),\nF(-1,3/2,13/2) = (-1/4,0,0)."
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F(0,0,-1/4) = (-1/4,0,0),\nF(1,-3/2,13/2) = (-1/4,0,0),\nF(-1,3/2,13/2) = (-1/4,0,0)."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F(0,0,-1/4) = (-1/4,0,0),\nF(1,-3/2,13/2) = (-1/4,0,0),\nF(-1,3/2,13/2) = (-1/4,0,0)."
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 47,
+      "fullName": "renderLatex > Jacobian conjecture sessions using parenthesis and bracket delimiters > renders \"F=(F_1,F_2,F_3)\"",
+      "title": "renders \"F=(F_1,F_2,F_3)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F=(F_1,F_2,F_3)",
+          "options": null,
+          "defined": true,
+          "observed": "F = (F₁,F₂,F₃)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F = (F₁,F₂,F₃)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F = (F₁,F₂,F₃)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 48,
+      "fullName": "renderLatex > Jacobian conjecture sessions using parenthesis and bracket delimiters > renders \"F\"",
+      "title": "renders \"F\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F",
+          "options": null,
+          "defined": true,
+          "observed": "F"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 49,
+      "fullName": "renderLatex > Jacobian conjecture sessions using parenthesis and bracket delimiters > renders \"3\"",
+      "title": "renders \"3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "3",
+          "options": null,
+          "defined": true,
+          "observed": "3"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "3"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "3"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 50,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"J = \\\\begin{pmatrix}\\n\\\\frac{\\\\partial f_1}{\\\\partial x} & \\\\frac{\\\\partial f_1}{\\\\partial y} & \\\\frac{\\\\partial f_1}{\\\\partial z} \\\\\\\\\\n\\\\frac{\\\\partial f_2}{\\\\partial x} & \\\\frac{\\\\partial f_2}{\\\\partial y} & \\\\frac{\\\\partial f_2}{\\\\partial z} \\\\\\\\\\n\\\\frac{\\\\partial f_3}{\\\\partial x} & \\\\frac{\\\\partial f_3}{\\\\partial y} & \\\\frac{\\\\partial f_3}{\\\\partial z}\\n\\\\end{pmatrix}\"",
+      "title": "renders \"J = \\\\begin{pmatrix}\\n\\\\frac{\\\\partial f_1}{\\\\partial x} & \\\\frac{\\\\partial f_1}{\\\\partial y} & \\\\frac{\\\\partial f_1}{\\\\partial z} \\\\\\\\\\n\\\\frac{\\\\partial f_2}{\\\\partial x} & \\\\frac{\\\\partial f_2}{\\\\partial y} & \\\\frac{\\\\partial f_2}{\\\\partial z} \\\\\\\\\\n\\\\frac{\\\\partial f_3}{\\\\partial x} & \\\\frac{\\\\partial f_3}{\\\\partial y} & \\\\frac{\\\\partial f_3}{\\\\partial z}\\n\\\\end{pmatrix}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "J = \\begin{pmatrix}\n\\frac{\\partial f_1}{\\partial x} & \\frac{\\partial f_1}{\\partial y} & \\frac{\\partial f_1}{\\partial z} \\\\\n\\frac{\\partial f_2}{\\partial x} & \\frac{\\partial f_2}{\\partial y} & \\frac{\\partial f_2}{\\partial z} \\\\\n\\frac{\\partial f_3}{\\partial x} & \\frac{\\partial f_3}{\\partial y} & \\frac{\\partial f_3}{\\partial z}\n\\end{pmatrix}",
+          "options": null,
+          "defined": true,
+          "observed": "J = ⎛ (∂ f₁)/(∂ x) │ (∂ f₁)/(∂ y) │ (∂ f₁)/(∂ z) ⎞\n    ⎜ (∂ f₂)/(∂ x) │ (∂ f₂)/(∂ y) │ (∂ f₂)/(∂ z) ⎟\n    ⎝ (∂ f₃)/(∂ x) │ (∂ f₃)/(∂ y) │ (∂ f₃)/(∂ z) ⎠"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "J = ⎛ (∂ f₁)/(∂ x) │ (∂ f₁)/(∂ y) │ (∂ f₁)/(∂ z) ⎞\n    ⎜ (∂ f₂)/(∂ x) │ (∂ f₂)/(∂ y) │ (∂ f₂)/(∂ z) ⎟\n    ⎝ (∂ f₃)/(∂ x) │ (∂ f₃)/(∂ y) │ (∂ f₃)/(∂ z) ⎠"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "J = ⎛ (∂ f₁)/(∂ x) │ (∂ f₁)/(∂ y) │ (∂ f₁)/(∂ z) ⎞\n    ⎜ (∂ f₂)/(∂ x) │ (∂ f₂)/(∂ y) │ (∂ f₂)/(∂ z) ⎟\n    ⎝ (∂ f₃)/(∂ x) │ (∂ f₃)/(∂ y) │ (∂ f₃)/(∂ z) ⎠"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 51,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"\\\\begin{aligned}\\nf_1 &= (1+xy)^3 z + y^2(1+xy)(4+3xy) \\\\\\\\\\nf_2 &= y + 3x(1+xy)^2 z + 3xy^2(4+3xy) \\\\\\\\\\nf_3 &= 2x - 3x^2y - x^3z\\n\\\\end{aligned}\"",
+      "title": "renders \"\\\\begin{aligned}\\nf_1 &= (1+xy)^3 z + y^2(1+xy)(4+3xy) \\\\\\\\\\nf_2 &= y + 3x(1+xy)^2 z + 3xy^2(4+3xy) \\\\\\\\\\nf_3 &= 2x - 3x^2y - x^3z\\n\\\\end{aligned}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\begin{aligned}\nf_1 &= (1+xy)^3 z + y^2(1+xy)(4+3xy) \\\\\nf_2 &= y + 3x(1+xy)^2 z + 3xy^2(4+3xy) \\\\\nf_3 &= 2x - 3x^2y - x^3z\n\\end{aligned}",
+          "options": null,
+          "defined": true,
+          "observed": "f₁ = (1+xy)³ z + y²(1+xy)(4+3xy)\nf₂ = y + 3x(1+xy)² z + 3xy²(4+3xy)\nf₃ = 2x - 3x²y - x³z"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "f₁ = (1+xy)³ z + y²(1+xy)(4+3xy)\nf₂ = y + 3x(1+xy)² z + 3xy²(4+3xy)\nf₃ = 2x - 3x²y - x³z"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "f₁ = (1+xy)³ z + y²(1+xy)(4+3xy)\nf₂ = y + 3x(1+xy)² z + 3xy²(4+3xy)\nf₃ = 2x - 3x²y - x³z"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 52,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"x, y, z\"",
+      "title": "renders \"x, y, z\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x, y, z",
+          "options": null,
+          "defined": true,
+          "observed": "x, y, z"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x, y, z"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x, y, z"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 53,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(x, y, z)\"",
+      "title": "renders \"(x, y, z)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(x, y, z)",
+          "options": null,
+          "defined": true,
+          "observed": "(x, y, z)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(x, y, z)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(x, y, z)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 54,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(0,\\\\; 0,\\\\; -\\\\tfrac14)\"",
+      "title": "renders \"(0,\\\\; 0,\\\\; -\\\\tfrac14)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(0,\\; 0,\\; -\\tfrac14)",
+          "options": null,
+          "defined": true,
+          "observed": "(0, 0, -1/4)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(0, 0, -1/4)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(0, 0, -1/4)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 55,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(-\\\\tfrac14,\\\\; 0,\\\\; 0)\"",
+      "title": "renders \"(-\\\\tfrac14,\\\\; 0,\\\\; 0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(-\\tfrac14,\\; 0,\\; 0)",
+          "options": null,
+          "defined": true,
+          "observed": "(-1/4, 0, 0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 56,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(1,\\\\; -\\\\tfrac32,\\\\; \\\\tfrac{13}{2})\"",
+      "title": "renders \"(1,\\\\; -\\\\tfrac32,\\\\; \\\\tfrac{13}{2})\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(1,\\; -\\tfrac32,\\; \\tfrac{13}{2})",
+          "options": null,
+          "defined": true,
+          "observed": "(1, -3/2, 13/2)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(1, -3/2, 13/2)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(1, -3/2, 13/2)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 57,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(-1,\\\\; \\\\tfrac32,\\\\; \\\\tfrac{13}{2})\"",
+      "title": "renders \"(-1,\\\\; \\\\tfrac32,\\\\; \\\\tfrac{13}{2})\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(-1,\\; \\tfrac32,\\; \\tfrac{13}{2})",
+          "options": null,
+          "defined": true,
+          "observed": "(-1, 3/2, 13/2)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(-1, 3/2, 13/2)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(-1, 3/2, 13/2)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 58,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(-\\\\frac14, 0, 0)\"",
+      "title": "renders \"(-\\\\frac14, 0, 0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(-\\frac14, 0, 0)",
+          "options": null,
+          "defined": true,
+          "observed": "(-1/4, 0, 0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 59,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"F: \\\\mathbb{C}^3 \\\\to \\\\mathbb{C}^3\"",
+      "title": "renders \"F: \\\\mathbb{C}^3 \\\\to \\\\mathbb{C}^3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F: \\mathbb{C}^3 \\to \\mathbb{C}^3",
+          "options": null,
+          "defined": true,
+          "observed": "F: ℂ³ → ℂ³"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F: ℂ³ → ℂ³"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F: ℂ³ → ℂ³"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 60,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"F(0,0,-\\\\tfrac14) = F(1,-\\\\tfrac32,\\\\tfrac{13}{2}) = F(-1,\\\\tfrac32,\\\\tfrac{13}{2}) = (-\\\\tfrac14, 0, 0)\"",
+      "title": "renders \"F(0,0,-\\\\tfrac14) = F(1,-\\\\tfrac32,\\\\tfrac{13}{2}) = F(-1,\\\\tfrac32,\\\\tfrac{13}{2}) = (-\\\\tfrac14, 0, 0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "F(0,0,-\\tfrac14) = F(1,-\\tfrac32,\\tfrac{13}{2}) = F(-1,\\tfrac32,\\tfrac{13}{2}) = (-\\tfrac14, 0, 0)",
+          "options": null,
+          "defined": true,
+          "observed": "F(0,0,-1/4) = F(1,-3/2,13/2) = F(-1,3/2,13/2) = (-1/4, 0, 0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "F(0,0,-1/4) = F(1,-3/2,13/2) = F(-1,3/2,13/2) = (-1/4, 0, 0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "F(0,0,-1/4) = F(1,-3/2,13/2) = F(-1,3/2,13/2) = (-1/4, 0, 0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 61,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"\\\\mathbb{C}^3\"",
+      "title": "renders \"\\\\mathbb{C}^3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\mathbb{C}^3",
+          "options": null,
+          "defined": true,
+          "observed": "ℂ³"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "ℂ³"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "ℂ³"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 62,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"\\\\begin{aligned}\\nf_1 &= \\\\frac{f_1^{\\\\text{ut}}(u,t)}{x^2}, \\\\quad\\nf_2 = \\\\frac{f_2^{\\\\text{ut}}(u,t)}{x}, \\\\quad\\nf_3 = x\\\\,(2 - 3u - t)\\n\\\\end{aligned}\"",
+      "title": "renders \"\\\\begin{aligned}\\nf_1 &= \\\\frac{f_1^{\\\\text{ut}}(u,t)}{x^2}, \\\\quad\\nf_2 = \\\\frac{f_2^{\\\\text{ut}}(u,t)}{x}, \\\\quad\\nf_3 = x\\\\,(2 - 3u - t)\\n\\\\end{aligned}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\begin{aligned}\nf_1 &= \\frac{f_1^{\\text{ut}}(u,t)}{x^2}, \\quad\nf_2 = \\frac{f_2^{\\text{ut}}(u,t)}{x}, \\quad\nf_3 = x\\,(2 - 3u - t)\n\\end{aligned}",
+          "options": null,
+          "defined": true,
+          "observed": "f₁ = (f₁ᵘᵗ(u,t))/(x²), f₂ = (f₂ᵘᵗ(u,t))/x, f₃ = x (2 - 3u - t)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "f₁ = (f₁ᵘᵗ(u,t))/(x²), f₂ = (f₂ᵘᵗ(u,t))/x, f₃ = x (2 - 3u - t)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "f₁ = (f₁ᵘᵗ(u,t))/(x²), f₂ = (f₂ᵘᵗ(u,t))/x, f₃ = x (2 - 3u - t)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 63,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"\\\\det J_F\"",
+      "title": "renders \"\\\\det J_F\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\det J_F",
+          "options": null,
+          "defined": true,
+          "observed": "det J_F"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "det J_F"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "det J_F"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 64,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"(-\\\\tfrac14, 0, 0)\"",
+      "title": "renders \"(-\\\\tfrac14, 0, 0)\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "(-\\tfrac14, 0, 0)",
+          "options": null,
+          "defined": true,
+          "observed": "(-1/4, 0, 0)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(-1/4, 0, 0)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 65,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"u = xy\"",
+      "title": "renders \"u = xy\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "u = xy",
+          "options": null,
+          "defined": true,
+          "observed": "u = xy"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "u = xy"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "u = xy"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 66,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"t = x^2z\"",
+      "title": "renders \"t = x^2z\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "t = x^2z",
+          "options": null,
+          "defined": true,
+          "observed": "t = x²z"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "t = x²z"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "t = x²z"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 67,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"x \\\\neq 0\"",
+      "title": "renders \"x \\\\neq 0\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x \\neq 0",
+          "options": null,
+          "defined": true,
+          "observed": "x ≠ 0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x ≠ 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x ≠ 0"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 68,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"f_1^{\\\\text{ut}}, f_2^{\\\\text{ut}}\"",
+      "title": "renders \"f_1^{\\\\text{ut}}, f_2^{\\\\text{ut}}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "f_1^{\\text{ut}}, f_2^{\\text{ut}}",
+          "options": null,
+          "defined": true,
+          "observed": "f₁ᵘᵗ, f₂ᵘᵗ"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "f₁ᵘᵗ, f₂ᵘᵗ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "f₁ᵘᵗ, f₂ᵘᵗ"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 69,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"u,t\"",
+      "title": "renders \"u,t\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "u,t",
+          "options": null,
+          "defined": true,
+          "observed": "u,t"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "u,t"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "u,t"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 70,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"x\"",
+      "title": "renders \"x\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x",
+          "options": null,
+          "defined": true,
+          "observed": "x"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 71,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"x, x^2\"",
+      "title": "renders \"x, x^2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x, x^2",
+          "options": null,
+          "defined": true,
+          "observed": "x, x²"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x, x²"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x, x²"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 72,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"\\\\mathbb{C}^n \\\\to \\\\mathbb{C}^n\"",
+      "title": "renders \"\\\\mathbb{C}^n \\\\to \\\\mathbb{C}^n\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\mathbb{C}^n \\to \\mathbb{C}^n",
+          "options": null,
+          "defined": true,
+          "observed": "ℂⁿ → ℂⁿ"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "ℂⁿ → ℂⁿ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "ℂⁿ → ℂⁿ"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 73,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"n \\\\geq 2\"",
+      "title": "renders \"n \\\\geq 2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "n \\geq 2",
+          "options": null,
+          "defined": true,
+          "observed": "n ≥ 2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "n ≥ 2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "n ≥ 2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 74,
+      "fullName": "renderLatex > Jacobian matrix session using dollar delimiters > renders \"\\\\mathbb{P}^3\"",
+      "title": "renders \"\\\\mathbb{P}^3\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\mathbb{P}^3",
+          "options": null,
+          "defined": true,
+          "observed": "ℙ³"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "ℙ³"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "ℙ³"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 75,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"e^{i\\\\pi}+1=0\"",
+      "title": "renders \"e^{i\\\\pi}+1=0\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "e^{i\\pi}+1=0",
+          "options": null,
+          "defined": true,
+          "observed": "e^(iπ)+1 = 0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "e^(iπ)+1 = 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "e^(iπ)+1 = 0"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 76,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\boxed{\\n\\\\mathcal{Z}(\\\\beta)\\n=\\n\\\\int_{\\\\mathcal M}\\n\\\\exp\\\\!\\\\left(\\n-\\\\beta\\\\left[\\n\\\\frac12 g^{ij}(x)\\\\,\\\\partial_i\\\\phi\\\\,\\\\partial_j\\\\phi\\n+V(\\\\phi)\\n\\\\right]\\\\right)\\n\\\\mathcal D\\\\phi\\n}\"",
+      "title": "renders \"\\\\boxed{\\n\\\\mathcal{Z}(\\\\beta)\\n=\\n\\\\int_{\\\\mathcal M}\\n\\\\exp\\\\!\\\\left(\\n-\\\\beta\\\\left[\\n\\\\frac12 g^{ij}(x)\\\\,\\\\partial_i\\\\phi\\\\,\\\\partial_j\\\\phi\\n+V(\\\\phi)\\n\\\\right]\\\\right)\\n\\\\mathcal D\\\\phi\\n}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\boxed{\n\\mathcal{Z}(\\beta)\n=\n\\int_{\\mathcal M}\n\\exp\\!\\left(\n-\\beta\\left[\n\\frac12 g^{ij}(x)\\,\\partial_i\\phi\\,\\partial_j\\phi\n+V(\\phi)\n\\right]\\right)\n\\mathcal D\\phi\n}",
+          "options": null,
+          "defined": true,
+          "observed": "[Z(β) = ∫_M exp( -β[ 1/2 gⁱʲ(x) ∂ᵢϕ ∂ⱼϕ +V(ϕ) ]) Dϕ]"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "[Z(β) = ∫_M exp( -β[ 1/2 gⁱʲ(x) ∂ᵢϕ ∂ⱼϕ +V(ϕ) ]) Dϕ]"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "[Z(β) = ∫_M exp( -β[ 1/2 gⁱʲ(x) ∂ᵢϕ ∂ⱼϕ +V(ϕ) ]) Dϕ]"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 77,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\begin{aligned}\\n\\\\nabla_\\\\mu T^{\\\\mu\\\\nu}\\n&=\\n\\\\frac{1}{\\\\sqrt{-g}}\\n\\\\partial_\\\\mu\\\\!\\\\left(\\\\sqrt{-g}\\\\,T^{\\\\mu\\\\nu}\\\\right)\\n+\\\\Gamma^\\\\nu_{\\\\mu\\\\lambda}T^{\\\\mu\\\\lambda}\\n=0, \\\\\\\\[4pt]\\nR_{\\\\mu\\\\nu}-\\\\frac12 Rg_{\\\\mu\\\\nu}+\\\\Lambda g_{\\\\mu\\\\nu}\\n&=\\n\\\\frac{8\\\\pi G}{c^4}T_{\\\\mu\\\\nu}.\\n\\\\end{aligned}\"",
+      "title": "renders \"\\\\begin{aligned}\\n\\\\nabla_\\\\mu T^{\\\\mu\\\\nu}\\n&=\\n\\\\frac{1}{\\\\sqrt{-g}}\\n\\\\partial_\\\\mu\\\\!\\\\left(\\\\sqrt{-g}\\\\,T^{\\\\mu\\\\nu}\\\\right)\\n+\\\\Gamma^\\\\nu_{\\\\mu\\\\lambda}T^{\\\\mu\\\\lambda}\\n=0, \\\\\\\\[4pt]\\nR_{\\\\mu\\\\nu}-\\\\frac12 Rg_{\\\\mu\\\\nu}+\\\\Lambda g_{\\\\mu\\\\nu}\\n&=\\n\\\\frac{8\\\\pi G}{c^4}T_{\\\\mu\\\\nu}.\\n\\\\end{aligned}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\begin{aligned}\n\\nabla_\\mu T^{\\mu\\nu}\n&=\n\\frac{1}{\\sqrt{-g}}\n\\partial_\\mu\\!\\left(\\sqrt{-g}\\,T^{\\mu\\nu}\\right)\n+\\Gamma^\\nu_{\\mu\\lambda}T^{\\mu\\lambda}\n=0, \\\\[4pt]\nR_{\\mu\\nu}-\\frac12 Rg_{\\mu\\nu}+\\Lambda g_{\\mu\\nu}\n&=\n\\frac{8\\pi G}{c^4}T_{\\mu\\nu}.\n\\end{aligned}",
+          "options": null,
+          "defined": true,
+          "observed": "∇_μ T^(μν) = 1/(√(-g)) ∂_μ(√(-g) T^(μν)) +Γ^ν_(μλ)T^(μλ) = 0,\nR_(μν)-1/2 Rg_(μν)+Λ g_(μν) = (8π G)/(c⁴)T_(μν)."
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∇_μ T^(μν) = 1/(√(-g)) ∂_μ(√(-g) T^(μν)) +Γ^ν_(μλ)T^(μλ) = 0,\nR_(μν)-1/2 Rg_(μν)+Λ g_(μν) = (8π G)/(c⁴)T_(μν)."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∇_μ T^(μν) = 1/(√(-g)) ∂_μ(√(-g) T^(μν)) +Γ^ν_(μλ)T^(μλ) = 0,\nR_(μν)-1/2 Rg_(μν)+Λ g_(μν) = (8π G)/(c⁴)T_(μν)."
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 78,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"f(z)\\n=\\n\\\\frac{1}{2\\\\pi i}\\n\\\\oint_{\\\\gamma}\\n\\\\frac{f(\\\\zeta)}{\\\\zeta-z}\\\\,d\\\\zeta,\\n\\\\qquad\\n\\\\det\\\\!\\\\begin{pmatrix}\\n\\\\lambda-a & -b & 0\\\\\\\\\\n-c & \\\\lambda-d & -e\\\\\\\\\\n0 & -f & \\\\lambda-g\\n\\\\end{pmatrix}\\n=0.\"",
+      "title": "renders \"f(z)\\n=\\n\\\\frac{1}{2\\\\pi i}\\n\\\\oint_{\\\\gamma}\\n\\\\frac{f(\\\\zeta)}{\\\\zeta-z}\\\\,d\\\\zeta,\\n\\\\qquad\\n\\\\det\\\\!\\\\begin{pmatrix}\\n\\\\lambda-a & -b & 0\\\\\\\\\\n-c & \\\\lambda-d & -e\\\\\\\\\\n0 & -f & \\\\lambda-g\\n\\\\end{pmatrix}\\n=0.\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "f(z)\n=\n\\frac{1}{2\\pi i}\n\\oint_{\\gamma}\n\\frac{f(\\zeta)}{\\zeta-z}\\,d\\zeta,\n\\qquad\n\\det\\!\\begin{pmatrix}\n\\lambda-a & -b & 0\\\\\n-c & \\lambda-d & -e\\\\\n0 & -f & \\lambda-g\n\\end{pmatrix}\n=0.",
+          "options": null,
+          "defined": true,
+          "observed": "f(z) = 1/(2π i) ∮_γ (f(ζ))/(ζ-z) dζ, det⎛ λ-a │ -b  │ 0   ⎞ = 0.\n                                        ⎜ -c  │ λ-d │ -e  ⎟\n                                        ⎝ 0   │ -f  │ λ-g ⎠"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "f(z) = 1/(2π i) ∮_γ (f(ζ))/(ζ-z) dζ, det⎛ λ-a │ -b  │ 0   ⎞ = 0.\n                                        ⎜ -c  │ λ-d │ -e  ⎟\n                                        ⎝ 0   │ -f  │ λ-g ⎠"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "f(z) = 1/(2π i) ∮_γ (f(ζ))/(ζ-z) dζ, det⎛ λ-a │ -b  │ 0   ⎞ = 0.\n                                        ⎜ -c  │ λ-d │ -e  ⎟\n                                        ⎝ 0   │ -f  │ λ-g ⎠"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 79,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\Psi(x,t)=\\n\\\\sum_{n=1}^{\\\\infty}\\n\\\\underbrace{\\nc_n\\n\\\\sqrt{\\\\frac{2}{L}}\\n\\\\sin\\\\!\\\\left(\\\\frac{n\\\\pi x}{L}\\\\right)\\n}_{\\\\text{spatial eigenmode}}\\n\\\\exp\\\\!\\\\left(-\\\\frac{i\\\\hbar n^2\\\\pi^2}{2mL^2}t\\\\right),\\n\\\\qquad\\n|\\\\Psi(x,t)|^2\\n=\\n\\\\begin{cases}\\n\\\\Psi^\\\\ast\\\\Psi, & 0<x<L,\\\\\\\\\\n0, & \\\\text{otherwise}.\\n\\\\end{cases}\"",
+      "title": "renders \"\\\\Psi(x,t)=\\n\\\\sum_{n=1}^{\\\\infty}\\n\\\\underbrace{\\nc_n\\n\\\\sqrt{\\\\frac{2}{L}}\\n\\\\sin\\\\!\\\\left(\\\\frac{n\\\\pi x}{L}\\\\right)\\n}_{\\\\text{spatial eigenmode}}\\n\\\\exp\\\\!\\\\left(-\\\\frac{i\\\\hbar n^2\\\\pi^2}{2mL^2}t\\\\right),\\n\\\\qquad\\n|\\\\Psi(x,t)|^2\\n=\\n\\\\begin{cases}\\n\\\\Psi^\\\\ast\\\\Psi, & 0<x<L,\\\\\\\\\\n0, & \\\\text{otherwise}.\\n\\\\end{cases}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\Psi(x,t)=\n\\sum_{n=1}^{\\infty}\n\\underbrace{\nc_n\n\\sqrt{\\frac{2}{L}}\n\\sin\\!\\left(\\frac{n\\pi x}{L}\\right)\n}_{\\text{spatial eigenmode}}\n\\exp\\!\\left(-\\frac{i\\hbar n^2\\pi^2}{2mL^2}t\\right),\n\\qquad\n|\\Psi(x,t)|^2\n=\n\\begin{cases}\n\\Psi^\\ast\\Psi, & 0<x<L,\\\\\n0, & \\text{otherwise}.\n\\end{cases}",
+          "options": null,
+          "defined": true,
+          "observed": "                                                                                                 ⎧ Ψ^∗Ψ if 0 < x < L,\nΨ(x,t) = ∑ₙ₌₁^∞ cₙ √(2/L) sin((nπ x)/L)_(spatial eigenmode) exp(-(iℏ n²π²)/(2mL²)t), |Ψ(x,t)|² = ⎨\n                                                                                                 ⎩ 0    otherwise."
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "                                                                                                 ⎧ Ψ^∗Ψ if 0 < x < L,\nΨ(x,t) = ∑ₙ₌₁^∞ cₙ √(2/L) sin((nπ x)/L)_(spatial eigenmode) exp(-(iℏ n²π²)/(2mL²)t), |Ψ(x,t)|² = ⎨\n                                                                                                 ⎩ 0    otherwise."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "                                                                                                 ⎧ Ψ^∗Ψ if 0 < x < L,\nΨ(x,t) = ∑ₙ₌₁^∞ cₙ √(2/L) sin((nπ x)/L)_(spatial eigenmode) exp(-(iℏ n²π²)/(2mL²)t), |Ψ(x,t)|² = ⎨\n                                                                                                 ⎩ 0    otherwise."
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 80,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"x=\\\\frac{-b\\\\pm\\\\sqrt{b^2-4ac}}{2a}\"",
+      "title": "renders \"x=\\\\frac{-b\\\\pm\\\\sqrt{b^2-4ac}}{2a}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}",
+          "options": null,
+          "defined": true,
+          "observed": "x = (-b±√(b²-4ac))/(2a)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x = (-b±√(b²-4ac))/(2a)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x = (-b±√(b²-4ac))/(2a)"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 81,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\int_0^\\\\infty e^{-x^2}\\\\,dx=\\\\frac{\\\\sqrt{\\\\pi}}{2}\"",
+      "title": "renders \"\\\\int_0^\\\\infty e^{-x^2}\\\\,dx=\\\\frac{\\\\sqrt{\\\\pi}}{2}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}",
+          "options": null,
+          "defined": true,
+          "observed": "∫₀^∞ e^(-x²) dx = (√π)/2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∫₀^∞ e^(-x²) dx = (√π)/2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∫₀^∞ e^(-x²) dx = (√π)/2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 82,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"e^{i\\\\theta}=\\\\cos\\\\theta+i\\\\sin\\\\theta\"",
+      "title": "renders \"e^{i\\\\theta}=\\\\cos\\\\theta+i\\\\sin\\\\theta\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "e^{i\\theta}=\\cos\\theta+i\\sin\\theta",
+          "options": null,
+          "defined": true,
+          "observed": "e^(iθ) = cos θ+i sin θ"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "e^(iθ) = cos θ+i sin θ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "e^(iθ) = cos θ+i sin θ"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 83,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\sum_{n=1}^{\\\\infty}\\\\frac{1}{n^2}=\\\\frac{\\\\pi^2}{6}\"",
+      "title": "renders \"\\\\sum_{n=1}^{\\\\infty}\\\\frac{1}{n^2}=\\\\frac{\\\\pi^2}{6}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\sum_{n=1}^{\\infty}\\frac{1}{n^2}=\\frac{\\pi^2}{6}",
+          "options": null,
+          "defined": true,
+          "observed": "∑ₙ₌₁^∞1/(n²) = π²/6"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∑ₙ₌₁^∞1/(n²) = π²/6"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∑ₙ₌₁^∞1/(n²) = π²/6"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 84,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\lim_{x\\\\to 0}\\\\frac{\\\\sin x}{x}=1\"",
+      "title": "renders \"\\\\lim_{x\\\\to 0}\\\\frac{\\\\sin x}{x}=1\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\lim_{x\\to 0}\\frac{\\sin x}{x}=1",
+          "options": null,
+          "defined": true,
+          "observed": "lim[x→0] (sin x)/x = 1"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "lim[x→0] (sin x)/x = 1"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "lim[x→0] (sin x)/x = 1"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 85,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\lim_{n\\\\to\\\\infty}\\n\\\\left(1+\\\\frac{1}{n}\\\\right)^n=e\"",
+      "title": "renders \"\\\\lim_{n\\\\to\\\\infty}\\n\\\\left(1+\\\\frac{1}{n}\\\\right)^n=e\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\lim_{n\\to\\infty}\n\\left(1+\\frac{1}{n}\\right)^n=e",
+          "options": null,
+          "defined": true,
+          "observed": "lim[n→∞] (1+1/n)ⁿ = e"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "lim[n→∞] (1+1/n)ⁿ = e"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "lim[n→∞] (1+1/n)ⁿ = e"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 86,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\int_0^1 \\\\frac{x^2}{1+x^3}\\\\,dx\\n=\\\\frac{1}{3}\\\\ln 2\"",
+      "title": "renders \"\\\\int_0^1 \\\\frac{x^2}{1+x^3}\\\\,dx\\n=\\\\frac{1}{3}\\\\ln 2\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\int_0^1 \\frac{x^2}{1+x^3}\\,dx\n=\\frac{1}{3}\\ln 2",
+          "options": null,
+          "defined": true,
+          "observed": "∫₀¹ x²/(1+x³) dx = 1/3 ln 2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∫₀¹ x²/(1+x³) dx = 1/3 ln 2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∫₀¹ x²/(1+x³) dx = 1/3 ln 2"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 87,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\sum_{k=1}^{n}\\\\frac{k}{k+1}\\n=n+1-H_{n+1}\"",
+      "title": "renders \"\\\\sum_{k=1}^{n}\\\\frac{k}{k+1}\\n=n+1-H_{n+1}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\sum_{k=1}^{n}\\frac{k}{k+1}\n=n+1-H_{n+1}",
+          "options": null,
+          "defined": true,
+          "observed": "∑ₖ₌₁ⁿk/(k+1) = n+1-Hₙ₊₁"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∑ₖ₌₁ⁿk/(k+1) = n+1-Hₙ₊₁"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∑ₖ₌₁ⁿk/(k+1) = n+1-Hₙ₊₁"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 88,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\frac{\\n  \\\\displaystyle \\\\frac{x^2+1}{x-1}\\n  -\\n  \\\\displaystyle \\\\frac{2x}{x+1}\\n}{\\n  \\\\displaystyle \\\\frac{x}{x^2-1}\\n}\"",
+      "title": "renders \"\\\\frac{\\n  \\\\displaystyle \\\\frac{x^2+1}{x-1}\\n  -\\n  \\\\displaystyle \\\\frac{2x}{x+1}\\n}{\\n  \\\\displaystyle \\\\frac{x}{x^2-1}\\n}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\frac{\n  \\displaystyle \\frac{x^2+1}{x-1}\n  -\n  \\displaystyle \\frac{2x}{x+1}\n}{\n  \\displaystyle \\frac{x}{x^2-1}\n}",
+          "options": null,
+          "defined": true,
+          "observed": "((x²+1)/(x-1) - 2x/(x+1))/(x/(x²-1))"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "((x²+1)/(x-1) - 2x/(x+1))/(x/(x²-1))"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "((x²+1)/(x-1) - 2x/(x+1))/(x/(x²-1))"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 89,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\lim_{x\\\\to 0}\\n\\\\frac{\\n  \\\\displaystyle \\\\frac{\\\\sin x}{x}-1\\n}{\\n  \\\\displaystyle \\\\frac{e^x-1}{x}-1\\n}\\n=0\"",
+      "title": "renders \"\\\\lim_{x\\\\to 0}\\n\\\\frac{\\n  \\\\displaystyle \\\\frac{\\\\sin x}{x}-1\\n}{\\n  \\\\displaystyle \\\\frac{e^x-1}{x}-1\\n}\\n=0\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\lim_{x\\to 0}\n\\frac{\n  \\displaystyle \\frac{\\sin x}{x}-1\n}{\n  \\displaystyle \\frac{e^x-1}{x}-1\n}\n=0",
+          "options": null,
+          "defined": true,
+          "observed": "lim[x→0] ((sin x)/x-1)/((eˣ-1)/x-1) = 0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "lim[x→0] ((sin x)/x-1)/((eˣ-1)/x-1) = 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "lim[x→0] ((sin x)/x-1)/((eˣ-1)/x-1) = 0"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 90,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\frac{\\n  1+\\\\displaystyle\\\\frac{1}{1+\\\\frac{1}{x}}\\n}{\\n  1-\\\\displaystyle\\\\frac{1}{1-\\\\frac{1}{x}}\\n}\"",
+      "title": "renders \"\\\\frac{\\n  1+\\\\displaystyle\\\\frac{1}{1+\\\\frac{1}{x}}\\n}{\\n  1-\\\\displaystyle\\\\frac{1}{1-\\\\frac{1}{x}}\\n}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\frac{\n  1+\\displaystyle\\frac{1}{1+\\frac{1}{x}}\n}{\n  1-\\displaystyle\\frac{1}{1-\\frac{1}{x}}\n}",
+          "options": null,
+          "defined": true,
+          "observed": "(1+1/(1+1/x))/(1-1/(1-1/x))"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(1+1/(1+1/x))/(1-1/(1-1/x))"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(1+1/(1+1/x))/(1-1/(1-1/x))"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 91,
+      "fullName": "renderLatex > extended formulas from a renderer stress-test session > renders \"\\\\sum_{n=1}^{\\\\infty}\\n\\\\frac{\\n  \\\\displaystyle \\\\frac{1}{n}-\\\\frac{1}{n+1}\\n}{\\n  \\\\displaystyle 1+\\\\frac{1}{n^2}\\n}\"",
+      "title": "renders \"\\\\sum_{n=1}^{\\\\infty}\\n\\\\frac{\\n  \\\\displaystyle \\\\frac{1}{n}-\\\\frac{1}{n+1}\\n}{\\n  \\\\displaystyle 1+\\\\frac{1}{n^2}\\n}\"",
+      "line": 9,
+      "source_kind": "generated",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\sum_{n=1}^{\\infty}\n\\frac{\n  \\displaystyle \\frac{1}{n}-\\frac{1}{n+1}\n}{\n  \\displaystyle 1+\\frac{1}{n^2}\n}",
+          "options": null,
+          "defined": true,
+          "observed": "∑ₙ₌₁^∞ (1/n-1/(n+1))/(1+1/(n²))"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∑ₙ₌₁^∞ (1/n-1/(n+1))/(1+1/(n²))"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∑ₙ₌₁^∞ (1/n-1/(n+1))/(1+1/(n²))"
+          },
+          "pass": true
+        }
+      ],
+      "template_line": 9
+    },
+    {
+      "index": 92,
+      "fullName": "renderLatex > renders common symbols, roots, sums, and integrals",
+      "title": "renders common symbols, roots, sums, and integrals",
+      "line": 295,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\sum_{i=0}^n \\alpha_i + \\int_0^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}",
+          "options": null,
+          "defined": true,
+          "observed": "∑ᵢ₌₀ⁿ αᵢ + ∫₀^∞ e^(-x²) dx = √π"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∑ᵢ₌₀ⁿ αᵢ + ∫₀^∞ e^(-x²) dx = √π"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∑ᵢ₌₀ⁿ αᵢ + ∫₀^∞ e^(-x²) dx = √π"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 295
+    },
+    {
+      "index": 93,
+      "fullName": "renderLatex > renders common accents and binomial notation",
+      "title": "renders common accents and binomial notation",
+      "line": 302,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\binom{n}{k}+\\vec{x}+\\hat{y}+\\overline{AB}",
+          "options": null,
+          "defined": true,
+          "observed": "(n choose k)+x⃗+ŷ+overline(AB)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(n choose k)+x⃗+ŷ+overline(AB)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(n choose k)+x⃗+ŷ+overline(AB)"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 302
+    },
+    {
+      "index": 94,
+      "fullName": "renderLatex > renders extended symbols and negated relations",
+      "title": "renders extended symbols and negated relations",
+      "line": 309,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\epsilon+\\varepsilon+\\varsigma+\\varkappa+\\oplus+\\otimes+\\therefore+\\because",
+          "options": null,
+          "defined": true,
+          "observed": "ϵ+ε+ς+ϰ+⊕+⊗+∴+∵"
+        },
+        {
+          "source": "A\\not\\subseteq B,\\quad x\\not\\in X",
+          "options": null,
+          "defined": true,
+          "observed": "A ⊈ B, x ∉ X"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "ϵ+ε+ς+ϰ+⊕+⊗+∴+∵"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "ϵ+ε+ς+ϰ+⊕+⊗+∴+∵"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "A ⊈ B, x ∉ X"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "A ⊈ B, x ∉ X"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 309
+    },
+    {
+      "index": 95,
+      "fullName": "renderLatex > renders relational algebra join operators",
+      "title": "renders relational algebra join operators",
+      "line": 317,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "R\\bowtie S,\\quad R\\Join S",
+          "options": null,
+          "defined": true,
+          "observed": "R ⋈ S, R ⋈ S"
+        },
+        {
+          "source": "R\\ltimes S,\\quad R\\rtimes S",
+          "options": null,
+          "defined": true,
+          "observed": "R ⋉ S, R ⋊ S"
+        },
+        {
+          "source": "R\\leftouterjoin S,\\quad R\\rightouterjoin S,\\quad R\\fullouterjoin S",
+          "options": null,
+          "defined": true,
+          "observed": "R ⟕ S, R ⟖ S, R ⟗ S"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "R ⋈ S, R ⋈ S"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "R ⋈ S, R ⋈ S"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "R ⋉ S, R ⋊ S"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "R ⋉ S, R ⋊ S"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "R ⟕ S, R ⟖ S, R ⟗ S"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "R ⟕ S, R ⟖ S, R ⟗ S"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 317
+    },
+    {
+      "index": 96,
+      "fullName": "renderLatex > renders delimiter commands and invisible delimiters",
+      "title": "renders delimiter commands and invisible delimiters",
+      "line": 326,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\lvert{x}\\rvert+\\lVert{v}\\rVert+\\left.\\frac{dy}{dx}\\right|_{x=0}",
+          "options": null,
+          "defined": true,
+          "observed": "|x|+‖v‖+dy/(dx)|ₓ₌₀"
+        },
+        {
+          "source": "\\left\\lbrace x \\middle| x>0 \\right\\rbrace",
+          "options": null,
+          "defined": true,
+          "observed": "{ x | x > 0 }"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "|x|+‖v‖+dy/(dx)|ₓ₌₀"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "|x|+‖v‖+dy/(dx)|ₓ₌₀"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "{ x | x > 0 }"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "{ x | x > 0 }"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 326
+    },
+    {
+      "index": 97,
+      "fullName": "renderLatex > renders named, modular, overlaid, and underlaid operators",
+      "title": "renders named, modular, overlaid, and underlaid operators",
+      "line": 334,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\operatorname*{arg\\,max}_{x\\in X} f(x)",
+          "options": null,
+          "defined": true,
+          "observed": "arg max[x∈X] f(x)"
+        },
+        {
+          "source": "a\\bmod n,\\quad a\\equiv b\\pmod n",
+          "options": null,
+          "defined": true,
+          "observed": "a mod n, a ≡ b (mod n)"
+        },
+        {
+          "source": "\\overset{!}{=}+\\underset{n}{x}+\\stackrel{def}{=}",
+          "options": null,
+          "defined": true,
+          "observed": "=^!+xₙ+=ᵈᵉᶠ"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "arg max[x∈X] f(x)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "arg max[x∈X] f(x)"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "a mod n, a ≡ b (mod n)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "a mod n, a ≡ b (mod n)"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "=^!+xₙ+=ᵈᵉᶠ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "=^!+xₙ+=ᵈᵉᶠ"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 334
+    },
+    {
+      "index": 98,
+      "fullName": "renderLatex > renders indexed roots and additional accents and wrappers",
+      "title": "renders indexed roots and additional accents and wrappers",
+      "line": 340,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\sqrt[2]{x}+\\sqrt[3]{x}+\\sqrt[4]{x}+\\sqrt[n]{x}+\\sqrt[k]{x+1}",
+          "options": null,
+          "defined": true,
+          "observed": "√x+∛x+∜x+ⁿ√x+ᵏ√(x+1)"
+        },
+        {
+          "source": "\\acute{x}+\\grave{y}+\\widehat{xyz}+\\overrightarrow{AB}",
+          "options": null,
+          "defined": true,
+          "observed": "x́+ỳ+widehat(xyz)+overrightarrow(AB)"
+        },
+        {
+          "source": "\\textnormal{hello}+\\mbox{world}+\\boldsymbol{x}+{\\rm roman}+{\\bf bold}+{\\it italic}+{\\sf sans}+{\\tt mono}+{\\cal calligraphic}+{\\sl slanted}",
+          "options": null,
+          "defined": true,
+          "observed": "hello+world+x+roman+bold+italic+sans+mono+calligraphic+slanted"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "√x+∛x+∜x+ⁿ√x+ᵏ√(x+1)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "√x+∛x+∜x+ⁿ√x+ᵏ√(x+1)"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x́+ỳ+widehat(xyz)+overrightarrow(AB)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x́+ỳ+widehat(xyz)+overrightarrow(AB)"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "hello+world+x+roman+bold+italic+sans+mono+calligraphic+slanted"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "hello+world+x+roman+bold+italic+sans+mono+calligraphic+slanted"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 340
+    },
+    {
+      "index": 99,
+      "fullName": "renderLatex > renders additional display environments",
+      "title": "renders additional display environments",
+      "line": 357,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\begin{equation}\\begin{split}a&=b\\\\&=c\\end{split}\\end{equation}",
+          "options": null,
+          "defined": true,
+          "observed": "a = b\n= c"
+        },
+        {
+          "source": "\\begin{alignedat}{2}a&=b&\\quad c&=d\\\\e&=f&g&=h\\end{alignedat}",
+          "options": null,
+          "defined": true,
+          "observed": "a = b c = d\ne = f g = h"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "a = b\n= c"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "a = b\n= c"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "a = b c = d\ne = f g = h"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "a = b c = d\ne = f g = h"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 357
+    },
+    {
+      "index": 100,
+      "fullName": "renderLatex > uses natural case conditions and aligns matrix columns",
+      "title": "uses natural case conditions and aligns matrix columns",
+      "line": 368,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "f(x)=\\begin{cases}a & x<0 \\\\ b & \\text{if }x=0 \\\\ c & \\text{otherwise}\\end{cases}",
+          "options": null,
+          "defined": true,
+          "observed": "       ⎧ a if x < 0\nf(x) = ⎨ b if x = 0\n       ⎩ c otherwise"
+        },
+        {
+          "source": "\\begin{pmatrix}1&200\\\\3000&4\\end{pmatrix}",
+          "options": null,
+          "defined": true,
+          "observed": "⎛ 1    │ 200 ⎞\n⎝ 3000 │ 4   ⎠"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "       ⎧ a if x < 0\nf(x) = ⎨ b if x = 0\n       ⎩ c otherwise"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "       ⎧ a if x < 0\nf(x) = ⎨ b if x = 0\n       ⎩ c otherwise"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "⎛ 1    │ 200 ⎞\n⎝ 3000 │ 4   ⎠"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "⎛ 1    │ 200 ⎞\n⎝ 3000 │ 4   ⎠"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 368
+    },
+    {
+      "index": 101,
+      "fullName": "renderLatex > composes matrices with fractions and adjacent matrices",
+      "title": "composes matrices with fractions and adjacent matrices",
+      "line": 379,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "R\\left(\\frac{\\pi}{4}\\right)\n=\n\\begin{pmatrix}\n\\frac{\\sqrt{2}}{2} & -\\frac{\\sqrt{2}}{2}\\\\\n\\frac{\\sqrt{2}}{2} & \\frac{\\sqrt{2}}{2}\n\\end{pmatrix}.",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "   π\nR( ─ ) = ⎛ (√2)/2 │ -(√2)/2 ⎞\n   4     ⎝ (√2)/2 │ (√2)/2  ⎠."
+        },
+        {
+          "source": "\\mathbf w\n=\nR\\left(\\frac{\\pi}{4}\\right)\n\\begin{pmatrix}1\\\\0\\end{pmatrix}\n=\n\\begin{pmatrix}\\frac{\\sqrt{2}}{2}\\\\\\frac{\\sqrt{2}}{2}\\end{pmatrix}.",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "       π\nw = R( ─ ) ⎛ 1 ⎞ = ⎛ (√2)/2 ⎞\n       4   ⎝ 0 ⎠   ⎝ (√2)/2 ⎠."
+        },
+        {
+          "source": "A\\mathbf e_1=\\begin{pmatrix}\\pi\\\\0\\end{pmatrix},\\qquad A\\mathbf e_2=\\begin{pmatrix}0\\\\\\frac{1}{\\pi}\\end{pmatrix}.",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "Ae₁ = ⎛ π ⎞, Ae₂ = ⎛ 0   ⎞\n      ⎝ 0 ⎠        ⎝ 1/π ⎠."
+        },
+        {
+          "source": "\\sum_{i=0}^n x_i=\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}.",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": " n\n ∑  xᵢ = ⎛ a │ b ⎞\ni=0      ⎝ c │ d ⎠."
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "   π\nR( ─ ) = ⎛ (√2)/2 │ -(√2)/2 ⎞\n   4     ⎝ (√2)/2 │ (√2)/2  ⎠."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "   π\nR( ─ ) = ⎛ (√2)/2 │ -(√2)/2 ⎞\n   4     ⎝ (√2)/2 │ (√2)/2  ⎠."
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "       π\nw = R( ─ ) ⎛ 1 ⎞ = ⎛ (√2)/2 ⎞\n       4   ⎝ 0 ⎠   ⎝ (√2)/2 ⎠."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "       π\nw = R( ─ ) ⎛ 1 ⎞ = ⎛ (√2)/2 ⎞\n       4   ⎝ 0 ⎠   ⎝ (√2)/2 ⎠."
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "Ae₁ = ⎛ π ⎞, Ae₂ = ⎛ 0   ⎞\n      ⎝ 0 ⎠        ⎝ 1/π ⎠."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "Ae₁ = ⎛ π ⎞, Ae₂ = ⎛ 0   ⎞\n      ⎝ 0 ⎠        ⎝ 1/π ⎠."
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": " n\n ∑  xᵢ = ⎛ a │ b ⎞\ni=0      ⎝ c │ d ⎠."
+          },
+          "observed": {
+            "kind": "string",
+            "value": " n\n ∑  xᵢ = ⎛ a │ b ⎞\ni=0      ⎝ c │ d ⎠."
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 379
+    },
+    {
+      "index": 102,
+      "fullName": "renderLatex > normalizes relation, multiplication, and named-operator spacing",
+      "title": "normalizes relation, multiplication, and named-operator spacing",
+      "line": 417,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x=y",
+          "options": null,
+          "defined": true,
+          "observed": "x = y"
+        },
+        {
+          "source": "x =y",
+          "options": null,
+          "defined": true,
+          "observed": "x = y"
+        },
+        {
+          "source": "x=\ny",
+          "options": null,
+          "defined": true,
+          "observed": "x = y"
+        },
+        {
+          "source": "x\n=\ny",
+          "options": null,
+          "defined": true,
+          "observed": "x = y"
+        },
+        {
+          "source": "x_{i=0}",
+          "options": null,
+          "defined": true,
+          "observed": "xᵢ₌₀"
+        },
+        {
+          "source": "x\\neq0",
+          "options": null,
+          "defined": true,
+          "observed": "x ≠ 0"
+        },
+        {
+          "source": "A\\to B",
+          "options": null,
+          "defined": true,
+          "observed": "A → B"
+        },
+        {
+          "source": "\\pi\\cdot\\frac{1}{\\pi}",
+          "options": null,
+          "defined": true,
+          "observed": "π · 1/π"
+        },
+        {
+          "source": "\\sin\\theta",
+          "options": null,
+          "defined": true,
+          "observed": "sin θ"
+        },
+        {
+          "source": "\\sin^2 x",
+          "options": null,
+          "defined": true,
+          "observed": "sin² x"
+        },
+        {
+          "source": "-\\sin\\theta",
+          "options": null,
+          "defined": true,
+          "observed": "-sin θ"
+        },
+        {
+          "source": "i\\sin\\theta",
+          "options": null,
+          "defined": true,
+          "observed": "i sin θ"
+        },
+        {
+          "source": "\\det(A)",
+          "options": null,
+          "defined": true,
+          "observed": "det(A)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x = y"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "xᵢ₌₀"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "xᵢ₌₀"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x ≠ 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x ≠ 0"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "A → B"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "A → B"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "π · 1/π"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "π · 1/π"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "sin θ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "sin θ"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "sin² x"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "sin² x"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "-sin θ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "-sin θ"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "i sin θ"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "i sin θ"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "det(A)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "det(A)"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 417
+    },
+    {
+      "index": 103,
+      "fullName": "renderLatex > treats a backslash followed by a line ending as control space",
+      "title": "treats a backslash followed by a line ending as control space",
+      "line": 432,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\boxed{\n(1,1,1),\\ (1,1,2),\\ (1,2,5),\\ (1,5,13),\\ (2,5,29),\\\n(1,13,34),\\ (1,34,89)\n}.",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), (1,34,89)]."
+        },
+        {
+          "source": "a\\\r\nb",
+          "options": null,
+          "defined": true,
+          "observed": "a b"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), (1,34,89)]."
+          },
+          "observed": {
+            "kind": "string",
+            "value": "[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), (1,34,89)]."
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "a b"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "a b"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 432
+    },
+    {
+      "index": 104,
+      "fullName": "renderLatex > stacks operator limits in display mode",
+      "title": "stacks operator limits in display mode",
+      "line": 444,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\sum_{i=0}^n x_i",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": " n\n ∑  xᵢ\ni=0"
+        },
+        {
+          "source": "\\min_{x\\in X} f(x)",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "min f(x)\nx∈X"
+        },
+        {
+          "source": "\\operatorname*{arg\\,max}_{x\\in X} f(x)",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "arg max f(x)\n  x∈X"
+        },
+        {
+          "source": "\\int\\nolimits_0^1 f(x)\\,dx",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "∫₀¹ f(x) dx"
+        },
+        {
+          "source": "\\int\\limits_0^1 f(x)\\,dx",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "1\n∫ f(x) dx\n0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": " n\n ∑  xᵢ\ni=0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": " n\n ∑  xᵢ\ni=0"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "min f(x)\nx∈X"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "min f(x)\nx∈X"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "arg max f(x)\n  x∈X"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "arg max f(x)\n  x∈X"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "∫₀¹ f(x) dx"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "∫₀¹ f(x) dx"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "1\n∫ f(x) dx\n0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "1\n∫ f(x) dx\n0"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 444
+    },
+    {
+      "index": 105,
+      "fullName": "renderLatex > centers even case rows around a middle brace",
+      "title": "centers even case rows around a middle brace",
+      "line": 457,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "f(x) = \\begin{cases} x^{2} & x \\geq 0 \\\\ -x & x < 0 \\end{cases}",
+          "options": null,
+          "defined": true,
+          "observed": "       ⎧ x² if x ≥ 0\nf(x) = ⎨\n       ⎩ -x if x < 0"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "       ⎧ x² if x ≥ 0\nf(x) = ⎨\n       ⎩ -x if x < 0"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "       ⎧ x² if x ≥ 0\nf(x) = ⎨\n       ⎩ -x if x < 0"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 457
+    },
+    {
+      "index": 106,
+      "fullName": "renderLatex > stacks fractions in display mode",
+      "title": "stacks fractions in display mode",
+      "line": 464,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "    -b±√(b²-4ac)\nx = ────────────\n         2a"
+        },
+        {
+          "source": "\\frac{x^2+1}{x-1}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "x²+1\n────\nx-1"
+        },
+        {
+          "source": "\\frac{1}\n{2}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "1\n─\n2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "    -b±√(b²-4ac)\nx = ────────────\n         2a"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "    -b±√(b²-4ac)\nx = ────────────\n         2a"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "x²+1\n────\nx-1"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "x²+1\n────\nx-1"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "1\n─\n2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "1\n─\n2"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 464
+    },
+    {
+      "index": 107,
+      "fullName": "renderLatex > keeps nested display fractions linear",
+      "title": "keeps nested display fractions linear",
+      "line": 475,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\frac{\\frac{x^2+1}{x-1}-\\frac{2x}{x+1}}{\\frac{x}{x^2-1}}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "(x²+1)/(x-1)-2x/(x+1)\n─────────────────────\n      x/(x²-1)"
+        },
+        {
+          "source": "\\lim_{x\\to 0}\\frac{\\frac{\\sin x}{x}-1}{\\frac{e^x-1}{x}-1}=0",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "     (sin x)/x-1\nlim  ─────────── = 0\nx→0  (eˣ-1)/x-1"
+        },
+        {
+          "source": "\\frac{1+\\frac{1}{1+\\frac{1}{x}}}{1-\\frac{1}{1-\\frac{1}{x}}}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "1+1/(1+1/x)\n───────────\n1-1/(1-1/x)"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "(x²+1)/(x-1)-2x/(x+1)\n─────────────────────\n      x/(x²-1)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "(x²+1)/(x-1)-2x/(x+1)\n─────────────────────\n      x/(x²-1)"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "     (sin x)/x-1\nlim  ─────────── = 0\nx→0  (eˣ-1)/x-1"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "     (sin x)/x-1\nlim  ─────────── = 0\nx→0  (eˣ-1)/x-1"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "1+1/(1+1/x)\n───────────\n1-1/(1-1/x)"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "1+1/(1+1/x)\n───────────\n1-1/(1-1/x)"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 475
+    },
+    {
+      "index": 108,
+      "fullName": "renderLatex > lays out unsupported and nested scripts while keeping script fractions linear",
+      "title": "lays out unsupported and nested scripts while keeping script fractions linear",
+      "line": 495,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\partial_tU_2(t,0)=Aj_*(1-t)^{-A-1}.\\qquad x^{n^2}+x_{i_j}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "                            2\n                    -A-1   n\n∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n              *                i\n                                j"
+        },
+        {
+          "source": "e^{\\frac{1}{2}}+\\tfrac{1}{2}",
+          "options": {
+            "display": true
+          },
+          "defined": true,
+          "observed": "e^(1/2)+1/2"
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "                            2\n                    -A-1   n\n∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n              *                i\n                                j"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "                            2\n                    -A-1   n\n∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n              *                i\n                                j"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "string",
+            "value": "e^(1/2)+1/2"
+          },
+          "observed": {
+            "kind": "string",
+            "value": "e^(1/2)+1/2"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 495
+    },
+    {
+      "index": 109,
+      "fullName": "renderLatex > returns undefined for unsupported commands",
+      "title": "returns undefined for unsupported commands",
+      "line": 505,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "x + \\unknown{y}",
+          "options": null,
+          "defined": false,
+          "observed": null
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "undefined"
+          },
+          "observed": {
+            "kind": "undefined"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 505
+    },
+    {
+      "index": 110,
+      "fullName": "renderLatex > returns undefined for malformed groups and environments",
+      "title": "returns undefined for malformed groups and environments",
+      "line": 509,
+      "source_kind": "literal",
+      "status": "verified",
+      "evidence": "vendor/pi-tui/latex.mjs::renderLatex",
+      "check": "tests/reference/tui-latex-sdk.py",
+      "calls": [
+        {
+          "source": "\\frac{1}{x",
+          "options": null,
+          "defined": false,
+          "observed": null
+        },
+        {
+          "source": "x}",
+          "options": null,
+          "defined": false,
+          "observed": null
+        },
+        {
+          "source": "\\begin{matrix}1 & 2",
+          "options": null,
+          "defined": false,
+          "observed": null
+        },
+        {
+          "source": "x\\",
+          "options": null,
+          "defined": false,
+          "observed": null
+        }
+      ],
+      "assertions": [
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "undefined"
+          },
+          "observed": {
+            "kind": "undefined"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "undefined"
+          },
+          "observed": {
+            "kind": "undefined"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "undefined"
+          },
+          "observed": {
+            "kind": "undefined"
+          },
+          "pass": true
+        },
+        {
+          "check": "assert.strictEqual",
+          "expected": {
+            "kind": "undefined"
+          },
+          "observed": {
+            "kind": "undefined"
+          },
+          "pass": true
+        }
+      ],
+      "source_line": 509
+    }
+  ],
+  "summary": {
+    "literal_cases": 20,
+    "verified_literals": 20,
+    "generated_cases": 111,
+    "generated_verified": 111,
+    "skipped_cases": 0,
+    "oracle_node_test": {
+      "exit": 0,
+      "tests": 111,
+      "pass": 111,
+      "fail": 0,
+      "skipped": 0
+    },
+    "host_packages": [
+      "@earendil-works/pi-tui",
+      "@mariozechner/pi-tui"
+    ],
+    "host_runs": {
+      "Pi @earendil-works/pi-tui": {
+        "binary": "/private/tmp/pi-v100-darwin-reference/pi/pi",
+        "package": "@earendil-works/pi-tui",
+        "cases": 111,
+        "verified": 111
+      },
+      "Pi @mariozechner/pi-tui": {
+        "binary": "/private/tmp/pi-v100-darwin-reference/pi/pi",
+        "package": "@mariozechner/pi-tui",
+        "cases": 111,
+        "verified": 111
+      },
+      "Rust @earendil-works/pi-tui": {
+        "binary": "/private/tmp/DF107-pi-port",
+        "package": "@earendil-works/pi-tui",
+        "cases": 111,
+        "verified": 111
+      },
+      "Rust @mariozechner/pi-tui": {
+        "binary": "/private/tmp/DF107-pi-port",
+        "package": "@mariozechner/pi-tui",
+        "cases": 111,
+        "verified": 111
+      }
+    },
+    "native_markdown": {
+      "test": "interactive::markdown::tests::latex_formulas_render_in_assistant_markdown",
+      "command": "DF107-pi-port-tests",
+      "exit": 0,
+      "passed": true,
+      "duration_ms": 81.043,
+      "formulas": [
+        "Inline $\\mathbb{C}^3 \\to \\mathbb{C}^3$ and $x^2$.",
+        "$$\nx=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$",
+        "$$\n\\sum_{n=1}^{\\infty}\\frac{1}{n^2}=\\frac{\\pi^2}{6}\n$$",
+        "$$\n\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}\n$$"
+      ],
+      "stdout": "\nrunning 1 test\ntest interactive::markdown::tests::latex_formulas_render_in_assistant_markdown ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 761 filtered out; finished in 0.04s\n\n",
+      "stderr": ""
+    },
+    "candidate_run": {
+      "verified": 20
+    }
+  },
+  "host_comparison": {
+    "status": "verified",
+    "cases": 111,
+    "packages": [
+      "@earendil-works/pi-tui",
+      "@mariozechner/pi-tui"
+    ],
+    "differences": []
+  },
+  "public_exports": {
+    "hosts": {
+      "Pi": "/private/tmp/pi-v100-darwin-reference/pi/pi",
+      "Rust": "/private/tmp/DF107-pi-port"
+    },
+    "packages": [
+      "@earendil-works/pi-tui",
+      "@mariozechner/pi-tui"
+    ],
+    "evidence": "packages/tui/test/latex.test.ts imports renderLatex from ../src/index.ts; the harness binds it to the published package export"
+  }
+}

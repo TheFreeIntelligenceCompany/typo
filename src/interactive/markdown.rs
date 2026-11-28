@@ -1230,6 +1230,52 @@ mod tests {
     }
 
     #[test]
+    fn latex_formulas_render_in_assistant_markdown() {
+        let markdown = Markdown {
+            styled: false,
+            hyperlinks: false,
+            output_pad: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            markdown.render(
+                r"Inline $\mathbb{C}^3 \to \mathbb{C}^3$ and $x^2$.",
+                80,
+                "assistant",
+                false,
+            ),
+            "Inline ℂ³ → ℂ³ and x²."
+        );
+        assert_eq!(
+            markdown.render(
+                "$$\nx=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$",
+                80,
+                "assistant",
+                false,
+            ),
+            "    -b±√(b²-4ac)\nx = ────────────\n         2a"
+        );
+        assert_eq!(
+            markdown.render(
+                "$$\n\\sum_{n=1}^{\\infty}\\frac{1}{n^2}=\\frac{\\pi^2}{6}\n$$",
+                80,
+                "assistant",
+                false,
+            ),
+            " ∞   1    π²\n ∑   ── = ──\nn=1  n²   6"
+        );
+        assert_eq!(
+            markdown.render(
+                "$$\n\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}\n$$",
+                80,
+                "assistant",
+                false,
+            ),
+            "∞              √π\n∫ e^(-x²) dx = ──\n0              2"
+        );
+    }
+
+    #[test]
     fn empty_palette_slots_use_the_matching_terminal_default() {
         let theme = Markdown::palette("--selectedBg: ;\n--text: ;");
         assert_eq!(theme.colors.get("selectedBg").map(String::as_str), Some("\x1b[49m"));

@@ -1714,7 +1714,24 @@ Cases in `packages/coding-agent/test/package-manager.test.ts`:
 - L2777 `should use npmCommand argv for npm update checks` → **REVIEWED** tests/reference/package-manager-cli.py::skip_calls ... update checks use the configured npmCommand argv verbatim, including the wrapper executable path and npm view arguments
 - L2798 `should wait for close before resolving captured stdout` → **REVIEWED** tests/reference/package-manager-sdk.py::outputClosure
 
-| `path-utils.test.ts` | 13 | PARTIAL | 0/0/0/0/13 |
+| `path-utils.test.ts` | 13 | PARTIAL | 13/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/path-utils.test.ts`:
+
+- L9 `should expand ~ to home directory` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L14 `should expand ~/path to home directory` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L19 `should keep tilde-prefixed filenames literal` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L24 `should normalize Unicode spaces` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L33 `should resolve absolute paths as-is` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L39 `should resolve relative paths against cwd` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L44 `should resolve tilde-prefixed filenames against cwd` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L71 `should resolve existing file path` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L79 `should handle NFC vs NFD Unicode normalization (macOS filenames with accents)` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L107 `should handle curly quotes vs straight quotes (macOS filenames)` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L127 `should handle combined NFC + curly quote (French macOS screenshots)` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L144 `should handle macOS screenshot AM/PM variant with narrow no-break space` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+- L159 `should handle macOS screenshot lowercase am/pm variant (en_AU locale)` → **REVIEWED** tests/reference/tool-path-suite.py::native_calls and public tool factories
+
 | `paths.test.ts` | 21 | PARTIAL | 0/0/0/0/21 |
 | `pi-user-agent.test.ts` | 1 | UNRESOLVED | 0/0/0/0/1 |
 
@@ -6681,10 +6698,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2550
+- REVIEWED: 2563
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2264
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2494 entries)
+- UNVERIFIED: 2251
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2481 entries)
 

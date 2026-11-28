@@ -15,7 +15,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, RecvTimeoutError, SyncSender},
+        mpsc::{self, RecvTimeoutError, Sender, SyncSender},
     },
     time::{Duration, Instant},
 };
@@ -635,6 +635,7 @@ eval(source.toString('utf8'));"#,
         let faux_reader = Arc::clone(&faux);
         let faux_writer = Arc::clone(&input);
         std::thread::spawn(move || {
+            let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(mut frame) = json::parse(&line) else {
                     break;
@@ -702,22 +703,52 @@ eval(source.toString('utf8'));"#,
                 }
                 if frame["fauxOperation"].is_object() {
                     let operation = frame["fauxOperation"].clone();
-                    if operation["op"] == "next" {
-                        let faux = Arc::clone(&faux_reader);
-                        let writer = Arc::clone(&faux_writer);
-                        std::thread::spawn(move || {
-                            let mut reply = faux.dispatch(&operation);
-                            reply["op"] = "faux_result".into();
-                            reply["id"] = operation["id"].clone();
-                            let _ = write_message(&writer, &reply);
-                        });
-                    } else {
+                    let op = operation["op"].as_str().unwrap_or_default();
+                    if op == "next" {
+                        let seq = operation["seq"].as_u64().unwrap_or(0);
+                        if let Some(worker) = faux_workers.get(&seq) {
+                            // Paced streams get one worker per stream; every
+                            // token reuses it instead of creating a thread.
+                            let _ = worker.send(operation);
+                            continue;
+                        }
+                        // Unpaced chunks never sleep, so stay on the reader.
                         let mut reply = faux_reader.dispatch(&operation);
                         reply["op"] = "faux_result".into();
                         reply["id"] = operation["id"].clone();
                         if write_message(&faux_writer, &reply).is_err() {
                             break;
                         }
+                        continue;
+                    }
+                    let mut reply = faux_reader.dispatch(&operation);
+                    reply["op"] = "faux_result".into();
+                    reply["id"] = operation["id"].clone();
+                    if op == "start"
+                        && reply["paced"].as_bool().unwrap_or(false)
+                        && let Some(seq) = reply["seq"].as_u64()
+                    {
+                        let (sender, receiver) = mpsc::channel::<Value>();
+                        let faux = Arc::clone(&faux_reader);
+                        let writer = Arc::clone(&faux_writer);
+                        std::thread::spawn(move || {
+                            while let Ok(operation) = receiver.recv() {
+                                let mut reply = faux.dispatch(&operation);
+                                reply["op"] = "faux_result".into();
+                                reply["id"] = operation["id"].clone();
+                                if write_message(&writer, &reply).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                        faux_workers.insert(seq, sender);
+                    } else if op == "release"
+                        && let Some(seq) = operation["seq"].as_u64()
+                    {
+                        faux_workers.remove(&seq);
+                    }
+                    if write_message(&faux_writer, &reply).is_err() {
+                        break;
                     }
                     continue;
                 }

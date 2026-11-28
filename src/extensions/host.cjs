@@ -877,7 +877,7 @@ export default exports_value;
                 api, provider, baseUrl:"http://localhost:0",
                 reasoning:definition.reasoning ?? false,
                 input:definition.input ?? ["text","image"],
-                ...(definition.inputLimits === undefined ? {} : {inputLimits:definition.inputLimits}),
+                inputLimits:definition.inputLimits,
                 cost:definition.cost ?? {input:0,output:0,cacheRead:0,cacheWrite:0},
                 contextWindow:definition.contextWindow ?? 128000,
                 maxTokens:definition.maxTokens ?? 16384
@@ -891,108 +891,139 @@ export default exports_value;
                 timestamp:Date.now()
             };
         }
-        export function registerFauxProvider(options = {}) {
-            const bridge = requireFauxBridge();
+        function fauxUtf16Text(units) {
+            let text = "";
+            for (let index = 0; index < units.length; index += 4096)
+                text += String.fromCharCode.apply(null, units.slice(index, index + 4096));
+            return text;
+        }
+        // Rust cannot encode a lone UTF-16 surrogate in JSON. It sends those
+        // code units as a marker so a chunk that splits an emoji still arrives
+        // as the exact JavaScript string Pi produces.
+        function fauxDecodeValue(value) {
+            if (Array.isArray(value)) {
+                for (let index = 0; index < value.length; index++) value[index] = fauxDecodeValue(value[index]);
+                return value;
+            }
+            if (value && typeof value === "object") {
+                const keys = Object.keys(value);
+                if (keys.length === 1 && keys[0] === "$piFauxUtf16" && Array.isArray(value.$piFauxUtf16))
+                    return fauxUtf16Text(value.$piFauxUtf16);
+                for (const key of keys) value[key] = fauxDecodeValue(value[key]);
+            }
+            return value;
+        }
+        function fauxDecodeReply(reply) {
+            if (reply && reply.event !== undefined) reply.event = fauxDecodeValue(reply.event);
+            if (reply && reply.message !== undefined) reply.message = fauxDecodeValue(reply.message);
+            return reply;
+        }
+        let fauxCoreSequence = 0;
+        function createFauxRuntime(options) {
             const api = options.api ?? fauxRandomId("faux");
             const provider = options.provider ?? "faux";
             const models = fauxModels(options, api, provider);
             const state = {callCount:0, deferredFetchCount:0, cancelledDeferred:[]};
-            const factories = new Map();
-            let factoryId = 0;
-            let pending = 0;
+            const registration = "faux-core-" + (++fauxCoreSequence) + ":" + Math.random().toString(36).slice(2, 10);
+            const send = request => requireFauxBridge()(request);
+            let pendingResponses = [];
+            const deferredResponses = new Map();
 
-            const registration = {
-                api, provider, models, state,
-                getModel(requestedModelId) {
-                    if (!requestedModelId) return models[0];
-                    return models.find(candidate => candidate.id === requestedModelId);
-                },
-                setResponses(responses) { applyResponses(responses, false); },
-                appendResponses(responses) { applyResponses(responses, true); },
-                getPendingResponseCount() { return pending; },
-                unregister() {
-                    unregisterApiProviders(sourceId);
-                    bridge({op:"unregister", api}).catch(() => {});
-                }
-            };
-            const sourceId = "faux-provider-" + Math.random().toString(36).slice(2, 10);
-            function applyResponses(responses, append) {
-                const descriptors = [];
-                for (const step of responses) {
-                    if (typeof step === "function") {
-                        const id = "factory-" + factoryId++;
-                        factories.set(id, step);
-                        descriptors.push({type:"factory", id});
-                    } else {
-                        descriptors.push({type:"message", message:fauxJsonClone(step)});
+            // The public queue is JavaScript-owned: shift/reserve before
+            // returning the event stream so callers see callCount and pending
+            // count advance synchronously, exactly like Pi.
+            const getModel = requestedModelId => requestedModelId
+                ? models.find(candidate => candidate.id === requestedModelId)
+                : models[0];
+            const resolveResponse = async (step, context, streamOptions, requestModel) =>
+                typeof step === "function"
+                    ? await step(context, streamOptions, state, requestModel)
+                    : step;
+
+            const runStream = async (outer, kind, fields, requestModel, context, streamOptions, signal) => {
+                const reply = fauxDecodeReply(await send({
+                    op:"start", registration, kind,
+                    model:fauxJsonClone(requestModel),
+                    context:fauxJsonClone(context),
+                    options:fauxJsonOptions(streamOptions),
+                    ...fields
+                }));
+                if (reply.error) throw Error(reply.error);
+                const seq = reply.seq;
+                let terminal;
+                // Abort must reach Rust while a paced chunk is in flight.
+                const onAbort = () => { send({op:"abort", seq}).catch(() => {}); };
+                signal?.addEventListener("abort", onAbort, {once:true});
+                try {
+                    for (;;) {
+                        if (signal?.aborted) await send({op:"abort", seq}).catch(() => {});
+                        const next = await send({op:"next", seq});
+                        if (next.error) throw Error(next.error);
+                        if (next.done) break;
+                        const event = fauxDecodeValue(next.event);
+                        if (kind === "deferred" && fields.handle) {
+                            // Pi returns the same handle object on every pending
+                            // fetch; Rust messages carry a JSON clone.
+                            if (event.partial?.deferred) event.partial.deferred = fields.handle;
+                            if (event.message?.deferred) event.message.deferred = fields.handle;
+                            if (event.error?.deferred) event.error.deferred = fields.handle;
+                        }
+                        outer.push(event);
+                        if (event.type === "done" || event.type === "error") {
+                            terminal = event;
+                            break;
+                        }
                     }
+                } finally {
+                    signal?.removeEventListener("abort", onAbort);
+                    send({op:"release", seq}).catch(() => {});
                 }
-                pending = append ? pending + descriptors.length : descriptors.length;
-                bridge({op:append ? "append_responses" : "set_responses", api, steps:descriptors})
-                    .then(reply => {
-                        if (typeof reply.count === "number") pending = reply.count;
-                    }, () => {});
-            }
+                if (terminal) outer.end(terminal.type === "done" ? terminal.message : terminal.error);
+                else outer.end();
+                return reply.message;
+            };
+
             const stream = (requestModel, context, streamOptions) => {
                 const outer = createAssistantMessageEventStream();
+                const step = pendingResponses.shift();
+                state.callCount++;
                 queueMicrotask(async () => {
                     try {
                         await streamOptions?.onResponse?.({status:200, headers:{}}, requestModel);
-                        const reply = await bridge({
-                            op:"begin", api:requestModel?.api ?? api,
-                            model:fauxJsonClone(requestModel),
-                            context:fauxJsonClone(context),
-                            options:fauxJsonOptions(streamOptions)
-                        });
-                        if (reply.error) throw Error(reply.error);
-                        if (typeof reply.callCount === "number") state.callCount = reply.callCount;
-                        if (typeof reply.pending === "number") pending = reply.pending;
-                        let seq = reply.seq;
-                        if (reply.kind === "factory") {
-                            const factory = factories.get(reply.factoryId);
-                            if (!factory) throw Error("Missing faux response factory " + reply.factoryId);
-                            let resolved;
-                            try {
-                                const message = await factory(context, streamOptions, state, requestModel);
-                                resolved = {kind:"message", message:fauxJsonClone(message)};
-                            } catch (error) {
-                                resolved = {kind:"error",
-                                    messageText:error instanceof Error ? error.message : String(error)};
-                            }
-                            const resolution = await bridge({
-                                op:"resolve", seq, modelId:requestModel?.id, ...resolved
+                        if (!step) {
+                            await runStream(outer, "exhausted", {}, requestModel, context,
+                                streamOptions, streamOptions?.signal);
+                            return;
+                        }
+                        if (streamOptions?.deferred) {
+                            const handle = {
+                                provider:requestModel.provider,
+                                modelId:requestModel.id,
+                                api:requestModel.api,
+                                id:fauxRandomId("deferred"),
+                                ...(options.deferred?.pollAfterMs !== undefined
+                                    ? {pollAfterMs:options.deferred.pollAfterMs} : {})
+                            };
+                            deferredResponses.set(handle.id, {
+                                handle, step, context, options:streamOptions, model:requestModel,
+                                pendingFetches:Math.max(0, Math.floor(options.deferred?.pendingFetches ?? 0)),
+                                cancelled:false
                             });
-                            if (resolution.error) throw Error(resolution.error);
-                            seq = resolution.seq;
+                            await runStream(outer, "deferred", {handle}, requestModel, context,
+                                streamOptions, streamOptions.signal);
+                            return;
                         }
-                        let terminal;
-                        const signal = streamOptions?.signal;
-                        // Abort must reach Rust while the next paced chunk is in
-                        // flight. Checking only between RPC replies would let one
-                        // extra chunk escape before the error event.
-                        const onAbort = () => { bridge({op:"abort", seq}).catch(() => {}); };
-                        signal?.addEventListener("abort", onAbort, {once:true});
+                        let message;
                         try {
-                            for (;;) {
-                                if (signal?.aborted) {
-                                    await bridge({op:"abort", seq}).catch(() => {});
-                                }
-                                const next = await bridge({op:"next", seq});
-                                if (next.error) throw Error(next.error);
-                                if (next.done) break;
-                                const event = next.event;
-                                outer.push(event);
-                                if (event.type === "done" || event.type === "error") {
-                                    terminal = event;
-                                    break;
-                                }
-                            }
-                        } finally {
-                            signal?.removeEventListener("abort", onAbort);
-                            bridge({op:"release", seq}).catch(() => {});
+                            message = await resolveResponse(step, context, streamOptions, requestModel);
+                        } catch (error) {
+                            await runStream(outer, "factory_error", {
+                                messageText:error instanceof Error ? error.message : String(error)
+                            }, requestModel, context, streamOptions, streamOptions?.signal);
+                            return;
                         }
-                        if (terminal) outer.end(terminal.type === "done" ? terminal.message : terminal.error);
-                        else outer.end();
+                        await runStream(outer, "message", {message:fauxJsonClone(message)},
+                            requestModel, context, streamOptions, streamOptions?.signal);
                     } catch (error) {
                         const message = fauxErrorMessage(error, api, provider, requestModel?.id);
                         outer.push({type:"error", reason:"error", error:message});
@@ -1001,11 +1032,137 @@ export default exports_value;
                 });
                 return outer;
             };
+
             const streamSimple = (requestModel, context, streamOptions) =>
                 stream(requestModel, context, streamOptions);
-            registerApiProvider({api, stream, streamSimple}, sourceId);
-            bridge({op:"register", api, options:fauxJsonClone(options)}).catch(() => {});
-            return registration;
+
+            const fetchDeferred = (requestModel, handle, fetchOptions) => {
+                const outer = createAssistantMessageEventStream();
+                state.deferredFetchCount++;
+                queueMicrotask(async () => {
+                    try {
+                        await fetchOptions?.onResponse?.({status:200, headers:{}}, requestModel);
+                        const entry = deferredResponses.get(handle.id);
+                        if (!entry || entry.handle.provider !== handle.provider
+                            || entry.handle.modelId !== handle.modelId
+                            || entry.handle.api !== handle.api)
+                            throw Error("Unknown faux deferred response: " + handle.id);
+                        if (entry.cancelled)
+                            throw Error("Faux deferred response was cancelled: " + handle.id);
+                        if (entry.pendingFetches > 0) {
+                            entry.pendingFetches--;
+                            await runStream(outer, "deferred", {handle:entry.handle}, requestModel,
+                                entry.context, entry.options, fetchOptions?.signal);
+                            return;
+                        }
+                        if (!entry.final) {
+                            const {
+                                deferred:_deferred,
+                                signal:_submissionSignal,
+                                onResponse:_submissionOnResponse,
+                                ...submissionOptions
+                            } = entry.options ?? {};
+                            let resolved;
+                            try {
+                                resolved = await resolveResponse(
+                                    entry.step, entry.context, submissionOptions, entry.model);
+                            } catch (error) {
+                                entry.final = await runStream(outer, "factory_error_stream", {
+                                    messageText:error instanceof Error ? error.message : String(error)
+                                }, entry.model, entry.context, submissionOptions, fetchOptions?.signal);
+                                return;
+                            }
+                            entry.final = await runStream(outer, "message",
+                                {message:fauxJsonClone(resolved)}, entry.model, entry.context,
+                                submissionOptions, fetchOptions?.signal);
+                            return;
+                        }
+                        await runStream(outer, "message",
+                            {message:fauxJsonClone(entry.final), estimate:false},
+                            requestModel, entry.context, entry.options, fetchOptions?.signal);
+                    } catch (error) {
+                        const message = fauxErrorMessage(error, api, provider, requestModel?.id);
+                        outer.push({type:"error", reason:"error", error:message});
+                        outer.end(message);
+                    }
+                });
+                return outer;
+            };
+
+            const cancelDeferred = async (requestModel, handle, cancelOptions) => {
+                state.cancelledDeferred.push(structuredClone(handle));
+                const entry = deferredResponses.get(handle.id);
+                if (entry) entry.cancelled = true;
+                await cancelOptions?.onResponse?.({status:200, headers:{}}, requestModel);
+            };
+
+            const core = {
+                api, provider, models, stream, streamSimple, fetchDeferred, cancelDeferred,
+                getModel, state,
+                setResponses(responses) { pendingResponses = [...responses]; },
+                appendResponses(responses) { pendingResponses.push(...responses); },
+                getPendingResponseCount() { return pendingResponses.length; }
+            };
+            // Give Rust the provider configuration needed for chunking, usage
+            // and pacing. Registration identity, not api, owns this state.
+            send({op:"register", registration, api, options:fauxJsonClone(options)}).catch(() => {});
+            return {core, registration};
+        }
+        export function createFauxCore(options) {
+            return createFauxRuntime(options).core;
+        }
+        export function fauxProvider(options = {}) {
+            const core = createFauxCore(options);
+            // Mirrors createProvider() for a single-api provider: one implementation
+            // handles every model passed to the provider.
+            const provider = {
+                id:core.provider,
+                name:core.provider,
+                baseUrl:undefined,
+                headers:undefined,
+                auth:{apiKey:{name:"Faux", resolve:async () => ({auth:{}})}},
+                getModels:() => core.models.filter(model => (model.type ?? "chat") === "chat"),
+                getAllModels:() => core.models,
+                refreshModels:undefined,
+                filterModels:undefined,
+                filterAllModels:undefined,
+                stream:core.stream,
+                streamSimple:core.streamSimple,
+                fetchDeferred:core.fetchDeferred,
+                cancelDeferred:core.cancelDeferred
+            };
+            return {
+                provider,
+                api:core.api,
+                models:core.models,
+                getModel:core.getModel,
+                state:core.state,
+                setResponses:core.setResponses,
+                appendResponses:core.appendResponses,
+                getPendingResponseCount:core.getPendingResponseCount
+            };
+        }
+        export function registerFauxProvider(options = {}) {
+            const {core} = createFauxRuntime(options);
+            const sourceId = "faux-provider-" + Math.random().toString(36).slice(2, 10);
+            registerApiProvider({api:core.api, stream:core.stream, streamSimple:core.streamSimple}, sourceId);
+            return {
+                api:core.api,
+                models:core.models,
+                getModel:core.getModel,
+                state:core.state,
+                setResponses:core.setResponses,
+                appendResponses:core.appendResponses,
+                getPendingResponseCount:core.getPendingResponseCount,
+                unregister() {
+                    unregisterApiProviders(sourceId);
+                    // Pi's unregister only removes the api-map entry. The core
+                    // closure (and its prompt cache) stays alive for any
+                    // captured stream or factory, so Rust keeps this
+                    // registration's provider state too. Per-stream records are
+                    // released when each stream ends.
+                }
+            };
         }
         function resolveApiProvider(api) {
             const provider = getApiProvider(api);

@@ -125,13 +125,13 @@ RUST_EVIDENCE = {
     "rewrites api, provider, and model on returned messages":
         "clone_message",
     "consumes queued responses in order and errors when exhausted":
-        "FauxRegistry::begin",
+        "createFauxRuntime synchronous pendingResponses.shift and FauxRegistry::start",
     "can replace and append queued responses":
-        "FauxRegistry::set_responses and append_responses",
+        "createFauxRuntime setResponses and appendResponses",
     "supports async response factories":
-        "FauxRegistry::resolve_factory",
+        "createFauxRuntime resolveResponse and FauxRegistry::start",
     "emits an error when a response factory throws":
-        "FactoryResponse::Error",
+        "createFauxRuntime factory_error and FauxRegistry::start",
     "rejects a queued response without a terminal stop reason":
         "FauxStream::finish_end",
     "estimates prompt and output tokens from serialized context":
@@ -153,15 +153,15 @@ RUST_EVIDENCE = {
     "streams an explicit assistant aborted message as a terminal error":
         "FauxStream::finish_end",
     "supports aborting before the first chunk":
-        "HostBridge::dispatch abort and FauxStream::next_event",
+        "HostBridge::dispatch abort, StreamControl::abort and FauxStream::next_event",
     "supports aborting mid-text stream when paced":
-        "HostBridge::dispatch abort and FauxStream::next_event",
+        "HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event",
     "supports aborting mid-thinking stream when paced":
-        "HostBridge::dispatch abort and FauxStream::next_event",
+        "HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event",
     "supports aborting mid-toolcall stream when paced":
-        "HostBridge::dispatch abort and FauxStream::next_event",
+        "HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event",
     "unregisters the provider":
-        "FauxRegistry::unregister and registerFauxProvider().unregister",
+        "registerFauxProvider().unregister -> unregisterApiProviders; captured cores keep Rust registration state",
 }
 
 
@@ -390,9 +390,14 @@ def main():
         "notes": [
             "The suite body is the pinned file with only its two import statements replaced by the real host module map.",
             "Both runs load the extension through the normal --extension path; no test-only shim or JSON adapter is used.",
-            "Pi draws chunk sizes from Math.random; the port uses a fixed seed, which changes nothing observable here because every chunk-size assertion pins tokenSize.min == tokenSize.max.",
-            "tokensPerSecond pacing is exercised by the abort cases; the suite asserts ordering/counts rather than exact wall-clock pacing.",
-            "Pi's deferred response API (fetchDeferred/cancelDeferred, options.deferred) is not part of this suite and is not ported.",
+            "Chunking now measures and slices JavaScript UTF-16 code units, including chunks that split a surrogate pair; those code units cross the JSON bridge as an explicit marker and are reconstructed in the host.",
+            "Pi draws chunk sizes from Math.random; the port uses a fixed seed, so tokenSize.min != tokenSize.max keeps the same concatenation and chunk-size bounds but not the same partition. Fixed-size chunks are exact and covered by the suite and tests/reference/faux-provider-observables.py.",
+            "tokensPerSecond pacing is exercised by the abort cases; one reusable worker is created per paced stream and aborts wake its condvar immediately. Unpaced tokens stay on the host reader thread.",
+            "The deferred response API (fetchDeferred/cancelDeferred, options.deferred) is ported and compared by tests/reference/faux-provider-observables.py; it is not part of the pinned suite.",
+            "tests/reference/faux-provider-observables.py also compares held/rejecting onResponse, parallel streams, same-api replacement, captured/in-flight unregister, cancellation during factory preparation, factory disposal, nonfixed chunk invariants, exact UTF-16 deltas, tool-call JSON escaping, single-api provider routing, top-level createFauxCore/fauxProvider exports and deferred fetch/cancel.",
+            "Side-by-side official/Rust values for those observables are in tests/reference/upstream-suites/Sb02b84a320-observables.json; that probe exits nonzero on any unapproved difference.",
+            "Known gap: official Pi 1.0.0 exposes historical event.partial snapshots through shallow copies whose content block is mutated by later chunks, so those snapshots lag by one or more chunks. Rust emits the intended snapshot at each event; deltas, final partial and messages match.",
+            "registerFauxProvider().unregister removes the api-map entry only, matching Pi. Rust retains each registration's provider/prompt-cache state, because a captured core may still stream, and releases each stream's event/abort records when it ends.",
         ],
         "summary": (f"{len(cases) - len([c for c in cases if c['status'] != 'verified'])}/{len(cases)} "
                     f"pinned cases verified through the real official and Rust extension hosts; "

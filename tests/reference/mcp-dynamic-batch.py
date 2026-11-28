@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare MCP tool replacement while two calls are in flight.
+"""Compare MCP tool replacement while tool calls are in flight.
 
-Usage: python3 tests/reference/mcp-dynamic-batch.py PI_BINARY RUST_BINARY [immediate|before-result|after-request|http-before-result|http-after-request]
+Usage: python3 tests/reference/mcp-dynamic-batch.py PI_BINARY RUST_BINARY [immediate|before-result|after-request|http-before-result|http-after-request|http-single-held]
 """
 import http.server
 import json
@@ -24,6 +24,8 @@ def run(binary, scenario):
         requests = []
         provider_requested = threading.Event()
         refresh_replied = threading.Event()
+        second_refresh = threading.Event()
+        refresh_while_held = False
         session_ended = threading.Event()
         discovery_started = False
 
@@ -38,7 +40,7 @@ def run(binary, scenario):
                 if len(requests) == 1:
                     calls = [{"index": i, "id": str(i), "type": "function", "function": {
                         "name": "mcp__peer__old", "arguments": json.dumps({"count": i})
-                    }} for i in (1, 2)]
+                    }} for i in ((1,) if scenario == "single-held" else (1, 2))]
                     delta, reason = {"tool_calls": calls}, "tool_calls"
                 elif len(requests) == 2 and scenario == "after-request":
                     (root / "provider-requested").touch()
@@ -73,7 +75,7 @@ def run(binary, scenario):
                 self.reply(204, "application/json", b"")
 
             def mcp(self, request):
-                nonlocal discovery_started
+                nonlocal discovery_started, refresh_while_held
                 method = request["method"]
                 if method != "initialize":
                     assert self.headers.get("Mcp-Session-Id") == "fixture-session", request
@@ -92,6 +94,8 @@ def run(binary, scenario):
                         name = "old"
                         result = {}
                     elif not cursor:
+                        if refresh_replied.is_set():
+                            second_refresh.set()
                         result = {"nextCursor": "replacement"}
                         name = None
                     else:
@@ -116,6 +120,19 @@ def run(binary, scenario):
                 message = {"jsonrpc": "2.0", "id": request["id"], "result": result}
                 if method == "tools/call" and count == 1:
                     notify = {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
+                    if scenario == "single-held":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.end_headers()
+                        def send_event(frame):
+                            self.wfile.write(("data: " + json.dumps(frame) + "\n\n").encode())
+                            self.wfile.flush()
+                        send_event(notify)
+                        if refresh_replied.wait(4):
+                            send_event(notify)
+                            refresh_while_held = second_refresh.wait(4)
+                        send_event(message)
+                        return
                     body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in (notify, message))
                     self.reply(200, "text/event-stream", body.encode())
                 else:
@@ -149,6 +166,8 @@ def run(binary, scenario):
                              for event in events if event.get("type") == "tool_execution_end")
             definitions = [[tool["function"]["name"] for tool in request.get("tools", [])
                             if tool["function"]["name"].startswith("mcp__peer__")] for request in requests]
+            if scenario == "single-held":
+                return results, definitions, refresh_while_held
             if scenario == "before-result":
                 return results, definitions, (root / "refresh-before-last-result").exists()
             return results, definitions
@@ -160,7 +179,7 @@ def run(binary, scenario):
 if __name__ == "__main__":
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    controlled = ("before-result", "after-request", "http-before-result", "http-after-request")
+    controlled = ("before-result", "after-request", "http-before-result", "http-after-request", "http-single-held")
     scenarios = sys.argv[3:] or controlled
     if any(scenario not in (*controlled, "immediate") for scenario in scenarios):
         sys.exit(__doc__)
@@ -171,6 +190,8 @@ if __name__ == "__main__":
         print(scenario, "Rust:", candidate)
         if reference != candidate:
             differences.append(scenario)
+        elif scenario == "http-single-held":
+            assert reference == ([("1", False, "1")], [["mcp__peer__old"], ["mcp__peer__new"]], True), reference
         elif scenario.endswith("before-result"):
             assert reference[1:] == ([["mcp__peer__old"], ["mcp__peer__new"]], True), reference
         elif scenario.endswith("after-request"):

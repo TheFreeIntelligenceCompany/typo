@@ -50,8 +50,8 @@ impl Project {
         self.run(args);
         self.request_payload()
     }
-    fn request_payload(&self) -> json::JsonValue {
-        let req = fs::read_to_string(self.cwd.join("request")).unwrap();
+    fn payload(&self, name: &str) -> json::JsonValue {
+        let req = fs::read_to_string(self.cwd.join(name)).unwrap();
         let payload = json::parse(
             req.lines()
                 .find_map(|s| s.strip_prefix("data-binary = "))
@@ -59,6 +59,9 @@ impl Project {
         )
         .unwrap();
         json::parse(payload.as_str().unwrap()).unwrap()
+    }
+    fn request_payload(&self) -> json::JsonValue {
+        self.payload("request")
     }
     fn rpc(&self, args: &[&str], command: &str) -> (json::JsonValue, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-port"))
@@ -2049,39 +2052,96 @@ fi
     assert_eq!(reply["tool_call_id"], "call-1");
 }
 
+fn declarations(req: &json::JsonValue) -> Vec<String> {
+    req["tools"]
+        .members()
+        .map(|tool| {
+            let function = &tool["function"];
+            format!(
+                "{}: {}",
+                function["name"].as_str().unwrap(),
+                function["description"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+/// A `tools/list_changed` notification never means "the client already refreshed".
+/// The replacement catalog is published at the first model request that starts
+/// after the refresh finished, so both orderings are pinned with a server side
+/// barrier instead of a sleep:
+///
+/// * `before-result`: the notifying call keeps its reply back until the refresh
+///   result was accepted (proved by the client starting a second refresh).
+/// * `after-request`: the notification is published by a call returned by the
+///   following request, so that request provably still carries the old catalog.
 #[test]
 fn streamable_http_mcp_tool_round_trip_and_session_close() {
-    for listener in [false, true] {
-        let p = Project::new(if listener { "mcp-listener" } else { "mcp-http" });
-        if listener {
-            fs::write(p.cwd.join("enable-listener"), "").unwrap();
-        }
-        fs::write(
-            p.dir.join("curl"),
-            include_str!("fixtures/mcp_http_curl.py"),
-        )
-        .unwrap();
-        fs::write(p.agent.join("mcp.json"),r#"{"mcpServers":{"docs":{"url":"https://mcp.invalid/rpc","exposure":"direct","headers":{"Authorization":"Bearer ${OPENROUTER_API_KEY}"}}}}"#).unwrap();
-        let req = p.request(&["--no-builtin-tools", "find a document"]);
-        assert_eq!(req["tools"][0]["function"]["name"], "mcp__docs__lookup");
-        assert_eq!(
-            req["tools"][0]["function"]["description"],
-            "Find a revised document"
-        );
-        assert_eq!(
-            req["messages"].members().last().unwrap()["content"],
-            "HTTP tool replied"
-        );
-        let log = fs::read_to_string(p.cwd.join("http-log")).unwrap();
-        assert_eq!(log.lines().last(), Some("DELETE"));
-        let count = |method| log.lines().filter(|line| *line == method).count();
-        assert_eq!(count("GET"), if listener { 3 } else { 1 }, "{log}");
-        assert_eq!(count("tools/list"), 2);
-        assert_eq!(count("response"), if listener { 3 } else { 2 });
-        if listener {
-            assert!(p.cwd.join("standalone-pong").exists());
-            assert!(p.cwd.join("list-resumed").exists());
-            assert!(p.cwd.join("listener-closed").exists());
+    for (ordering, expected) in [
+        (
+            "before-result",
+            vec!["Find a document", "Find a revised document"],
+        ),
+        (
+            "after-request",
+            vec![
+                "Find a document",
+                "Find a document",
+                "Find a revised document",
+            ],
+        ),
+    ] {
+        for listener in [false, true] {
+            let label = format!(
+                "mcp-http-{ordering}-{}",
+                if listener { "listener" } else { "post" }
+            );
+            let p = Project::new(&label);
+            if listener {
+                fs::write(p.cwd.join("enable-listener"), "").unwrap();
+            }
+            fs::write(p.cwd.join("ordering"), ordering).unwrap();
+            fs::write(
+                p.dir.join("curl"),
+                include_str!("fixtures/mcp_http_curl.py"),
+            )
+            .unwrap();
+            fs::write(p.agent.join("mcp.json"),r#"{"mcpServers":{"docs":{"url":"https://mcp.invalid/rpc","exposure":"direct","headers":{"Authorization":"Bearer ${OPENROUTER_API_KEY}"}}}}"#).unwrap();
+            let req = p.request(&["--no-builtin-tools", "find a document"]);
+            assert_eq!(
+                req["messages"].members().last().unwrap()["content"],
+                "HTTP tool replied",
+                "{label}"
+            );
+            for (index, description) in expected.iter().enumerate() {
+                let request = p.payload(&format!("provider-request-{}", index + 1));
+                assert_eq!(
+                    declarations(&request),
+                    [format!("mcp__docs__lookup: {description}")],
+                    "{label}: request {}",
+                    index + 1
+                );
+            }
+            let extra = p
+                .cwd
+                .join(format!("provider-request-{}", expected.len() + 1));
+            assert!(!extra.exists(), "{label}: extra model request");
+            let log = fs::read_to_string(p.cwd.join("http-log")).unwrap();
+            assert_eq!(log.lines().last(), Some("DELETE"), "{label}: {log}");
+            let count = |method| log.lines().filter(|line| *line == method).count();
+            assert_eq!(count("GET"), if listener { 3 } else { 1 }, "{label}: {log}");
+            assert_eq!(count("tools/list"), 3, "{label}: {log}");
+            assert_eq!(
+                count("response"),
+                if listener { 3 } else { 2 },
+                "{label}: {log}"
+            );
+            assert!(p.cwd.join("refresh-consumed").exists(), "{label}");
+            if listener {
+                assert!(p.cwd.join("standalone-pong").exists(), "{label}");
+                assert!(p.cwd.join("list-resumed").exists(), "{label}");
+                assert!(p.cwd.join("listener-closed").exists(), "{label}");
+            }
         }
     }
 }

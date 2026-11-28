@@ -1,5 +1,7 @@
 //! HTTP and WebSocket transports for the OpenAI Codex Responses API.
 mod socket;
+#[cfg(test)]
+mod upstream_stream_tests;
 pub(crate) mod websocket;
 use crate::Error;
 use base64::{

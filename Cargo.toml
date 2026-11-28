@@ -23,6 +23,7 @@ pulldown-cmark = { path = "vendor/pulldown-cmark", version = "=0.13.0" }
 icu_properties = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 json = { path = "vendor/json", version = "=0.12.4" }
 base64 = "0.22.1"
+zstd = "=0.13.5"
 image-codec = { package = "image", version = "=0.24.9", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 miniz_oxide = { path = "vendor/miniz_oxide", version = "=0.8.9" }
 getrandom = "0.2"

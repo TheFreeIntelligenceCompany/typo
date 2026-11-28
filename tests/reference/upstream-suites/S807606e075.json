@@ -1,0 +1,321 @@
+{
+  "suite": "packages/ai/test/openai-codex-stream.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "rust_test_count": 43,
+  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/S807606e075.json {rust_tests} codex_responses::upstream_stream_tests",
+  "seconds": 8.82,
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S807606e075.json",
+    "{rust_tests}",
+    "codex_responses::upstream_stream_tests"
+  ],
+  "cases": [
+    {
+      "line": 101,
+      "title": "streams SSE responses and forwards raw provider events",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_sse_events_and_text",
+      "reason": "Asserts the emitted text, provider stream events and request identity headers against a loopback SSE response. The User-Agent check adapts the upstream `pi (...)` product string to this binary's `pi-port/...` identity."
+    },
+    {
+      "line": 231,
+      "title": "processes a terminal SSE event without a trailing blank line",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_accepts_terminal_sse_event_without_trailing_blank_line",
+      "reason": "Terminal event without a blank-line terminator still completes and yields the expected text."
+    },
+    {
+      "line": 261,
+      "title": "completes after response.completed even when the SSE body stays open",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_stops_reading_after_response_completed",
+      "reason": "Loopback body is held open after response.completed; the production stream returns promptly with the expected text and stop reason."
+    },
+    {
+      "line": 322,
+      "title": "maps response.incomplete to stopReason length even when the SSE body stays open",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_maps_response_incomplete_to_length",
+      "reason": "Held-open incomplete response maps to stop reason length."
+    },
+    {
+      "line": 382,
+      "title": "aborts SSE fetch after the configured HTTP timeout when response headers do not arrive",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_times_out_while_waiting_for_response_headers",
+      "reason": "Asserts the configured 100 ms header timeout message and exactly one request."
+    },
+    {
+      "line": 438,
+      "title": "aborts SSE body reads after response headers arrive",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_aborts_while_reading_the_response_body",
+      "reason": "Asserts the abort error, one request, and that only the delta received before cancellation is observed."
+    },
+    {
+      "line": 546,
+      "title": "sets session-id/x-client-request-id headers and prompt_cache_key when sessionId is provided",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_session_and_cache_headers",
+      "reason": "Asserts both session headers, prompt_cache_key, and the absence of a duplicate session_id header."
+    },
+    {
+      "line": 651,
+      "title": "omits SSE cache affinity when cacheRetention is none",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_omits_cache_affinity_when_retention_is_none",
+      "reason": "No cache headers or prompt_cache_key are sent when retention is off."
+    },
+    {
+      "line": 702,
+      "title": "clamps prompt_cache_key to OpenAI's 64-character limit",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_prompt_cache_key_to_64_characters",
+      "reason": "A 67-character session id is clamped to exactly 64 characters in prompt_cache_key."
+    },
+    {
+      "line": 752,
+      "title": "clamps Codex session-id header to 64 characters",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_session_id_header_to_64_characters",
+      "reason": "A 67-character session id is clamped to exactly 64 characters in both session headers."
+    },
+    {
+      "line": 800,
+      "title": "preserves gpt-5.5 xhigh reasoning effort from simple options",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_honors_xhigh_reasoning_for_gpt_5_5",
+      "reason": "Uses the production thinking clamp and asserts exact xhigh effort plus auto summary."
+    },
+    {
+      "line": 861,
+      "title": "forwards required tool choice",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_required_tool_choice",
+      "reason": "Exact tool_choice=required is present in the payload."
+    },
+    {
+      "line": 916,
+      "title": "sets Codex strict mode explicitly and honors constrained sampling",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_strict_tools_and_constrained_sampling",
+      "reason": "Uses gpt-5.5 and asserts function type/name, explicit null strict for optional, true strict for strict, and constrained sampling defaults."
+    },
+    {
+      "line": 1184,
+      "title": "does not set session-id/x-client-request-id headers when sessionId is not provided",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_omits_session_headers_when_session_is_absent",
+      "reason": "Asserts both headers and prompt_cache_key are absent."
+    },
+    {
+      "line": 1283,
+      "title": "forwards auto transport and raw provider events from streamSimple",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_auto_websocket_events_and_end_turn",
+      "reason": "Exercises auto transport over loopback WebSocket: no HTTP request, expected connection/request headers, endTurn=false and the full ordered raw event sequence. Upstream-only debug counters are not exposed in Rust; transport behavior is asserted directly."
+    },
+    {
+      "line": 1414,
+      "title": "scopes cached websockets to the authenticated account",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_scopes_cached_websockets_by_account",
+      "reason": "Asserts one cached connection per account, three requests with distinct bearer tokens, and no HTTP fallback."
+    },
+    {
+      "line": 1514,
+      "title": "closes one-shot websockets when cacheRetention is none",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_closes_one_shot_websockets_when_cache_is_disabled",
+      "reason": "Asserts two one-shot connections close, no HTTP requests, and no prompt_cache_key or cached continuation."
+    },
+    {
+      "line": 1608,
+      "title": "falls back to SSE when websocket connect does not open before the connect timeout",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_connect_times_out",
+      "reason": "Deterministic connect timeout triggers exactly one HTTP fallback request. Upstream debug failure counters are not exposed in Rust."
+    },
+    {
+      "line": 1695,
+      "title": "reconnects once when the websocket connection limit is reached before output starts",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_reconnects_once_when_websocket_hits_the_connection_limit",
+      "reason": "Connection-limit error before output triggers one reconnect and succeeds without HTTP fallback."
+    },
+    {
+      "line": 1753,
+      "title": "falls back to SSE when a websocket is idle before the first event",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_is_idle_before_first_event",
+      "reason": "Idle-before-first-event triggers the SSE fallback and expected text. Upstream debug counters are not exposed in Rust."
+    },
+    {
+      "line": 1855,
+      "title": "errors when a websocket is idle after the stream started",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_reports_websocket_idle_timeout_after_stream_starts",
+      "reason": "After output starts, a deterministic idle timeout surfaces as an error and no HTTP fallback is attempted."
+    },
+    {
+      "line": 1940,
+      "title": "opens a fresh cached websocket before the backend connection age limit",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit",
+      "reason": "A cached continuation before the 55-minute age limit opens a fresh socket as expected. Upstream debug counters are not exposed in Rust."
+    },
+    {
+      "line": 2044,
+      "title": "sends only response input deltas in websocket-cached mode",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_only_input_deltas_on_cached_websocket_continuations",
+      "reason": "Asserts one socket, previous_response_id on the continuation, and exactly the appended user delta in the second payload."
+    },
+    {
+      "line": 2547,
+      "title": "zstd-compresses SSE request bodies",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_compresses_sse_request_bodies_with_zstd",
+      "reason": "Both a large body and a small body carry content-encoding zstd; the server decompresses and verifies the exact text."
+    },
+    {
+      "line": 2620,
+      "title": "uses exponential backoff across repeated SSE retries without retry headers",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_uses_exponential_backoff_without_retry_after",
+      "reason": "Asserts the production backoff helper yields 1000/2000/4000/8000 ms, four requests occur, and elapsed time is at least 6.5 s."
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 985,
+      "title": "clamps gpt-5.3-codex minimal reasoning effort to low",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_minimal_reasoning_for_gpt_5_3_codex",
+      "reason": "Production clamp maps minimal to low; payload asserts effort=low and summary=auto."
+    },
+    {
+      "line": 985,
+      "title": "clamps gpt-5.4 minimal reasoning effort to low",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_minimal_reasoning_for_gpt_5_4",
+      "reason": "Production clamp maps minimal to low; payload asserts effort=low and summary=auto."
+    },
+    {
+      "line": 985,
+      "title": "clamps gpt-5.5 minimal reasoning effort to low",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_minimal_reasoning_for_gpt_5_5",
+      "reason": "Production clamp maps minimal to low; payload asserts effort=low and summary=auto."
+    },
+    {
+      "line": 1085,
+      "title": "uses the client-sent gpt-5.1-codex service tier for flex when Codex echoes default",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_applies_flex_service_tier_pricing_for_gpt_5_1_codex",
+      "reason": "Asserts service_tier=flex and exact 0.5x input / 1x output pricing for 1M tokens."
+    },
+    {
+      "line": 1085,
+      "title": "uses the client-sent gpt-5.1-codex service tier for priority when Codex echoes default",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_applies_priority_service_tier_pricing_for_gpt_5_1_codex",
+      "reason": "Asserts service_tier=priority and exact 2x input / 4x output pricing for 1M tokens."
+    },
+    {
+      "line": 1085,
+      "title": "uses the client-sent gpt-5.5 service tier for flex when Codex echoes default",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_applies_flex_service_tier_pricing_for_gpt_5_5",
+      "reason": "Asserts service_tier=flex and exact 0.5x input / 1x output pricing for 1M tokens."
+    },
+    {
+      "line": 1085,
+      "title": "uses the client-sent gpt-5.5 service tier for priority when Codex echoes default",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_applies_priority_service_tier_pricing_for_gpt_5_5",
+      "reason": "Asserts service_tier=priority and exact 2.5x input / 5x output pricing for 1M tokens."
+    },
+    {
+      "line": 2216,
+      "title": "recovers a missing cached websocket continuation via websocket",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_recovers_from_previous_response_not_found_on_websocket",
+      "reason": "previous_response_not_found on the cached socket triggers a full retry on a new socket; the retried completion text is Recovered and no HTTP request occurs."
+    },
+    {
+      "line": 2216,
+      "title": "recovers a missing cached websocket continuation via sse",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_recovers_a_missing_continuation_with_a_full_retry_then_sse",
+      "reason": "previous_response_not_found triggers a full retry that falls back to exactly one SSE request and succeeds."
+    },
+    {
+      "line": 2433,
+      "title": "uses retry-after-ms for SSE retries",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_honors_retry_after_milliseconds",
+      "reason": "Fixed-clock parser asserts 1500 ms; end-to-end retry uses retry-after-ms and performs exactly two requests."
+    },
+    {
+      "line": 2433,
+      "title": "uses retry-after seconds for SSE retries",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_parses_retry_after_seconds",
+      "reason": "Fixed-clock parser asserts 60 seconds maps to exactly 60000 ms and absence yields None."
+    },
+    {
+      "line": 2433,
+      "title": "uses retry-after HTTP date for SSE retries",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_parses_retry_after_http_date",
+      "reason": "Fixed-clock parser asserts +45 s yields exactly 45000 ms; equal and past dates saturate to 0."
+    },
+    {
+      "line": 2507,
+      "title": "fails immediately when a 429 retry delay exceeds the limit",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_rejects_retry_after_above_the_configured_maximum",
+      "reason": "Asserts the exact server-delay error and exactly one request."
+    },
+    {
+      "line": 2507,
+      "title": "fails immediately when a 503 retry delay exceeds the limit",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_rejects_retry_after_above_the_configured_maximum_for_503",
+      "reason": "Asserts the exact server-delay error and exactly one request."
+    }
+  ],
+  "upstream_only": {
+    "websocketDebugStats": "The TypeScript suite inspects resetOpenAICodexWebSocketDebugStats counters (requests, connectionsCreated, connectionsReused, websocketFailures, sseFallbacks, websocketFallbackActive, lastWebSocketError, and context counters). The Rust provider keeps no equivalent debug-stat surface; these tests assert observable loopback behavior (connection/request counts, headers, payloads, and fallback state) instead."
+  },
+  "supplemental_cases": [
+    {
+      "title": "closes an idle cached websocket without a later request",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_closes_an_idle_cached_websocket_without_a_later_request",
+      "reason": "Runs one auto-transport request with a 150 ms per-entry cache idle TTL. After the response, the loopback server observes the cached socket close with no subsequent request; the test then confirms no extra connection or request and an empty session cache."
+    },
+    {
+      "title": "keeps concurrent accounts on their own cached websocket",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_concurrent_accounts_keep_their_own_cached_connection",
+      "reason": "Two accounts share one session but run concurrently. Account A holds its in-flight connection, account B completes on a second connection, and follow-up requests reuse connection 0 then 1 respectively (request ids [0, 1, 0, 1]); account headers prove the sockets were not crossed."
+    },
+    {
+      "title": "keeps SSE fallback active when no cached socket survives",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_fallback_survives_without_any_cached_socket",
+      "reason": "A loopback websocket closes before replying, so the request falls back to SSE and leaves no cached entry. Later requests stay on SSE with no new websocket attempt, including after close_session; fallback is cleared only by the test reset helper."
+    },
+    {
+      "title": "replaces a server-closed cached websocket instead of falling back",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_replaces_a_server_closed_cached_websocket_instead_of_falling_back",
+      "reason": "After a completed response the server sends a websocket close. The next request probes the cached socket, detects the buffered close (including a close frame already consumed into the websocket implementation's buffer), opens a fresh websocket instead of reusing the dead one, and never issues an HTTP/SSE request."
+    }
+  ]
+}

@@ -40,7 +40,7 @@ if test -e stall-summary; then
     touch summary-started
     exec sleep 120
 fi
-printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_reason":"stop"}]}'
+printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":438}}'
 """)
     curl.chmod(0o700)
     ext = root / "observe.cjs"
@@ -150,9 +150,9 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         send(b"\r")
         wait(b"old sibling\x1b[7m \x1b[0m")
         send(b" revised\r")
-        response = wait(b"tree response", timeout=30)
-        if b"\x1b[7m \x1b[0m" not in response.split(b"tree response",1)[1]:
-            wait(b"\x1b[7m \x1b[0m")
+        # The busy editor also renders the reply and cursor. Only the idle
+        # footer includes the output usage from the completed turn.
+        assert b"tree response" in wait("↓438".encode(), timeout=30)
         wire=json.loads(json.loads((root/"request").read_text().splitlines()[-1].removeprefix("data-binary = ")))
         assert [m["content"] for m in wire["messages"] if m["role"]!="system"]==[
             [{"type":"text","text":"shared setup"}], "shared answer",
@@ -176,9 +176,8 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         assert "<conversation>" in prompt and "old sibling revised" in prompt
         assert "current result" not in prompt and "shared setup" not in prompt
         send(b" continued\r")
-        response = wait(b"tree response", timeout=30)
-        if b"\x1b[7m \x1b[0m" not in response.split(b"tree response",1)[1]:
-            wait(b"\x1b[7m \x1b[0m")
+        # The summary and the second reply each contribute another 438.
+        assert b"tree response" in wait("↓1.3k".encode(), timeout=30)
         wire=json.loads(json.loads((root/"request").read_text().splitlines()[-1].removeprefix("data-binary = ")))
         assert wire["messages"][-1]["content"][0]["text"]=="unsent continued"
         persisted=[json.loads(row) for row in path.read_text().splitlines()]

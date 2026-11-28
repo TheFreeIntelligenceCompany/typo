@@ -80,8 +80,7 @@ fn session_selection_on_a_pseudoterminal() {
 fn terminal_modes_editing_and_exit_output() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/editor.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/editor.py"),
             env!("CARGO_BIN_EXE_pi-port"),
         ])
         .status()

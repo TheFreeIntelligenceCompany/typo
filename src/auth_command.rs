@@ -182,7 +182,7 @@ impl Options {
         // `--no-refresh` mirrors the read-only store: it is strict about the
         // file contents instead of treating an empty file as an empty store.
         let auth = if self.refresh {
-            crate::resources::auth_config(&dir)?
+            crate::resources::read_auth_config(&dir)?
         } else {
             crate::resources::config(&dir, "auth.json")?
         };
@@ -249,7 +249,7 @@ impl Options {
         let (config, _) = registry
             .config(&dir)
             .map_err(|_| "Failed to resolve credential")?;
-        let records = crate::resources::auth_config(&dir)
+        let records = crate::resources::read_auth_config(&dir)
             .map_err(|_| "Failed to resolve credential")?;
         // Listing credentials reads `.type` from every record; a `null` entry
         // makes the JavaScript store throw before any credential is resolved.

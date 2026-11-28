@@ -3690,8 +3690,7 @@ fn parallel_extension_barriers_complete_out_of_order_and_keep_transcript_order()
                 label:"gate",
                 waitFor:paths(&labels, "ready"),
                 releases:paths(&order, "release"),
-                gatePauseMs:100,
-                settleMs:100,
+                awaitEachEnd:true,
             }.dump()
         }
     }];
@@ -3800,7 +3799,7 @@ fn parallel_extension_simultaneous_errors_keep_transcript_order() {
                 label:"gate",
                 waitFor:JsonValue::Array(labels.iter().map(|label| JsonValue::String(format!("ready-{label}"))).collect()),
                 releases:JsonValue::Array(labels.iter().map(|label| JsonValue::String(format!("release-{label}"))).collect()),
-                settleMs:200,
+                awaitAllEnds:true,
             }.dump()
         }
     }];

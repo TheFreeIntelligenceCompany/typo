@@ -25,14 +25,9 @@ const oraclePath = join(suiteDir, "test", originalName);
 const shimName = `settings-manager.${randomUUID()}.test.ts`;
 const shimPath = join(suiteDir, "test", shimName);
 const root = mkdtempSync(join(tmpdir(), "df71-settings-manager-"));
-const agentDir = join(root, "agent");
 const isolatedHome = join(root, "home");
 mkdirSync(isolatedHome);
-const bridgeDir = join(root, "bridge");
-mkdirSync(agentDir, {recursive: true});
-mkdirSync(join(bridgeDir, "responses"), {recursive: true});
 const extension = fileURLToPath(new URL("./df71-settings-manager-bridge.mjs", import.meta.url));
-const tracePath = join(bridgeDir, "trace.jsonl");
 
 const rows = (report) => report.testResults.flatMap((file) => file.assertionResults);
 const fullName = (row) => row.fullName ?? [...(row.ancestorTitles ?? []), row.title].join(" ");
@@ -146,6 +141,11 @@ async function runSettingsManagerProbes(binary) {
 }
 
 function runSuite(name, binary) {
+	const runDir = mkdtempSync(join(root, "run-"));
+	const agentDir = join(runDir, "agent");
+	const bridgeDir = join(runDir, "bridge");
+	mkdirSync(agentDir);
+	mkdirSync(join(bridgeDir, "responses"), {recursive: true});
 	const output = join(root, `${name}.json`);
 	const result = spawnSync(vitest, [
 		"run", `test/${name}`, "--maxWorkers=1", "--reporter=json", `--outputFile=${output}`,
@@ -170,7 +170,7 @@ function runSuite(name, binary) {
 	if (!existsSync(output)) assert.fail(`Vitest did not write a report for ${name} (status ${result.status})`);
 	const report = JSON.parse(readFileSync(output, "utf8"));
 	rmSync(output, {force: true});
-	return {report, status: result.status};
+	return {report, status: result.status, tracePath: join(bridgeDir, "trace.jsonl")};
 }
 
 try {
@@ -198,12 +198,12 @@ __piAfterAll(() => __piShutdownSettingsManager());
 `;
     writeFileSync(shimPath, prelude + adapted, {flag: "wx"});
 
+    let referenceInterop;
     for (const [name, binary] of [["official", pi], ["Rust", rust]]) {
-        rmSync(tracePath, {force: true});
         const hosted = runSuite(shimName, binary);
         const hostedRows = rows(hosted.report);
         assert.deepEqual(hostedRows.map(fullName).sort(), expected);
-        const trace = readFileSync(tracePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
+        const trace = readFileSync(hosted.tracePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
         let failures = 0;
         for (const record of cases) {
             const row = hostedRows.find(item => fullName(item) === record.fullName);
@@ -220,7 +220,9 @@ __piAfterAll(() => __piShutdownSettingsManager());
         assert.equal(hosted.status, failures ? 1 : 0);
         console.log(`${name}: ${hostedRows.length - failures}/${expected.length} settings cases passed`);
         await runSettingsManagerProbes(binary);
-        runPackageManagerInterop(binary);
+        const interop = runPackageManagerInterop(binary);
+        if (name === "official") referenceInterop = interop;
+        else assert.deepEqual(interop, referenceInterop);
         rmSync(join(root, "settings-manager-probes"), {recursive: true});
         rmSync(join(root, "package-manager"), {recursive: true});
     }

@@ -1470,6 +1470,8 @@ fn optional_search_tools_execute_through_provider_loop() {
     fs::write(p.dir.join("curl"),"#!/bin/sh\nset -eu\nif [ -f previous ]; then cat > request; printf 'data: %s\\n\\n' '{\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}'; else cat > previous; cat calls; fi\n").unwrap();
     let path = std::env::join_paths(
         std::iter::once(p.dir.clone())
+            // The mock curl only serves the provider. Use the host's installed search binaries.
+            .chain(std::env::home_dir().map(|home| home.join(".pi/agent/bin")))
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();

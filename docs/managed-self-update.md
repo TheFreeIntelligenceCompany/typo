@@ -53,16 +53,23 @@ fall back to Cargo after a managed root has been positively identified.
    seconds is stale and is removed. The owner refreshes the lock every 5
    seconds, and removes its own lock on drop.
 5. Remove only abandoned `staging/update-*` entries.
-6. If `<root>/releases/<latest>` already exists, verify its executable and
-   activate it without downloading.
+6. If `<root>/releases/<latest>` already exists, reuse it only when it is a
+   real directory and its `bin/pi-port` (or `bin/pi-port.exe`) is a real file.
+   A symlinked release directory or a symlinked executable fails closed with
+   `Refusing to reuse managed release <version>: <path> is a symlink`; the
+   updater never adopts a payload it did not download and verify in this run.
+   A real release is verified with `--version` and activated without
+   downloading.
 7. Otherwise create a private `staging/update-*` directory, then fetch a
    release manifest from the first available URL:
    - `<api-base>/<version>/manifest.json` (aggregate)
    - `<api-base>/<version>/pi-port-<version>-<target>.manifest.json`
-8. Download the archive, check the declared SHA-256 and optional size, extract
-   it into the staging payload, reject symlinks, verify the binary at
-   `bin/pi-port` (or `bin/pi-port.exe`), and run it with `--version` before
-   activation.
+8. Download the archive to the fixed staging name `staging/update-*/archive`.
+   The archive URL, its redirects, and its query string never choose the local
+   filename; the extraction format comes from the manifest `archive` name.
+   Check the declared SHA-256 and optional size, extract the archive into the
+   staging payload, reject symlinks, verify the binary at `bin/pi-port` (or
+   `bin/pi-port.exe`), and run it with `--version` before activation.
 9. Rename the staged payload to `<root>/releases/<latest>`, then replace
    `<root>/current-version` through a temporary file and rename. If replacing the pointer fails, the previous pointer stays in place. If activation
    fails, remove the newly installed release and leave the previous release
@@ -105,10 +112,14 @@ the requested version, and the running target. `binary` defaults to the
 platform Rust binary name. `stripComponents` defaults to `1`; archives are
 expected to contain one top-level directory.
 
-Supported archive names are `.tar.gz`, `.tgz`, `.tar`, and `.zip`. Extraction
-uses the system `tar`; on Windows the bundled bsdtar handles `.zip`. A missing
-`tar` should be reported as an updater prerequisite, not treated as a
-successful update.
+Supported archive names are `.tar.gz`, `.tgz`, `.tar`, and `.zip`. The
+updater picks the extraction mode from this manifest name, never from the
+downloaded file or a redirect target, and always writes the download to the
+fixed local name `archive` inside its private staging directory. An absolute
+`archive` URL is accepted when its final path segment still ends in one of
+those suffixes. Extraction uses the system `tar`; on Windows the bundled
+bsdtar handles `.zip`. A missing `tar` should be reported as an updater
+prerequisite, not treated as a successful update.
 
 ## Evidence
 
@@ -116,12 +127,14 @@ Unit tests:
 
 ```text
 CARGO_TARGET_DIR=../.cargo-target cargo test --bin pi-port managed_update
-6 passed
+10 passed
 ```
 
 The focused unit tests cover marker validation, artifact path containment,
-per-target manifest parsing, rejection of JavaScript binary paths, version
-comparison, and stale/live lock behavior.
+per-target manifest parsing, rejection of JavaScript binary paths, the
+manifest-declared archive kind, the fixed staging filename, version comparison,
+stale/live lock behavior, and refusal to reuse symlinked releases or
+executables.
 
 The isolated fixture runner starts a loopback HTTP server, creates a separate
 `releases-v1` root for each case, and runs a copied Rust executable:
@@ -131,16 +144,21 @@ python3 tests/reference/managed-self-update.py \
   --rust ../.cargo-target/debug/pi-port \
   --upstream /tmp/pi-v100-tag-current \
   --pi /tmp/pi-v100-darwin-reference/pi/pi \
+  --distribution-manifest /path/to/dist/pi-port-0.1.1-<target>.manifest.json \
   --output tests/reference/managed-self-update-report.json
 ```
 
-The committed report records 9 Rust cases with 52 passing checks and all five
+`--distribution-manifest` is optional. Without it the runner records a note and
+the synthetic cases still run.
+
+The committed report records 14 Rust cases with 99 passing checks and all five
 official managed case titles passing through the pinned TypeScript oracle
 (`a13d35a742c6ef8462812a28fbe1d8c8b7431c32`). The Rust cases are:
 
 | Case | Checks |
 | --- | ---: |
-| Staged immutable release, including stale-lock recovery, abandoned staging cleanup, PAX long paths, checksum, smoke test, and atomic activation | 13 |
+| Staged immutable release, including stale-lock recovery, abandoned staging cleanup, PAX long paths, checksum, smoke test, and atomic activation | 14 |
+| Cleanup of abandoned update staging on managed startup | 4 |
 | Concurrent update rejection | 7 |
 | Forced reinstall rejection before fetch | 5 |
 | Extraction failure keeps the active release | 6 |
@@ -149,6 +167,64 @@ official managed case titles passing through the pinned TypeScript oracle
 | Windows-style `.zip` artifact extraction through bsdtar | 4 |
 | Inherited managed root does not capture another installation | 4 |
 | Package directory outside `releases` is not managed | 4 |
+| Download to a fixed staging filename, with an absolute archive URL whose basename differs from the manifest name | 9 |
+| Release reuse refuses a symlinked release | 6 |
+| Release reuse refuses a symlinked executable | 4 |
+| Genuine `scripts/package_distribution.py` archive installed over the 0.1.0 executable | 23 |
+
+The fixed-staging case serves a non-archive payload from
+`/releases/9.9.16/real-payload.tgz`, declared in the manifest as an absolute
+archive URL. The extraction error must name
+`staging/update-*/archive`, so the archive URL demonstrably does not choose the
+local filename. The two symlink cases prepare a release directory (or its
+executable) as a symlink and require exit status 1, an error naming the symlink,
+no manifest/archive download, and an unchanged `current-version`.
+
+### Distribution package leg
+
+The genuine-package leg starts from the real 0.1.0 executable
+(sha256 `76486fad3e532908f8544015365485c12653d2ed3d1e9810151ab42eb97537a2`,
+as recorded in the report),
+serves a GitHub-style `{"tag_name": "v0.1.1"}` latest-version response, then the
+matching per-target manifest and the archive byte-for-byte as the packager
+wrote them (sha256
+`615a86124ad30aa73459eb470370ddf19d100f607a61fe4c9caec2a9928f4056`). It asserts:
+
+- the GitHub v-tag lookup is the first request, the per-target manifest follows
+  the aggregate 404, and the archive is fetched after the manifest;
+- every file recorded in the distribution manifest exists in the activated
+  release with its exact SHA-256 and size, and the release holds no extra files
+  (198 files for this package);
+- the previous 0.1.0 executable is unchanged and its release stays in place;
+- the installed `bin/pi-port` is a real file that reports `0.1.1`;
+- `current-version` becomes `0.1.1`, staging is empty, and the update lock is
+  released;
+- a second launch of the activated executable reports
+  `pi-port is already up to date (v0.1.1)`, fetches only the version pointer,
+  installs nothing, and leaves `current-version` unchanged.
+
+Build that package from a scratch snapshot so the checked-in crate version
+stays `0.1.0`:
+
+```text
+rsync -a --exclude .git --exclude target --exclude dist \
+  ./ ../DF101-scratch-0.1.1/
+# set version = "0.1.1" in ../DF101-scratch-0.1.1/Cargo.toml
+cd ../DF101-scratch-0.1.1
+CARGO_TARGET_DIR=../.cargo-target cargo build --bin pi-port
+python3 scripts/package_distribution.py \
+  --binary ../.cargo-target/debug/pi-port \
+  --target aarch64-apple-darwin \
+  --pinned-coding-agent /tmp/pi-v100-tag-current/packages/coding-agent \
+  --pinned-root /tmp/pi-v100-tag-current \
+  --out-dir dist --source-root . \
+  --source-revision 0ba976ba563c4e4dbfe79e0e119ad8eb1733c05a
+```
+
+Both builds share `../.cargo-target`, so the scratch build replaces
+`debug/pi-port`; rebuild the worktree binary afterwards before running the
+harness. The manifest must match the host target and be newer than the running
+version. Otherwise the leg is skipped and the reason is recorded in `notes`.
 
 The official leg reports 33 cases: 31 passed and 2 blocked TUI cases, matching
 the pre-existing reconciliation. The official executable is recorded as
@@ -196,3 +272,9 @@ adapter limitation, not a missing product behavior for Rust-managed installs.
 - **Single target artifact.** The updater selects `PI_PORT_TARGET`, compiled
   into the binary by `build.rs`. Universal or cross-target bundles are not
   selected automatically.
+- **Distribution evidence is per host.** The genuine-package leg was exercised
+  for `aarch64-apple-darwin` only, with an archive built from a scratch snapshot
+  at `0.1.1`. Linux runs against a Linux package on the VM gate; Windows
+  activation still relies on archive-format coverage rather than a Windows
+  runner. The 0.1.1 snapshot and its `dist/` output are test data and are not
+  committed.

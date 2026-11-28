@@ -13,10 +13,17 @@ Usage:
     --upstream /tmp/pi-v100-tag-current \
     --pi /tmp/pi-v100-darwin-reference/pi/pi \
     --output /tmp/managed-self-update-report.json
+
+With `--distribution-manifest PATH` the runner also installs a genuine archive
+written by `scripts/package_distribution.py` (manifest plus the archive next to
+it) over the real `--rust` executable. The package must be built for this host
+and carry a version newer than `--rust`; otherwise the leg is skipped and
+recorded in `notes`. Build one from a scratch snapshot with a bumped crate
+version without touching the checked-in `Cargo.toml`.
 """
 from __future__ import annotations
 
-import argparse, hashlib, http.server, json, os, platform, shutil
+import argparse, hashlib, http.server, json, os, platform, re, shutil
 import subprocess, sys, tarfile, tempfile, threading, time, zipfile
 from pathlib import Path
 
@@ -34,6 +41,15 @@ SUITE = Path("packages/coding-agent/test/package-command-paths.test.ts")
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def version_tuple(value: str) -> tuple[int, ...] | None:
+    core = value.strip().lstrip("v").split("-", 1)[0].split("+", 1)[0]
+    try:
+        parts = tuple(int(part) for part in core.split("."))
+    except ValueError:
+        return None
+    return parts + (0,) * (3 - len(parts)) if len(parts) < 3 else parts
 
 
 def target_triple() -> str:
@@ -235,6 +251,19 @@ def managed_case(work: Path, rust: Path, server: Server, target: str, version: s
     return {"title": title, "status": "passed", "checks": checks.rows, **detail}
 
 
+def report_replacements(work: Path, rust: Path, args) -> list[tuple[str, str]]:
+    replacements = [(str(work), "{work}"), (str(work.resolve()), "{work}"),
+                    (str(rust), "{rust}")]
+    for label, value in (("{upstream}", args.upstream), ("{pi}", args.pi)):
+        if value:
+            replacements.extend([(str(value), label), (str(value.resolve()), label)])
+    if args.distribution_manifest:
+        manifest = args.distribution_manifest.resolve()
+        replacements.extend([(str(manifest), "{distributionManifest}"),
+                             (str(manifest.parent), "{distribution}")])
+    return replacements
+
+
 def sanitize(value, replacements):
     if isinstance(value, str):
         for old, new in sorted(replacements, key=lambda pair: len(pair[0]), reverse=True):
@@ -247,12 +276,146 @@ def sanitize(value, replacements):
     return value
 
 
+def distribution_case(work: Path, rust: Path, server: Server, served: Path, target: str,
+                      rust_version: str, manifest_path: Path):
+    """Install a genuine package_distribution.py archive over the real --rust binary."""
+    manifest = json.loads(manifest_path.read_text())
+    required = [key for key in ("version", "target", "archive", "sha256", "binary", "files")
+                if key not in manifest]
+    if required:
+        return None, (f"Distribution leg skipped: {manifest_path.name} lacks {required}; "
+                      "pass the per-target manifest written by package_distribution.py.")
+    version = str(manifest["version"])
+    local, remote = version_tuple(rust_version), version_tuple(version)
+    if manifest.get("target") != target:
+        return None, (f"Distribution leg skipped: {manifest_path.name} is built for "
+                      f"{manifest.get('target')}, this host is {target}.")
+    if local is None or remote is None or remote <= local:
+        return None, (f"Distribution leg skipped: {manifest_path.name} version {version} "
+                      f"is not newer than the running {rust_version}.")
+    archive_path = manifest_path.parent / str(manifest["archive"])
+    if not archive_path.is_file():
+        return None, f"Distribution leg skipped: archive {archive_path.name} is missing."
+    archive = archive_path.read_bytes()
+    if hashlib.sha256(archive).hexdigest() != manifest["sha256"]:
+        return None, (f"Distribution leg skipped: archive {archive_path.name} does not "
+                      "match the manifest sha256.")
+    files = {row["path"]: row for row in manifest.get("files", [])}
+    if not files:
+        return None, f"Distribution leg skipped: {manifest_path.name} records no file hashes."
+
+    # Serve the archive and manifest exactly as the packager wrote them. The
+    # GitHub latest-release response is a v-tag; once it is consumed the
+    # matching per-target manifest and archive are the only downloads.
+    release = served / "releases" / version
+    release.mkdir(parents=True, exist_ok=True)
+    (release / str(manifest["archive"])).write_bytes(archive)
+    (release / manifest_path.name).write_text(json.dumps(manifest, indent=2) + "\n")
+    (served / "latest-version").write_text(json.dumps({"tag_name": f"v{version}"}) + "\n")
+
+    checks = Checks()
+    root = fixture(work, rust, old_version=rust_version)
+    server.clear()
+    previous = root / "releases" / rust_version / "bin" / "pi-port"
+    before_old = sha256(previous)
+    before_releases = sorted(path.name for path in (root / "releases").iterdir())
+    first = run(previous, root, server, work / "agent", ["update", "--self"])
+    first_requests = server.count()
+
+    checks.expect(first["exitCode"] == 0, "distribution update exits successfully")
+    checks.expect(f"Updated pi-port from {rust_version} to {version}" in first["stdout"],
+                  "distribution update reports the version pair")
+    checks.expect(first["stderr"] == "", "distribution update has no error output")
+    checks.expect((root / "current-version").read_text() == f"{version}\n",
+                  "distribution update activates the released version")
+    checks.expect(bool(first_requests) and first_requests[0].endswith("/latest-version"),
+                  "the GitHub v-tag lookup happens first")
+    manifest_request = f"/releases/{version}/{manifest_path.name}"
+    archive_request = f"/releases/{version}/{manifest['archive']}"
+    checks.expect(manifest_request in first_requests,
+                  "the matching per-target manifest is served")
+    checks.expect(archive_request in first_requests,
+                  "the matching target archive is served")
+    if manifest_request in first_requests and archive_request in first_requests:
+        checks.expect(
+            first_requests.index(manifest_request) < first_requests.index(archive_request),
+            "the manifest is fetched before its archive")
+
+    installed = root / "releases" / version
+    actual = {path.relative_to(installed).as_posix(): sha256(path)
+              for path in sorted(installed.rglob("*"))
+              if path.is_file() and not path.is_symlink()}
+    checks.expect(sorted(actual) == sorted(files),
+                  "the release holds exactly the manifest's files")
+    mismatched = [path for path, digest in actual.items()
+                  if path in files and digest != files[path]["sha256"]]
+    checks.expect(not mismatched, "every installed file matches its manifest sha256")
+    sized = [path for path, row in files.items()
+             if path in actual and (installed / path).stat().st_size != row["size_bytes"]]
+    checks.expect(not sized, "every installed file matches its manifest size")
+    checks.expect(not (installed / manifest["binary"]).is_symlink(),
+                  "the installed executable is a real file")
+
+    version_output = subprocess.run([str(installed / manifest["binary"]), "--version"],
+                                    check=True, capture_output=True, text=True).stdout.strip()
+    checks.expect(version_output == version,
+                  "the installed executable reports the released version")
+    checks.expect(sha256(previous) == before_old, "the previous executable is unchanged")
+    checks.expect((root / "releases" / rust_version / "active.txt").is_file(),
+                  "the previous release stays in place")
+    checks.expect(sorted(path.name for path in (root / "releases").iterdir())
+                  == sorted(before_releases + [version]),
+                  "activation adds exactly one release")
+    checks.expect(list((root / "staging").iterdir()) == [], "distribution staging is empty")
+    checks.expect(not (root / "update.lock").exists(),
+                  "distribution update releases its lock")
+
+    server.clear()
+    activated = installed / manifest["binary"]
+    second = run(activated, root, server, work / "agent", ["update", "--self"])
+    second_requests = server.count()
+    checks.expect(second["exitCode"] == 0,
+                  "second launch of the activated executable exits successfully")
+    checks.expect(f"already up to date (v{version})" in second["stdout"],
+                  "second launch reports the activated version as current")
+    checks.expect((root / "current-version").read_text() == f"{version}\n",
+                  "second launch leaves current-version unchanged")
+    checks.expect(second_requests == ["/latest-version"],
+                  "second launch fetches only the version pointer")
+    checks.expect(sorted(path.name for path in (root / "releases").iterdir())
+                  == sorted(before_releases + [version]),
+                  "second launch installs nothing")
+
+    case = {
+        "title": "Rust: genuine distribution package from scripts/package_distribution.py",
+        "status": "passed",
+        "checks": checks.rows,
+        "distribution": {
+            "manifest": str(manifest_path),
+            "version": version,
+            "target": target,
+            "archive": str(manifest["archive"]),
+            "archiveSha256": manifest["sha256"],
+            "files": len(files),
+            "previousExecutableSha256": before_old,
+            "sourceRevision": manifest.get("source_revision"),
+        },
+        "firstLaunch": first,
+        "firstRequests": first_requests,
+        "secondLaunch": second,
+        "secondRequests": second_requests,
+    }
+    return case, None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rust", required=True, type=Path)
     parser.add_argument("--upstream", type=Path)
     parser.add_argument("--pi", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--distribution-manifest", type=Path,
+                        help="manifest.json written by scripts/package_distribution.py")
     args = parser.parse_args()
 
     rust = args.rust.resolve()
@@ -540,6 +703,134 @@ def main() -> int:
                 "requests": server.count(),
             })
 
+            # 10. The archive download lands on a fixed staging name. Serve a
+            # non-archive payload from an absolute URL whose basename differs
+            # from the manifest archive name; the extraction error must name
+            # the fixed local path, never the URL basename.
+            version_fixed = "9.9.16"
+            fixed_dir = served / "releases" / version_fixed
+            fixed_dir.mkdir(parents=True, exist_ok=True)
+            fixed_body = b"this is not a compressed archive\n"
+            (fixed_dir / "real-payload.tgz").write_bytes(fixed_body)
+            (fixed_dir / f"pi-port-{version_fixed}-{target}.manifest.json").write_text(
+                json.dumps({
+                    "name": f"pi-port-{version_fixed}-{target}",
+                    "version": version_fixed,
+                    "target": target,
+                    "binary": "bin/pi-port",
+                    "archive": f"{server.base}/releases/{version_fixed}/real-payload.tgz",
+                    "sha256": hashlib.sha256(fixed_body).hexdigest(),
+                    "size_bytes": len(fixed_body),
+                }, indent=2) + "\n")
+            (served / "latest-version").write_text(
+                json.dumps({"tag_name": f"v{version_fixed}"}) + "\n")
+
+            def verify_fixed_staging(checks: Checks, root: Path, result: dict,
+                                     before_current: str, before_old: str, detail: dict):
+                staged_names = re.findall(r"staging/update-[^/\s]+/([^\s:/]+):", result["stderr"])
+                checks.expect(result["exitCode"] == 1, "fixed staging download fails extraction")
+                checks.expect("Could not extract managed release archive" in result["stderr"],
+                              "the extraction failure is reported")
+                checks.expect("archive" in staged_names,
+                              "the download uses the fixed staging filename")
+                checks.expect("real-payload.tgz" not in result["stderr"],
+                              "the archive URL does not choose the local filename")
+                checks.expect(any(path.endswith("/real-payload.tgz") for path in detail["requests"]),
+                              "the manifest-declared archive URL was fetched")
+                checks.expect((root / "current-version").read_text() == before_current,
+                              "fixed staging failure keeps current-version")
+                checks.expect(not (root / "releases" / version_fixed).exists(),
+                              "fixed staging failure installs no release")
+                checks.expect(list((root / "staging").iterdir()) == [],
+                              "fixed staging failure cleans the staging directory")
+                checks.expect("Updated pi-port from" not in result["stdout"],
+                              "fixed staging failure never reports success")
+
+            report["rustCases"].append(managed_case(
+                work, rust, server, target, version_fixed, lambda root, work: None,
+                ["update", "--self"], verify_fixed_staging,
+                "Rust: downloads the archive to a fixed staging filename"))
+
+            # 11. Reusing an already-present release refuses a symlink.
+            version_symlink_dir = "9.9.17"
+            publish(served, target, version_symlink_dir, binary_version=version_symlink_dir,
+                    work=work)
+            symlink_dir_payload = work / "symlink-dir-payload"
+            (symlink_dir_payload / "bin").mkdir(parents=True, exist_ok=True)
+            symlink_dir_binary = symlink_dir_payload / "bin" / "pi-port"
+            symlink_dir_binary.write_text(f"#!/bin/sh\nprintf '%s\\n' {version_symlink_dir}\n")
+            symlink_dir_binary.chmod(0o755)
+
+            def setup_symlink_dir(root: Path, _work: Path):
+                (root / "releases" / version_symlink_dir).symlink_to(
+                    symlink_dir_payload, target_is_directory=True)
+
+            def verify_symlink_dir(checks: Checks, root: Path, result: dict,
+                                   before_current: str, before_old: str, detail: dict):
+                checks.expect(result["exitCode"] == 1, "symlinked release reuse fails")
+                checks.expect(f"Refusing to reuse managed release {version_symlink_dir}"
+                              in result["stderr"], "the refusal names the release")
+                checks.expect("is a symlink" in result["stderr"],
+                              "the refusal names the symlink")
+                checks.expect((root / "current-version").read_text() == before_current,
+                              "symlinked release reuse keeps current-version")
+                checks.expect((root / "releases" / version_symlink_dir).is_symlink(),
+                              "the symlinked release is not adopted or rewritten")
+                checks.expect(not any(path.endswith(".tar.gz") or path.endswith(".manifest.json")
+                                      for path in detail["requests"]),
+                              "symlinked release reuse downloads nothing")
+
+            report["rustCases"].append(managed_case(
+                work, rust, server, target, version_symlink_dir, setup_symlink_dir,
+                ["update", "--self"], verify_symlink_dir,
+                "Rust: release reuse refuses a symlinked release"))
+
+            # 12. A real release directory whose executable is a symlink is
+            # refused before activation as well.
+            version_symlink_binary = "9.9.18"
+            publish(served, target, version_symlink_binary, binary_version=version_symlink_binary,
+                    work=work)
+            symlink_bin_payload = work / "symlink-bin-payload"
+            symlink_bin_payload.mkdir(parents=True, exist_ok=True)
+            symlink_bin_target = symlink_bin_payload / "pi-port"
+            symlink_bin_target.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' {version_symlink_binary}\n")
+            symlink_bin_target.chmod(0o755)
+
+            def setup_symlink_binary(root: Path, _work: Path):
+                release = root / "releases" / version_symlink_binary
+                (release / "bin").mkdir(parents=True)
+                (release / "bin" / "pi-port").symlink_to(symlink_bin_target)
+
+            def verify_symlink_binary(checks: Checks, root: Path, result: dict,
+                                      before_current: str, before_old: str, detail: dict):
+                checks.expect(result["exitCode"] == 1, "symlinked executable reuse fails")
+                checks.expect("is a symlink" in result["stderr"],
+                              "the refusal names the symlinked executable")
+                checks.expect((root / "current-version").read_text() == before_current,
+                              "symlinked executable reuse keeps current-version")
+                checks.expect(not any(path.endswith(".tar.gz") or path.endswith(".manifest.json")
+                                      for path in detail["requests"]),
+                              "symlinked executable reuse downloads nothing")
+
+            report["rustCases"].append(managed_case(
+                work, rust, server, target, version_symlink_binary, setup_symlink_binary,
+                ["update", "--self"], verify_symlink_binary,
+                "Rust: release reuse refuses a symlinked executable"))
+
+            # 13. A genuine package_distribution.py archive, when supplied.
+            if args.distribution_manifest:
+                manifest_path = args.distribution_manifest.resolve()
+                case, skip = distribution_case(work, rust, server, served, target,
+                                               rust_version, manifest_path)
+                if case is not None:
+                    report["rustCases"].append(case)
+                else:
+                    report["notes"].append(skip)
+            else:
+                report["notes"].append(
+                    "Distribution leg skipped (--distribution-manifest not supplied).")
+
             # Official leg: pinned TS source and the suite's fetch mocks.
             if args.upstream:
                 upstream = args.upstream.resolve()
@@ -617,13 +908,7 @@ def main() -> int:
         except Exception as error:
             report["error"] = f"{type(error).__name__}: {error}"
             report["seconds"] = round(time.monotonic() - started, 3)
-            replacements = [(str(work), "{work}"), (str(work.resolve()), "{work}"),
-                            (str(rust), "{rust}")]
-            if args.upstream:
-                replacements.extend([(str(args.upstream), "{upstream}"),
-                                     (str(args.upstream.resolve()), "{upstream}")])
-            if args.pi:
-                replacements.extend([(str(args.pi), "{pi}"), (str(args.pi.resolve()), "{pi}")])
+            replacements = report_replacements(work, rust, args)
             report = sanitize(report, replacements)
             if args.output:
                 args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -642,13 +927,7 @@ def main() -> int:
                                           for case in report["official"]["cases"])
                                       if report["official"] else 0),
         }
-        replacements = [(str(work), "{work}"), (str(work.resolve()), "{work}"),
-                        (str(rust), "{rust}")]
-        if args.upstream:
-            replacements.extend([(str(args.upstream), "{upstream}"),
-                                 (str(args.upstream.resolve()), "{upstream}")])
-        if args.pi:
-            replacements.extend([(str(args.pi), "{pi}"), (str(args.pi.resolve()), "{pi}")])
+        replacements = report_replacements(work, rust, args)
         report = sanitize(report, replacements)
         text = json.dumps(report, indent=2) + "\n"
         if args.output:

@@ -24,6 +24,10 @@ const GITHUB_RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/d
 const LATEST_RELEASE: &str = "https://api.github.com/repos/dennisonbertram/pi-port/releases/latest";
 const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
+/// The download always lands on this fixed name inside the private staging
+/// directory. The archive URL (and any redirect or query it carries) must never
+/// choose a local path name.
+const STAGED_ARCHIVE: &str = "archive";
 const USER_AGENT: &str = concat!("pi-port/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug)]
@@ -31,9 +35,18 @@ pub(super) struct ManagedInstall {
     root: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArchiveKind {
+    TarGz,
+    Tgz,
+    Tar,
+    Zip,
+}
+
 #[derive(Debug)]
 struct Artifact {
     archive_url: String,
+    kind: ArchiveKind,
     sha256: String,
     binary: PathBuf,
     strip_components: u32,
@@ -180,22 +193,24 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
     cleanup_staging(&install.root);
 
     let releases = install.root.join("releases");
-    let release_dir = releases.join(&latest);
-    if release_dir.exists() {
-        verify_release(&release_dir, &latest)?;
+    if reusable_release(&releases, &latest)?.is_some() {
         lock.ensure_owned()?;
         activate(&install.root, &latest)?;
         println!("Updated {name} from {current} to {latest}");
         return Ok(());
     }
+    let release_dir = releases.join(&latest);
 
     let stage = Stage::create(&install.root)?;
     let artifact = fetch_artifact(&latest)?;
-    let archive = stage
-        .directory
-        .join(archive_filename(&artifact.archive_url));
+    let archive = stage.directory.join(STAGED_ARCHIVE);
     download_archive(&artifact, &archive)?;
-    extract_archive(&archive, &stage.payload, artifact.strip_components)?;
+    extract_archive(
+        &archive,
+        &stage.payload,
+        artifact.kind,
+        artifact.strip_components,
+    )?;
     reject_symlinks(&stage.payload)?;
 
     let binary = stage.payload.join(&artifact.binary);
@@ -221,6 +236,35 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
 
     println!("Updated {name} from {current} to {latest}");
     Ok(())
+}
+
+/// Decide whether `<releases>/<version>` may be reused. Only a real directory
+/// holding a non-symlinked executable qualifies: adopting a symlink here would
+/// activate a payload that was never downloaded and verified by this updater.
+fn reusable_release(releases: &Path, version: &str) -> Result<Option<PathBuf>, Error> {
+    let release_dir = releases.join(version);
+    match fs::symlink_metadata(&release_dir) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(format!(
+                    "Refusing to reuse managed release {version}: {} is a symlink",
+                    release_dir.display()
+                )
+                .into());
+            }
+            if !metadata.is_dir() {
+                return Err(format!(
+                    "Refusing to reuse managed release {version}: {} is not a directory",
+                    release_dir.display()
+                )
+                .into());
+            }
+            verify_release(&release_dir, version)?;
+            Ok(Some(release_dir))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn validate_marker(marker: &JsonValue) -> Result<(), String> {
@@ -434,6 +478,8 @@ fn parse_artifact(
         .into());
     }
 
+    let kind = archive_kind(archive)
+        .ok_or("Managed release archive must be .tar.gz, .tgz, .tar, or .zip in the manifest")?;
     let archive_url = resolve_archive_url(release_base, archive)?;
     let strip_components = artifact["stripComponents"].as_u32().unwrap_or(1);
     if strip_components > 32 {
@@ -444,11 +490,39 @@ fn parse_artifact(
         .or_else(|| artifact["size_bytes"].as_u64());
     Ok(Artifact {
         archive_url,
+        kind,
         sha256: sha256.to_ascii_lowercase(),
         binary: binary_path,
         strip_components,
         size_bytes,
     })
+}
+
+/// The extraction format follows the manifest's archive name, never the local
+/// staging file and never a redirect target. Absolute archive URLs are reduced
+/// to their final path segment, which must still end in a supported suffix.
+fn archive_kind(archive: &str) -> Option<ArchiveKind> {
+    let name = match url::Url::parse(archive) {
+        Ok(url) if matches!(url.scheme(), "http" | "https" | "file") => url
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .unwrap_or_default()
+            .to_owned(),
+        _ => archive.to_owned(),
+    };
+    let name = name.to_ascii_lowercase();
+    // `.tar.gz` must be checked before `.gz`-adjacent suffixes.
+    if name.ends_with(".tar.gz") {
+        Some(ArchiveKind::TarGz)
+    } else if name.ends_with(".tgz") {
+        Some(ArchiveKind::Tgz)
+    } else if name.ends_with(".zip") {
+        Some(ArchiveKind::Zip)
+    } else if name.ends_with(".tar") {
+        Some(ArchiveKind::Tar)
+    } else {
+        None
+    }
 }
 
 fn resolve_archive_url(release_base: &str, archive: &str) -> Result<String, Error> {
@@ -530,8 +604,12 @@ fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error
     Ok(())
 }
 
-fn extract_archive(archive: &Path, destination: &Path, strip_components: u32) -> Result<(), Error> {
-    let name = archive_name(archive);
+fn extract_archive(
+    archive: &Path,
+    destination: &Path,
+    kind: ArchiveKind,
+    strip_components: u32,
+) -> Result<(), Error> {
     let mut command = crate::process_env::command("tar");
     command.arg("-C").arg(destination);
     if strip_components > 0 {
@@ -539,17 +617,13 @@ fn extract_archive(archive: &Path, destination: &Path, strip_components: u32) ->
             .arg("--strip-components")
             .arg(strip_components.to_string());
     }
-    match name {
-        Some(name) if name.ends_with(".zip") => {
+    match kind {
+        ArchiveKind::Zip | ArchiveKind::Tar => {
             command.arg("-xf");
         }
-        Some(name) if name.ends_with(".tar.gz") || name.ends_with(".tgz") => {
+        ArchiveKind::TarGz | ArchiveKind::Tgz => {
             command.arg("-xzf");
         }
-        Some(name) if name.ends_with(".tar") => {
-            command.arg("-xf");
-        }
-        _ => return Err("Managed release archive must be .tar.gz, .tgz, .tar, or .zip".into()),
     }
     let output = command
         .arg(archive)
@@ -565,22 +639,6 @@ fn extract_archive(archive: &Path, destination: &Path, strip_components: u32) ->
         .into());
     }
     Ok(())
-}
-
-fn archive_name(path: &Path) -> Option<&str> {
-    path.file_name().and_then(|name| name.to_str())
-}
-
-fn archive_filename(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|url| {
-            url.path_segments()
-                .and_then(|mut segments| segments.next_back())
-                .map(str::to_owned)
-        })
-        .filter(|name| safe_relative_path(name).is_some())
-        .unwrap_or_else(|| "archive".to_owned())
 }
 
 fn reject_symlinks(path: &Path) -> Result<(), Error> {
@@ -608,8 +666,35 @@ fn reject_symlinks(path: &Path) -> Result<(), Error> {
 }
 
 fn verify_release(release: &Path, version: &str) -> Result<(), Error> {
+    let metadata = fs::symlink_metadata(release)
+        .map_err(|error| format!("Could not inspect managed release {version}: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(format!(
+            "Refusing to reuse managed release {version}: {} is not a real directory",
+            release.display()
+        )
+        .into());
+    }
     let binary = release.join(expected_binary());
-    if !binary.is_file() {
+    let binary_metadata = match fs::symlink_metadata(&binary) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "Managed pi-port release {version} is missing {}",
+                binary.display()
+            )
+            .into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if binary_metadata.file_type().is_symlink() {
+        return Err(format!(
+            "Refusing to reuse managed release {version}: {} is a symlink",
+            binary.display()
+        )
+        .into());
+    }
+    if !binary_metadata.is_file() {
         return Err(format!(
             "Managed pi-port release {version} is missing {}",
             binary.display()
@@ -737,6 +822,8 @@ fn check_fetch(output: &std::process::Output) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     fn manifest(value: &str) -> JsonValue {
         json::parse(value).unwrap()
@@ -819,6 +906,41 @@ mod tests {
     }
 
     #[test]
+    fn archive_kind_follows_the_manifest_archive_name() {
+        assert_eq!(
+            archive_kind("pi-port-1.2.3-aarch64-apple-darwin.tar.gz"),
+            Some(ArchiveKind::TarGz)
+        );
+        assert_eq!(
+            archive_kind("pi-port-1.2.3-aarch64-apple-darwin.tgz"),
+            Some(ArchiveKind::Tgz)
+        );
+        assert_eq!(
+            archive_kind("pi-port-1.2.3-x86_64-pc-windows-msvc.zip"),
+            Some(ArchiveKind::Zip)
+        );
+        assert_eq!(
+            archive_kind("pi-port-1.2.3-x86_64-unknown-linux-gnu.tar"),
+            Some(ArchiveKind::Tar)
+        );
+        assert_eq!(
+            archive_kind("https://example.test/objects/real-payload.TGZ"),
+            Some(ArchiveKind::Tgz)
+        );
+        assert_eq!(archive_kind("https://example.test/objects/abc123"), None);
+        assert_eq!(archive_kind("pi-port-1.2.3.payload"), None);
+    }
+
+    #[test]
+    fn staged_archive_name_is_fixed_and_plain() {
+        assert_eq!(STAGED_ARCHIVE, "archive");
+        assert_eq!(
+            safe_relative_path(STAGED_ARCHIVE),
+            Some(PathBuf::from("archive"))
+        );
+    }
+
+    #[test]
     fn release_urls_select_the_project_and_preserve_custom_layouts() {
         assert_eq!(
             release_base("1.2.3", None).unwrap(),
@@ -865,6 +987,49 @@ mod tests {
         let error = crate::resources::lock_managed_update(&root).err().unwrap();
         assert!(error.to_string().contains("Another managed Pi update"));
         fs::remove_dir_all(&lock).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn release_reuse_refuses_symlinked_releases_and_executables() {
+        use std::os::unix::fs::symlink;
+
+        let root = env::temp_dir().join(format!(
+            "pi-port-managed-reuse-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let releases = root.join("releases");
+        fs::create_dir_all(&releases).unwrap();
+
+        let payload = root.join("outside");
+        fs::create_dir_all(payload.join("bin")).unwrap();
+        let binary = payload.join("bin/pi-port");
+        fs::write(&binary, "#!/bin/sh\nprintf '%s\\n' 1.2.4\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+
+        symlink(&payload, releases.join("1.2.3")).unwrap();
+        let error = reusable_release(&releases, "1.2.3").unwrap_err();
+        assert!(error.to_string().contains("is a symlink"), "{error}");
+
+        fs::remove_file(releases.join("1.2.3")).unwrap();
+        let release = releases.join("1.2.4");
+        fs::create_dir_all(release.join("bin")).unwrap();
+        symlink(&binary, release.join("bin/pi-port")).unwrap();
+        let error = reusable_release(&releases, "1.2.4").unwrap_err();
+        assert!(error.to_string().contains("is a symlink"), "{error}");
+
+        fs::remove_file(release.join("bin/pi-port")).unwrap();
+        fs::copy(&binary, release.join("bin/pi-port")).unwrap();
+        assert_eq!(
+            reusable_release(&releases, "1.2.4").unwrap(),
+            Some(release.clone())
+        );
+
         fs::remove_dir_all(&root).unwrap();
     }
 }

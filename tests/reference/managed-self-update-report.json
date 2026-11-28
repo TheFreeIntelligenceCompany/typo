@@ -5,42 +5,42 @@
   "rust": {
     "path": "{rust}",
     "version": "0.1.0",
-    "sha256": "aa876b2339842a8553847225717ffb1411bb7e7a33ad35d11427ff154a94598b"
+    "sha256": "76486fad3e532908f8544015365485c12653d2ed3d1e9810151ab42eb97537a2"
   },
   "target": "aarch64-apple-darwin",
   "official": {
     "upstream": "{upstream}",
     "head": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
     "suite": "packages/coding-agent/test/package-command-paths.test.ts",
-    "copySeconds": 13.771,
-    "seconds": 16.846,
+    "copySeconds": 10.299,
+    "seconds": 12.025,
     "exitCode": 1,
     "total": 33,
     "cases": [
       {
         "title": "updates installer-managed Pi through a staged immutable release",
         "status": "passed",
-        "durationMs": 674.3759579999987
+        "durationMs": 447.16229199999907
       },
       {
         "title": "rejects a concurrent managed update",
         "status": "passed",
-        "durationMs": 10.577959000000192
+        "durationMs": 8.953584000000774
       },
       {
         "title": "rejects forced managed reinstalls",
         "status": "passed",
-        "durationMs": 3.6619159999991098
+        "durationMs": 5.92266699999891
       },
       {
         "title": "keeps the managed release active when its update fails",
         "status": "passed",
-        "durationMs": 329.1854999999996
+        "durationMs": 223.86204100000032
       },
       {
         "title": "keeps npm self-updates non-managed when the managed environment is inherited",
         "status": "passed",
-        "durationMs": 135.81045899999845
+        "durationMs": 157.51058399999965
       }
     ],
     "note": "The pinned TypeScript source is exercised with Vitest's in-process fetch mocks. The standalone executable does not expose those hooks.",
@@ -96,6 +96,10 @@
           "ok": true
         },
         {
+          "check": "per-target manifest fetched after HTTP 404",
+          "ok": true
+        },
+        {
           "check": "release manifest was fetched from the loopback server",
           "ok": true
         },
@@ -116,12 +120,44 @@
       "exitCode": 0,
       "stdout": "Updated pi-port from 0.1.0 to 9.9.9\n",
       "stderr": "",
-      "seconds": 1.744,
+      "seconds": 1.249,
       "requests": [
         "/latest-version",
         "/releases/9.9.9/manifest.json",
+        "/releases/9.9.9/pi-port-9.9.9-aarch64-apple-darwin.manifest.json",
         "/releases/9.9.9/pi-port-9.9.9-aarch64-apple-darwin.tar.gz"
       ]
+    },
+    {
+      "title": "Rust: cleanup on managed startup",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "normal managed startup succeeds",
+          "ok": true
+        },
+        {
+          "check": "startup clears abandoned update",
+          "ok": true
+        },
+        {
+          "check": "startup preserves other staging",
+          "ok": true
+        },
+        {
+          "check": "cleanup is local",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "--version"
+      ],
+      "exitCode": 0,
+      "stdout": "0.1.0\n",
+      "stderr": "",
+      "seconds": 0.762,
+      "requests": []
     },
     {
       "title": "Rust: rejects a concurrent managed update",
@@ -164,7 +200,7 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "Another managed Pi update is already running.\n",
-      "seconds": 0.727,
+      "seconds": 1.058,
       "requests": [
         "/latest-version"
       ]
@@ -203,7 +239,7 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "Managed pi installations do not support --force; rerun the installer to repair this installation.\n",
-      "seconds": 1.059,
+      "seconds": 2.413,
       "requests": []
     },
     {
@@ -242,8 +278,8 @@
       ],
       "exitCode": 1,
       "stdout": "",
-      "stderr": "Could not extract managed release archive {work}/managed/staging/update-93528-1795872349462601000-0/pi-port-9.9.12-aarch64-apple-darwin.tar.gz: tar: Error opening archive: Unrecognized archive format\n",
-      "seconds": 1.153,
+      "stderr": "Could not extract managed release archive {work}/managed/staging/update-90857-1795875488742733000-0/archive: tar: Error opening archive: Unrecognized archive format\n",
+      "seconds": 2.48,
       "requests": [
         "/latest-version",
         "/releases/9.9.12/manifest.json",
@@ -283,7 +319,7 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "Managed pi-port smoke test returned version 9.9.8; expected 9.9.13.\n",
-      "seconds": 1.851,
+      "seconds": 1.065,
       "requests": [
         "/latest-version",
         "/releases/9.9.13/manifest.json",
@@ -319,7 +355,7 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "Invalid managed install marker at {work}/managed/managed-install.json: expected schemaVersion 1\n",
-      "seconds": 0.746,
+      "seconds": 0.727,
       "requests": []
     },
     {
@@ -351,7 +387,7 @@
       "exitCode": 0,
       "stdout": "Updated pi-port from 0.1.0 to 9.9.15\n",
       "stderr": "",
-      "seconds": 1.144,
+      "seconds": 1.187,
       "requests": [
         "/latest-version",
         "/releases/9.9.15/manifest.json",
@@ -387,7 +423,7 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "error: pi-port cannot self-update this installation.\nUpdate it using its original installer.\n\nLocation of pi-port executable: {work}/outside/bin/pi-port\n",
-      "seconds": 0.749,
+      "seconds": 1.056,
       "requests": []
     },
     {
@@ -419,15 +455,287 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "error: pi-port cannot self-update this installation.\nUpdate it using its original installer.\n\nLocation of pi-port executable: {work}/managed/releases/0.1.0/bin/pi-port\n",
-      "seconds": 1.052,
+      "seconds": 0.901,
       "requests": []
+    },
+    {
+      "title": "Rust: downloads the archive to a fixed staging filename",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "fixed staging download fails extraction",
+          "ok": true
+        },
+        {
+          "check": "the extraction failure is reported",
+          "ok": true
+        },
+        {
+          "check": "the download uses the fixed staging filename",
+          "ok": true
+        },
+        {
+          "check": "the archive URL does not choose the local filename",
+          "ok": true
+        },
+        {
+          "check": "the manifest-declared archive URL was fetched",
+          "ok": true
+        },
+        {
+          "check": "fixed staging failure keeps current-version",
+          "ok": true
+        },
+        {
+          "check": "fixed staging failure installs no release",
+          "ok": true
+        },
+        {
+          "check": "fixed staging failure cleans the staging directory",
+          "ok": true
+        },
+        {
+          "check": "fixed staging failure never reports success",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Could not extract managed release archive {work}/managed/staging/update-91645-1795875495410259000-0/archive: tar: Error opening archive: Unrecognized archive format\n",
+      "seconds": 1.121,
+      "requests": [
+        "/latest-version",
+        "/releases/9.9.16/manifest.json",
+        "/releases/9.9.16/pi-port-9.9.16-aarch64-apple-darwin.manifest.json",
+        "/releases/9.9.16/real-payload.tgz"
+      ]
+    },
+    {
+      "title": "Rust: release reuse refuses a symlinked release",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "symlinked release reuse fails",
+          "ok": true
+        },
+        {
+          "check": "the refusal names the release",
+          "ok": true
+        },
+        {
+          "check": "the refusal names the symlink",
+          "ok": true
+        },
+        {
+          "check": "symlinked release reuse keeps current-version",
+          "ok": true
+        },
+        {
+          "check": "the symlinked release is not adopted or rewritten",
+          "ok": true
+        },
+        {
+          "check": "symlinked release reuse downloads nothing",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Refusing to reuse managed release 9.9.17: {work}/managed/releases/9.9.17 is a symlink\n",
+      "seconds": 0.93,
+      "requests": [
+        "/latest-version"
+      ]
+    },
+    {
+      "title": "Rust: release reuse refuses a symlinked executable",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "symlinked executable reuse fails",
+          "ok": true
+        },
+        {
+          "check": "the refusal names the symlinked executable",
+          "ok": true
+        },
+        {
+          "check": "symlinked executable reuse keeps current-version",
+          "ok": true
+        },
+        {
+          "check": "symlinked executable reuse downloads nothing",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Refusing to reuse managed release 9.9.18: {work}/managed/releases/9.9.18/bin/pi-port is a symlink\n",
+      "seconds": 0.813,
+      "requests": [
+        "/latest-version"
+      ]
+    },
+    {
+      "title": "Rust: genuine distribution package from scripts/package_distribution.py",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "distribution update exits successfully",
+          "ok": true
+        },
+        {
+          "check": "distribution update reports the version pair",
+          "ok": true
+        },
+        {
+          "check": "distribution update has no error output",
+          "ok": true
+        },
+        {
+          "check": "distribution update activates the released version",
+          "ok": true
+        },
+        {
+          "check": "the GitHub v-tag lookup happens first",
+          "ok": true
+        },
+        {
+          "check": "the matching per-target manifest is served",
+          "ok": true
+        },
+        {
+          "check": "the matching target archive is served",
+          "ok": true
+        },
+        {
+          "check": "the manifest is fetched before its archive",
+          "ok": true
+        },
+        {
+          "check": "the release holds exactly the manifest's files",
+          "ok": true
+        },
+        {
+          "check": "every installed file matches its manifest sha256",
+          "ok": true
+        },
+        {
+          "check": "every installed file matches its manifest size",
+          "ok": true
+        },
+        {
+          "check": "the installed executable is a real file",
+          "ok": true
+        },
+        {
+          "check": "the installed executable reports the released version",
+          "ok": true
+        },
+        {
+          "check": "the previous executable is unchanged",
+          "ok": true
+        },
+        {
+          "check": "the previous release stays in place",
+          "ok": true
+        },
+        {
+          "check": "activation adds exactly one release",
+          "ok": true
+        },
+        {
+          "check": "distribution staging is empty",
+          "ok": true
+        },
+        {
+          "check": "distribution update releases its lock",
+          "ok": true
+        },
+        {
+          "check": "second launch of the activated executable exits successfully",
+          "ok": true
+        },
+        {
+          "check": "second launch reports the activated version as current",
+          "ok": true
+        },
+        {
+          "check": "second launch leaves current-version unchanged",
+          "ok": true
+        },
+        {
+          "check": "second launch fetches only the version pointer",
+          "ok": true
+        },
+        {
+          "check": "second launch installs nothing",
+          "ok": true
+        }
+      ],
+      "distribution": {
+        "manifest": "{distributionManifest}",
+        "version": "0.1.1",
+        "target": "aarch64-apple-darwin",
+        "archive": "pi-port-0.1.1-aarch64-apple-darwin.tar.gz",
+        "archiveSha256": "615a86124ad30aa73459eb470370ddf19d100f607a61fe4c9caec2a9928f4056",
+        "files": 198,
+        "previousExecutableSha256": "76486fad3e532908f8544015365485c12653d2ed3d1e9810151ab42eb97537a2",
+        "sourceRevision": "0ba976ba563c4e4dbfe79e0e119ad8eb1733c05a"
+      },
+      "firstLaunch": {
+        "argv": [
+          "{work}/managed/releases/0.1.0/bin/pi-port",
+          "update",
+          "--self"
+        ],
+        "exitCode": 0,
+        "stdout": "Updated pi-port from 0.1.0 to 0.1.1\n",
+        "stderr": "",
+        "seconds": 5.667
+      },
+      "firstRequests": [
+        "/latest-version",
+        "/releases/0.1.1/manifest.json",
+        "/releases/0.1.1/pi-port-0.1.1-aarch64-apple-darwin.manifest.json",
+        "/releases/0.1.1/pi-port-0.1.1-aarch64-apple-darwin.tar.gz"
+      ],
+      "secondLaunch": {
+        "argv": [
+          "{work}/managed/releases/0.1.1/bin/pi-port",
+          "update",
+          "--self"
+        ],
+        "exitCode": 0,
+        "stdout": "pi-port is already up to date (v0.1.1)\n",
+        "stderr": "",
+        "seconds": 0.059
+      },
+      "secondRequests": [
+        "/latest-version"
+      ]
     }
   ],
   "notes": [],
-  "seconds": 43.231,
+  "seconds": 47.105,
   "summary": {
-    "rustCases": 9,
-    "rustPassed": 9,
+    "rustCases": 14,
+    "rustPassed": 14,
     "officialManagedCases": 5,
     "officialManagedPassed": 5
   }

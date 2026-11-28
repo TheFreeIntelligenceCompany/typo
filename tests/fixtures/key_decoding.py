@@ -1,4 +1,4 @@
-"""Native `decodePrintableKey` evidence for the pinned keys suite.
+"""Native terminal-decoding evidence for the pinned decodePrintableKey case.
 
 `decodePrintableKey` is intentionally not exported from `@earendil-works/pi-tui`
 (upstream `packages/tui/src/index.ts` keeps it internal), so the public extension
@@ -13,9 +13,12 @@ reader in a real PTY instead:
 
 The five sequences are typed inside a draft around plain characters; the
 provider request must contain exactly the decoded text.  This exercises the
-same assertions as upstream `keys.test.ts` ("should decode printable xterm
-modifyOtherKeys sequences") but through the bytes -> stdin reassembly ->
-terminal decoder -> editor -> request path.
+bytes -> stdin reassembly -> terminal decoder -> editor -> request path for
+the upstream "should decode printable xterm modifyOtherKeys sequences" case.
+The four printable/ignored outcomes are verified.  Shift+return is not
+printable text: the fixture proves the editor takes its separate Newline path,
+while the internal helper's exact undefined return is not observable and is
+reported as blocked rather than inferred.
 """
 
 import fcntl

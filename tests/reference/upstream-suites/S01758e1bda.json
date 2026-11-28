@@ -13,10 +13,10 @@
  ],
  "summary": {
   "cases": 60,
-  "verified": 56,
+  "verified": 55,
   "divergent": 2,
   "ts-only": 2,
-  "blocked": 0,
+  "blocked": 1,
   "assertions": 250,
   "matrix_rows": 58140,
   "matrix_disagreements_kitty_inactive": 6,
@@ -27,7 +27,9 @@
   "public_runs": 240,
   "public_verified": 236,
   "public_blocked": 4,
-  "pty_decode_verified": true
+  "pty_decode_passed": true,
+  "pty_decode_verified_assertions": 4,
+  "pty_decode_blocked_assertions": 1
  },
  "oracle": {
   "command": "node --test --test-reporter=spec test/keys.test.ts (isolated copy of the pinned tree)",
@@ -35,7 +37,7 @@
   "pass": 60,
   "fail": 0,
   "skipped": 0,
-  "duration_ms": 343.2
+  "duration_ms": 396.7
  },
  "rust_runs": {
   "base": {
@@ -43,7 +45,7 @@
    "wt_session": false,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 38687.9,
+   "duration_ms": 796.7,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   },
   "wt": {
@@ -51,7 +53,7 @@
    "wt_session": true,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 366.7,
+   "duration_ms": 407.3,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   },
   "wt_ssh": {
@@ -59,16 +61,16 @@
    "wt_session": true,
    "ssh": true,
    "batches": 3,
-   "duration_ms": 258.9,
+   "duration_ms": 441.2,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   }
  },
  "timing_ms": {
-  "oracle": 343.2,
-  "export": 250.7,
-  "public": 3174.6,
-  "rust": 39313.5,
-  "pty": 1205.2
+  "oracle": 396.7,
+  "export": 229.0,
+  "public": 3843.3,
+  "rust": 1645.1,
+  "pty": 1184.0
  },
  "matrix_findings_kitty_inactive": [
   {
@@ -13268,7 +13270,7 @@
   "fragments_absent": true,
   "ok": true,
   "exit": 0,
-  "duration_ms": 1205.2374169870745,
+  "duration_ms": 1183.9884580112994,
   "evidence": "tests/fixtures/key_decoding.py (real PTY, production decoder)",
   "stdout": "",
   "stderr": ""
@@ -16206,10 +16208,10 @@
     "decodePrintableKey"
    ],
    "title": "should decode printable xterm modifyOtherKeys sequences",
-   "status": "verified",
+   "status": "blocked",
    "upstream": "packages/tui/test/keys.test.ts:531",
    "evidence": "real PTY prompt draft (production decoder) (5 assertion(s), 1 env context(s))",
-   "reason": "every assertion matches the pinned upstream value",
+   "reason": "the internal helper return is not observable: the PTY proves the sequence contributes no printable text and is handled by the separate editor Newline path, not by decodePrintableKey",
    "assertions": [
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;2;69~')",
@@ -16218,7 +16220,8 @@
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
-     "check": "real PTY prompt draft (production decoder)"
+     "check": "real PTY prompt draft (production decoder)",
+     "observed_action": "Text('E')"
     },
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;2;196~')",
@@ -16227,7 +16230,8 @@
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
-     "check": "real PTY prompt draft (production decoder)"
+     "check": "real PTY prompt draft (production decoder)",
+     "observed_action": "Text('\u00c4')"
     },
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;2;32~')",
@@ -16236,7 +16240,8 @@
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
-     "check": "real PTY prompt draft (production decoder)"
+     "check": "real PTY prompt draft (production decoder)",
+     "observed_action": "Text(' ')"
     },
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;2;13~')",
@@ -16244,8 +16249,10 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": false,
-     "status": "verified",
-     "check": "real PTY prompt draft (production decoder)"
+     "status": "blocked",
+     "check": "real PTY prompt draft (production decoder)",
+     "observed_action": "Newline",
+     "reason": "the internal helper return is not observable: the PTY proves the sequence contributes no printable text and is handled by the separate editor Newline path, not by decodePrintableKey"
     },
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;6;69~')",
@@ -16254,7 +16261,8 @@
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
-     "check": "real PTY prompt draft (production decoder)"
+     "check": "real PTY prompt draft (production decoder)",
+     "observed_action": "ignored"
     }
    ]
   },

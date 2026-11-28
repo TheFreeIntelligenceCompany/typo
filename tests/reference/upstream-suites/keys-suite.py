@@ -27,8 +27,11 @@ single in-crate Rust adapter (src/upstream_keys_cases.rs) over it:
              environment context runs every matrix row through production
              `keybindings::Bindings` (config file -> encodings -> resolve).
  5. PTY      drive the production terminal reader in a real PTY for the
-             internal `decodePrintableKey` assertions (tests/fixtures/
-             key_decoding.py), because that helper is not exported upstream.
+             internal `decodePrintableKey` case (tests/fixtures/
+             key_decoding.py).  Printable contributions are verified; the
+             shift+return sequence is observed as the separate editor
+             Newline action, so the helper's exact undefined return stays
+             blocked instead of being inferred.
  6. REPORT   per-assertion and per-case status into
              tests/reference/upstream-suites/S01758e1bda.json.
 
@@ -554,6 +557,13 @@ def evaluate(
         "\x1b[27;2;13~": None,
         "\x1b[27;6;69~": None,
     }
+    pty_actions = {
+        "\x1b[27;2;69~": "Text('E')",
+        "\x1b[27;2;196~": "Text('\u00c4')",
+        "\x1b[27;2;32~": "Text(' ')",
+        "\x1b[27;2;13~": "Newline",
+        "\x1b[27;6;69~": "ignored",
+    }
     flag_dependent = {
         (key, data)
         for (key, _, data, _) in oracle_rows
@@ -630,6 +640,18 @@ def evaluate(
                 if not pty.get("ok"):
                     forced_status = "blocked"
                     reason = "real PTY decode fixture did not complete"
+                elif data == "\x1b[27;2;13~":
+                    # The PTY proves the sequence is not printable text and is
+                    # handled as the editor's Newline action, but that action
+                    # comes from the key decoder before decodePrintableKey's
+                    # printable fallback.  The helper itself is not callable
+                    # from the public extension surface.
+                    forced_status = "blocked"
+                    reason = (
+                        "the internal helper return is not observable: the PTY proves the "
+                        "sequence contributes no printable text and is handled by the separate "
+                        "editor Newline path, not by decodePrintableKey"
+                    )
             else:
                 expected = expected_text(call["result"], call["defined"])
                 actual = None
@@ -695,6 +717,9 @@ def evaluate(
                     "check": check,
                     **({"expected_name": expected_name} if function == "parseKey" and expected_name else {}),
                     **({"observed_names": candidates} if function == "parseKey" else {}),
+                    **({"observed_action": pty_actions[data]}
+                       if function == "decodePrintableKey" and pty.get("ok") and data in pty_actions
+                       else {}),
                     **({"reason": reason} if reason else {}),
                 }
             )
@@ -781,7 +806,19 @@ def evaluate(
                 for rows in packages.values()
                 for row in rows
             ),
-            "pty_decode_verified": bool(pty.get("ok")),
+            "pty_decode_passed": bool(pty.get("ok")),
+            "pty_decode_verified_assertions": sum(
+                row["status"] == "verified"
+                for case in cases
+                for row in case["assertions"]
+                if row["assertion"].startswith("decodePrintableKey")
+            ),
+            "pty_decode_blocked_assertions": sum(
+                row["status"] == "blocked"
+                for case in cases
+                for row in case["assertions"]
+                if row["assertion"].startswith("decodePrintableKey")
+            ),
         },
         "oracle": {
             "command": "node --test --test-reporter=spec test/keys.test.ts (isolated copy of the pinned tree)",

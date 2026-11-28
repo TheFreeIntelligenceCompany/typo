@@ -1,0 +1,340 @@
+{
+  "suite": "packages/coding-agent/test/resource-loader.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S06c654b176.json",
+    "{rust_tests}",
+    "resource_loader_cases"
+  ],
+  "seconds": 5.568,
+  "summary": {
+    "oracle": {
+      "total": 50,
+      "passed": 50,
+      "pending": 0,
+      "failed": 0
+    },
+    "candidate": {
+      "verified": 45,
+      "divergent": 1,
+      "blocked": 0,
+      "ts-only": 4
+    },
+    "checks": {
+      "interpreter": "tests/reference/compare-vitest-rust.py (runs the pinned Vitest suite and the named Rust cases)",
+      "adapter": "src/resource_loader_cases.rs (one #[test] per verified literal; fixture-scoped Resources::load_in)",
+      "candidate_command": "python3 tests/reference/run-reviewed-suites.py --candidate --upstream <shared-upstream> --pi <official-pi> --output <dir> --jobs 1 S06c654b176"
+    }
+  },
+  "cases": [
+    {
+      "line": 34,
+      "title": "should initialize with empty results before reload",
+      "status": "ts-only",
+      "evidence": "src/resources.rs::Resources::load",
+      "reason": "The SDK asserts lazy pre-reload getters return empty collections. Rust Resources loads eagerly, and the CLI has no observable pre-reload getter state, so the empty-fixture unit test is not an equivalent assertion."
+    },
+    {
+      "line": 43,
+      "title": "should not treat a project manifest as the owner of a project extension",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::project_manifest_is_not_the_extension_package_owner"
+    },
+    {
+      "line": 59,
+      "title": "should warn about host dependencies in an extension package manifest",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::warn_about_host_dependencies_in_extension_package_manifest"
+    },
+    {
+      "line": 87,
+      "title": "should fail when an extension package manifest cannot be parsed",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::invalid_extension_package_manifest_fails_resource_loading"
+    },
+    {
+      "line": 103,
+      "title": "should discover skills from agentDir",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::discover_skills_from_agent_dir"
+    },
+    {
+      "line": 122,
+      "title": "should ignore extra markdown files in auto-discovered skill dirs",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::ignore_extra_markdown_files_in_auto_discovered_skill_dirs"
+    },
+    {
+      "line": 143,
+      "title": "should discover prompts from agentDir",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::discover_prompts_from_agent_dir"
+    },
+    {
+      "line": 162,
+      "title": "should report invalid prompt frontmatter while loading valid siblings",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::report_invalid_prompt_frontmatter_while_loading_valid_siblings"
+    },
+    {
+      "line": 183,
+      "title": "should prefer project resources over user on name collisions",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::prefer_project_resources_over_user_on_name_collisions"
+    },
+    {
+      "line": 243,
+      "title": "should load symlinked user and project extensions once",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::load_symlinked_user_and_project_extensions_once"
+    },
+    {
+      "line": 273,
+      "title": "should load user extensions before trust and reuse them after trust resolves",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::load_user_extensions_before_trust_and_reuse_them_after_trust_resolves"
+    },
+    {
+      "line": 320,
+      "title": "should keep both extensions loaded when command names collide",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::keep_both_extensions_loaded_when_command_names_collide"
+    },
+    {
+      "line": 386,
+      "title": "should honor overrides for auto-discovered resources",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::honor_overrides_for_auto_discovered_resources"
+    },
+    {
+      "line": 430,
+      "title": "should discover AGENTS.md context files",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::discover_agents_md_context_files"
+    },
+    {
+      "line": 440,
+      "title": "should prefer AGENTS.override.md within each directory while preserving ancestor layering",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::prefer_agents_override_md_within_each_directory"
+    },
+    {
+      "line": 459,
+      "title": "should ignore context file candidates that are directories",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::ignore_context_file_candidates_that_are_directories"
+    },
+    {
+      "line": 477,
+      "title": "should skip context file discovery when noContextFiles is true",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::skip_context_file_discovery_when_no_context_files_is_true"
+    },
+    {
+      "line": 489,
+      "title": "should discover SYSTEM.md from cwd/.pi",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::discover_system_md_from_cwd_pi"
+    },
+    {
+      "line": 500,
+      "title": "should skip project resources that require trust when project is not trusted",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::skip_project_resources_that_require_trust_when_not_trusted"
+    },
+    {
+      "line": 546,
+      "title": "should discover APPEND_SYSTEM.md",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::discover_append_system_md"
+    },
+    {
+      "line": 559,
+      "title": "exposes discovered project SYSTEM.md as the system prompt source",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::exposes_discovered_project_system_md_as_source"
+    },
+    {
+      "line": 572,
+      "title": "exposes discovered global SYSTEM.md as the system prompt source",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::exposes_discovered_global_system_md_as_source"
+    },
+    {
+      "line": 583,
+      "title": "does not expose literal system prompt text as a source",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::does_not_expose_literal_system_prompt_as_source"
+    },
+    {
+      "line": 591,
+      "title": "exposes file-backed system prompt options as a source",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::exposes_file_backed_system_prompt_options_as_source"
+    },
+    {
+      "line": 602,
+      "title": "exposes discovered APPEND_SYSTEM.md as an append system prompt source",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::exposes_discovered_append_system_md_as_source"
+    },
+    {
+      "line": 615,
+      "title": "does not expose literal append system prompt text as a source",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::does_not_expose_literal_append_system_prompt_as_source"
+    },
+    {
+      "line": 623,
+      "title": "only exposes file-backed append system prompt options as sources",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::only_exposes_file_backed_append_system_prompt_options_as_sources"
+    },
+    {
+      "line": 640,
+      "title": "should load skills and prompts with extension metadata",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::load_skills_and_prompts_with_extension_metadata"
+    },
+    {
+      "line": 705,
+      "title": "should load extension resources returned as file URLs",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::load_extension_resources_returned_as_file_urls"
+    },
+    {
+      "line": 745,
+      "title": "should keep package metadata for skills, prompts, and themes",
+      "status": "divergent",
+      "evidence": "src/export.rs:73-168,131-169; src/resource_loader_cases.rs::package_theme_metadata_is_not_exposed_by_rust_theme_registry",
+      "reason": "Skill and prompt package sourceInfo is retained, but theme discovery returns path/document only and theme_files has no sourceInfo channel, so package and extension theme metadata cannot be exposed."
+    },
+    {
+      "line": 846,
+      "title": "should skip skill discovery when noSkills is true",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::skip_skill_discovery_when_no_skills_is_true"
+    },
+    {
+      "line": 865,
+      "title": "should still load additional skill paths when noSkills is true",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::still_load_additional_skill_paths_when_no_skills_is_true"
+    },
+    {
+      "line": 891,
+      "title": "should apply skillsOverride",
+      "status": "ts-only",
+      "evidence": "src/resources.rs:480-760",
+      "reason": "The Rust Resources loader has no skillsOverride callback; the override is an SDK DefaultResourceLoader constructor option with no production CLI equivalent."
+    },
+    {
+      "line": 915,
+      "title": "should apply systemPromptOverride",
+      "status": "ts-only",
+      "evidence": "src/system_prompt.rs:build",
+      "reason": "The Rust system prompt builder has no systemPromptOverride callback; the override is an SDK DefaultResourceLoader constructor option."
+    },
+    {
+      "line": 928,
+      "title": "should detect tool conflicts between extensions",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::detect_tool_conflicts_between_extensions"
+    },
+    {
+      "line": 972,
+      "title": "should prefer explicit CLI extensions over discovered extensions when commands and tools conflict",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::prefer_explicit_cli_extensions_over_discovered_extensions"
+    },
+    {
+      "line": 1041,
+      "title": "should leave out replaceable extensions whose names another extension registers",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::third_party_mcp_command_replaces_builtin_mcp"
+    },
+    {
+      "line": 1091,
+      "title": "should skip built-in extensions disabled in settings",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection"
+    },
+    {
+      "line": 1113,
+      "title": "should load built-in extensions after file extensions with and without trust resolution",
+      "status": "ts-only",
+      "evidence": "src/extensions.rs builtin catalog; src/resources.rs::builtin_extension_enabled",
+      "reason": "Rust loads built-ins from its catalog, and extension initialization order is not externally observable through the CLI. The SDK-only extensionFactories ordering assertion therefore has no equivalent."
+    },
+    {
+      "line": 1133,
+      "title": "should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::unknown_explicit_builtin_extension_is_reported"
+    },
+    {
+      "line": 1154,
+      "title": "should apply project built-in extension overrides after trust resolves",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection"
+    },
+    {
+      "line": 1215,
+      "title": "should skip the main repo's duplicate when the worktree root has its own context",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::skip_main_repo_duplicate_when_worktree_root_has_own_context"
+    },
+    {
+      "line": 1225,
+      "title": "should still inherit the main repo's context when the worktree root has none",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::still_inherit_main_repo_context_when_worktree_root_has_none"
+    },
+    {
+      "line": 1234,
+      "title": "should only skip the same filename, not a differently named context file",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::only_skip_same_filename_not_differently_named_context_file"
+    },
+    {
+      "line": 1247,
+      "title": "should NOT skip the container's context in a bare layout (proj/.bare + proj/main)",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::not_skip_container_context_in_bare_layout"
+    },
+    {
+      "line": 1270,
+      "title": "should keep loading ancestors above the main repo",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::keep_loading_ancestors_above_main_repo"
+    },
+    {
+      "line": 1282,
+      "title": "should NOT skip anything for a sibling worktree (main repo is not an ancestor)",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::not_skip_anything_for_sibling_worktree"
+    },
+    {
+      "line": 1300,
+      "title": "should NOT skip the superproject's context from inside a submodule",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::not_skip_superproject_context_from_inside_submodule"
+    },
+    {
+      "line": 1319,
+      "title": "should keep climbing past an ordinary repo root",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::keep_climbing_past_ordinary_repo_root"
+    },
+    {
+      "line": 1335,
+      "title": "should climb normally when the gitdir: target does not exist",
+      "status": "verified",
+      "evidence": "src/resource_loader_cases.rs::climb_normally_when_gitdir_target_missing"
+    }
+  ],
+  "generated_cases": []
+}

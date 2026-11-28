@@ -396,6 +396,73 @@ fn discover(r: &Resources, kind: &str, sources: Vec<ConfiguredSource>) -> Vec<Pa
 pub(crate) fn list(r: &Resources, kind: &str) -> Vec<PackageResource> {
     discover(r, kind, configured_sources(r))
 }
+
+/// Pi rejects extension packages that install the host package as a runtime
+/// dependency. Installed copies can bypass the extension loader and create
+/// duplicate runtime modules, so the loader reports each manifest explicitly.
+pub(crate) fn extension_warnings(r: &Resources) -> Vec<Value> {
+    const HOST_PROVIDED_EXTENSION_PACKAGES: [&str; 9] = [
+        "@earendil-works/pi-ai",
+        "@earendil-works/pi-coding-agent",
+        "@earendil-works/pi-tui",
+        "@mariozechner/pi-agent-core",
+        "@mariozechner/pi-ai",
+        "@mariozechner/pi-coding-agent",
+        "@mariozechner/pi-tui",
+        "@sinclair/typebox",
+        "typebox",
+    ];
+    let mut roots = HashSet::new();
+    let mut warnings = Vec::new();
+    for source in configured_sources(r) {
+        if !r.package_available(source.scope, &source.source) {
+            continue;
+        }
+        let Some(path) = packages::installed_path(&r.agent, &r.cwd, source.scope, &source.source)
+        else {
+            continue;
+        };
+        if collect(&path, &source, "extensions").is_empty() {
+            continue;
+        }
+        let root = if path.is_file() {
+            path.parent().unwrap_or(&path)
+        } else {
+            &path
+        };
+        if !roots.insert(root.to_owned()) {
+            continue;
+        }
+        let manifest_path = root.join("package.json");
+        let Ok(text) = fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = json::parse(text.trim_start_matches('\u{feff}')) else {
+            continue;
+        };
+        let dependencies = &manifest["dependencies"];
+        if !dependencies.is_object() {
+            continue;
+        }
+        let mut host: Vec<_> = dependencies
+            .entries()
+            .map(|(name, _)| name)
+            .filter(|name| HOST_PROVIDED_EXTENSION_PACKAGES.contains(name))
+            .collect();
+        host.sort();
+        if host.is_empty() {
+            continue;
+        }
+        warnings.push(json::object! {
+            path: manifest_path.to_string_lossy().as_ref(),
+            warning: format!(
+                "Host-provided extension packages must be declared in peerDependencies with a \"*\" range, not dependencies: {}. Installed copies can bypass the extension loader and create duplicate runtime modules.",
+                host.join(", ")
+            )
+        });
+    }
+    warnings
+}
 pub(crate) fn temporary(r: &Resources, kind: &str) -> Vec<PackageResource> {
     let sources = r
         .extension_sources

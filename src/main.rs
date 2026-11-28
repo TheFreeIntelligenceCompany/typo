@@ -335,6 +335,8 @@ mod keybindings;
 mod model_resolver_cases;
 #[cfg(all(test, any(unix, windows)))]
 mod stdin_buffer_cases;
+#[cfg(test)]
+mod resource_loader_cases;
 mod legacy_auth;
 mod shell;
 mod skills;

@@ -3087,6 +3087,24 @@ async function initialize(request) {
             toolSources.set(name,sourceInfo);
         }
     }
+    // Pi keeps the first registration for a name and reports later
+    // registrations as diagnostics. Extension load order is authoritative.
+    const toolOwners = new Map();
+    const flagOwners = new Map();
+    for (const {path} of request.paths) {
+        const loaded = loadedFactories.get(path);
+        if (!loaded || loaded.error) continue;
+        for (const name of loaded.registered.keys()) {
+            const owner = toolOwners.get(name);
+            if (owner && owner !== path) rememberExtensionError(path, `Tool "${name}" conflicts with ${owner}`);
+            else toolOwners.set(name, path);
+        }
+        for (const name of loaded.localFlags.keys()) {
+            const owner = flagOwners.get(name);
+            if (owner && owner !== path) rememberExtensionError(path, `Flag "--${name}" conflicts with ${owner}`);
+            else flagOwners.set(name, path);
+        }
+    }
     const functions = [...tools.values()].map(({name,description,parameters,outputSchema,constrainedSampling,exposure,
         defaultActive,promptSnippet,promptGuidelines,prepareLoadout,executionMode}) => ({
         name,description,parameters,outputSchema,constrainedSampling,exposure,defaultActive,promptSnippet,

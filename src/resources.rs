@@ -1016,6 +1016,7 @@ pub struct Resources {
     pub(crate) bootstrap_host: Option<std::sync::Arc<crate::extensions::Host>>,
     pub cwd: PathBuf,
     pub agent: PathBuf,
+    pub(crate) home: Option<PathBuf>,
     pub trusted: bool,
     pub resolved_project_trust: bool,
     merged_settings: Option<Value>,
@@ -1125,7 +1126,37 @@ impl Resources {
     }
 
     pub fn load(cwd: &Path, decision: Option<bool>) -> Result<Self, Error> {
-        Self::resolve(cwd, decision, false, None, false, None)
+        Self::resolve(cwd, decision, false, None, false, None, None)
+    }
+
+    /// Build resources for a test fixture without reading process-wide paths.
+    /// Production loads resolve the agent directory and home from the environment.
+    #[cfg(test)]
+    pub(crate) fn load_in(
+        cwd: &Path,
+        agent: &Path,
+        home: &Path,
+        decision: Option<bool>,
+    ) -> Result<Self, Error> {
+        let mut resources = Self::resolve(cwd, decision, false, None, false, None, Some(agent))?;
+        resources.home = Some(home.to_owned());
+        Ok(resources)
+    }
+
+    /// Build resources with the same command-line resource selection that
+    /// production passes to `for_session`, while keeping fixture paths isolated.
+    #[cfg(test)]
+    pub(crate) fn load_in_with_args(
+        cwd: &Path,
+        agent: &Path,
+        home: &Path,
+        decision: Option<bool>,
+        args: &pi_port::Args,
+    ) -> Result<Self, Error> {
+        let mut resources =
+            Self::resolve(cwd, decision, false, Some(args), false, None, Some(agent))?;
+        resources.home = Some(home.to_owned());
+        Ok(resources)
     }
 
     pub fn for_session(cwd: &Path, args: &pi_port::Args) -> Result<Self, Error> {
@@ -1152,6 +1183,7 @@ impl Resources {
             Some(args),
             true,
             previous,
+            None,
         )
     }
 
@@ -1163,7 +1195,7 @@ impl Resources {
             project_trust_override: approval,
             ..Default::default()
         };
-        Self::resolve(cwd, approval, interactive, Some(&args), false, None)
+        Self::resolve(cwd, approval, interactive, Some(&args), false, None, None)
     }
 
     fn resolve(
@@ -1173,8 +1205,9 @@ impl Resources {
         args: Option<&pi_port::Args>,
         activate_packages: bool,
         previous: Option<(&Value, &Value)>,
+        agent_override: Option<&Path>,
     ) -> Result<Self, Error> {
-        let agent = std::path::absolute(agent_dir()?)?;
+        let agent = std::path::absolute(agent_override.unwrap_or(&agent_dir()?))?;
         // A saved session may name its workspace through a symlink. Trust and
         // ancestor resource discovery must follow the same physical directory.
         let cwd = cwd.canonicalize()?;
@@ -1207,6 +1240,7 @@ impl Resources {
             extension_sources: args.map(|a| a.extension.clone()).unwrap_or_default(),
             cwd,
             agent,
+            home: None,
             merged_settings: None,
             user_settings,
             trusted: false,

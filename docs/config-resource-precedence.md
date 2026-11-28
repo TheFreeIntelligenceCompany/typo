@@ -5,7 +5,9 @@ Executable evidence is `tests/reference/config-resource-precedence.py`
 (run with the official Pi binary first, then the Rust binary) and the Rust
 regression `config_resource_precedence_matches_pi_ranking` in
 [resources.rs](../tests/resources.rs), backed by the fixture logic in that
-reference script. Verified results are recorded in the B15 commit message /
+reference script. Startup/reload and built-in selection use
+`tests/reference/resource-loader-reload.py`; that script also runs both CLIs
+with private agent directories and no provider calls. Verified results are recorded in the B15 commit message /
 final report, not assumed here.
 
 ## Precedence ranking (upstream source)
@@ -25,19 +27,58 @@ plus `DefaultResourceLoader.reload` in `resource-loader.ts`:
 | last | raw `--skill` / `--prompt-template` / `--theme` paths (loader appends `additional*Paths` after enabled paths) |
 
 First-loaded wins name collisions for skills (`loadSkills`), prompt
-templates (`Templates`), and themes (`theme_files` entry-or-insert), and
-determines extension load / command numbering order.
+templates (`Templates`), and themes (`theme_files` root-level merge), and
+determines extension load / command numbering order. Theme files within one
+auto-discovered directory keep the last sorted JSON file, matching the winner
+Pi reports for duplicate declared names.
 
 Rust implementation: `crate::resource_paths::roots` in
 [src/resource_paths.rs](../src/resource_paths.rs) must emit roots in that
 order. Before the B15 fix it emitted configured packages before all
 top-level roots, inverting ranks 0–3 vs 4.
 
+## Resource reloads and built-in extensions
+
+`tests/reference/resource-loader-reload.py` starts each binary in RPC mode with
+`--no-session --approve`, registers an extension command that calls
+`ctx.reload()`, and compares `get_commands` before and after three successive
+reloads. The fixture changes on disk between reloads:
+
+1. add a user skill and a package skill, edit a user skill, and delete a
+   project prompt;
+2. remove all packages from user settings;
+3. add the package back.
+
+Both CLIs show the added resources, drop the deleted project prompt, pick up
+the edited description, keep the trusted project skill, then remove and
+re-add package resources through settings. Names, descriptions, `source`,
+`sourceInfo.source`, `sourceInfo.scope`, `sourceInfo.origin`, and normalized
+`sourceInfo.baseDir`/`path` match.
+
+The same script checks built-in selection at startup: default `llama` and
+`mcp`; `-builtin:mcp` disabled by user settings; a trusted
+`+builtin:mcp -builtin:llama.cpp` project override; `-ne`; and
+`-ne -e builtin:llama.cpp`. It also checks that an unknown
+`-e builtin:missing` exits unsuccessfully with
+`Unknown built-in extension: builtin:missing`, that a third-party `/mcp`
+command replaces the built-in command with the same replacement warning, and
+that an unparsable configured package manifest aborts startup in both CLIs.
+Official Pi reports a JSON `SyntaxError` for the last case; Rust returns
+`Invalid package config <path>.` Both fail before commands are listed.
+
+`DefaultResourceLoader`'s pre-`reload()` getters return empty collections.
+Rust `Resources` loads eagerly and has no equivalent observable state, so that
+SDK-only assertion is recorded as `ts-only`, not claimed as a startup
+difference.
+
 ## Upstream cases mapped
 
 | Upstream file / case | Rust / differential evidence |
 | --- | --- |
 | `resource-loader.test.ts`: should prefer project resources over user on name collisions | Reference script cases 1–2; Rust regression (project skill + prompt beat package and user) |
+| `resource-loader.test.ts`: should fail when an extension package manifest cannot be parsed | `invalid_extension_package_manifest_fails_resource_loading`; `resource-loader-reload.py` invalid-manifest case |
+| `resource-loader.test.ts`: built-in settings, project override, `noExtensions`, explicit `-e builtin:<name>`, and replaceable `/mcp` | `builtin_extension_settings_follow_scope_and_explicit_selection`, `unknown_explicit_builtin_extension_is_reported`, `third_party_mcp_command_replaces_builtin_mcp`; `resource-loader-reload.py` built-in cases |
+| `resource-loader.test.ts`: repeated reload after user/project/package/settings edits | `resource-loader-reload.py` three-reload scenario (same process, `ctx.reload()`) |
 | `resource-loader.test.ts`: should keep package metadata for skills, prompts, and themes | Existing `packages_supply_scoped_extensions_prompts_skills_and_export_themes` (`tests/fixtures/package_resources.py`) |
 | `resource-loader.test.ts`: should skip project resources that require trust when project is not trusted | `project_trust_controls_prompt_discovery_and_templates`; reference script untrusted case |
 | `resource-loader.test.ts`: should honor overrides for auto-discovered resources (`-extensions/...`, `-skills/...`, …) | `Root::enabled` in `src/resource_paths.rs`; package fixture `!`/`+`/`-` filters |
@@ -66,10 +107,12 @@ top-level roots, inverting ranks 0–3 vs 4.
 - Invalid trust store (non-object, or values other than boolean/null):
   `saved_trust` returns `Invalid trust store`; upstream `readTrustFile`
   throws the equivalent `Invalid trust store <path>: …`.
-- Invalid package manifest JSON: package resource collection treats a
-  missing/unparseable `package.json` as no `pi` manifest for conventional
-  discovery; extension package parse failures are reported by the
-  extension loader (existing package tests).
+- Invalid package manifest JSON: conventional package discovery treats a
+  missing/unparseable `package.json` as having no `pi` manifest. A configured
+  package whose manifest is unparsable instead aborts loading: official Pi
+  throws `SyntaxError: JSON Parse error`, while Rust returns
+  `Failed to load extension "<extension>": Failed to load extension: Invalid
+  package config <package.json>.` The `pi-port -ne` hint is retained.
 
 ## Remaining gaps
 
@@ -82,3 +125,7 @@ top-level roots, inverting ranks 0–3 vs 4.
 - TypeScript-only `SettingsManager` class API (in-memory storage,
   `set*`/`get*` methods) has no Rust class counterpart; the table above
   maps only its observable file/CLI effects.
+- Package and extension theme `sourceInfo` cannot be exposed through
+  `theme_files`; skills and prompts retain it. The SDK's
+  `skillsOverride`/`systemPromptOverride` callbacks and its pre-reload getters
+  are likewise constructor-only surfaces with no production CLI equivalent.

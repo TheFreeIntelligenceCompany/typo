@@ -76,6 +76,7 @@ pub(crate) fn theme_files(
 ) -> ThemeFiles {
     let mut files = ThemeFiles::new();
     for root in crate::resource_paths::roots(resources, "themes", args.no_themes, &args.theme) {
+        let mut from_root = ThemeFiles::new();
         let candidates = if root.path.is_dir() {
             if root.scope_is_discovered() && root.source != "auto" {
                 crate::package_resources::resource_files(&root.path, "themes")
@@ -115,9 +116,15 @@ pub(crate) fn theme_files(
                 .ok()
                 .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok())
                 .and_then(|v| v["name"].as_str().map(str::to_owned));
-            // Pi's theme registry is keyed by declaration name, so a later
-            // theme with the same name replaces an earlier one.
-            files.insert(declared.unwrap_or_else(|| name.to_owned()), path);
+            // Pi's theme registry is keyed by declaration name. Roots are
+            // ordered by precedence (CLI, project, user, packages, explicit
+            // paths), so the first root to provide a name owns it. Within one
+            // root, keep the last sorted file, which matches the winner Pi
+            // observes from Node's directory iteration for duplicate names.
+            from_root.insert(declared.unwrap_or_else(|| name.to_owned()), path);
+        }
+        for (name, path) in from_root {
+            files.entry(name).or_insert(path);
         }
     }
     files

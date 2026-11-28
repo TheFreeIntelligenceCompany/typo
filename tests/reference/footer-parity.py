@@ -293,7 +293,7 @@ def main():
     if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--reported-palette"):
         print(__doc__)
         return 2
-    ref_bin, cand_bin = sys.argv[1], sys.argv[2]
+    ref_bin, cand_bin = (Path(arg).resolve() for arg in sys.argv[1:3])
     if not os.access(ref_bin, os.X_OK) or not os.access(cand_bin, os.X_OK):
         print("both binaries must be executable", file=sys.stderr)
         return 2

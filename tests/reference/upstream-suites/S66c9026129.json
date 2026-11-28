@@ -1,0 +1,60 @@
+{
+  "suite": "packages/ai/test/classifier-models.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "classifier-models"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite classifier-models",
+  "cases": [
+    {
+      "line": 53,
+      "title": "keeps chat and classifier entries with the same provider and id separate",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 94,
+      "title": "rejects chat models at the classifier entry point at runtime",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 114,
+      "title": "exposes Jev only through classifier catalog accessors",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 165,
+      "title": "routes OpenRouter classifier models through the System One API",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ],
+  "generated_cases": [
+    {
+      "fullName": "Models with classifier models routes vercel-ai-gateway Jev (typesafe-ai/jev) to its TypeSafe-compatible endpoint",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Models with classifier models routes opencode Jev (jev-1.13) to its TypeSafe-compatible endpoint",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Models with classifier models routes opencode Jev (jev-1.13-free) to its TypeSafe-compatible endpoint",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

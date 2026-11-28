@@ -13,6 +13,12 @@ from reconcile_upstream_cases import extract_cases, PI_REVISION
 
 HERE = Path(__file__).resolve().parent
 SUITES = {
+    "sampling-options": "S79d734f442",
+    "classifier-models": "S66c9026129",
+    "mistral-http-transport": "Scf7c01360b",
+    "openai-responses-chatgpt-sign-in": "S5b68cd4bcd",
+    "openai-responses-usage-limit": "Sd0fdbde8f8",
+    "mistral-raw-stop-reason": "Sadb6cc2768",
     "models-runtime": "S0083a13919",
     "anthropic-mid-conversation-effort": "S2985454158",
     "images-models": "S32214ed5e3",
@@ -79,7 +85,24 @@ for (const name of ["createModels", "createProvider", "ModelsError", "InMemoryCr
 }
 """
 
-REGISTER = """
+MISTRAL_PAYLOAD_MUTATION = """
+{
+    const model = getModel("mistral", "mistral-large-latest");
+    let sentBody;
+    await streamMistral(model, normalizeContext({messages:[{role:"user", content:"hi", timestamp:0}]}), {
+        apiKey:"test",
+        onPayload(payload) { payload.topP = 0.625; },
+        fetch:async (_url, init) => {
+            sentBody = JSON.parse(init.body);
+            return new Response("test complete", {status:400});
+        },
+    }).result();
+    expect(sentBody.top_p).toBe(0.625);
+    expect(sentBody).not.toHaveProperty("topP");
+}
+"""
+
+REGISTER = r"""
 import {appendFileSync, writeFileSync} from "node:fs";
 const cases = [];
 const scopes = [[]];
@@ -111,7 +134,8 @@ it.each = rows => (template, body) => {
     for (const row of rows) {
         const args = Array.isArray(row) ? row : [row];
         let index = 0;
-        const title = template.replace(/%s/g, () => String(args[index++]));
+        const title = template.replace(/%s/g, () => String(args[index++]))
+            .replace(/\$name/g, () => "'" + row.name + "'");
         register(title, () => body(...args), template);
     }
 };
@@ -177,9 +201,19 @@ def main():
     original = original.replace('import { stream } from "../src/api/anthropic-messages.ts";',
                                 'import { anthropicMessagesApi } from "@earendil-works/pi-ai/compat";\n'
                                 'const { stream } = anthropicMessagesApi();')
+    original = original.replace('import { stream as streamMistral } from "../src/api/mistral-conversations.ts";',
+                                'import { streamMistral } from "@earendil-works/pi-ai/compat";')
+    original = original.replace('import { stream as streamOpenAIResponses } from "../src/api/openai-responses.ts";',
+                                'import { streamOpenAIResponses } from "@earendil-works/pi-ai/compat";')
     original = re.sub(r'from "\.\./src/([\w/-]+)\.ts"', public_module, original)
     identity = STREAM_IDENTITY if args.suite == "models-runtime" else ""
-    extension = REGISTER + identity + original + sdk["EXECUTE"]
+    supplement = MISTRAL_PAYLOAD_MUTATION if args.suite == "mistral-http-transport" else ""
+    extension = REGISTER + identity + original + supplement + sdk["EXECUTE"]
+    if args.suite == "mistral-http-transport":
+        # Node and Bun may exit with an unresolved top-level await when the SDK
+        # unrefs its request timeout. Vitest keeps the event loop alive for it.
+        extension = ("const suiteKeepAlive = setInterval(() => {}, 1000);\n" + extension
+                     + "\nclearInterval(suiteKeepAlive);")
     for label, binary in [("Pi", args.pi), ("Rust", args.rust)]:
         rows, _ = sdk["execute"](binary, extension, 120)
         if ([row["title"] for row in rows] != oracle_titles
@@ -193,6 +227,10 @@ def main():
             if (len(failed) != 1 or failed[0][0] != VALIDATION_LIMIT
                     or "is not a constructor" not in failed[0][1] or "validateToolArguments" not in failed[0][1]):
                 raise SystemExit(f"Recheck the pinned standalone validator discrepancy: {failed}")
+        elif args.suite == "mistral-http-transport" and label == "Pi":
+            if (len(failed) != 1 or failed[0][0] != "applies the request timeout while waiting for an SSE chunk"
+                    or "expected 'The operation timed out.' to match /timeout/i" not in failed[0][1]):
+                raise SystemExit(f"Recheck the pinned standalone Mistral timeout discrepancy: {failed}")
         elif failed:
             raise SystemExit(f"{label} assertion failures: {failed}")
         print(f"{label}: {sum(row['passed'] for row in rows)} passed, {len(failed)} failed, {len(skipped)} skipped", flush=True)
@@ -207,6 +245,9 @@ def main():
         if args.suite == "validation" and title == VALIDATION_LIMIT:
             case.update(status="divergent", reason="The original assertion passes in pinned Vitest and Rust. "
                         "The standalone Pi executable throws while TypeBox constructs the validator.")
+        elif args.suite == "mistral-http-transport" and title == "applies the request timeout while waiting for an SSE chunk":
+            case.update(status="divergent", reason="The original assertion passes in pinned Vitest and Rust. "
+                        "The pinned standalone Pi aborts the stream but its Bun timeout message is 'The operation timed out.'.")
         elif (args.suite, title) in PENDING:
             case.update(status="blocked", reason=PENDING[(args.suite, title)])
         else:

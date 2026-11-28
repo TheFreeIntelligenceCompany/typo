@@ -1,0 +1,43 @@
+{
+  "suite": "packages/ai/test/openai-responses-chatgpt-sign-in.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "openai-responses-chatgpt-sign-in"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite openai-responses-chatgpt-sign-in",
+  "cases": [
+    {
+      "line": 45,
+      "title": "omits request fields that token sharing rejects",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 53,
+      "title": "omits prompt_cache_options on models with explicit prompt cache mode",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ],
+  "generated_cases": [
+    {
+      "fullName": "OpenAI Responses with Sign in with ChatGPT keeps those fields for 'OpenAI API keys'",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "OpenAI Responses with Sign in with ChatGPT keeps those fields for 'other OpenAI-compatible endpoints'",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

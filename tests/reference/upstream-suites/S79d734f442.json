@@ -1,0 +1,66 @@
+{
+  "suite": "packages/ai/test/sampling-options.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "sampling-options"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite sampling-options",
+  "cases": [
+    {
+      "line": 69,
+      "title": "merges request sampling params into the request body",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 79,
+      "title": "omits sampling params when neither options nor model set them",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 99,
+      "title": "passes request sampling params through streamSimple",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 112,
+      "title": "overrides named request fields",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 121,
+      "title": "is ignored by non-OpenAI-compatible APIs",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ],
+  "generated_cases": [
+    {
+      "fullName": "sampling params applies model-level sampling params with request keys taking precedence for openai-completions",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "sampling params applies model-level sampling params with request keys taking precedence for openai-responses",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "sampling params applies model-level sampling params with request keys taking precedence for azure-openai-responses",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

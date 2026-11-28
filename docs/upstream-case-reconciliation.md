@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1251 normalized keys
+- Rust tests indexed: 1255 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3807,14 +3807,14 @@ Cases in `packages/ai/test/cache-retention.test.ts`:
 - L457 `should set prompt_cache_retention for non-api.openai.com baseUrl by default` → **UNVERIFIED** —
 - L482 `should omit prompt_cache_retention when supportsLongCacheRetention is false` → **UNVERIFIED** —
 
-| `classifier-models.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `classifier-models.test.ts` | 4 | PARTIAL | 4/0/0/0/0 |
 
 Cases in `packages/ai/test/classifier-models.test.ts`:
 
-- L53 `keeps chat and classifier entries with the same provider and id separate` → **UNVERIFIED** —
-- L94 `rejects chat models at the classifier entry point at runtime` → **UNVERIFIED** —
-- L114 `exposes Jev only through classifier catalog accessors` → **UNVERIFIED** —
-- L165 `routes OpenRouter classifier models through the System One API` → **UNVERIFIED** —
+- L53 `keeps chat and classifier entries with the same provider and id separate` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L94 `rejects chat models at the classifier entry point at runtime` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L114 `exposes Jev only through classifier catalog accessors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L165 `routes OpenRouter classifier models through the System One API` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `cloudflare-ai-binding.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
 
@@ -4263,28 +4263,28 @@ Cases in `packages/ai/test/meta-oauth.test.ts`:
 - L131 `reports the setup URL when Meta issues no key` → **UNVERIFIED** —
 - L144 `uses the minted key as the request api key` → **UNVERIFIED** —
 
-| `mistral-http-transport.test.ts` | 10 | RUST | 0/0/0/0/10 |
+| `mistral-http-transport.test.ts` | 10 | RUST | 9/0/0/0/1 |
 
 Cases in `packages/ai/test/mistral-http-transport.test.ts`:
 
-- L40 `serializes SDK-style payloads to the Mistral wire format` → **UNVERIFIED** —
-- L161 `serializes assistant thinking, tool calls, and tool results for replay` → **UNVERIFIED** —
-- L238 `parses native thinking, text, fragmented tool calls, and cached-token usage` → **UNVERIFIED** —
-- L327 `ignores empty content deltas` → **UNVERIFIED** —
-- L367 `forwards each parsed SSE payload before normalizing it` → **UNVERIFIED** —
-- L402 `parses SSE and UTF-8 sequences split across transport chunks` → **UNVERIFIED** —
-- L421 `honors case-insensitive header overrides and explicit affinity suppression` → **UNVERIFIED** —
-- L447 `aborts while waiting for an SSE chunk` → **UNVERIFIED** —
+- L40 `serializes SDK-style payloads to the Mistral wire format` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L161 `serializes assistant thinking, tool calls, and tool results for replay` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L238 `parses native thinking, text, fragmented tool calls, and cached-token usage` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L327 `ignores empty content deltas` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L367 `forwards each parsed SSE payload before normalizing it` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L402 `parses SSE and UTF-8 sequences split across transport chunks` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L421 `honors case-insensitive header overrides and explicit affinity suppression` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L447 `aborts while waiting for an SSE chunk` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 - L472 `applies the request timeout while waiting for an SSE chunk` → **UNVERIFIED** —
-- L495 `preserves HTTP status and response bodies in errors` → **UNVERIFIED** —
+- L495 `preserves HTTP status and response bodies in errors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
-| `mistral-raw-stop-reason.test.ts` | 3 | RUST | 0/0/0/0/3 |
+| `mistral-raw-stop-reason.test.ts` | 3 | RUST | 3/0/0/0/0 |
 
 Cases in `packages/ai/test/mistral-raw-stop-reason.test.ts`:
 
-- L35 `preserves raw Mistral finish reasons for successful stops` → **UNVERIFIED** —
-- L46 `preserves raw Mistral finish reasons for provider error stops` → **UNVERIFIED** —
-- L57 `treats unknown Mistral finish reasons as provider error stops` → **UNVERIFIED** —
+- L35 `preserves raw Mistral finish reasons for successful stops` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L46 `preserves raw Mistral finish reasons for provider error stops` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L57 `treats unknown Mistral finish reasons as provider error stops` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `mistral-reasoning-mode.test.ts` | 10 | RUST | 0/0/0/0/10 |
 
@@ -4640,12 +4640,12 @@ Cases in `packages/ai/test/openai-responses-cache-affinity-e2e.test.ts`:
 
 - L6 `handles direct OpenAI Responses requests with aligned cache-affinity identifiers` → **UNVERIFIED** —
 
-| `openai-responses-chatgpt-sign-in.test.ts` | 2 | RUST | 0/0/0/0/2 |
+| `openai-responses-chatgpt-sign-in.test.ts` | 2 | RUST | 2/0/0/0/0 |
 
 Cases in `packages/ai/test/openai-responses-chatgpt-sign-in.test.ts`:
 
-- L45 `omits request fields that token sharing rejects` → **UNVERIFIED** —
-- L53 `omits prompt_cache_options on models with explicit prompt cache mode` → **UNVERIFIED** —
+- L45 `omits request fields that token sharing rejects` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L53 `omits prompt_cache_options on models with explicit prompt cache mode` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `openai-responses-compat.test.ts` | 15 | PARTIAL | 0/0/0/0/15 |
 | `openai-responses-empty-tool-result.test.ts` | 1 | RUST | 0/0/0/0/1 |
@@ -4713,12 +4713,12 @@ Cases in `packages/ai/test/openai-responses-tool-result-images.test.ts`:
 - L150 `should send tool result images in function_call_output` → **UNVERIFIED** —
 - L160 `should send tool result images in function_call_output` → **UNVERIFIED** —
 
-| `openai-responses-usage-limit.test.ts` | 2 | RUST | 0/0/0/0/2 |
+| `openai-responses-usage-limit.test.ts` | 2 | RUST | 2/0/0/0/0 |
 
 Cases in `packages/ai/test/openai-responses-usage-limit.test.ts`:
 
-- L40 `links to ChatGPT usage when the request is rejected` → **UNVERIFIED** —
-- L52 `links to ChatGPT usage when the stream fails` → **UNVERIFIED** —
+- L40 `links to ChatGPT usage when the request is rejected` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L52 `links to ChatGPT usage when the stream fails` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `opencode-provider-headers.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -4909,15 +4909,15 @@ Cases in `packages/ai/test/responseid.test.ts`:
 - L93 `should expose responseId` → **UNVERIFIED** —
 
 | `retry.test.ts` | 19 | PARTIAL | 0/0/0/0/19 |
-| `sampling-options.test.ts` | 5 | PARTIAL | 0/0/0/0/5 |
+| `sampling-options.test.ts` | 5 | PARTIAL | 5/0/0/0/0 |
 
 Cases in `packages/ai/test/sampling-options.test.ts`:
 
-- L69 `merges request sampling params into the request body` → **UNVERIFIED** —
-- L79 `omits sampling params when neither options nor model set them` → **UNVERIFIED** —
-- L99 `passes request sampling params through streamSimple` → **UNVERIFIED** —
-- L112 `overrides named request fields` → **UNVERIFIED** —
-- L121 `is ignored by non-OpenAI-compatible APIs` → **UNVERIFIED** —
+- L69 `merges request sampling params into the request body` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L79 `omits sampling params when neither options nor model set them` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L99 `passes request sampling params through streamSimple` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L112 `overrides named request fields` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L121 `is ignored by non-OpenAI-compatible APIs` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `stream.test.ts` | 189 | PARTIAL | 170/0/0/0/19 |
 
@@ -6176,10 +6176,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2023
+- REVIEWED: 2048
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 2779
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3021 entries)
+- UNVERIFIED: 2754
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2996 entries)
 

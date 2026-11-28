@@ -1,0 +1,31 @@
+{
+  "suite": "packages/ai/test/openai-responses-usage-limit.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "openai-responses-usage-limit"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite openai-responses-usage-limit",
+  "cases": [
+    {
+      "line": 40,
+      "title": "links to ChatGPT usage when the request is rejected",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 52,
+      "title": "links to ChatGPT usage when the stream fails",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

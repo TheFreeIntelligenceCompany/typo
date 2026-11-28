@@ -1201,6 +1201,9 @@ function updateModelRegistry(snapshot) {
 const modelOperations = new Map();
 const modelHookControllers = new Map();
 let nextModelOperation = 0;
+// `ctx.executeTool()` calls awaiting their outcome from the agent, by call id.
+const nestedToolCalls = new Map();
+let nextNestedCall = 0;
 // The provider SDKs remove lone UTF-16 surrogates from message text. Do so
 // before sending it to Rust, whose JSON strings contain Unicode scalar values.
 function providerText(text) {
@@ -3130,6 +3133,50 @@ async function emitMessageUpdate(message, assistantMessageEvent, ctx, update) {
     }
 }
 
+// The tools `ctx.executeTool()` can run on behalf of a tool: extension tools of this
+// host, and metadata for the built-in and MCP tools the agent runs itself.
+function callableTools(entries) {
+    if (!Array.isArray(entries)) return [];
+    return entries.filter(entry => typeof entry?.name === "string").map(entry => {
+        const tool = tools.get(entry.name);
+        if (tool) return tool;
+        return {
+            name:entry.name,
+            label:typeof entry.label === "string" ? entry.label : entry.name,
+            description:entry.description ?? "",
+            parameters:entry.parameters ?? {type:"object",properties:{}},
+        };
+    });
+}
+
+// Run a nested tool through the agent so it gets validation, hooks, permissions and
+// `tool_execution_*` events with `parentToolCallId`. Resolves with the outcome the
+// agent reports; tool failures come back as `isError: true` instead of rejecting.
+function executeNestedTool(callerId, defaultSignal, send, name, args, options = {}) {
+    const callId = String(++nextNestedCall);
+    const custom = options.signal !== undefined && options.signal !== defaultSignal;
+    const signal = options.signal ?? defaultSignal;
+    return new Promise(resolve => {
+        const pending = {resolve, onUpdate:options.onUpdate, cancel:undefined};
+        nestedToolCalls.set(callId, pending);
+        if (custom && signal) {
+            const cancel = () => send({nestedToolCancel:{callId}});
+            if (signal.aborted) cancel();
+            else signal.addEventListener("abort", cancel, {once:true});
+            pending.cancel = () => signal.removeEventListener("abort", cancel);
+        }
+        send({nestedToolCall:{callId,name,args,customSignal:custom,aborted:signal?.aborted === true}});
+    });
+}
+
+function installNestedTools(ctx, request, defaultSignal, send) {
+    Object.defineProperties(ctx, {
+        tools:{get() { return callableTools(request.callableTools); }},
+        executeTool:{value:(name, args, options) =>
+            executeNestedTool(request.id, defaultSignal, send, name, args, options)},
+    });
+}
+
 async function handle(request) {
     const {requestId} = request;
     if (request.op === "model_operation_hook") { await runModelHook(request); return; }
@@ -3151,6 +3198,23 @@ async function handle(request) {
     }
     if (request.op === "model_operation_event") {
         modelOperations.get(request.operationId)?.onEvent?.(request.event, request.arguments, request.toolCall);
+        return;
+    }
+    if (request.op === "nested_tool_result") {
+        const pending = nestedToolCalls.get(request.callId);
+        if (pending) {
+            nestedToolCalls.delete(request.callId);
+            pending.cancel?.();
+            pending.resolve(request.outcome);
+        }
+        return;
+    }
+    if (request.op === "nested_tool_update") {
+        const pending = nestedToolCalls.get(request.callId);
+        if (pending?.onUpdate) {
+            try { pending.onUpdate(request.partialResult); }
+            catch (error) { console.error("Extension nested tool update handler:", error?.message ?? error); }
+        }
         return;
     }
     extensionContext.getStore().requestId = requestId;
@@ -3729,6 +3793,7 @@ async function handle(request) {
                 return;
             }
             const display=request.context.toolDisplay;
+            installNestedTools(ctx, request, active.signal, send);
             let lastResult, refreshHandle;
             const report=partialResult=>{
                 lastResult=partialResult;

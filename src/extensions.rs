@@ -57,6 +57,22 @@ pub(crate) enum SessionAction {
         options: Value,
     },
     Reload,
+    /// A tool call that an extension made through `ctx.executeTool()`.
+    ///
+    /// The reply is `Ok(Value::Null)` when the agent schedules the call and answers the
+    /// extension later, and an outcome object when the agent ran it inline.
+    ExecuteTool {
+        name: String,
+        arguments: Value,
+        call_id: String,
+        parent: Value,
+        request_id: u64,
+        cancel: Cancellation,
+    },
+    /// The extension aborted the signal it passed to `ctx.executeTool()`.
+    CancelNestedTool {
+        call_id: String,
+    },
 }
 
 impl SessionAction {
@@ -1400,6 +1416,70 @@ eval(source.toString('utf8'));"#,
                             }
                             continue;
                         }
+                        if reply.has_key("nestedToolCall") {
+                            let request = reply.remove("nestedToolCall");
+                            let call_id = request["callId"].as_str().unwrap_or_default().to_owned();
+                            let name = request["name"].as_str().unwrap_or_default().to_owned();
+                            let arguments = request["args"].clone();
+                            let parent = message["id"].clone();
+                            // A custom signal replaces the caller's signal instead of linking to it.
+                            let signal = if request["customSignal"] == true {
+                                let signal = Cancellation::default();
+                                if request["aborted"] == true {
+                                    signal.abort();
+                                }
+                                signal
+                            } else {
+                                cancel.clone()
+                            };
+                            let outcome = if let Some(select) = &mut select_session {
+                                select(SessionAction::ExecuteTool {
+                                    name: name.clone(),
+                                    arguments: arguments.clone(),
+                                    call_id: call_id.clone(),
+                                    parent: parent.clone(),
+                                    request_id: id,
+                                    cancel: signal,
+                                })
+                            } else {
+                                Err("Nested tool calls are not available in this context".into())
+                            };
+                            match outcome {
+                                // The agent schedules the call and answers it with a
+                                // `nested_tool_result` frame.
+                                Ok(value) if value.is_null() => {}
+                                Ok(value) => self.send(
+                                    &object! {op:"nested_tool_result",requestId:id,callId:call_id,outcome:value},
+                                )?,
+                                Err(error) => {
+                                    let error = error.to_string();
+                                    // A call that could not run keeps the `<caller>/0` id.
+                                    let tool_call_id = Value::from(format!(
+                                        "{}/0",
+                                        parent.as_str().unwrap_or_default()
+                                    ));
+                                    self.send(&object! {
+                                        op:"nested_tool_result",requestId:id,callId:call_id,
+                                        outcome:object! {
+                                            toolCall:{type:"toolCall",id:tool_call_id,name:name,arguments:arguments},
+                                            result:object! {content:[{"type":"text",text:error.clone()}],details:{}},
+                                            isError:true
+                                        }
+                                    })?;
+                                }
+                            }
+                            continue;
+                        }
+                        if reply.has_key("nestedToolCancel") {
+                            let call_id = reply.remove("nestedToolCancel")["callId"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                            if let Some(select) = &mut select_session {
+                                let _ = select(SessionAction::CancelNestedTool { call_id });
+                            }
+                            continue;
+                        }
                         if reply["modelOperation"].is_object() {
                             let operation = reply.remove("modelOperation");
                             let id = operation["id"].clone();
@@ -2641,28 +2721,6 @@ impl Extensions {
             |_| Ok(()),
         )
     }
-    pub fn call(
-        &self,
-        name: &str,
-        id: &Value,
-        args: Value,
-        context: Value,
-        cancel: &Cancellation,
-        update: impl FnMut(Value) -> Result<(), Error>,
-        select_session: &mut HandleSessionAction<'_>,
-    ) -> Result<Value, Error> {
-        let validated = self.listens("tool_call") || self.listens("tool_result");
-        self.call_with_validation(
-            name,
-            id,
-            args,
-            context,
-            cancel,
-            update,
-            select_session,
-            validated,
-        )
-    }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn call_with_validation(
         &self,
@@ -2674,12 +2732,36 @@ impl Extensions {
         update: impl FnMut(Value) -> Result<(), Error>,
         select_session: &mut HandleSessionAction<'_>,
         validated: bool,
+        callable_tools: &[Value],
     ) -> Result<Value, Error> {
         self.host.as_ref().ok_or("Missing extension host")?.request_with_session_actions(
-            object! {op:"call",name:name,id:id.clone(),args:args,context:context,validated:validated},
+            object! {op:"call",name:name,id:id.clone(),args:args,context:context,validated:validated,
+            callableTools:callable_tools},
             cancel,
             update,
             Some(select_session),
+        )
+    }
+    /// Resolve a `ctx.executeTool()` call the agent ran for this extension request.
+    pub(crate) fn nested_tool_result(
+        &self,
+        request_id: u64,
+        call_id: &str,
+        outcome: Value,
+    ) -> Result<(), Error> {
+        self.host.as_ref().ok_or("Missing extension host")?.send(
+            &object! {op:"nested_tool_result",requestId:request_id,callId:call_id,outcome:outcome},
+        )
+    }
+    /// Deliver the partial result of a nested call to the extension that awaits it.
+    pub(crate) fn nested_tool_update(
+        &self,
+        request_id: u64,
+        call_id: &str,
+        partial: Value,
+    ) -> Result<(), Error> {
+        self.host.as_ref().ok_or("Missing extension host")?.send(
+            &object! {op:"nested_tool_update",requestId:request_id,callId:call_id,partialResult:partial},
         )
     }
 }

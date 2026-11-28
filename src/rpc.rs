@@ -918,6 +918,13 @@ impl Server {
                 self.bind_preserving(agent, seq)?;
                 return Ok(object! {"__piStale":true});
             }
+            // Nested tool calls are only available while a tool runs in the tool batch.
+            crate::extensions::SessionAction::ExecuteTool { .. } => {
+                return Err("Nested tool calls are not available in this context".into());
+            }
+            crate::extensions::SessionAction::CancelNestedTool { .. } => {
+                return Ok(Value::Null);
+            }
             crate::extensions::SessionAction::NavigateTree { target_id, options } => {
                 if self.state["isStreaming"] == true {
                     return Err("Wait for the current response to finish before navigating the session tree.".into());

@@ -82,24 +82,110 @@ enum ParallelToolKind {
 }
 
 struct NestedToolRequest {
-    parent_index: usize,
+    /// Index of the model-issued call that started this nested call, when it still has one.
+    parent_index: Option<usize>,
+    parent_id: Value,
     function: Value,
     id: Value,
     args: Value,
     cancel: provider::Cancellation,
     running: Vec<Value>,
     started: bool,
-    reply: crate::codemode::ToolCompletion,
+    /// A call made from a nested call that already holds the exclusive queue does not wait on it.
+    holds_queue: bool,
+    record: Option<usize>,
+    reply: NestedReply,
 }
 
 struct ParallelNestedTool {
-    parent_index: usize,
+    parent_id: Value,
     name: String,
     id: Value,
     args: Value,
     cancel: provider::Cancellation,
     result_event: Option<Value>,
-    reply: crate::codemode::ToolCompletion,
+    holds_queue: bool,
+    record: Option<usize>,
+    reply: NestedReply,
+}
+
+/// How the agent answers a nested tool call that a tool started.
+enum NestedReply {
+    CodeMode(crate::codemode::ToolCompletion),
+    Extension(ExtensionNestedReply),
+}
+
+struct ExtensionNestedReply {
+    extensions: crate::extensions::Extensions,
+    request_id: u64,
+    call_id: String,
+    tool_call: Value,
+    finished: bool,
+}
+
+impl NestedReply {
+    fn finish(self, result: Result<Value, String>) {
+        match self {
+            Self::CodeMode(reply) => reply.finish(result),
+            Self::Extension(mut reply) => {
+                reply.finished = true;
+                let outcome = nested_outcome(&reply.tool_call, result);
+                let _ = reply
+                    .extensions
+                    .nested_tool_result(reply.request_id, &reply.call_id, outcome);
+            }
+        }
+    }
+
+    /// Deliver a partial result to the tool that awaits the nested call.
+    fn update(&self, partial: Value) {
+        if let Self::Extension(reply) = self {
+            let _ = reply
+                .extensions
+                .nested_tool_update(reply.request_id, &reply.call_id, partial);
+        }
+    }
+
+    /// The extension-side call id of an `ctx.executeTool()` call.
+    fn call_id(&self) -> Option<&str> {
+        match self {
+            Self::Extension(reply) => Some(&reply.call_id),
+            Self::CodeMode(_) => None,
+        }
+    }
+}
+
+impl Drop for ExtensionNestedReply {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finished = true;
+            let _ = self.extensions.nested_tool_result(
+                self.request_id,
+                &self.call_id,
+                nested_outcome(&self.tool_call, Err("Nested tool dispatch closed".into())),
+            );
+        }
+    }
+}
+
+/// A reply channel whose agent side is intentionally gone: the sender never blocks.
+fn no_reply() -> std::sync::mpsc::SyncSender<Result<Value, String>> {
+    std::sync::mpsc::sync_channel(1).0
+}
+
+/// The `{toolCall, result, isError}` object `ctx.executeTool()` resolves with.
+fn nested_outcome(tool_call: &Value, result: Result<Value, String>) -> Value {
+    let (payload, is_error) = match result {
+        Ok(payload) => {
+            let is_error = payload["isError"] == true;
+            (payload, is_error)
+        }
+        Err(error) => (
+            object! {content:[{"type":"text",text:error.clone()}],details:{}},
+            true,
+        ),
+    };
+    object! {toolCall:tool_call.clone(),result:payload,isError:is_error}
 }
 
 enum ParallelExtensionMessage {
@@ -140,6 +226,7 @@ pub struct Agent {
     ordered_preflights: Option<OrderedPreflights>,
     messages: Value,
     estimate: crate::context::Estimate,
+    nested: crate::nested_calls::NestedCalls,
     pub prompt_resources: std::sync::Arc<PromptResources>,
 }
 
@@ -816,6 +903,7 @@ impl Agent {
             print_followups: Vec::new(),
             ordered_preflights: None,
             estimate,
+            nested: Default::default(),
             prompt_resources: prompt_resources.into(),
         })
     }
@@ -1479,6 +1567,13 @@ impl Agent {
                 let args = self.args.clone();
                 self.reload(&args, sink)?;
                 return Ok(object! {"__piStale":true});
+            }
+            // Extension tool calls run in the tool batch, which answers these itself.
+            crate::extensions::SessionAction::ExecuteTool { .. } => {
+                return Err("Nested tool calls are not available in this context".into());
+            }
+            crate::extensions::SessionAction::CancelNestedTool { .. } => {
+                return Ok(Value::Null);
             }
             crate::extensions::SessionAction::Thinking(level) => {
                 self.sync_rpc_selection();
@@ -2272,7 +2367,13 @@ impl Agent {
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
         let single_script =
             calls.len() == 1 && calls[0]["function"]["name"] == "codemode" && self.mcp.codemode;
-        if stop == "length" || (calls.len() < 2 && !single_script) {
+        // Extension tools run through the batch even when they are alone in it, so their
+        // `ctx.executeTool()` calls reach the scheduler that owns the nested calls.
+        let single_extension = calls.len() == 1
+            && calls[0]["function"]["name"]
+                .as_str()
+                .is_some_and(|name| self.extensions.contains(name));
+        if stop == "length" || (calls.len() < 2 && !single_script && !single_extension) {
             return Ok(None);
         }
         self.sync_rpc_selection();
@@ -2293,7 +2394,8 @@ impl Agent {
             } else if self.extensions.registered.contains(name) {
                 if !self.extensions.contains(name) {
                     ParallelToolKind::Unavailable
-                } else if self.extensions.requires_sequential_tool_execution(name) {
+                } else if calls.len() > 1 && self.extensions.requires_sequential_tool_execution(name) {
+                    // A single call is sequential on its own and can still use the batch.
                     return Ok(None);
                 } else {
                     ParallelToolKind::Extension
@@ -2409,6 +2511,16 @@ impl Agent {
             .any(|((_, _, _, kind), args)| *kind == ParallelToolKind::Extension && args.is_some())
             .then(|| self.tool_context(sink))
             .transpose()?;
+        // The tools `ctx.executeTool()` and `ctx.tools` see, with the active built-ins and
+        // MCP tools first and the extension script functions last.
+        let callable_tools = if jobs
+            .iter()
+            .any(|(_, _, _, kind)| matches!(kind, ParallelToolKind::Extension | ParallelToolKind::CodeMode))
+        {
+            self.codemode_bindings().tools
+        } else {
+            Vec::new()
+        };
         let connection = self.selected()?;
         let shell = self.contextual_shell(connection);
         let model = connection.descriptor.clone();
@@ -2506,6 +2618,7 @@ impl Agent {
                     let bindings = self.codemode_bindings();
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
+                    let parent_id = call["id"].clone();
                     scope.spawn(move || {
                         if cancel.aborted() {
                             let _ = sender.send(ParallelExtensionMessage::Done(
@@ -2530,14 +2643,17 @@ impl Agent {
                             |function, id, args, cancel, calls, reply| {
                                 sender.send(ParallelExtensionMessage::RunNested(
                                     NestedToolRequest {
-                                        parent_index: index,
+                                        parent_index: Some(index),
+                                        parent_id: parent_id.clone(),
                                         function: function.clone(),
                                         id: id.clone(),
                                         args,
                                         cancel: cancel.clone(),
                                         running: calls.to_vec(),
                                         started: false,
-                                        reply,
+                                        holds_queue: false,
+                                        record: None,
+                                        reply: NestedReply::CodeMode(reply),
                                     },
                                 ))?;
                                 Ok(())
@@ -2568,6 +2684,7 @@ impl Agent {
                 };
                 let cancel = sink.cancel.clone();
                 let shell = shell.clone();
+                let callable_tools = callable_tools.clone();
                 let model = if name == "read" {
                     read_model.as_ref().unwrap_or(&model).clone()
                 } else {
@@ -2591,6 +2708,8 @@ impl Agent {
                             &cancel,
                             index,
                             &sender,
+                            &callable_tools,
+                            !already_started || has_hooks,
                         )
                     } else {
                         Self::run_parallel_builtin(
@@ -2624,10 +2743,11 @@ impl Agent {
                 let drained_parent = deferred_done
                     .keys()
                     .filter(|parent| {
-                        !nested.values().any(|child| child.parent_index == **parent)
+                        let id = &jobs[**parent].0["id"];
+                        !nested.values().any(|child| child.parent_id == *id)
                             && !deferred_sequential
                                 .iter()
-                                .any(|request| request.parent_index == **parent)
+                                .any(|request| request.parent_id == *id)
                     })
                     .min()
                     .copied();
@@ -2678,33 +2798,71 @@ impl Agent {
                 match message {
                     ParallelExtensionMessage::CodeModeDone(_, _) => unreachable!(),
                     ParallelExtensionMessage::RunNested(mut request) => {
+                        let parent_id = request.parent_id.clone();
                         let Some(name) = request.function["name"].as_str() else {
+                            self.nested.finish(
+                                request.id.as_str().unwrap_or_default(),
+                                request.record,
+                                true,
+                                "Missing nested tool name",
+                                None,
+                            );
                             request.reply.finish(Err("Missing nested tool name".into()));
                             continue;
                         };
-                        let (parent, _, arguments, _) = &jobs[request.parent_index];
-                        let report_running =
-                            || sink.tool_update(parent, arguments, &request.running);
                         let is_extension = self
                             .extensions
                             .script_functions()
                             .iter()
                             .any(|entry| entry["name"] == name);
                         let is_builtin = self.prompt_resources.enabled.contains(&name);
+                        let mut record = request.record;
                         if !request.started {
+                            if record.is_none() && request.parent_index.is_some() {
+                                // Code Mode assigned this id itself; share the caller's recorder.
+                                record = self.nested.record(
+                                    parent_id.as_str().unwrap_or_default(),
+                                    request.id.as_str().unwrap_or_default(),
+                                    name,
+                                    &request.args,
+                                );
+                            }
                             self.emit_nested_start(
-                                &parent["id"],
+                                &parent_id,
                                 name,
                                 &request.id,
                                 &request.args,
                                 sink,
                             )?;
-                            report_running()?;
+                            if let Some(index) = request.parent_index {
+                                let (parent, _, arguments, _) = &jobs[index];
+                                sink.tool_update(parent, arguments, &request.running)?;
+                            }
                             request.started = true;
+                        }
+                        // Nested calls resolve against the same callable set `ctx.tools` shows,
+                        // which includes tools only Code Mode may call (deferred MCP tools).
+                        let known = is_extension
+                            || is_builtin
+                            || callable_tools.iter().any(|tool| tool["name"] == name);
+                        if !known {
+                            let error: Error = format!("Tool {name} not found").into();
+                            let result = self.finish_nested_call(
+                                &parent_id,
+                                name,
+                                &request.id,
+                                record,
+                                Err(error),
+                                sink,
+                            );
+                            request
+                                .reply
+                                .finish(result.map_err(|error| error.to_string()));
+                            continue;
                         }
                         let sequential = is_extension
                             && self.extensions.requires_sequential_tool_execution(name);
-                        if sequential && sequential_nested.is_some() {
+                        if sequential && sequential_nested.is_some() && !request.holds_queue {
                             deferred_sequential.push_back(request);
                             continue;
                         }
@@ -2712,7 +2870,7 @@ impl Agent {
                         next_nested_index += 1;
                         let preparation = self.prepare_parallel_nested(
                             name,
-                            &parent["id"],
+                            &parent_id,
                             &request,
                             is_extension,
                             is_builtin,
@@ -2730,10 +2888,11 @@ impl Agent {
                                     Err(error) => Err(error),
                                     Ok(PreparedToolCall::Ready { .. }) => unreachable!(),
                                 };
-                                let result = self.emit_nested_end(
-                                    &parent["id"],
+                                let result = self.finish_nested_call(
+                                    &parent_id,
                                     &name,
                                     &request.id,
+                                    record,
                                     result,
                                     sink,
                                 );
@@ -2754,10 +2913,11 @@ impl Agent {
                             ) {
                                 Ok(reservation) => reservation,
                                 Err(error) => {
-                                    let result = self.emit_nested_end(
-                                        &parent["id"],
+                                    let result = self.finish_nested_call(
+                                        &parent_id,
                                         &name,
                                         &request.id,
+                                        record,
                                         Err(error),
                                         sink,
                                     );
@@ -2773,12 +2933,14 @@ impl Agent {
                         nested.insert(
                             index,
                             ParallelNestedTool {
-                                parent_index: request.parent_index,
+                                parent_id: parent_id.clone(),
                                 name: name.clone(),
                                 id: request.id,
                                 args: request.args,
                                 cancel: request.cancel,
                                 result_event,
+                                holds_queue: request.holds_queue || sequential,
+                                record,
                                 reply: request.reply,
                             },
                         );
@@ -2823,6 +2985,7 @@ impl Agent {
                         };
                         let sender = sender.clone();
                         let resize = self.settings.resize_images;
+                        let callable_tools = callable_tools.clone();
                         scope.spawn(move || {
                             let mut reservation = reservation;
                             if let Some(reservation) = &reservation {
@@ -2841,6 +3004,8 @@ impl Agent {
                                     &cancel,
                                     index,
                                     &sender,
+                                    &callable_tools,
+                                    true,
                                 )
                             } else {
                                 Self::run_parallel_builtin(
@@ -2865,25 +3030,102 @@ impl Agent {
                         });
                     }
                     ParallelExtensionMessage::Action(action, reply) => {
-                        let result = self
-                            .handle_extension_action(action, sink)
-                            .map_err(|error| error.to_string());
-                        let _ = reply.send(result);
+                        match action {
+                            crate::extensions::SessionAction::ExecuteTool {
+                                name,
+                                arguments,
+                                call_id,
+                                parent,
+                                request_id,
+                                cancel,
+                            } => {
+                                let _ = reply.send(Ok(Value::Null));
+                                // The tool call id is `<caller>/<n>`, counted per caller.
+                                let (id, record) = self.nested.start(
+                                    parent.as_str().unwrap_or_default(),
+                                    &name,
+                                    &arguments,
+                                );
+                                let id = Value::from(id);
+                                let function = callable_tools
+                                    .iter()
+                                    .find(|function| function["name"] == name.as_str())
+                                    .cloned()
+                                    .map_or_else(
+                                        || object! {name:name.clone()},
+                                        |mut function| {
+                                            function["name"] = name.clone().into();
+                                            function
+                                        },
+                                    );
+                                let tool_call = object! {type:"toolCall",id:id.clone(),name:name.clone(),arguments:arguments.clone()};
+                                let holds_queue = nested
+                                    .values()
+                                    .any(|child| child.id == parent && child.holds_queue);
+                                sender.send(ParallelExtensionMessage::RunNested(
+                                    NestedToolRequest {
+                                        parent_index: None,
+                                        parent_id: parent,
+                                        function,
+                                        id,
+                                        args: arguments,
+                                        cancel,
+                                        running: Vec::new(),
+                                        started: false,
+                                        holds_queue,
+                                        record,
+                                        reply: NestedReply::Extension(ExtensionNestedReply {
+                                            extensions: self.extensions.clone(),
+                                            request_id,
+                                            call_id,
+                                            tool_call,
+                                            finished: false,
+                                        }),
+                                    },
+                                ))?;
+                                continue;
+                            }
+                            crate::extensions::SessionAction::CancelNestedTool { call_id } => {
+                                let _ = reply.send(Ok(Value::Null));
+                                if let Some(child) = nested
+                                    .values()
+                                    .find(|child| child.reply.call_id() == Some(call_id.as_str()))
+                                {
+                                    child.cancel.abort();
+                                }
+                                if let Some(request) = deferred_sequential
+                                    .iter()
+                                    .find(|request| request.reply.call_id() == Some(call_id.as_str()))
+                                {
+                                    request.cancel.abort();
+                                }
+                                continue;
+                            }
+                            action => {
+                                let result = self
+                                    .handle_extension_action(action, sink)
+                                    .map_err(|error| error.to_string());
+                                let _ = reply.send(result);
+                                continue;
+                            }
+                        }
                     }
                     ParallelExtensionMessage::Update(index, mut event) => {
                         if let Some(child) = nested.get(&index) {
                             if event.has_key("partialResult") {
+                                let partial = event.remove("partialResult");
                                 let result = Self::emit_nested_update(
-                                    &jobs[child.parent_index].0["id"],
+                                    &child.parent_id,
                                     &child.name,
                                     &child.id,
                                     &child.args,
-                                    event.remove("partialResult"),
+                                    partial.clone(),
                                     sink,
                                 );
                                 if let Err(error) = result {
                                     failure.get_or_insert_with(|| error.to_string());
                                 }
+                                child.reply.update(partial);
                             } else if let Err(error) = sink.emit(event) {
                                 failure.get_or_insert_with(|| error.to_string());
                             }
@@ -2907,14 +3149,16 @@ impl Agent {
                         }
                     }
                     ParallelExtensionMessage::Done(index, result, ran) => {
-                        if !nested.contains_key(&index)
-                            && (nested.values().any(|child| child.parent_index == index)
+                        if !nested.contains_key(&index) {
+                            let parent_id = &jobs[index].0["id"];
+                            if nested.values().any(|child| child.parent_id == *parent_id)
                                 || deferred_sequential
                                     .iter()
-                                    .any(|request| request.parent_index == index))
-                        {
-                            deferred_done.insert(index, (result, ran));
-                            continue;
+                                    .any(|request| request.parent_id == *parent_id)
+                            {
+                                deferred_done.insert(index, (result, ran));
+                                continue;
+                            }
                         }
                         let (result_event, cancel) = if let Some(child) = nested.get_mut(&index) {
                             (child.result_event.take(), &child.cancel)
@@ -2970,10 +3214,11 @@ impl Agent {
                             if sequential_nested == Some(index) {
                                 sequential_nested = None;
                             }
-                            let result = self.emit_nested_end(
-                                &jobs[child.parent_index].0["id"],
+                            let result = self.finish_nested_call(
+                                &child.parent_id,
                                 &child.name,
                                 &child.id,
+                                child.record,
                                 result.map_err(Into::into),
                                 sink,
                             );
@@ -3027,6 +3272,7 @@ impl Agent {
         crate::file_mutation::reserve(&path).map(Some)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_parallel_extension(
         extensions: &crate::extensions::Extensions,
         name: &str,
@@ -3036,6 +3282,8 @@ impl Agent {
         cancel: &provider::Cancellation,
         index: usize,
         sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
+        callable_tools: &[Value],
+        validated: bool,
     ) -> Result<Value, Error> {
         extensions.call_with_validation(
             name,
@@ -3049,11 +3297,24 @@ impl Agent {
                     .map_err(Into::into)
             },
             &mut |action| {
+                // Nested calls are scheduled by the agent loop, which answers the
+                // extension itself once the nested tool finished.
+                if matches!(
+                    action,
+                    crate::extensions::SessionAction::ExecuteTool { .. }
+                        | crate::extensions::SessionAction::CancelNestedTool { .. }
+                ) {
+                    // Fire and forget: the agent answers the extension once the nested
+                    // tool finished, so the caller keeps running concurrently.
+                    let _ = sender.send(ParallelExtensionMessage::Action(action, no_reply()));
+                    return Ok(Value::Null);
+                }
                 let (reply, response) = std::sync::mpsc::sync_channel(1);
                 sender.send(ParallelExtensionMessage::Action(action, reply))?;
                 response.recv()?.map_err(Into::into)
             },
-            true,
+            validated,
+            callable_tools,
         )
     }
 
@@ -3187,6 +3448,34 @@ impl Agent {
         result
     }
 
+    /// Record the end of a nested call on the model-issued result and emit its end event.
+    fn finish_nested_call(
+        &mut self,
+        parent: &Value,
+        name: &str,
+        id: &Value,
+        record: Option<usize>,
+        result: Result<Value, Error>,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let (is_error, text, usage) = match &result {
+            Ok(payload) => (
+                payload["isError"] == true,
+                crate::nested_calls::result_text(payload),
+                payload["usage"].is_object().then(|| payload["usage"].clone()),
+            ),
+            Err(error) => (true, error.to_string(), None),
+        };
+        self.nested.finish(
+            id.as_str().unwrap_or_default(),
+            record,
+            is_error,
+            &text,
+            usage.as_ref(),
+        );
+        self.emit_nested_end(parent, name, id, result, sink)
+    }
+
     fn codemode_bindings(&self) -> crate::codemode::Bindings {
         let declared: std::collections::HashSet<&str> = self
             .definitions
@@ -3253,20 +3542,20 @@ impl Agent {
             return Ok(result);
         }
         if self.extensions.contains(name) {
-            let mut context = self.tool_context(sink)?;
-            if sink.fullscreen() && self.extension_commands().renders_tool(name) {
-                context["toolDisplay"] = crate::interactive::tool_display(self);
+            // Run through the batch so `ctx.executeTool()` calls are scheduled by the loop
+            // that owns the nested call bookkeeping.
+            let mut call = call.clone();
+            call["function"]["arguments"] = arguments.dump().into();
+            let calls = json::array![call];
+            let mut outcomes = self
+                .parallel_tool_batch(&calls, "", sink, true)?
+                .ok_or_else(|| format!("Tool {name} could not be scheduled"))?;
+            let (mut result, is_error) =
+                outcomes.pop().ok_or("Missing extension tool result")?;
+            if is_error {
+                result["isError"] = true.into();
             }
-            let extensions = self.extensions.clone();
-            return extensions.call(name, &call["id"], arguments.clone(), context, &sink.cancel, |mut event| {
-                if event.has_key("partialResult") {
-                    let mut update=object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:event.remove("partialResult")};
-                    if sink.fullscreen() && event["rendered"].is_object() { update["rendered"]=event.remove("rendered"); }
-                    sink.emit(update)
-                } else {
-                    sink.emit(event)
-                }
-            }, &mut |selection| self.handle_extension_action(selection, sink));
+            return Ok(result);
         }
         if self.extensions.registered.contains(name) {
             return Err(format!("Tool {name} not found").into());
@@ -4439,6 +4728,7 @@ impl Agent {
         }
         let will_retry = may_retry && !sink.cancel.aborted() && self.settings.retry.enabled.get();
         event["willRetry"] = will_retry.into();
+        self.nested.clear();
         sink.emit(event)?;
         Ok(will_retry)
     }
@@ -6431,6 +6721,17 @@ impl Agent {
                 result["toolCallId"] = call["id"].clone();
                 result["timestamp"] = session::millis().into();
                 result["isError"] = is_error.into();
+                // Nested calls a tool made are recorded on its result, and their usage
+                // rolls up into the result so totals include the nested work.
+                if let Some((calls, usage)) = self.nested.take(call["id"].as_str().unwrap_or_default())
+                {
+                    if let Some(calls) = calls {
+                        result["nestedCalls"] = calls;
+                    }
+                    if let Some(usage) = usage {
+                        result["usage"] = crate::nested_calls::combine_usage(&result["usage"], &usage);
+                    }
+                }
                 self.start_message(&result, sink)?;
                 self.end_message(&mut result, sink)?;
                 let tool = session_message::decode(&result)?.ok_or("Unknown tool result")?;

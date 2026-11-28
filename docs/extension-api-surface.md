@@ -175,6 +175,27 @@ packaged-layout comparison with a shared `PI_PACKAGE_DIR` matched Pi after
 normalizing the install path; the release archives must retain that layout.
 See [package-docs.md](package-docs.md).
 
+## Tool execution context: `ctx.tools` and `ctx.executeTool`
+
+A tool's fifth `execute` argument now carries the documented nested-call API.
+The fixture checks, for an extension tool called by the model:
+
+| Behavior | Pi 1.0.0 | Rust |
+| --- | --- | --- |
+| `ctx.tools` | Live tool objects of the extension host plus declarations of the built-in and MCP tools | Same names; extension tools are live host objects, built-in and MCP tools are declarations (`name`, `label`, `description`, `parameters`) without `execute` |
+| `ctx.executeTool(name, args, {signal, onUpdate})` | Runs the call through the tool pipeline; resolves `{toolCall, result, isError}` and never rejects for tool failures | Same outcome shape, validation, hooks, permissions and `tool_execution_start/update/end` events with `parentToolCallId` |
+| Call ids | `<caller>/<n>`, counted per caller, shared by calls of nested tools | Same, including a third level (`call_1/1/1`) |
+| `onUpdate` / progress | Partial results of the nested call | Same, including MCP progress notifications |
+| Cancellation | `options.signal` defaults to the calling tool's signal; a custom aborted signal is reported and cancelling later stops the call | Same |
+| Sequential tools | Nested calls of an `executionMode: "sequential"` tool wait for each other, and a call made by a tool that holds that queue runs immediately | Same |
+| Transcript | Nested results are not saved; the model-issued result carries `nestedCalls` (`id`, `name`, `status`, `arguments`, `durationMs`, `error`, `argumentsBytes`, `complete`) and the summed `usage` | Same, measured with `message_end` events |
+
+Known limits: `ctx.tools` exposes no `execute` for built-in and MCP tools, so a
+tool must call them through `ctx.executeTool`. The port has no session-wide
+sequential tool-execution mode, so only `executionMode: "sequential"` tools
+serialize nested calls. `ctx.tools` is snapshotted per request, so it does not
+reflect an extension that is activated or reloaded while a tool runs.
+
 ## Fixes made while comparing
 
 These were differences in the Rust host at the start of the lane and now match

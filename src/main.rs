@@ -41,6 +41,7 @@ mod mistral;
 mod model_call;
 mod model_config;
 mod model_scope;
+mod nested_calls;
 mod oauth_http;
 #[cfg(any(unix, windows))]
 mod openrouter_oauth;

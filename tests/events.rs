@@ -9626,3 +9626,412 @@ else:
     assert_ne!(id, long_id);
     assert!(id.starts_with("msg_"), "{id}");
 }
+
+fn nested_events(output: impl AsRef<[u8]>) -> Vec<JsonValue> {
+    std::str::from_utf8(output.as_ref())
+        .unwrap()
+        .lines()
+        .filter_map(|line| json::parse(line).ok())
+        .collect()
+}
+
+fn nested_tool_result_message(events: &[JsonValue]) -> &JsonValue {
+    &events
+        .iter()
+        .rfind(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .expect("tool result message")["message"]
+}
+
+fn nested_assistant_text(events: &[JsonValue]) -> String {
+    let message = &events
+        .iter()
+        .rfind(|event| {
+            event["type"] == "message_end" && event["message"]["role"] == "assistant"
+        })
+        .expect("assistant message")["message"];
+    message["content"]
+        .members()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+#[test]
+fn extension_tools_run_nested_builtin_calls_with_parent_events_and_records() {
+    let fixture = Fixture::new("nested-builtin", include_str!("fixtures/nested_tools.py"));
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("nested.ts"),
+        r#"import {Type} from "typebox";
+export default pi => {
+  pi.registerTool({name:"probe", label:"Probe", description:"Nested target", parameters:Type.Object({value:Type.String()}),
+    async execute(id,{value}) { return {content:[{type:"text",text:"probe:"+value}],details:{}}; }});
+  pi.registerTool({name:"outer", label:"Outer", description:"Calls other tools", parameters:Type.Object({}),
+    async execute(id, params, signal, update, ctx) {
+      const names = ctx.tools.map(tool => tool.name);
+      const bash = ctx.tools.find(tool => tool.name === "bash");
+      const probe = ctx.tools.find(tool => tool.name === "probe");
+      const updates = [];
+      const ran = await ctx.executeTool("bash", {command:"printf NESTED-OK"},
+        {signal, onUpdate: partial => updates.push((partial.content && partial.content[0] && partial.content[0].text) || "")});
+      const missing = await ctx.executeTool("missing_tool", {});
+      const failed = await ctx.executeTool("bash", {command:"exit 3"});
+      const probed = await ctx.executeTool("probe", {value:"x"});
+      return {content:[{type:"text",text:JSON.stringify({
+        hasBash: names.includes("bash"), hasProbe: names.includes("probe"),
+        bashParameters: !!(bash && bash.parameters), liveProbe: !!(probe && typeof probe.execute === "function"),
+        label: ran.result.content[0].text.trim(), id: ran.toolCall.id, kind: ran.toolCall.type, isError: ran.isError,
+        updates: updates.length,
+        missing: {isError: missing.isError, id: missing.toolCall.id, text: missing.result.content[0].text},
+        failed: failed.isError, probed: probed.result.content[0].text, probedError: probed.isError,
+      })}],details:{}};
+    }});
+}"#,
+    )
+    .unwrap();
+    let out = fixture
+        .command()
+        .args(["-e", "nested.ts"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = nested_events(&out.stdout);
+    let text = nested_assistant_text(&events);
+    let result = json::parse(text.strip_prefix("RESULT:").unwrap_or(&text)).unwrap();
+    assert_eq!(result["label"], "NESTED-OK");
+    assert_eq!(result["id"], "call_1/1");
+    assert_eq!(result["kind"], "toolCall");
+    assert_eq!(result["isError"], false);
+    assert_eq!(result["failed"], true);
+    assert_eq!(result["hasBash"], true);
+    assert_eq!(result["hasProbe"], true);
+    assert_eq!(result["bashParameters"], true);
+    assert_eq!(result["liveProbe"], true);
+    assert_eq!(result["missing"]["isError"], true);
+    assert_eq!(result["missing"]["id"], "call_1/2");
+    assert_eq!(result["missing"]["text"], "Tool missing_tool not found");
+    assert_eq!(result["probed"], "probe:x");
+    assert_eq!(result["probedError"], false);
+    assert!(result["updates"].as_u64().unwrap() >= 1, "{result}");
+
+    // Nested calls run through the tool pipeline and never enter the transcript.
+    let nested = || {
+        events
+            .iter()
+            .filter(|event| event["parentToolCallId"] == "call_1")
+    };
+    assert!(nested().any(|event| event["type"] == "tool_execution_start"
+        && event["toolCallId"] == "call_1/1"
+        && event["toolName"] == "bash"
+        && event["args"]["command"] == "printf NESTED-OK"));
+    assert!(nested().any(|event| event["type"] == "tool_execution_update"
+        && event["toolCallId"] == "call_1/1"));
+    assert!(nested().any(|event| event["type"] == "tool_execution_end"
+        && event["toolCallId"] == "call_1/1"
+        && event["result"]["content"][0]["text"].as_str().unwrap().trim() == "NESTED-OK"
+        && event["isError"] == false));
+    assert!(nested().any(|event| event["type"] == "tool_execution_end"
+        && event["toolCallId"] == "call_1/3"
+        && event["isError"] == true));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "message_start"
+                && event["message"]["role"] == "toolResult")
+            .count(),
+        1
+    );
+
+    let message = nested_tool_result_message(&events);
+    let calls = &message["nestedCalls"]["calls"];
+    assert_eq!(message["nestedCalls"]["complete"], true);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0]["id"], "call_1/1");
+    assert_eq!(calls[0]["name"], "bash");
+    assert_eq!(calls[0]["status"], "ok");
+    assert_eq!(calls[0]["arguments"]["command"], "printf NESTED-OK");
+    assert!(calls[0]["durationMs"].is_number());
+    assert_eq!(calls[1]["status"], "error");
+    assert_eq!(calls[1]["error"], "Tool missing_tool not found");
+    assert_eq!(calls[2]["status"], "error");
+    assert_eq!(calls[3]["status"], "ok");
+    assert_eq!(calls[3]["name"], "probe");
+}
+
+#[test]
+fn extension_tools_run_nested_extension_calls_and_honor_custom_signals() {
+    let fixture = Fixture::new("nested-extension", include_str!("fixtures/nested_tools.py"));
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("nested.ts"),
+        r#"import {Type} from "typebox";
+export default pi => {
+  pi.registerTool({name:"inner", label:"Inner", description:"Nested extension tool", executionMode:"sequential",
+    parameters:Type.Object({value:Type.String()}),
+    async execute(id,{value},signal,update,ctx) {
+      const bash = await ctx.executeTool("bash", {command:"echo INNER"});
+      return {content:[{type:"text",text:"inner:"+value+":"+bash.result.content[0].text.trim()+":"+bash.toolCall.id}],details:{}};
+    }});
+  pi.registerTool({name:"outer", label:"Outer", description:"Calls a nested extension tool", parameters:Type.Object({}),
+    async execute(id, params, signal, update, ctx) {
+      const inner = await ctx.executeTool("inner", {value:"x"});
+      const controller = new AbortController();
+      controller.abort();
+      const aborted = await ctx.executeTool("bash", {command:"echo SHOULD-NOT-RUN"}, {signal:controller.signal});
+      // Aborting a custom signal while the call runs cancels it.
+      const late = new AbortController();
+      setTimeout(() => late.abort(), 50);
+      const started = Date.now();
+      const slept = await ctx.executeTool("bash", {command:"sleep 5; echo LATE"}, {signal:late.signal});
+      return {content:[{type:"text",text:JSON.stringify({
+        inner: inner.result.content[0].text, innerId: inner.toolCall.id, innerError: inner.isError,
+        abortedError: aborted.isError, abortedText: aborted.result.content[0].text, abortedId: aborted.toolCall.id,
+        lateError: slept.isError, lateText: slept.result.content[0].text, lateId: slept.toolCall.id,
+        lateMs: Date.now() - started,
+      })}],details:{}};
+    }});
+}"#,
+    )
+    .unwrap();
+    let out = fixture
+        .command()
+        .args(["-e", "nested.ts"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = nested_events(&out.stdout);
+    let text = nested_assistant_text(&events);
+    let result = json::parse(text.strip_prefix("RESULT:").unwrap_or(&text)).unwrap();
+    assert_eq!(result["innerError"], false);
+    assert_eq!(result["inner"], "inner:x:INNER:call_1/1/1");
+    assert_eq!(result["abortedError"], true);
+    assert_eq!(result["abortedId"], "call_1/2");
+    assert!(!result["abortedText"].as_str().unwrap().contains("SHOULD-NOT-RUN"));
+    assert_eq!(result["lateError"], true);
+    assert_eq!(result["lateId"], "call_1/3");
+    assert!(!result["lateText"].as_str().unwrap().contains("LATE"));
+    assert!(
+        result["lateMs"].as_u64().unwrap() < 4000,
+        "cancelled nested call kept running: {result}"
+    );
+
+    // A nested call made by a nested extension tool extends the caller's scope.
+    assert!(
+        events.iter().any(|event| event["type"] == "tool_execution_start"
+            && event["toolCallId"] == "call_1/1/1"
+            && event["parentToolCallId"] == "call_1/1"
+            && event["toolName"] == "bash")
+    );
+    let message = nested_tool_result_message(&events);
+    let calls = &message["nestedCalls"]["calls"];
+    assert_eq!(message["nestedCalls"]["complete"], true);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0]["id"], "call_1/1");
+    assert_eq!(calls[0]["name"], "inner");
+    assert_eq!(calls[1]["id"], "call_1/1/1");
+    assert_eq!(calls[2]["id"], "call_1/2");
+    assert_eq!(calls[2]["status"], "error");
+    assert_eq!(calls[3]["id"], "call_1/3");
+    assert_eq!(calls[3]["status"], "error");
+}
+
+#[test]
+fn extension_tools_run_nested_mcp_calls_with_progress_and_validation() {
+    let fixture = Fixture::new("nested-mcp", include_str!("fixtures/nested_tools.py"));
+    fixture.enable_node();
+    let peer = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp_stdio.py");
+    fs::write(
+        fixture.0.join("mcp.json"),
+        json::object! {mcpServers:{fixture:{command:"python3",args:[peer],env:{MCP_FIXTURE_NAME:"read"},timeout:10,exposure:"direct"}}}
+            .dump(),
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("nested.ts"),
+        r#"import {Type} from "typebox";
+export default pi => {
+  pi.registerTool({name:"outer", label:"Outer", description:"Calls an MCP tool", parameters:Type.Object({}),
+    async execute(id, params, signal, update, ctx) {
+      const callable = ctx.tools.some(tool => tool.name === "mcp__fixture__read");
+      const updates = [];
+      const read = await ctx.executeTool("mcp__fixture__read", {count:2},
+        {signal, onUpdate: partial => updates.push(partial)});
+      const invalid = await ctx.executeTool("mcp__fixture__read", {count:"bad"});
+      return {content:[{type:"text",text:JSON.stringify({
+        callable, updates: updates.length,
+        text: read.result.content[0].text.trim(), id: read.toolCall.id, isError: read.isError,
+        invalid: {isError: invalid.isError, text: invalid.result.content[0].text, id: invalid.toolCall.id},
+      })}],details:{}};
+    }});
+}"#,
+    )
+    .unwrap();
+    let out = fixture
+        .command()
+        .args(["-e", "nested.ts"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = nested_events(&out.stdout);
+    let text = nested_assistant_text(&events);
+    let result = json::parse(text.strip_prefix("RESULT:").unwrap_or(&text)).unwrap();
+    assert_eq!(result["callable"], true);
+    assert_eq!(result["text"], "count=2");
+    assert_eq!(result["id"], "call_1/1");
+    assert_eq!(result["isError"], false);
+    assert!(result["updates"].as_u64().unwrap() >= 1, "{result}");
+    assert_eq!(result["invalid"]["isError"], true);
+    assert_eq!(result["invalid"]["id"], "call_1/2");
+    assert!(
+        result["invalid"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("count"),
+        "{result}"
+    );
+    assert!(events.iter().any(|event| event["type"] == "tool_execution_start"
+        && event["toolCallId"] == "call_1/1"
+        && event["parentToolCallId"] == "call_1"
+        && event["toolName"] == "mcp__fixture__read"));
+    assert!(events.iter().any(|event| event["type"] == "tool_execution_update"
+        && event["toolCallId"] == "call_1/1"
+        && event["parentToolCallId"] == "call_1"));
+    let message = nested_tool_result_message(&events);
+    let calls = &message["nestedCalls"]["calls"];
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["name"], "mcp__fixture__read");
+    assert_eq!(calls[0]["status"], "ok");
+    assert_eq!(calls[0]["arguments"]["count"], 2);
+    assert_eq!(calls[1]["status"], "error");
+}
+
+#[test]
+fn nested_sequential_tool_calls_serialize_without_deadlock() {
+    let fixture = Fixture::new("nested-sequential", include_str!("fixtures/nested_tools.py"));
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("nested.ts"),
+        r#"import {Type} from "typebox";
+import fs from "node:fs";
+export default pi => {
+  const mark = name => fs.appendFileSync("markers", name + "\n");
+  pi.registerTool({name:"fast", label:"Fast", description:"Fast sequential tool", executionMode:"sequential",
+    parameters:Type.Object({}),
+    async execute() {
+      mark("fast-start"); await new Promise(resolve => setTimeout(resolve, 20)); mark("fast-end");
+      return {content:[{type:"text",text:"fast"}],details:{}};
+    }});
+  pi.registerTool({name:"slow", label:"Slow", description:"Slow sequential tool", executionMode:"sequential",
+    parameters:Type.Object({nested:Type.Boolean()}),
+    async execute(id,{nested},signal,update,ctx) {
+      mark("slow-start");
+      let text = "slow";
+      // A call from a nested call that already holds the exclusive queue must not wait on it.
+      if (nested) text += ":" + (await ctx.executeTool("fast", {})).result.content[0].text;
+      await new Promise(resolve => setTimeout(resolve, 20));
+      mark("slow-end");
+      return {content:[{type:"text",text}],details:{}};
+    }});
+  pi.registerTool({name:"outer", label:"Outer", description:"Runs sequential nested calls", parameters:Type.Object({}),
+    async execute(id, params, signal, update, ctx) {
+      const [slow, fast] = await Promise.all([
+        ctx.executeTool("slow", {nested:false}), ctx.executeTool("fast", {})]);
+      const deep = await ctx.executeTool("slow", {nested:true});
+      return {content:[{type:"text",text:JSON.stringify({slow: slow.result.content[0].text,
+        fast: fast.result.content[0].text, deep: deep.result.content[0].text})}],details:{}};
+    }});
+}"#,
+    )
+    .unwrap();
+    let out = fixture
+        .command()
+        .args(["-e", "nested.ts"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = nested_events(&out.stdout);
+    let text = nested_assistant_text(&events);
+    let result = json::parse(text.strip_prefix("RESULT:").unwrap_or(&text)).unwrap();
+    assert_eq!(result["slow"], "slow");
+    assert_eq!(result["fast"], "fast");
+    assert_eq!(result["deep"], "slow:fast");
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("markers")).unwrap(),
+        "slow-start\nslow-end\nfast-start\nfast-end\n\
+         slow-start\nfast-start\nfast-end\nslow-end\n"
+    );
+    let message = nested_tool_result_message(&events);
+    let calls = &message["nestedCalls"]["calls"];
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0]["id"], "call_1/1");
+    assert_eq!(calls[1]["id"], "call_1/2");
+    assert_eq!(calls[2]["id"], "call_1/3");
+    assert_eq!(calls[2]["status"], "ok");
+    assert_eq!(calls[3]["id"], "call_1/3/1");
+}
+
+#[test]
+fn nested_calls_survive_the_sequential_dispatch_fallback() {
+    let fixture = Fixture::new("nested-fallback", include_str!("fixtures/nested_tools.py"));
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("nested.ts"),
+        r#"import {Type} from "typebox";
+export default pi => {
+  pi.registerTool({name:"outer", label:"Outer", description:"Sequential nested caller", executionMode:"sequential",
+    parameters:Type.Object({}),
+    async execute(id, params, signal, update, ctx) {
+      const ran = await ctx.executeTool("bash", {command:"echo FALLBACK"});
+      return {content:[{type:"text",text:"outer:"+ran.result.content[0].text.trim()+":"+ran.toolCall.id}],details:{}};
+    }});
+}"#,
+    )
+    .unwrap();
+    let mut command = fixture.command();
+    let out = command
+        .env("NESTED_EXTRA", "bash")
+        .args(["-e", "nested.ts"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = nested_events(&out.stdout);
+    // The batch cannot parallelize a sequential extension call, so the extension runs
+    // through the single-call fallback; nested calls and their record still reach it.
+    assert!(events.iter().any(|event| event["type"] == "tool_execution_start"
+        && event["toolCallId"] == "call_1/1"
+        && event["parentToolCallId"] == "call_1"
+        && event["toolName"] == "bash"));
+    let message = events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["message"]["role"] == "toolResult")
+        .map(|event| &event["message"])
+        .find(|message| message["toolCallId"] == "call_1")
+        .expect("outer tool result");
+    assert_eq!(message["content"][0]["text"], "outer:FALLBACK:call_1/1");
+    let calls = &message["nestedCalls"]["calls"];
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["status"], "ok");
+    assert_eq!(calls[0]["arguments"]["command"], "echo FALLBACK");
+    let text = nested_assistant_text(&events);
+    assert!(text.contains("outer:FALLBACK:call_1/1"), "{text}");
+}

@@ -341,6 +341,7 @@ pub struct Editor {
     footer: Option<crate::footer::Footer>,
     widgets: crate::editor_layout::Widgets,
     viewport: Option<crate::editor_viewport::Viewport>,
+    initial_viewport_draw: bool,
     scrollbar: crate::editor_viewport::Scrollbar,
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     history: std::collections::VecDeque<String>,
@@ -391,6 +392,7 @@ impl Editor {
             footer: None,
             widgets: Default::default(),
             viewport: None,
+            initial_viewport_draw: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             history: Default::default(),
@@ -704,6 +706,7 @@ impl Editor {
         } else {
             self.term.height.saturating_sub(1)
         };
+        self.initial_viewport_draw = self.term.is_fullscreen();
         self.viewport = Some(
             crate::editor_viewport::Viewport::new(
                 messages,
@@ -942,14 +945,16 @@ impl Editor {
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
         self.refresh_widgets();
         let text = format!("{before}{after}");
-        if self.term.is_fullscreen() && self.viewport.is_some() && self.turn.is_none() {
+        if std::mem::take(&mut self.initial_viewport_draw) {
             // The footer and extension widgets can change after the initial history draw.
             // Establish the actual viewport before accepting the first mouse event.
             let layout = crate::editor_layout::Layout::new(
                 &text, before.len(), self.layout_width(), &pastes,
             );
             let height = self.layout_viewport_height(layout.row_count());
-            if let Some(viewport) = &mut self.viewport {
+            if let Some(viewport) = &mut self.viewport
+                && viewport.height() != height
+            {
                 viewport.draw(self.term.width, height, None, &mut self.term.output)?;
             }
         }

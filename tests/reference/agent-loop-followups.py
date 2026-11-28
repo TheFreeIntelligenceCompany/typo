@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Agent-loop parity probes: multiple compaction follow-ups, input
-interception, hook errors, and cancellation before/during inference.
+interception, hook errors (including original-prompt failures before, during
+and after the winning turn), and cancellation before/during inference.
 
 Usage: python3 tests/reference/agent-loop-followups.py /path/to/pi target/debug/pi-port
 
@@ -31,10 +32,10 @@ export default function(pi) {
     if (INPUT_MODE === "handled") pi.on("input", e => e.text.includes("followup") ? { action: "handled" } : undefined);
     pi.on("before_agent_start", async event => {
         appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
-        if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         const barrier = event.prompt === DELAYED ? "release-hook" :
             DELAYED === "both" && ["followup one", "followup two"].includes(event.prompt) ? "release-" + event.prompt : undefined;
         if (barrier) while (!existsSync(barrier)) await new Promise(r => setTimeout(r, 10));
+        if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
         appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
     });
 }
@@ -112,11 +113,11 @@ def read_frames(stream):
     return receive, reader
 
 def run(binary, scenario, mode="rpc"):
-    multi = scenario.startswith("multi"); delayed = ORIGINAL if scenario.endswith("delay-original") else F1 if scenario.endswith("delay-followup") else "none"
+    multi = scenario.startswith("multi"); delayed = ORIGINAL if "delay-original" in scenario else F1 if "delay-followup" in scenario else "none"
     if scenario in ("multi-original-wins", "multi-original-held"):
         delayed = "both"
     input_mode = "transform" if scenario == "input-transform" else "handled" if scenario == "input-handled" else "pass" if scenario == "input-pass" else "none"
-    throw_for = F1 if scenario == "hook-error" else ""
+    throw_for = F1 if scenario == "hook-error" else ORIGINAL if "original-error" in scenario else ""
     requests = []
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
@@ -125,7 +126,7 @@ def run(binary, scenario, mode="rpc"):
         required_settlements = 3 if multi else 1 if input_mode == "handled" else 2
         hold_for_abort = scenario == "abort-inference"
         hold_for_multi = scenario in ("multi-held-delay-followup", "multi-original-held") and mode == "rpc"
-        hold_json = mode == "json" and scenario == "multi-held-delay-original"
+        hold_json = mode == "json" and scenario in ("multi-held-delay-original", "multi-held-delay-original-error")
         if not (hold_for_abort or hold_for_multi or hold_json):
             release_turn.set()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort or hold_json)) as server:
@@ -267,7 +268,9 @@ SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"
              ("multi-original-held", "rpc"), ("multi-original-wins", "rpc"), ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
              ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-settled-delay-original", "json"), ("multi-held-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
-             ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]
+             ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc"),
+             ("multi-original-error", "json"), ("multi-held-delay-original-error", "json"),
+             ("multi-settled-delay-original-error", "json")]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

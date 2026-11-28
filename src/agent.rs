@@ -5285,7 +5285,11 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         use std::sync::mpsc;
-        sink.print_run.reset();
+        // Claim this competing print invocation. The guard disarms it on every
+        // return path; watchers capture its epoch so a hook that outlives the
+        // run cannot publish into or abort a later invocation.
+        let invocation = crate::events::PrintRun::begin(&sink.print_run);
+        let epoch = invocation.epoch();
         let original_index = candidates.len();
         candidates.push(original);
         let commands = self.extension_commands().clone();
@@ -5340,24 +5344,35 @@ impl Agent {
             let state = sink.print_run.clone();
             let cancel = sink.cancel.clone();
             let watch = std::thread::spawn(move || {
-                let result = match outcome.recv() {
-                    Ok(result) => result,
-                    Err(_) => Err("Extension hook exited".to_owned()),
+                let result = loop {
+                    match outcome.recv_timeout(std::time::Duration::from_millis(50)) {
+                        Ok(result) => break result,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            break Err("Extension hook exited".to_owned());
+                        }
+                        // The invocation was disposed or replaced. Drop the
+                        // receiver rather than retaining this run's state for a
+                        // hook that may never complete.
+                        Err(mpsc::RecvTimeoutError::Timeout) if !state.current(epoch) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
                 };
-                *state.late.lock().unwrap() = Some(result);
-                // The original prompt's turn lifetime decides whether its hook
-                // starts a run or is rejected. If the winner is still running,
-                // the original cannot acquire the agent; dispose the run the
-                // way print mode does when the awaited prompt rejects.
-                if state.active.load(std::sync::atomic::Ordering::Acquire) {
-                    state
-                        .rejected
-                        .store(true, std::sync::atomic::Ordering::Release);
+                // Publishing the outcome and deciding whether it collides with
+                // the winner's lifetime happen in one critical section. The
+                // reader therefore observes a result only after this decision,
+                // and a stale invocation never aborts an unrelated run.
+                if state.complete(epoch, result) == crate::events::PrintCompletion::Rejected {
                     cancel.abort();
                 }
             });
             (input, service, watch)
         });
+        // From the moment a winner owns the turn, the original prompt can no
+        // longer acquire the agent. Arming here (rather than only when the
+        // provider call starts) closes the setup window in which a late
+        // original could otherwise be treated as a post-run prompt and start
+        // a second turn the winner had already displaced.
+        sink.print_run.start();
         self.print_followups.extend(hooks.into_iter().flatten());
         if original_collided {
             self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
@@ -5375,19 +5390,19 @@ impl Agent {
         let result = self.finish_user_prompt(prompt, &before, sink);
         sink.print_preflight_collisions = 0;
         sink.print_run.finish();
-        if sink
-            .print_run
-            .rejected
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if sink.print_run.rejected() {
             if let Some((_, service, watch)) = late_original {
+                // The rejection was published together with the outcome, so the
+                // hook thread has already stopped producing service requests.
+                // Drain the ones it published before returning and join it; the
+                // join cannot wait on a decision it already made.
                 while let Ok(request) = service.try_recv() {
                     self.service_hook_request(request, sink)?;
                 }
                 let _ = watch.join();
                 // A hook that failed before the rejected run never reached
                 // agent.prompt, so it has no settlement of its own.
-                if let Some(Err(error)) = sink.print_run.late.lock().unwrap().take() {
+                if let Some(Err(error)) = sink.print_run.take_late() {
                     return Err(error.into());
                 }
             }
@@ -5413,7 +5428,7 @@ impl Agent {
         sink: &Events,
     ) -> Result<Value, Error> {
         loop {
-            if let Some(result) = sink.print_run.late.lock().unwrap().take() {
+            if let Some(result) = sink.print_run.take_late() {
                 self.drain_hook_service(service, sink)?;
                 return result.map_err(Into::into);
             }
@@ -6423,11 +6438,7 @@ impl Agent {
             }
             result = self.run_turns(None, before_start, sink, pending);
         }
-        if sink
-            .print_run
-            .rejected
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if sink.print_run.rejected() {
             return result;
         }
         self.sync_rpc_selection();
@@ -6659,9 +6670,7 @@ impl Agent {
         } else {
             None
         };
-        sink.print_run
-            .active
-            .store(true, std::sync::atomic::Ordering::Release);
+        sink.print_run.start();
         self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
         let collisions = std::mem::take(&mut sink.print_preflight_collisions);
         for _ in 0..collisions {
@@ -6841,11 +6850,7 @@ impl Agent {
                     )
                 })
             };
-            if sink
-                .print_run
-                .rejected
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
+            if sink.print_run.rejected() {
                 // Print mode disposes the run when its awaited prompt rejects;
                 // the aborted assistant attempt is not persisted or announced.
                 return Err(PROMPT_IN_PROGRESS.into());

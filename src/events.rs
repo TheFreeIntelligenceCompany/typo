@@ -115,24 +115,125 @@ impl Drop for ProgressIndicator {
 /// Lifetime of the inference a print session's original prompt is awaiting.
 /// A competing hook that completes while this is active is rejected instead
 /// of starting another turn, even when the provider transport is blocked.
+///
+/// The lifetime and the competing hook's outcome share one lock: a watcher
+/// publishes its result and decides collision in the same critical section, so
+/// the reader can never observe the result before the decision. Each competing
+/// print invocation claims a new epoch, and the invocation guard disarms it on
+/// drop, so a hook that outlives its run cannot reject a later prompt.
 #[derive(Default)]
 pub(crate) struct PrintRun {
-    pub(crate) active: std::sync::atomic::AtomicBool,
-    pub(crate) rejected: std::sync::atomic::AtomicBool,
-    pub(crate) late: Mutex<Option<Result<Value, String>>>,
+    state: Mutex<PrintRunState>,
+}
+
+#[derive(Default)]
+struct PrintRunState {
+    epoch: u64,
+    armed: bool,
+    active: bool,
+    rejected: bool,
+    late: Option<Result<Value, String>>,
+}
+
+/// What a competing hook's completion means for the invocation it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrintCompletion {
+    /// The hook completed while the winning inference still owned the agent.
+    Rejected,
+    /// The hook completed after the winning inference finished; it runs next.
+    Deferred,
+    /// The invocation already ended, so this completion must not affect it.
+    Stale,
 }
 
 impl PrintRun {
-    pub(crate) fn reset(&self) {
-        self.active
-            .store(false, std::sync::atomic::Ordering::Release);
-        self.rejected
-            .store(false, std::sync::atomic::Ordering::Release);
-        self.late.lock().unwrap().take();
+    /// Claim a fresh print invocation. Watchers from earlier invocations are
+    /// stale from this point on and cannot publish or abort anything. The
+    /// guard disarms the invocation on every return path, including early
+    /// errors, so a hook that outlives its run cannot reject a later prompt.
+    pub(crate) fn begin(run: &Arc<PrintRun>) -> PrintRunGuard {
+        let epoch = begin_run(run);
+        PrintRunGuard {
+            run: run.clone(),
+            epoch,
+        }
+    }
+    /// Mark the winning inference's lifetime. Unarmed runs (JSON without a
+    /// competing hook, RPC and interactive) keep no lifetime state at all.
+    pub(crate) fn start(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.armed {
+            state.active = true;
+        }
     }
     pub(crate) fn finish(&self) {
-        self.active
-            .store(false, std::sync::atomic::Ordering::Release);
+        self.state.lock().unwrap().active = false;
+    }
+    pub(crate) fn rejected(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.armed && state.rejected
+    }
+    /// Publish a hook outcome and atomically decide whether it collides with
+    /// the winning run. The reader takes the same outcome only after this.
+    pub(crate) fn complete(&self, epoch: u64, outcome: Result<Value, String>) -> PrintCompletion {
+        let mut state = self.state.lock().unwrap();
+        if !state.armed || state.epoch != epoch {
+            return PrintCompletion::Stale;
+        }
+        state.late = Some(outcome);
+        if state.active {
+            state.rejected = true;
+            PrintCompletion::Rejected
+        } else {
+            PrintCompletion::Deferred
+        }
+    }
+    pub(crate) fn take_late(&self) -> Option<Result<Value, String>> {
+        self.state.lock().unwrap().late.take()
+    }
+    /// Whether `epoch` is still the armed invocation. A watcher uses this to
+    /// stop waiting for a hook once its run has been disposed or replaced.
+    pub(crate) fn current(&self, epoch: u64) -> bool {
+        let state = self.state.lock().unwrap();
+        state.armed && state.epoch == epoch
+    }
+    fn end(&self, epoch: u64) {
+        let mut state = self.state.lock().unwrap();
+        if state.epoch != epoch {
+            return;
+        }
+        state.armed = false;
+        state.active = false;
+        state.rejected = false;
+        state.late = None;
+    }
+}
+
+fn begin_run(run: &PrintRun) -> u64 {
+    let mut state = run.state.lock().unwrap();
+    state.epoch += 1;
+    state.armed = true;
+    state.active = false;
+    state.rejected = false;
+    state.late = None;
+    state.epoch
+}
+
+/// Disarms a print invocation on every return path, including early errors.
+pub(crate) struct PrintRunGuard {
+    run: Arc<PrintRun>,
+    epoch: u64,
+}
+
+impl PrintRunGuard {
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+}
+
+impl Drop for PrintRunGuard {
+    fn drop(&mut self) {
+        self.run.end(self.epoch);
     }
 }
 
@@ -685,5 +786,87 @@ impl Events {
 
     pub fn turn_end(&self, msg: &Value, results: Value) -> Result<(), Error> {
         self.emit(object! {"type":"turn_end",message:msg.clone(),toolResults:results})
+    }
+}
+
+#[cfg(test)]
+mod print_run_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn outcome(text: &str) -> Result<Value, String> {
+        Ok(Value::String(text.to_owned()))
+    }
+
+    #[test]
+    fn print_run_decision_is_atomic_with_the_active_lifetime() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        assert_eq!(
+            run.complete(epoch, outcome("during")),
+            PrintCompletion::Rejected
+        );
+        assert!(run.rejected());
+        // The same critical section that rejected the hook also published the
+        // outcome the main thread reads when it reports the hook's error.
+        assert!(matches!(run.take_late(), Some(Ok(value)) if value.as_str() == Some("during")));
+        run.finish();
+        assert!(run.rejected());
+    }
+
+    #[test]
+    fn print_run_defers_only_after_the_winner_finished() {
+        let run = Arc::new(PrintRun::default());
+        let invocation = PrintRun::begin(&run);
+        let epoch = invocation.epoch();
+        run.start();
+        run.finish();
+        assert_eq!(
+            run.complete(epoch, outcome("after")),
+            PrintCompletion::Deferred
+        );
+        assert!(!run.rejected());
+        assert!(matches!(run.take_late(), Some(Ok(value)) if value.as_str() == Some("after")));
+    }
+
+    #[test]
+    fn stale_print_completion_cannot_reject_a_later_invocation() {
+        let run = Arc::new(PrintRun::default());
+        let first = PrintRun::begin(&run);
+        let stale_epoch = first.epoch();
+        let second = PrintRun::begin(&run);
+        let current_epoch = second.epoch();
+        assert_ne!(stale_epoch, current_epoch);
+        // The old guard's drop must not disarm the invocation that replaced it.
+        drop(first);
+        assert!(!run.current(stale_epoch));
+        assert!(run.current(current_epoch));
+        run.start();
+        assert_eq!(
+            run.complete(stale_epoch, outcome("stale")),
+            PrintCompletion::Stale
+        );
+        assert!(!run.rejected());
+        assert!(run.take_late().is_none());
+        assert_eq!(
+            run.complete(current_epoch, outcome("current")),
+            PrintCompletion::Rejected
+        );
+        assert!(run.rejected());
+    }
+
+    #[test]
+    fn unarmed_print_run_keeps_no_lifetime_state() {
+        let run = Arc::new(PrintRun::default());
+        run.start();
+        run.finish();
+        assert_eq!(
+            run.complete(0, outcome("unarmed")),
+            PrintCompletion::Stale
+        );
+        assert!(!run.rejected());
+        assert!(run.take_late().is_none());
     }
 }

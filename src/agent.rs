@@ -192,8 +192,10 @@ fn nested_outcome(tool_call: &Value, result: Result<Value, String>) -> Value {
 
 enum ParallelExtensionMessage {
     Update(usize, Value),
+    Entered(usize),
     Event(Value),
     Action(
+        usize,
         crate::extensions::SessionAction,
         std::sync::mpsc::SyncSender<Result<Value, String>>,
     ),
@@ -2787,6 +2789,20 @@ impl Agent {
             let mut deferred_sequential = std::collections::VecDeque::<NestedToolRequest>::new();
             let mut deferred_done =
                 std::collections::HashMap::<usize, (Result<Value, String>, bool)>::new();
+            // Pi's parallel batch invokes each tool entry in call order. Every entry's
+            // synchronous prefix runs before the event loop handles any async continuation,
+            // so buffer async work that finishes while extension entries are starting.
+            // Extension progress frames are collected separately and emitted ahead of
+            // that buffer once every entry has started.
+            let mut deferred_messages =
+                std::collections::VecDeque::<ParallelExtensionMessage>::new();
+            let mut pending_entries = Vec::<usize>::new();
+            // Extension workers start on their own threads, but the host must receive
+            // their requests in call order: Pi invokes each entry before the next one
+            // starts, so an earlier entry's synchronous progress has to stay ahead of a
+            // later entry's. Chain the workers with a one-shot permit released once the
+            // previous entry has been acknowledged (or has failed before entering).
+            let mut entry_gate: Option<std::sync::mpsc::Receiver<()>> = None;
             for (index, ((call, name, original_args, kind), reservation)) in
                 jobs.iter().zip(reservations.into_iter()).enumerate()
             {
@@ -2912,7 +2928,20 @@ impl Agent {
                 } else {
                     model.clone()
                 };
+                let previous_entry = if *kind == ParallelToolKind::Extension {
+                    pending_entries.push(index);
+                    let gate = std::sync::mpsc::sync_channel::<()>(1);
+                    let previous = entry_gate.replace(gate.1);
+                    Some((previous, gate.0))
+                } else {
+                    None
+                };
                 scope.spawn(move || {
+                    if let Some((previous, _)) = &previous_entry {
+                        if let Some(previous) = previous {
+                            let _ = previous.recv();
+                        }
+                    }
                     // Notify the dispatcher before the next mutation of this file may finish.
                     if let Some(reservation) = &reservation {
                         reservation.wait();
@@ -2921,7 +2950,19 @@ impl Agent {
                     let result = if !ran {
                         Err("Operation aborted".into())
                     } else if *kind == ParallelToolKind::Extension {
-                        Self::run_parallel_extension(
+                        let entered_sender = sender.clone();
+                        let release_entry = previous_entry
+                            .as_ref()
+                            .map(|(_, release)| release.clone());
+                        let mut entered = move || {
+                            // Queue the acknowledgement before admitting the next
+                            // worker, so its updates cannot overtake this entry's.
+                            let _ = entered_sender.send(ParallelExtensionMessage::Entered(index));
+                            if let Some(release) = &release_entry {
+                                let _ = release.try_send(());
+                            }
+                        };
+                        let result = Self::run_parallel_extension(
                             &extensions,
                             name,
                             &call["id"],
@@ -2932,7 +2973,15 @@ impl Agent {
                             &sender,
                             &callable_tools,
                             !already_started || has_hooks,
-                        )
+                            Some(&mut entered),
+                        );
+                        // A call that failed before entering never released the next
+                        // worker; releasing twice is harmless because the permit has a
+                        // capacity of one.
+                        if let Some((_, release)) = &previous_entry {
+                            let _ = release.try_send(());
+                        }
+                        result
                     } else {
                         Self::run_parallel_builtin(
                             name,
@@ -2955,12 +3004,108 @@ impl Agent {
                     drop(reservation);
                 });
             }
+            if !pending_entries.is_empty() {
+                let mut synchronous_updates = Vec::<ParallelExtensionMessage>::new();
+                let mut synchronous_actions = Vec::<ParallelExtensionMessage>::new();
+                while !pending_entries.is_empty() {
+                    let message = receiver.recv()?;
+                    // Pull completed MCP work ahead of the message we just received, so
+                    // deferred async events keep their real order.
+                    while let Some(active) = mcp.as_mut() {
+                        match self.mcp.next_server_batch_event(
+                            active,
+                            &sink.cancel,
+                            std::time::Duration::ZERO,
+                        ) {
+                            Some(crate::mcp::BatchEvent::Progress(index, partial)) => {
+                                deferred_messages.push_back(ParallelExtensionMessage::Update(
+                                    index,
+                                    object! {partialResult:partial},
+                                ));
+                            }
+                            Some(crate::mcp::BatchEvent::Completed(index, result)) => {
+                                deferred_messages.push_back(ParallelExtensionMessage::Done(
+                                    index, result, true,
+                                ));
+                            }
+                            Some(crate::mcp::BatchEvent::Waiting) => break,
+                            None => {
+                                mcp = None;
+                                break;
+                            }
+                        }
+                    }
+                    match message {
+                        ParallelExtensionMessage::Update(index, event)
+                            if pending_entries.contains(&index) =>
+                        {
+                            // The host writes progress before the entry acknowledgement,
+                            // so this update belongs to the entry's synchronous prefix.
+                            synchronous_updates
+                                .push(ParallelExtensionMessage::Update(index, event));
+                        }
+                        ParallelExtensionMessage::Entered(index) => {
+                            pending_entries.retain(|pending| *pending != index);
+                        }
+                        ParallelExtensionMessage::Done(index, result, ran)
+                            if pending_entries.contains(&index) =>
+                        {
+                            // A call that failed before entering (validation, cancellation)
+                            // still releases the dispatcher.
+                            pending_entries.retain(|pending| *pending != index);
+                            deferred_messages.push_back(ParallelExtensionMessage::Done(
+                                index, result, ran,
+                            ));
+                        }
+                        ParallelExtensionMessage::Action(index, action, reply)
+                            if pending_entries.contains(&index)
+                                && matches!(
+                                    action,
+                                    crate::extensions::SessionAction::ExecuteTool { .. }
+                                        | crate::extensions::SessionAction::CancelNestedTool { .. }
+                                ) =>
+                        {
+                            // A nested call made by the entry's synchronous prefix is
+                            // dispatched right after the entries, before async siblings.
+                            synchronous_actions.push(ParallelExtensionMessage::Action(
+                                index, action, reply,
+                            ));
+                        }
+                        ParallelExtensionMessage::Action(index, action, reply) => match action {
+                            crate::extensions::SessionAction::ExecuteTool { .. }
+                            | crate::extensions::SessionAction::CancelNestedTool { .. } => {
+                                deferred_messages.push_back(ParallelExtensionMessage::Action(
+                                    index, action, reply,
+                                ));
+                            }
+                            action => {
+                                // Session operations inside a tool block until answered;
+                                // service them so the extension cannot deadlock here.
+                                let result = self
+                                    .handle_extension_action(action, sink)
+                                    .map_err(|error| error.to_string());
+                                let _ = reply.send(result);
+                            }
+                        },
+                        message => deferred_messages.push_back(message),
+                    }
+                }
+                // Pi runs every entry's synchronous prefix before dispatching work that
+                // the entries requested, so entry updates precede entry nested calls.
+                for message in synchronous_actions.into_iter().rev() {
+                    deferred_messages.push_front(message);
+                }
+                for message in synchronous_updates.into_iter().rev() {
+                    deferred_messages.push_front(message);
+                }
+            }
             let mut completed = ordered.iter().filter(|result| result.is_some()).count();
             let mut failure: Option<String> = None;
             while completed < jobs.len()
                 || !nested.is_empty()
                 || !deferred_sequential.is_empty()
                 || !deferred_done.is_empty()
+                || !deferred_messages.is_empty()
             {
                 let drained_parent = deferred_done
                     .keys()
@@ -2973,7 +3118,9 @@ impl Agent {
                     })
                     .min()
                     .copied();
-                let message = if let Some(parent) = drained_parent {
+                let message = if let Some(message) = deferred_messages.pop_front() {
+                    message
+                } else if let Some(parent) = drained_parent {
                     let (result, ran) = deferred_done.remove(&parent).unwrap();
                     ParallelExtensionMessage::Done(parent, result, ran)
                 } else if sequential_nested.is_none()
@@ -2984,7 +3131,11 @@ impl Agent {
                     match receiver.try_recv() {
                         Ok(message) => message,
                         Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            match self.mcp.next_server_batch_event(active, &sink.cancel) {
+                            match self.mcp.next_server_batch_event(
+                                active,
+                                &sink.cancel,
+                                std::time::Duration::from_millis(5),
+                            ) {
                                 Some(crate::mcp::BatchEvent::Progress(index, partial)) => {
                                     ParallelExtensionMessage::Update(
                                         index,
@@ -3019,6 +3170,7 @@ impl Agent {
                 };
                 match message {
                     ParallelExtensionMessage::CodeModeDone(_, _) => unreachable!(),
+                    ParallelExtensionMessage::Entered(_) => continue,
                     ParallelExtensionMessage::RunNested(mut request) => {
                         let parent_id = request.parent_id.clone();
                         let Some(name) = request.function["name"].as_str() else {
@@ -3152,6 +3304,25 @@ impl Agent {
                         } else {
                             None
                         };
+                        // Pi emits a streaming shell start update as part of the nested
+                        // call's synchronous dispatch. Deliver it before the worker starts
+                        // so it stays ahead of sibling MCP progress, just as the nested
+                        // `tool_execution_start` does.
+                        let report_shell_start = is_builtin
+                            && matches!(name.as_str(), "bash" | "powershell")
+                            && matches!(&request.reply, NestedReply::Extension(_));
+                        if report_shell_start {
+                            let start = object! {content:[]};
+                            Self::emit_nested_update(
+                                &parent_id,
+                                &name,
+                                &request.id,
+                                &request.args,
+                                start.clone(),
+                                sink,
+                            )?;
+                            request.reply.update(start);
+                        }
                         nested.insert(
                             index,
                             ParallelNestedTool {
@@ -3228,6 +3399,7 @@ impl Agent {
                                     &sender,
                                     &callable_tools,
                                     true,
+                                    None,
                                 )
                             } else {
                                 Self::run_parallel_builtin(
@@ -3239,7 +3411,7 @@ impl Agent {
                                     &shell,
                                     index,
                                     &sender,
-                                    true,
+                                    !report_shell_start,
                                     reservation.as_ref(),
                                 )
                             };
@@ -3251,7 +3423,7 @@ impl Agent {
                             drop(reservation);
                         });
                     }
-                    ParallelExtensionMessage::Action(action, reply) => {
+                    ParallelExtensionMessage::Action(_, action, reply) => {
                         match action {
                             crate::extensions::SessionAction::ExecuteTool {
                                 name,
@@ -3284,7 +3456,7 @@ impl Agent {
                                 let holds_queue = nested
                                     .values()
                                     .any(|child| child.id == parent && child.holds_queue);
-                                sender.send(ParallelExtensionMessage::RunNested(
+                                deferred_messages.push_front(ParallelExtensionMessage::RunNested(
                                     NestedToolRequest {
                                         parent_index: None,
                                         parent_id: parent,
@@ -3304,7 +3476,7 @@ impl Agent {
                                             finished: false,
                                         }),
                                     },
-                                ))?;
+                                ));
                                 continue;
                             }
                             crate::extensions::SessionAction::CancelNestedTool { call_id } => {
@@ -3411,7 +3583,7 @@ impl Agent {
                                                 std::sync::mpsc::sync_channel(1);
                                             sender
                                                 .send(ParallelExtensionMessage::Action(
-                                                    action, reply,
+                                                    index, action, reply,
                                                 ))
                                                 .map_err(|_| "Agent output closed")?;
                                             response.recv()?.map_err(Into::into)
@@ -3506,7 +3678,10 @@ impl Agent {
         sender: &std::sync::mpsc::Sender<ParallelExtensionMessage>,
         callable_tools: &[Value],
         validated: bool,
+        entered: Option<&mut dyn FnMut()>,
     ) -> Result<Value, Error> {
+        let mut ignore = || {};
+        let entered = entered.unwrap_or(&mut ignore);
         extensions.call_with_validation(
             name,
             id,
@@ -3518,6 +3693,7 @@ impl Agent {
                     .send(ParallelExtensionMessage::Update(index, event))
                     .map_err(Into::into)
             },
+            entered,
             &mut |action| {
                 // Nested calls are scheduled by the agent loop, which answers the
                 // extension itself once the nested tool finished.
@@ -3528,11 +3704,13 @@ impl Agent {
                 ) {
                     // Fire and forget: the agent answers the extension once the nested
                     // tool finished, so the caller keeps running concurrently.
-                    let _ = sender.send(ParallelExtensionMessage::Action(action, no_reply()));
+                    let _ = sender.send(ParallelExtensionMessage::Action(
+                        index, action, no_reply(),
+                    ));
                     return Ok(Value::Null);
                 }
                 let (reply, response) = std::sync::mpsc::sync_channel(1);
-                sender.send(ParallelExtensionMessage::Action(action, reply))?;
+                sender.send(ParallelExtensionMessage::Action(index, action, reply))?;
                 response.recv()?.map_err(Into::into)
             },
             validated,
@@ -3861,8 +4039,9 @@ impl Agent {
                     ParallelExtensionMessage::Done(_, result, _) => {
                         return result.map_err(Into::into);
                     }
-                    ParallelExtensionMessage::Action(_, _)
+                    ParallelExtensionMessage::Action(_, _, _)
                     | ParallelExtensionMessage::Event(_)
+                    | ParallelExtensionMessage::Entered(_)
                     | ParallelExtensionMessage::RunNested(_)
                     | ParallelExtensionMessage::CodeModeDone(_, _) => {
                         unreachable!()

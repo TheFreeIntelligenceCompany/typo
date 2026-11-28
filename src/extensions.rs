@@ -1619,7 +1619,7 @@ eval(source.toString('utf8'));"#,
         cancel: &Cancellation,
         update: impl FnMut(Value) -> Result<(), Error>,
     ) -> Result<Value, Error> {
-        self.request_with_session_actions(message, cancel, update, None)
+        self.request_with_session_actions(message, cancel, update, None, None)
     }
 
     fn request_with_session_actions(
@@ -1628,16 +1628,28 @@ eval(source.toString('utf8'));"#,
         cancel: &Cancellation,
         update: impl FnMut(Value) -> Result<(), Error>,
         select_session: Option<&mut HandleSessionAction<'_>>,
+        entered: Option<&mut dyn FnMut()>,
     ) -> Result<Value, Error> {
-        self.request_with_preflight(message, cancel, update, select_session, None, None, None)
+        self.request_with_preflight(
+            message,
+            cancel,
+            update,
+            select_session,
+            entered,
+            None,
+            None,
+            None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn request_with_preflight(
         &self,
         mut message: Value,
         cancel: &Cancellation,
         mut update: impl FnMut(Value) -> Result<(), Error>,
         mut select_session: Option<&mut HandleSessionAction<'_>>,
+        mut entered: Option<&mut dyn FnMut()>,
         preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
         sent: Option<mpsc::Sender<()>>,
         ordered_hook: Option<OrderedHookCompletion>,
@@ -1939,6 +1951,12 @@ eval(source.toString('utf8'));"#,
                                         request,
                                     )?);
                                 }
+                            }
+                            continue;
+                        }
+                        if reply["entered"] == true {
+                            if let Some(entered) = &mut entered {
+                                entered();
                             }
                             continue;
                         }
@@ -2263,6 +2281,7 @@ impl Commands {
                 cancel,
                 update,
                 Some(select_session),
+                None,
             )?;
         Ok(())
     }
@@ -2287,6 +2306,7 @@ impl Commands {
                 &sink.cancel,
                 |event| sink.emit(event),
                 Some(select_session),
+                None,
             )?;
         Ok(())
     }
@@ -2306,6 +2326,7 @@ impl Commands {
                 cancel,
                 update,
                 Some(select_session),
+                None,
             )
     }
     pub fn lifecycle(
@@ -2373,6 +2394,7 @@ impl Commands {
                 cancel,
                 update,
                 Some(select_session),
+                None,
                 preflight,
                 sent,
                 ordered_hook,
@@ -3004,6 +3026,7 @@ impl Extensions {
                 cancel,
                 update,
                 Some(select_session),
+                None,
             )
     }
     pub(crate) fn emit_parallel(
@@ -3023,6 +3046,7 @@ impl Extensions {
                 cancel,
                 update,
                 Some(select_session),
+                None,
                 None,
                 Some(sent),
                 None,
@@ -3146,6 +3170,7 @@ impl Extensions {
         context: Value,
         cancel: &Cancellation,
         update: impl FnMut(Value) -> Result<(), Error>,
+        entered: &mut dyn FnMut(),
         select_session: &mut HandleSessionAction<'_>,
         validated: bool,
         callable_tools: &[Value],
@@ -3156,6 +3181,7 @@ impl Extensions {
             cancel,
             update,
             Some(select_session),
+            Some(entered),
         )
     }
     /// Resolve a `ctx.executeTool()` call the agent ran for this extension request.

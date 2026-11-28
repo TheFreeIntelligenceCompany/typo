@@ -10,6 +10,10 @@ Nine independent CLI comparisons matched for provider/model diagnostics, restore
 
 The native Linux clipboard comparison ran with Xvfb and Weston on Linux ARM64. All 16 original Pi test bodies passed. The Rust acceptance run passed 15 tests, including rejection of a 50 MiB plus one byte X11 selection and successful reads from the next owner. One subprocess entry point was invoked by the parent test. The pinned ledger does not yet include this clipboard suite. [Native acceptance tests](tests/clipboard_native_linux.rs)
 
+RPC now accepts a normal prompt during an extension branch summary. A release gate holds each model request independently. Both completion orders matched Pi at `c3261fb`, including streaming flags, projected messages and saved parent links. All 11 command scenarios matched and all 169 Rust RPC tests passed. The timing of the extension's `session_tree` notification and history seen by turns it triggers remain open. [RPC evidence](docs/rpc-summary-first-navigation.md)
+
+The full runs exposed two regressions during integration. Non-streaming model registry calls now preserve Pi's original cancellation diagnostic. The focused registry test and all 41 provider abort scenarios passed after the fix. The viewport fixture now supplies the saved model so an unavailable-model warning does not displace its first transcript row. The focused viewport fixture passed. The combined native reruns are on `3969375`.
+
 ## November 28 provider and dogfood checks
 
 The ledger through `2e56285` covers 2,572 of 5,044 pinned literal cases, with 2,472 still open. The Codex WebSocket comparison runs the original Vitest suite, mapped native tests and the public extension-host counters. The upstream connection-age case and the native regression advance the clock by 56 minutes. The ordinary extension-host checks use a real clock. [Case ledger](docs/upstream-case-reconciliation.md) · [Codex comparison](tests/reference/codex-websocket-debug-loopback.py)

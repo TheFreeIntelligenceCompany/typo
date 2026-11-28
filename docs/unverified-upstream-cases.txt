@@ -2015,31 +2015,13 @@ packages/ai/test/openai-codex-oauth.test.ts:367 :: treats OpenAI Codex device au
 packages/ai/test/openai-codex-oauth.test.ts:429 :: includes the response body in OpenAI Codex device auth poll failures
 packages/ai/test/openai-codex-oauth.test.ts:457 :: does not write token refresh failures to stderr
 packages/ai/test/openai-codex-oauth.test.ts:488 :: falls back to the pasted redirect URL when the fixed callback port is taken
-packages/ai/test/openai-codex-stream.test.ts:101 :: streams SSE responses and forwards raw provider events
-packages/ai/test/openai-codex-stream.test.ts:231 :: processes a terminal SSE event without a trailing blank line
-packages/ai/test/openai-codex-stream.test.ts:261 :: completes after response.completed even when the SSE body stays open
-packages/ai/test/openai-codex-stream.test.ts:322 :: maps response.incomplete to stopReason length even when the SSE body stays open
-packages/ai/test/openai-codex-stream.test.ts:382 :: aborts SSE fetch after the configured HTTP timeout when response headers do not arrive
-packages/ai/test/openai-codex-stream.test.ts:438 :: aborts SSE body reads after response headers arrive
-packages/ai/test/openai-codex-stream.test.ts:546 :: sets session-id/x-client-request-id headers and prompt_cache_key when sessionId is provided
-packages/ai/test/openai-codex-stream.test.ts:651 :: omits SSE cache affinity when cacheRetention is none
-packages/ai/test/openai-codex-stream.test.ts:702 :: clamps prompt_cache_key to OpenAI's 64-character limit
-packages/ai/test/openai-codex-stream.test.ts:752 :: clamps Codex session-id header to 64 characters
-packages/ai/test/openai-codex-stream.test.ts:800 :: preserves gpt-5.5 xhigh reasoning effort from simple options
-packages/ai/test/openai-codex-stream.test.ts:861 :: forwards required tool choice
-packages/ai/test/openai-codex-stream.test.ts:916 :: sets Codex strict mode explicitly and honors constrained sampling
-packages/ai/test/openai-codex-stream.test.ts:1184 :: does not set session-id/x-client-request-id headers when sessionId is not provided
 packages/ai/test/openai-codex-stream.test.ts:1283 :: forwards auto transport and raw provider events from streamSimple
 packages/ai/test/openai-codex-stream.test.ts:1414 :: scopes cached websockets to the authenticated account
 packages/ai/test/openai-codex-stream.test.ts:1514 :: closes one-shot websockets when cacheRetention is none
 packages/ai/test/openai-codex-stream.test.ts:1608 :: falls back to SSE when websocket connect does not open before the connect timeout
-packages/ai/test/openai-codex-stream.test.ts:1695 :: reconnects once when the websocket connection limit is reached before output starts
 packages/ai/test/openai-codex-stream.test.ts:1753 :: falls back to SSE when a websocket is idle before the first event
-packages/ai/test/openai-codex-stream.test.ts:1855 :: errors when a websocket is idle after the stream started
 packages/ai/test/openai-codex-stream.test.ts:1940 :: opens a fresh cached websocket before the backend connection age limit
 packages/ai/test/openai-codex-stream.test.ts:2044 :: sends only response input deltas in websocket-cached mode
-packages/ai/test/openai-codex-stream.test.ts:2547 :: zstd-compresses SSE request bodies
-packages/ai/test/openai-codex-stream.test.ts:2620 :: uses exponential backoff across repeated SSE retries without retry headers
 packages/ai/test/openai-completions-cache-control-format.test.ts:130 :: applies Anthropic-style cache markers when model compat enables them
 packages/ai/test/openai-completions-cache-control-format.test.ts:156 :: preserves Anthropic-style cache markers for OpenRouter Anthropic batch aliases
 packages/ai/test/openai-completions-cache-control-format.test.ts:162 :: moves the conversation cache marker to a tool result

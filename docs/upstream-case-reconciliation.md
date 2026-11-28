@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1377 normalized keys
+- Rust tests indexed: 1426 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4650,7 +4650,36 @@ Cases in `packages/ai/test/openai-codex-oauth.test.ts`:
 - L457 `does not write token refresh failures to stderr` → **UNVERIFIED** —
 - L488 `falls back to the pasted redirect URL when the fixed callback port is taken` → **UNVERIFIED** —
 
-| `openai-codex-stream.test.ts` | 25 | PARTIAL | 0/0/0/0/25 |
+| `openai-codex-stream.test.ts` | 25 | PARTIAL | 18/0/0/0/7 |
+
+Cases in `packages/ai/test/openai-codex-stream.test.ts`:
+
+- L101 `streams SSE responses and forwards raw provider events` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_sse_events_and_text
+- L231 `processes a terminal SSE event without a trailing blank line` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_accepts_terminal_sse_event_without_trailing_blank_line
+- L261 `completes after response.completed even when the SSE body stays open` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_stops_reading_after_response_completed
+- L322 `maps response.incomplete to stopReason length even when the SSE body stays open` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_maps_response_incomplete_to_length
+- L382 `aborts SSE fetch after the configured HTTP timeout when response headers do not arrive` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_times_out_while_waiting_for_response_headers
+- L438 `aborts SSE body reads after response headers arrive` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_aborts_while_reading_the_response_body
+- L546 `sets session-id/x-client-request-id headers and prompt_cache_key when sessionId is provided` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_session_and_cache_headers
+- L651 `omits SSE cache affinity when cacheRetention is none` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_omits_cache_affinity_when_retention_is_none
+- L702 `clamps prompt_cache_key to OpenAI's 64-character limit` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_prompt_cache_key_to_64_characters
+- L752 `clamps Codex session-id header to 64 characters` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_clamps_session_id_header_to_64_characters
+- L800 `preserves gpt-5.5 xhigh reasoning effort from simple options` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_honors_xhigh_reasoning_for_gpt_5_5
+- L861 `forwards required tool choice` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_required_tool_choice
+- L916 `sets Codex strict mode explicitly and honors constrained sampling` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_strict_tools_and_constrained_sampling
+- L1184 `does not set session-id/x-client-request-id headers when sessionId is not provided` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_omits_session_headers_when_session_is_absent
+- L1283 `forwards auto transport and raw provider events from streamSimple` → **UNVERIFIED** —
+- L1414 `scopes cached websockets to the authenticated account` → **UNVERIFIED** —
+- L1514 `closes one-shot websockets when cacheRetention is none` → **UNVERIFIED** —
+- L1608 `falls back to SSE when websocket connect does not open before the connect timeout` → **UNVERIFIED** —
+- L1695 `reconnects once when the websocket connection limit is reached before output starts` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_reconnects_once_when_websocket_hits_the_connection_limit
+- L1753 `falls back to SSE when a websocket is idle before the first event` → **UNVERIFIED** —
+- L1855 `errors when a websocket is idle after the stream started` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_reports_websocket_idle_timeout_after_stream_starts
+- L1940 `opens a fresh cached websocket before the backend connection age limit` → **UNVERIFIED** —
+- L2044 `sends only response input deltas in websocket-cached mode` → **UNVERIFIED** —
+- L2547 `zstd-compresses SSE request bodies` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_compresses_sse_request_bodies_with_zstd
+- L2620 `uses exponential backoff across repeated SSE retries without retry headers` → **REVIEWED** src/codex_responses/upstream_stream_tests.rs::upstream_codex_uses_exponential_backoff_without_retry_after
+
 | `openai-completions-cache-control-format.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
 Cases in `packages/ai/test/openai-completions-cache-control-format.test.ts`:
@@ -6430,10 +6459,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2301
+- REVIEWED: 2319
 - RUST: 2
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2514
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2743 entries)
+- UNVERIFIED: 2496
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2725 entries)
 

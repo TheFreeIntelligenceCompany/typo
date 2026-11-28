@@ -388,3 +388,184 @@ fn xml(text: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use json::JsonValue;
+
+    fn suite_source_info(path: &Path, source: &str) -> JsonValue {
+        let (source, scope) = match source {
+            "user" => ("local", "user"),
+            "project" => ("local", "project"),
+            "path" => ("local", "temporary"),
+            other => (other, "temporary"),
+        };
+        let mut info = json::object! {
+            path: path.to_string_lossy().as_ref(),
+            source: source,
+            scope: scope,
+            origin: "top-level",
+        };
+        if let Some(parent) = path.parent() {
+            info["baseDir"] = parent.to_string_lossy().as_ref().into();
+        }
+        info
+    }
+
+    fn suite_diagnostics(items: &[Diagnostic]) -> JsonValue {
+        let mut output = json::array!();
+        for item in items {
+            let mut diagnostic = json::object! {
+                type: "warning",
+                message: item.message.as_str(),
+                path: item.path.to_string_lossy().as_ref(),
+            };
+            if let Some(collision) = &item.collision {
+                diagnostic["type"] = "collision".into();
+                diagnostic["collision"] = json::object! {
+                    resourceType: "skill",
+                    name: collision.name.as_str(),
+                    winnerPath: collision.winner.to_string_lossy().as_ref(),
+                    loserPath: collision.loser.to_string_lossy().as_ref(),
+                };
+            }
+            output.push(diagnostic).expect("diagnostic array");
+        }
+        output
+    }
+
+    fn suite_skills(skills: &Skills) -> JsonValue {
+        json::object! {
+            skills: skills.metadata(),
+            diagnostics: suite_diagnostics(&skills.diagnostics),
+        }
+    }
+
+    fn suite_add_dir(discovery: &mut Discovery, dir: &Path, source: &str) {
+        for path in discovered_paths(dir, false) {
+            let info = suite_source_info(&path, source);
+            discovery.add_with_info(&path, info);
+        }
+    }
+
+    fn suite_load_from_dir(dir: &Path, source: &str) -> Skills {
+        let mut discovery = Discovery {
+            skills: Skills::default(),
+            collisions: Vec::new(),
+        };
+        suite_add_dir(&mut discovery, dir, source);
+        discovery.skills.diagnostics.extend(discovery.collisions);
+        discovery.skills
+    }
+
+    fn suite_resolve(raw: &str, cwd: &Path) -> PathBuf {
+        let raw = raw.trim();
+        match crate::path_input::normalize(raw) {
+            Ok(path) => crate::path_input::resolve(cwd, &path).unwrap_or(path),
+            Err(_) => PathBuf::from(raw),
+        }
+    }
+
+    // Pi's loadSkills option plumbing around the same production discovery and
+    // validation used by Skills::load. Explicit paths are classified exactly as
+    // Pi's getSource(), without reading the user's home .agents roots.
+    fn suite_load_options(options: &JsonValue, cwd: &Path) -> Skills {
+        let agent_dir = PathBuf::from(options["agentDir"].as_str().unwrap_or_default());
+        let include_defaults = options["includeDefaults"].as_bool().unwrap_or(false);
+        let user_skills = agent_dir.join("skills");
+        let project_skills = cwd.join(".pi").join("skills");
+        let mut discovery = Discovery {
+            skills: Skills::default(),
+            collisions: Vec::new(),
+        };
+
+        if include_defaults {
+            suite_add_dir(&mut discovery, &user_skills, "user");
+            suite_add_dir(&mut discovery, &project_skills, "project");
+        }
+
+        for path in options["skillPaths"].members() {
+            let Some(raw) = path.as_str() else { continue };
+            let resolved = suite_resolve(raw, cwd);
+            let source = if include_defaults {
+                "path"
+            } else if resolved.starts_with(&user_skills) {
+                "user"
+            } else if resolved.starts_with(&project_skills) {
+                "project"
+            } else {
+                "path"
+            };
+            if !resolved.exists() {
+                discovery.skills.diagnostics.push(Diagnostic {
+                    message: "skill path does not exist".into(),
+                    path: resolved,
+                    collision: None,
+                });
+            } else if resolved.is_dir() {
+                suite_add_dir(&mut discovery, &resolved, source);
+            } else if resolved.extension().and_then(|value| value.to_str()) == Some("md") {
+                let info = suite_source_info(&resolved, source);
+                discovery.add_with_info(&resolved, info);
+            } else {
+                discovery.skills.diagnostics.push(Diagnostic {
+                    message: "skill path is not a markdown file".into(),
+                    path: resolved,
+                    collision: None,
+                });
+            }
+        }
+
+        discovery.skills.diagnostics.extend(discovery.collisions);
+        discovery.skills
+    }
+
+    fn suite_format(skills: &JsonValue, file_read_tool: &str) -> String {
+        let mut instance = Skills::default();
+        for value in skills.members() {
+            instance.items.push(Skill {
+                name: value["name"].as_str().unwrap_or_default().to_string(),
+                description: value["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                path: PathBuf::from(value["filePath"].as_str().unwrap_or_default()),
+                source_info: value["sourceInfo"].clone(),
+                hidden: value["disableModelInvocation"].as_bool().unwrap_or(false),
+            });
+        }
+        instance.section(&[file_read_tool])
+    }
+
+    #[test]
+    #[ignore = "run by tests/reference/run-vitest-suite.mjs through PI_UPSTREAM_INPUTS"]
+    fn upstream_suite_adapter() {
+        let inputs = std::env::var("PI_UPSTREAM_INPUTS").expect("PI_UPSTREAM_INPUTS");
+        let outputs = std::env::var("PI_UPSTREAM_OUTPUTS").expect("PI_UPSTREAM_OUTPUTS");
+        let calls = json::parse(&std::fs::read_to_string(inputs).expect("read inputs"))
+            .expect("parse inputs");
+        let mut results = json::array!();
+        for call in calls.members() {
+            let args = &call["args"];
+            let value = match call["op"].as_str().expect("operation") {
+                "loadSkillsFromDir" => {
+                    let dir = PathBuf::from(args[0]["dir"].as_str().expect("dir"));
+                    let source = args[0]["source"].as_str().unwrap_or("path");
+                    suite_skills(&suite_load_from_dir(&dir, source))
+                }
+                "loadSkills" => {
+                    let cwd = PathBuf::from(args[0]["cwd"].as_str().expect("cwd"));
+                    suite_skills(&suite_load_options(&args[0], &cwd))
+                }
+                "formatSkillsForPrompt" => {
+                    let tool = args[1].as_str().unwrap_or("read");
+                    JsonValue::String(suite_format(&args[0], tool))
+                }
+                operation => panic!("unsupported operation {operation}"),
+            };
+            results.push(value).expect("result array");
+        }
+        std::fs::write(outputs, results.dump()).expect("write outputs");
+    }
+}

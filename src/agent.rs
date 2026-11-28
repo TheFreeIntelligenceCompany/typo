@@ -1078,6 +1078,9 @@ impl Agent {
             } else {
                 "startup"
             };
+            if sink.mode() == "tui" && let Some(notice) = self.mcp_discovery_notice(None)? {
+                sink.emit(notice)?;
+            }
             self.discover_resources(reason, sink)?;
         }
         Ok(())
@@ -4065,6 +4068,19 @@ impl Agent {
             &mut |selection| self.handle_extension_action(selection, sink),
         )
     }
+    pub(crate) fn mcp_discovery_notice(
+        &mut self,
+        next: Option<&Value>,
+    ) -> Result<Option<Value>, Error> {
+        let definitions = next.unwrap_or(&self.definitions);
+        let Some(message) = self.mcp.take_discovery_warning(definitions, &self.extensions.registered) else {
+            return Ok(None);
+        };
+        Ok(Some(object! {
+            "type":"extension_ui_request", id:session::uuid()?, method:"notify", message:message, notifyType:"warning"
+        }))
+    }
+
     fn refresh_mcp_tools(&mut self, sink: &Events) -> Result<bool, Error> {
         self.refresh_mcp_registry(sink)?;
         self.apply_pending_loadout()
@@ -4086,6 +4102,9 @@ impl Agent {
         self.apply_mcp_changes(next, sink)
     }
     fn apply_mcp_changes(&mut self, next: Option<Value>, sink: &Events) -> Result<(), Error> {
+        if matches!(sink.mode(), "rpc" | "tui") && let Some(notice) = self.mcp_discovery_notice(next.as_ref())? {
+            sink.emit(notice)?;
+        }
         if self.mcp.take_catalog_change() {
             self.extensions.update_mcp_catalog(&self.mcp)?;
         }

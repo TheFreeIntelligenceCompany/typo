@@ -521,6 +521,9 @@ impl Server {
     }
 
     fn session_hook(&mut self, event: Value) -> Result<Value, Error> {
+        if event["type"] == "session_start" && let Some(notice) = self.idle()?.mcp_discovery_notice(None)? {
+            write(notice)?;
+        }
         if !self.listens(event["type"].as_str().unwrap_or("")) {
             return Ok(Value::Null);
         }

@@ -551,9 +551,39 @@ def instructions():
 def auto_false():
     spec = scenario("auto-false", "codemode", extra={"autoEnableCodemode": False},
                     settings={"defaultTools": []}, requests=((),))
-    pi, rust = pair("auto_false", spec)
-    ok = rust["declared"][0] == []
-    return ("blocked", f"active tools match ([]) but the suite also asserts a UI notification; --mode json has no notification event: Rust declared {rust['declared']}")
+    pi, rust = pair("auto_false", spec, rpc=True)
+    expected = [("warning", "MCP tools are only reachable from the codemode or tool_search tool, but neither is active (autoEnableCodemode is false); they cannot be called.")]
+    observed = all(o["declared"] == [[]] and final_active(o) == [] and ui_notices(o) == expected for o in (pi, rust))
+    if not observed:
+        return "divergent", "RPC warnings or active tools differ when autoEnableCodemode is false."
+    # A model-only probe can inspect and invoke the session's nested tools without
+    # activating either built-in discovery tool. The first turn waits for tools/list.
+    probe = plugin("callable-probe.mjs", """
+export default pi => pi.registerTool({
+    name: "probe", label: "Probe", description: "Report and call the nested search tool.",
+    exposure: "model-only", parameters: {type: "object", properties: {}},
+    async execute(_id, _args, _signal, _update, ctx) {
+        const names = ctx.tools.map(tool => tool.name);
+        const result = await ctx.executeTool("mcp__docs__search", {query: "nested"});
+        return {content: [{type: "text", text: JSON.stringify({
+            names, error: result.isError, content: result.result.content
+        })}], details: {}};
+    }
+});
+""")
+    nested = scenario("auto-false-callable", "codemode", extra={"autoEnableCodemode": False},
+                      extensions=(OBSERVE, probe), settings={"defaultTools": ["probe"]},
+                      prompts=("wait", "call"), wait_ready=True,
+                      requests=((), (("p", "probe", {}),), ()))
+    for o in pair("auto_false_callable", nested):
+        result = next(r for r in o["results"] if r["id"] == "p")
+        if result["error"]:
+            return "divergent", f"Nested call failed: {text(result)}"
+        body = json.loads(text(result))
+        if ("mcp__docs__search" not in body["names"] or body["error"]
+                or text(body) != "nested guide\nnested faq" or o["declared"] != [["probe"]] * 3):
+            return "divergent", f"Unexpected nested search or declarations: {body}, {o['declared']}"
+    return "verified", "RPC warning and active tools match; the model-only probe lists and invokes the nested MCP search."
 
 
 def final_active(observed):
@@ -595,8 +625,12 @@ def deferred_codemode():
 def warn_neither():
     spec = scenario("warn-neither", "deferred", args=("-xt", "tool_search"),
                     settings={"defaultTools": []}, requests=((),))
-    pi, rust = pair("warn_neither", spec)
-    return ("blocked", f"active tools match ({rust['declared'][0]}) but the warning is UI-only and absent from --mode json")
+    pi, rust = pair("warn_neither", spec, rpc=True)
+    expected = [("warning", "MCP tools are only reachable from the codemode or tool_search tool, but neither is active; they cannot be called.")]
+    ok = all(o["exited"] and o["request_count"] == 1 and final_active(o) == []
+             and ui_notices(o) == expected for o in (pi, rust))
+    return ("verified" if ok else "divergent",
+            "RPC startup warns exactly once and the extension observes an empty final active tool list.")
 
 
 @check("other_codemode")

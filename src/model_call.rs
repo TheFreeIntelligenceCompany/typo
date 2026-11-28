@@ -591,7 +591,14 @@ pub(crate) fn chat(
         &mut stream,
         events,
     );
-    finish_chat_reply(stream, &mut reply, model, connection.thinking, result, events.cancel.aborted());
+    finish_chat_reply(
+        stream,
+        &mut reply,
+        model,
+        connection.thinking,
+        result,
+        events.cancel.aborted(),
+    );
     Ok(reply)
 }
 
@@ -617,17 +624,42 @@ pub(crate) fn finish_chat_reply(
             .into();
         }
         Err(error) => {
-            reply["stopReason"] = if aborted {
-                "aborted"
+            reply["stopReason"] = if aborted { "aborted" } else { "error" }.into();
+            reply["errorMessage"] = if aborted {
+                // Every assistant reply starts with a zeroed usage object, even
+                // if the transport never received a response.
+                let produced_output = !reply["content"].is_empty()
+                    || !reply["responseId"].is_null()
+                    || reply["usage"]["totalTokens"].as_u64().unwrap_or(0) > 0
+                    || !reply["rawStopReason"].is_null();
+                aborted_error_message(&descriptor["api"], produced_output).into()
             } else {
-                "error"
-            }
-            .into();
-            reply["errorMessage"] = error.to_string().into();
+                error.to_string().into()
+            };
         }
     }
     if discard_partial && matches!(reply["stopReason"].as_str(), Some("aborted" | "error")) {
         reply["content"] = Value::new_array();
     }
     reply["thinkingLevel"] = thinking.into();
+}
+
+/// Match the abort diagnostics official Pi exposes for each streaming transport.
+fn aborted_error_message(api: &Value, produced_output: bool) -> &'static str {
+    match api.as_str() {
+        // Codex reports the same message whether the request was rejected
+        // before connecting or the WebSocket/SSE stream was interrupted.
+        Some("openai-codex-responses") => "Request was aborted",
+        // Mistral's SDK produces the DOMException wording even for a
+        // pre-aborted signal.
+        Some("mistral-conversations") => "The operation was aborted.",
+        _ if !produced_output => "Request aborted",
+        Some("google-generative-ai" | "google-vertex" | "anthropic-messages") => {
+            "The operation was aborted."
+        }
+        Some("openai-responses" | "azure-openai-responses") => {
+            "OpenAI Responses stream ended before a terminal response event"
+        }
+        _ => "Request was aborted",
+    }
 }

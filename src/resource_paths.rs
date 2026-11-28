@@ -257,7 +257,11 @@ fn explicit_skill_provenance(r: &Resources) -> HashMap<PathBuf, Provenance> {
 
 pub(crate) fn top_level_roots<'a>(r: &'a Resources, kind: &str, disabled: bool) -> Vec<Root<'a>> {
     let mut roots = Vec::new();
-    let home_agents = crate::path_input::home_dir().map(|home| home.join(".agents"));
+    let home_agents = r
+        .home
+        .clone()
+        .or_else(crate::path_input::home_dir)
+        .map(|home| home.join(".agents"));
     let home_real = home_agents.as_ref().and_then(|p| p.canonicalize().ok());
     if !disabled {
         for (scope, base, patterns) in [

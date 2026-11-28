@@ -1197,8 +1197,6 @@ packages/coding-agent/test/suite/agent-session-mcp-oauth.test.ts:175 :: uses cre
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:269 :: keeps codemode-only MCP tools callable across tree navigation
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:414 :: makes the resource tools callable from codemode for codemode servers
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:494 :: lists servers by the first line of their instructions without a configured description
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:505 :: does not activate codemode when autoEnableCodemode is false
-packages/coding-agent/test/suite/agent-session-mcp.test.ts:549 :: warns when deferred MCP tools have neither tool_search nor codemode
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:822 :: activates tool_search for deferred MCP tools and keeps loaded tools declared on the branch
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:909 :: connects servers registered while extensions load
 packages/coding-agent/test/suite/agent-session-mcp.test.ts:920 :: connects and disconnects servers registered during the session

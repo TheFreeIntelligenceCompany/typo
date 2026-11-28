@@ -1444,6 +1444,8 @@ export default exports_value;
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
             const coreApi=globalThis[Symbol.for("pi-port.core-api")];
+            const packageManager=globalThis[Symbol.for("pi-port.package-manager")];
+            export const DefaultPackageManager=packageManager.DefaultPackageManager;
             export const {
                 VERSION, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH,
                 formatSize, truncateHead, truncateTail, truncateLine,
@@ -2836,6 +2838,8 @@ async function initialize(request) {
         globalThis[Symbol.for("pi-port.extension-themes")]=themeApi;
         const coreApi=await import("data:text/javascript;base64,"+Buffer.from(request.coreApi).toString("base64"));
         globalThis[Symbol.for("pi-port.core-api")]=coreApi;
+        const packageManager=await import("data:text/javascript;base64,"+Buffer.from(request.packageManager).toString("base64"));
+        globalThis[Symbol.for("pi-port.package-manager")]=packageManager;
         const transcriptUrl="data:text/javascript;base64,"+Buffer.from(request.transcriptHelpers).toString("base64");
         transcriptApi=await import(transcriptUrl);
         modelStreamApi=await import("data:text/javascript;base64,"+Buffer.from(request.modelStream).toString("base64"));
@@ -3116,6 +3120,24 @@ async function initialize(request) {
             toolSources.set(name,sourceInfo);
         }
     }
+    // Pi keeps the first registration for a name and reports later
+    // registrations as diagnostics. Extension load order is authoritative.
+    const toolOwners = new Map();
+    const flagOwners = new Map();
+    for (const {path} of request.paths) {
+        const loaded = loadedFactories.get(path);
+        if (!loaded || loaded.error) continue;
+        for (const name of loaded.registered.keys()) {
+            const owner = toolOwners.get(name);
+            if (owner && owner !== path) rememberExtensionError(path, `Tool "${name}" conflicts with ${owner}`);
+            else toolOwners.set(name, path);
+        }
+        for (const name of loaded.localFlags.keys()) {
+            const owner = flagOwners.get(name);
+            if (owner && owner !== path) rememberExtensionError(path, `Flag "--${name}" conflicts with ${owner}`);
+            else flagOwners.set(name, path);
+        }
+    }
     const functions = [...tools.values()].map(({name,description,parameters,outputSchema,constrainedSampling,exposure,
         defaultActive,promptSnippet,promptGuidelines,prepareLoadout,executionMode}) => ({
         name,description,parameters,outputSchema,constrainedSampling,exposure,defaultActive,promptSnippet,
@@ -3342,10 +3364,12 @@ function buildCommandContext(data, signal, update, terminalDialog) {
     // no-op UI context, so their dialogs do not emit ui_prompt_start/end.
     const uiPrompt = (kind, title, run) =>
         rpc || data.mode === "tui" ? withUIPrompt(kind, title, run) : run();
-    const draft = data.editorDraft;
     const leafId = () => Object.hasOwn(data,"leafId") ? data.leafId : data.entries.at(-1)?.id ?? null;
     const updateDraft = (text, paste) => {
         if (rpc) return uiRequest("set_editor_text",{text});
+        // waitForIdle refreshes data.editorDraft, so always read the current
+        // snapshot instead of the one captured when the command started.
+        const draft = data.editorDraft;
         if (!draft) return;
         if (paste) text=text.replace(/\x1b\[(\d+);5u/g,(match,code)=>{
             const cp=Number(code);
@@ -3405,7 +3429,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
         waitForIdle:async()=>{
             const {requestId} = extensionContext.getStore() ?? {};
             if (requestId !== undefined) assertActive(requestId);
-            if (!rpc || signal.aborted) return;
+            if ((!rpc && data.mode !== "tui") || signal.aborted) return;
             const id=randomUUID();
             const snapshot=await new Promise(resolve=>{
                 const finish=reply=>{
@@ -3455,6 +3479,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 onTerminalInput:addTerminalInputListener,
                 setEditorComponent:factory=>{
                     const value=replaceEditor(factory,data);
+                    const draft=data.editorDraft;
                     if(draft && draft.before+draft.after!==value)updateDraft(value,false);
                 },
                 getEditorComponent:()=>editorFactory,
@@ -3503,7 +3528,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             setTitle:title=>{if(rpc || data.mode==="tui") uiRequest("setTitle",{title});},
             pasteToEditor:text=>updateDraft(text,true),
             setEditorText:text=>updateDraft(text,false),
-            getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : draft ? draft.before+draft.after : ""
+            getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : data.editorDraft ? data.editorDraft.before+data.editorDraft.after : ""
         }
     };
 }

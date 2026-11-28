@@ -927,7 +927,6 @@ fn check_rejected_auth(name: &str, provider: Option<&str>) {
             vec![(0, server)],
             &mut Value::new_array(),
             &mut Vec::new(),
-            true,
             false,
         );
         assert_eq!(

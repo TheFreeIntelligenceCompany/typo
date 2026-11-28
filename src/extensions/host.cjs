@@ -4013,22 +4013,26 @@ async function handle(request) {
     if (request.op === "tools_expanded") {updateToolsExpanded(request.expanded);return;}
     if (request.op === "runtime_state") { runtimeState = Object.assign(runtimeState ?? {}, request.fields); return; }
     if (request.op === "mcp_catalog_patch") {
-        // Only add a server the full catalog has not seen yet. If it has, the
-        // registry's catalog is authoritative (it may already include a newer
-        // list_changed update), so an in-flight handshake patch must not
-        // overwrite it.
+        // A patch may replace an older catalog for the same server: the full
+        // catalog can still list the previous connection's tools while a
+        // replacement is in flight, and an awaiting hook must see the new ones.
+        // Names the replacement dropped stay registered (hidden) in the full
+        // catalog, so entries are merged by name instead of by namespace.
+        // Generations order the patch against the full catalog, so a stale
+        // handshake never overwrites a newer catalog or `list_changed` refresh.
         runtimeState = runtimeState ?? {};
         runtimeState.mcpToolInfo = runtimeState.mcpToolInfo ?? {};
-        const known = new Set(Object.values(runtimeState.mcpToolInfo)
-            .map((info) => info?.namespace?.name).filter(Boolean));
+        runtimeState.mcpGeneration = runtimeState.mcpGeneration ?? {};
+        const generation = request.generation ?? -1;
+        if (generation < (runtimeState.mcpGeneration[request.server] ?? -1)) return;
         const knownNames = new Set(Object.keys(runtimeState.mcpToolInfo));
         for (const [name, info] of Object.entries(request.mcpToolInfo)) {
-            const namespace = info?.namespace?.name;
-            // A server namespace and an exact resource-helper name are both
-            // authoritative once the full catalog has installed them.
-            if (knownNames.has(name) || (namespace && known.has(namespace))) continue;
+            // An entry without a namespace is a shared resource helper; the full
+            // catalog owns it once it has installed it.
+            if (!info?.namespace?.name && knownNames.has(name)) continue;
             runtimeState.mcpToolInfo[name] = info;
         }
+        if (request.server) runtimeState.mcpGeneration[request.server] = generation;
         return;
     }
     if (request.op === "release_context") { requestContexts.delete(request.contextId); return; }

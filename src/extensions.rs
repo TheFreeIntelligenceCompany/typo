@@ -3012,7 +3012,9 @@ impl Extensions {
     }
 
     pub fn update_mcp_catalog(&self, mcp: &crate::mcp::Registry) -> Result<(), Error> {
-        self.patch_runtime(|| object! {mcpToolInfo:mcp.tool_info()})
+        self.patch_runtime(|| {
+            object! {mcpToolInfo:mcp.tool_info(),mcpGeneration:mcp.catalog_generations()}
+        })
     }
 
     /// A publisher for servers that finish connecting while the agent is
@@ -3020,8 +3022,10 @@ impl Extensions {
     /// patches only add entries that the host has not seen yet.
     pub(crate) fn mcp_catalog_publisher(&self) -> Option<crate::mcp::CatalogPublisher> {
         let host = std::sync::Arc::clone(self.host.as_ref()?);
-        Some(std::sync::Arc::new(move |info| {
-            let _ = host.send(&object! {op:"mcp_catalog_patch",mcpToolInfo:info});
+        Some(std::sync::Arc::new(move |server, generation, info| {
+            let _ = host.send(&object! {
+                op:"mcp_catalog_patch",server:server,generation:generation,mcpToolInfo:info
+            });
         }))
     }
 

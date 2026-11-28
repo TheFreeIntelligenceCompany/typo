@@ -15,7 +15,38 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) type CatalogPublisher = std::sync::Arc<dyn Fn(Value) + Send + Sync>;
+pub(crate) type CatalogPublisher = std::sync::Arc<dyn Fn(&str, u64, Value) + Send + Sync>;
+
+/// Connection generations order live catalog patches against the full catalog.
+/// Both the counter and the last installed generation of each server are
+/// process-wide: a registry is rebuilt for every prompt while the host keeps the
+/// catalog it was last sent, so a fresh registry still has to out-rank the
+/// connections whose patches may still be in flight.
+///
+/// A generation is recorded only once its catalog is installed, never when the
+/// connection is spawned: several registries may spawn the same server, and a
+/// registry that advertises a generation it has not installed would make the
+/// host reject the patch of the connection that actually completes.
+fn catalog_generations() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, u64>> {
+    static GENERATIONS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::BTreeMap<String, u64>>,
+    > = std::sync::OnceLock::new();
+    GENERATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
+fn new_catalog_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// Record that `server`'s catalog now comes from `generation`. A withdrawn
+/// server keeps the high-water mark, so a late patch cannot resurrect it.
+fn record_catalog_generation(server: &str, generation: u64) {
+    if let Ok(mut generations) = catalog_generations().lock() {
+        let entry = generations.entry(server.to_owned()).or_insert(generation);
+        *entry = (*entry).max(generation);
+    }
+}
 
 struct Tool {
     validator: std::sync::OnceLock<Result<super::arguments::Schema, String>>,
@@ -92,6 +123,7 @@ struct PendingConnection {
 
 struct CompletedConnection {
     id: u64,
+    generation: u64,
     config_order: usize,
     server: list::Server,
     oauth: Option<super::oauth_store::Store>,
@@ -1077,7 +1109,9 @@ impl Registry {
             (config_order, server, oauth, before, connected)
         });
         for (config_order, server, oauth, before, connected) in connections {
+            let generation = new_catalog_generation();
             self.complete_connection(
+                generation,
                 config_order,
                 server,
                 oauth,
@@ -1119,6 +1153,8 @@ impl Registry {
         let publisher = std::sync::Arc::clone(&self.catalog_publisher);
         let selection = self.selection.clone();
         let catalog = self.tool_info.is_some();
+        let generation = new_catalog_generation();
+        let publish_name = worker_server.name.clone();
         let spawned = thread::Builder::new()
             .name(format!("mcp-connect-{}", pending_server.name))
             .spawn(move || {
@@ -1184,6 +1220,7 @@ impl Registry {
                 };
                 let _ = sender.send(CompletedConnection {
                     id,
+                    generation,
                     config_order,
                     server: worker_server,
                     oauth,
@@ -1194,7 +1231,7 @@ impl Registry {
                 if let Some(info) = info
                     && let Some(publish) = publish
                 {
-                    publish(info);
+                    publish(&publish_name, generation, info);
                 }
             });
         match spawned {
@@ -1222,6 +1259,7 @@ impl Registry {
 
     fn complete_connection(
         &mut self,
+        generation: u64,
         config_order: usize,
         server: list::Server,
         oauth: Option<super::oauth_store::Store>,
@@ -1247,6 +1285,7 @@ impl Registry {
         self.update_server_listing(&server, instructions);
         match connected {
             Ok((client, resources)) => {
+                record_catalog_generation(&server.name, generation);
                 self.insert_connection(Connection {
                     config_order,
                     client,
@@ -1300,6 +1339,7 @@ impl Registry {
         let mut working = next.take().unwrap_or_else(|| definitions.clone());
         let mut errors = Vec::new();
         self.complete_connection(
+            completed.generation,
             completed.config_order,
             completed.server,
             completed.oauth,
@@ -1541,6 +1581,11 @@ impl Registry {
     }
 
     fn withdraw_servers(&mut self, removed: &HashSet<String>, definitions: &mut Value) {
+        // Out-rank every connection of a withdrawn server, including the ones
+        // still handshaking, so their catalog patch cannot bring it back.
+        for server in removed {
+            record_catalog_generation(server, new_catalog_generation());
+        }
         for entry in self.pending.extract_if(.., |entry| removed.contains(&entry.server.name)) {
             entry.cancel.abort();
             let _ = entry.worker.join();
@@ -1905,6 +1950,15 @@ impl Registry {
     }
     pub fn tool_info(&self) -> Value {
         self.tool_info.clone().unwrap_or_else(Value::new_object)
+    }
+    pub(crate) fn catalog_generations(&self) -> Value {
+        let mut generations = Value::new_object();
+        if let Ok(known) = catalog_generations().lock() {
+            for (name, generation) in known.iter() {
+                generations[name.as_str()] = (*generation).into();
+            }
+        }
+        generations
     }
     pub fn can_search(&self, name: &str) -> bool {
         self.search_enabled && name == search::NAME

@@ -144,10 +144,11 @@ function main(argv) {
   const reportFile = (phase) => path.join(temporary, `${phase}-report.json`);
   fs.writeFileSync(setup, SETUP_SOURCE);
   const baseConfig = path.join(packageRoot, "vitest.config.ts");
+  const cacheDir = path.join(temporary, "vite-cache");
   fs.writeFileSync(
     config,
     `import base from ${JSON.stringify(baseConfig)};\n` +
-      `export default { ...base, test: { ...base.test, setupFiles: [ ...(base.test.setupFiles ?? []), ${JSON.stringify(setup)} ] } };\n`,
+      `export default { ...base, cacheDir: ${JSON.stringify(cacheDir)}, test: { ...base.test, setupFiles: [ ...(base.test.setupFiles ?? []), ${JSON.stringify(setup)} ] } };\n`,
   );
 
   const timings = { pi: 0, adapter: 0, rust: 0 };

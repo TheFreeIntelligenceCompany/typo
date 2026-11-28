@@ -98,17 +98,23 @@ REGISTER = suite.plugin("replace_register.mjs", """
 import {readFileSync, writeFileSync} from "node:fs";
 export default function extension(pi) {
     const mode = process.env.REPLACE_TRANSPORT;
-    const shared = {exposure: process.env.REPLACE_EXPOSURE};
+    const shared = (revision) => ({
+        exposure: process.env["REPLACE_" + revision + "_EXPOSURE"]
+            ?? process.env.REPLACE_EXPOSURE,
+        ...(process.env["REPLACE_" + revision + "_TOOL_EXPOSURE"]
+            ? {toolExposure: JSON.parse(process.env["REPLACE_" + revision + "_TOOL_EXPOSURE"])}
+            : {}),
+    });
     const old = mode === "http"
-        ? {url: process.env.REPLACE_URL + "/old", description: "old docs", ...shared}
-        : {command: process.env.PLUGIN_PY, args: [process.env.PLUGIN_FIXTURE], ...shared,
+        ? {url: process.env.REPLACE_URL + "/old", description: "old docs", ...shared("OLD")}
+        : {command: process.env.PLUGIN_PY, args: [process.env.PLUGIN_FIXTURE], ...shared("OLD"),
            description: "old docs",
            env: {FIXTURE_MODE: "direct", FIXTURE_ONLY: "search,fail,shot",
                  FIXTURE_CALLS: process.env.REPLACE_CALLS + "-old",
                  FIXTURE_RESOURCES: process.env.REPLACE_RESOURCES}};
     const replaced = (gate) => mode === "http"
-        ? {url: process.env.REPLACE_URL + "/new", description: "new docs", ...shared}
-        : {command: process.env.PLUGIN_PY, args: [process.env.PLUGIN_FIXTURE], ...shared,
+        ? {url: process.env.REPLACE_URL + "/new", description: "new docs", ...shared("NEW")}
+        : {command: process.env.PLUGIN_PY, args: [process.env.PLUGIN_FIXTURE], ...shared("NEW"),
            description: "new docs",
            env: {FIXTURE_MODE: "direct", FIXTURE_ONLY: "search,feed",
                  FIXTURE_NAME: "new", FIXTURE_INIT_GATE: gate,
@@ -243,8 +249,9 @@ def reply(results, cid):
 
 
 def run_case(binary, *, transport, prompts, requests, exposure="direct", resources=False,
-             target=None, turn=-1, release_at=None, timeout=30, wait_timeout=5000,
-             open_gate=False):
+             old_exposure=None, new_exposure=None, old_tool_exposure=None,
+             new_tool_exposure=None, target=None, turn=-1, release_at=None, timeout=30,
+             wait_timeout=5000, open_gate=False):
     root = pathlib.Path(tempfile.mkdtemp(prefix="replace-"))
     gate = root / "gate"
     gate.write_text("release" if open_gate else "hold")
@@ -253,6 +260,10 @@ def run_case(binary, *, transport, prompts, requests, exposure="direct", resourc
            "REPLACE_TRANSPORT": transport, "REPLACE_URL": http.url if http else "",
            "REPLACE_GATE": str(gate), "REPLACE_CALLS": str(root / "calls"),
            "REPLACE_EXPOSURE": exposure, "REPLACE_RESOURCES": "1" if resources else "",
+           "REPLACE_OLD_EXPOSURE": old_exposure or exposure,
+           "REPLACE_NEW_EXPOSURE": new_exposure or exposure,
+           "REPLACE_OLD_TOOL_EXPOSURE": json.dumps(old_tool_exposure) if old_tool_exposure else "",
+           "REPLACE_NEW_TOOL_EXPOSURE": json.dumps(new_tool_exposure) if new_tool_exposure else "",
            "OBSERVE_TARGET": target or "", "OBSERVE_TURN": str(turn),
            "OBSERVE_GATE": str(gate), "OBSERVE_TIMEOUT": str(wait_timeout)}
     if release_at is not None:
@@ -388,6 +399,10 @@ def withdraw_case(pi_bin, rust_bin, transport):
                         (FEED, "direct", description(transport, "new")),
                         (FAIL, "hidden", description(transport, "old")),
                         (SHOT, "hidden", description(transport, "old"))])
+    retained = sorted([(SEARCH, "hidden", description(transport, "new")),
+                       (FEED, "hidden", description(transport, "new")),
+                       (FAIL, "hidden", description(transport, "old")),
+                       (SHOT, "hidden", description(transport, "old"))])
     observed_turn, withdrawn_turn = 2, 3
 
     def matches(state):
@@ -395,16 +410,15 @@ def withdraw_case(pi_bin, rust_bin, transport):
         call = reply(observed["results"], "feed")
         waited = at(observed, "agent_end_wait", observed_turn)
         withdrawn = catalog_at(observed, "before_agent_start", withdrawn_turn)
-        # Both binaries keep the withdrawn names registered but hidden; which
-        # names survive differs (see docs/mcp-catalog-visibility.md), so the
-        # assertion is that nothing stays reachable, not a fixed name set.
         return (
             observed["exited"]
             and state["gate"] == "release"
             and waited is not None and waited["found"] is True and waited["waitedMs"] < 5000
             and catalog_at(observed, "agent_end_wait", observed_turn) == published
-            and {name for name, _, _ in withdrawn} >= set(OLD_TOOLS)
-            and all(exposure == "hidden" for _, exposure, _ in withdrawn)
+            # The withdrawn catalog keeps the last definition of every name:
+            # the replacement's description for its tools and the old
+            # description for the names it dropped.
+            and withdrawn == retained
             and all(not entry["active"] for entry in entries(observed, "before_agent_start")
                     if entry.get("turn", -1) >= withdrawn_turn)
             and call is not None and call["error"] is True
@@ -463,40 +477,120 @@ def resources_case(pi_bin, rust_bin):
 
 
 def hidden_case(pi_bin, rust_bin):
-    """A `hidden` extension server publishes no tool and no resource helper."""
-    prompts = ("one", "two")
-    requests = ((), ())
+    """A `hidden` extension server registers only hidden entries and no helper."""
+    prompts = ("one", "two", "three")
+    requests = ((), (), ())
     states = [run_case(binary, transport="stdio", prompts=prompts, requests=requests,
                        exposure="hidden", resources=True, target=SEARCH, turn=1, timeout=40,
                        wait_timeout=1500)
               for binary in (pi_bin, rust_bin)]
+    expected = sorted((name, "hidden", description("stdio", "old")) for name in OLD_TOOLS)
 
     def matches(state):
         observed = state["observed"]
         waited = at(observed, "agent_end_wait", 1)
-        names = set(suite.tool_names(observed["observed"]))
-        waited_names = {tool["name"] for tool in waited["tools"]} if waited else set()
-        # Pi registers no tool at all for a `hidden` server, while Rust keeps the
-        # names as `hidden` entries; both withhold them, so the shared assertion
-        # is that nothing becomes reachable or declared.
-        published = {tool["name"] for tool in waited["tools"]
-                     if tool["exposure"] != "hidden"} if waited else set()
         return (
             observed["exited"]
-            and waited is not None and not published
-            and not RESOURCE_HELPERS & waited_names
-            and not {name for name in names
-                     if name.startswith("mcp__docs__") and name not in waited_names}
+            and waited is not None and waited["found"] is True
+            and catalog(waited) == expected
+            and not RESOURCE_HELPERS & {tool["name"] for tool in waited["tools"]}
+            # Once the hidden connection has completed, the next prompt
+            # boundary must expose the same hidden catalog in both binaries.
+            and catalog_at(observed, "before_agent_start", 2) == expected
+            and not any(entry["active"] for entry in entries(observed, "before_agent_start"))
             and all(not declared for declared in observed["declared"])
         )
 
     ok = matches(states[0]) and matches(states[1])
-    detail = {"pi": suite.tool_names(states[0]["observed"]["observed"]),
-              "rust": suite.tool_names(states[1]["observed"]["observed"]),
-              "waited": [at(state["observed"], "agent_end_wait", 1) for state in states]}
-    return ok, ("a hidden extension server keeps the resource helpers unpublished and declares "
-                "no MCP tool, before or after its connection completes"), detail
+    detail = {"pi": {"waited": catalog(at(states[0]["observed"], "agent_end_wait", 1)),
+                     "settled": catalog_at(states[0]["observed"], "before_agent_start", 2)},
+              "rust": {"waited": catalog(at(states[1]["observed"], "agent_end_wait", 1)),
+                       "settled": catalog_at(states[1]["observed"], "before_agent_start", 2)}}
+    return ok, ("a hidden extension server is registered as hidden entries in both binaries "
+                "once its connection completes, with no resource helper and no declaration"), detail
 
+
+def visibility_case(pi_bin, rust_bin, *, old_exposure, new_exposure, old_overrides,
+                    new_overrides, old_expected, final_expected, visible, blocked,
+                    served, logged):
+    """A server changes exposure while per-tool overrides keep their own visibility."""
+    prompts = ("one", "/hold", "two", "call", "three")
+    requests = ((), (), (("feed", FEED, {"topic": served}),
+                         ("search", SEARCH, {"query": "visible"})), ())
+    states = [run_case(binary, transport="stdio", prompts=prompts, requests=requests,
+                       old_exposure=old_exposure, new_exposure=new_exposure,
+                       old_tool_exposure=old_overrides, new_tool_exposure=new_overrides,
+                       target=FEED, turn=1, timeout=40, open_gate=True)
+              for binary in (pi_bin, rust_bin)]
+
+    def docs_tools(observed, request):
+        return {name for name in observed["declared"][request]
+                if name.startswith("mcp__docs__")}
+
+    def matches(state):
+        observed = state["observed"]
+        waited = at(observed, "agent_end_wait", 1)
+        final = at(observed, "before_agent_start", 2)
+        feed, search = reply(observed["results"], "feed"), reply(observed["results"], "search")
+        calls = state["calls"]
+        if visible == FEED:
+            good, bad, good_text = feed, search, f"feed:{served}"
+        else:
+            good, bad, good_text = search, feed, "visible guide\nvisible faq"
+        return (
+            observed["exited"]
+            and catalog_at(observed, "agent_end", 0) == old_expected
+            and waited is not None and waited["found"] is True and waited["waitedMs"] < 5000
+            and final is not None and catalog_at(observed, "before_agent_start", 2) == final_expected
+            and final["active"] == [visible]
+            and docs_tools(observed, 2) == {visible}
+            and good is not None and good["error"] is False and suite.text(good) == good_text
+            and bad is not None and bad["error"] is True and "not found" in suite.text(bad)
+            and calls["old"] == [] and calls["new"] == logged
+            and state["http_calls"] == []
+        )
+
+    ok = matches(states[0]) and matches(states[1])
+    detail = {
+        "pi": {"old": catalog_at(states[0]["observed"], "agent_end", 0),
+               "final": catalog_at(states[0]["observed"], "before_agent_start", 2),
+               "calls": states[0]["calls"]},
+        "rust": {"old": catalog_at(states[1]["observed"], "agent_end", 0),
+                 "final": catalog_at(states[1]["observed"], "before_agent_start", 2),
+                 "calls": states[1]["calls"]},
+    }
+    return ok, (f"a {old_exposure} server with per-tool overrides becomes {new_exposure}; "
+                f"`{visible}` stays callable, `{blocked}` is hidden and rejected"), detail
+
+
+def hidden_to_visible_case(pi_bin, rust_bin):
+    old = sorted([(SEARCH, "direct", description("stdio", "old")),
+                  (FAIL, "hidden", description("stdio", "old")),
+                  (SHOT, "hidden", description("stdio", "old"))])
+    final = sorted([(SEARCH, "direct", description("stdio", "new")),
+                    (FEED, "hidden", description("stdio", "new")),
+                    (FAIL, "hidden", description("stdio", "old")),
+                    (SHOT, "hidden", description("stdio", "old"))])
+    return visibility_case(
+        pi_bin, rust_bin, old_exposure="hidden", new_exposure="direct",
+        old_overrides={"search": "direct"}, new_overrides={"feed": "hidden"},
+        old_expected=old, final_expected=final, visible=SEARCH, blocked=FEED,
+        served="visible", logged=['search:{"query":"visible"}'])
+
+
+def visible_to_hidden_case(pi_bin, rust_bin):
+    old = sorted([(SEARCH, "hidden", description("stdio", "old")),
+                  (FAIL, "direct", description("stdio", "old")),
+                  (SHOT, "direct", description("stdio", "old"))])
+    final = sorted([(SEARCH, "hidden", description("stdio", "new")),
+                    (FEED, "direct", description("stdio", "new")),
+                    (FAIL, "hidden", description("stdio", "old")),
+                    (SHOT, "hidden", description("stdio", "old"))])
+    return visibility_case(
+        pi_bin, rust_bin, old_exposure="direct", new_exposure="hidden",
+        old_overrides={"search": "hidden"}, new_overrides={"feed": "direct"},
+        old_expected=old, final_expected=final, visible=FEED, blocked=SEARCH,
+        served="visible", logged=['feed:{"topic":"visible"}'])
 
 CASES = (
     ("stdio_pending", lambda pi, rust: pending_case(pi, rust, "stdio")),
@@ -507,6 +601,8 @@ CASES = (
     ("http_withdraw", lambda pi, rust: withdraw_case(pi, rust, "http")),
     ("resources", resources_case),
     ("hidden", hidden_case),
+    ("hidden_to_visible", hidden_to_visible_case),
+    ("visible_to_hidden", visible_to_hidden_case),
 )
 
 

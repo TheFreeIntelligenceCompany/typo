@@ -35,7 +35,10 @@ is actually installed, never when the connection is spawned: several registries
 that advertised a generation it had not installed made the host reject the patch
 of the connection that did complete. Withdrawing a server records a fresh
 generation, so a handshake that finishes after `unregisterMcpServer` cannot
-bring the server back.
+bring the server back. A patch must be strictly newer than the generation the
+full catalog installed: an equal-generation patch is either redundant or comes
+from a discarded registry, and is ignored rather than merging its entries into a
+server the current session never registered.
 
 The initial full catalog is sent before the publisher is enabled, and each
 `reload`, fork, resume, or new session builds a new extension host. Workers from
@@ -86,7 +89,7 @@ timeout while official Pi found the tool in 26-156 ms. After the fix both
 binaries find it during the hook (Rust 12-59 ms in repeated runs) and expose the
 same two system sections.
 
-The eight `mcp-replacement-publication.py` cases exercise a *replacement* of an
+The ten `mcp-replacement-publication.py` cases exercise a *replacement* of an
 extension-registered server (`registerMcpServer` with a different command or
 URL), over both transports:
 
@@ -101,13 +104,20 @@ URL), over both transports:
   call to the dropped `fail` name with "not found". The fixture's per-process
   call log proves which server ran.
 - `stdio_withdraw` / `http_withdraw`: `unregisterMcpServer` after the
-  replacement was published. Both binaries hide every remaining name, reject the
-  call, and leave both call logs empty.
+  replacement was published. Both binaries keep the last definition of every
+  name, hidden: `search`/`feed` with the new description and the dropped
+  `fail`/`shot` with the old one. The call is rejected and both call logs stay
+  empty.
 - `resources`: a resources server keeps all three helper tools published across
   the replacement; `list_mcp_resources` is answered by the *new* server
   (`docs://new/intro`).
-- `hidden`: a `hidden` server publishes no tool and no helper, and nothing is
-  declared to the provider.
+- `hidden`: once its connection completes, a `hidden` server is registered as
+  hidden entries in both binaries, publishes no helper, declares nothing, and
+  never becomes active.
+- `hidden_to_visible` / `visible_to_hidden`: the server exposure changes while
+  per-tool overrides stay in force. A per-tool `direct` override keeps one tool
+  callable on a hidden server, and a per-tool `hidden` override withholds one
+  tool on a visible server; the other call is rejected.
 
 The cases assert on `tools/call` replies, the declared tool names per request,
 and the fixture call logs, not only on catalog introspection. The `http` cases
@@ -119,9 +129,9 @@ waiting hook.
 
 - `mcp-catalog-visibility.py`: all six cases passed in three consecutive final
   runs, and again on the binary that carries the generation fix.
-- `mcp-replacement-publication.py`: all eight cases passed in consecutive full
-  runs (`stdio`/`http` `pending`, `completed`, `withdraw`, plus `resources` and
-  `hidden`).
+- `mcp-replacement-publication.py`: all ten cases passed in consecutive full
+  runs (`stdio`/`http` `pending`, `completed`, `withdraw`, plus `resources`,
+  `hidden`, `hidden_to_visible`, and `visible_to_hidden`).
 - The full differential suite (`agent-session-mcp-suite.py`) reports 29
   verified, 0 divergent, and 15 blocked rows, matching the recorded baseline in
   `tests/reference/upstream-suites/Sd49d3da59a.json`. The suite exposes 36
@@ -156,20 +166,15 @@ binaries.
 - The patch updates the extension host catalog. Other consumers that read the
   registry directly still see the server at the next refresh, except for the
   nested-call drain described above.
-- A `hidden` exposure server is registered by Rust as `hidden` entries that
-  `pi.getAllTools()` returns; official Pi registers no entry at all. Nothing is
-  declared to the provider and nothing is callable in either binary, so the
-  difference is only what an extension sees while enumerating tools.
-- After `unregisterMcpServer`, both binaries hide every remaining name and route
-  nothing, but the retained hidden names differ: official Pi keeps the
-  replacement's names (`feed`, `search` with the new description), while Rust
-  keeps the names of the last catalog it installed in the registry
-  (`search`, `fail`, `shot` with the old description). The replacement only ever
-  reached the extension host as a patch, and a withdrawn server's registry entry
-  is rebuilt from the session's `toolsAdded` list, which never contained the
-  replacement.
-- The old wording of this section ("the official CLI leaves the replacement
-  server's tools hidden after two later prompts") was a harness artifact: the
-  observation raced the gated handshake. The gated comparison in
-  `mcp-replacement-publication.py` shows both binaries publishing the
-  replacement.
+- A `hidden` server's entries appear when its background connection completes,
+  in official Pi and Rust alike; before that completion they are absent in both.
+  An observation taken at the first `agent_end` can therefore catch Pi before
+  its connection finishes. The `hidden` case waits for that connection and then
+  checks that both binaries settle on the same hidden names, exposures, and
+  descriptions. The earlier wording that Pi "registers no entry at all" was a
+  harness artifact, not a catalog difference.
+- The earlier withdraw gap was also a registry-ordering issue: the replacement
+  had reached the extension host as an early patch, but the registry withdrew
+  the previous catalog before draining the completed handshake. Draining first
+  makes the withdrawn names carry the replacement's definitions in both
+  binaries.

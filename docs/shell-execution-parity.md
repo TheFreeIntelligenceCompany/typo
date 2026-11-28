@@ -125,17 +125,15 @@ passes 32 tests (plus 24 for `output` and six for `update`), and
 - Shell fallback when `/bin/bash` is absent (`which bash`, then `sh`)
   mirrors upstream in `Settings::executable` but is not exercised on this
   host, where `/bin/bash` exists.
-- Default shell resolution: the public `createBashTool` path resolves from the
-  configured shell (Pi prefers `$SHELL`), so the SDK comparison pins
-  `shellPath` for both implementations in the mechanics scenarios. Matching
-  Pi's `$SHELL` default is a separate item.
-- `createLocalPowerShellOperations` and the Windows-only PowerShell tool path
-  are not ported in the extension factories; `description` still uses
-  `config.name` where upstream uses `config.shellName`, and the port does not
-  emit `outputSchema`/`constrainedSampling` on the shell tool.
+- The shell factory comparison exercises the Unix default with `SHELL=/bin/false`, explicit overrides, a spawn failure, and the legacy WSL stdin transport using a fixture executable. Pi's Unix resolver tries `/bin/bash`, then `bash` on PATH, then `sh`. Native Windows execution with the installed Git Bash and PowerShell executables remains open.
 - The `bash-throttle` native comparison produced one early run with frames
   `[None, 'ab', 'abc', 'abcd']` from official Pi while Rust reported
   `[None, 'a', 'abc', 'abcd']`. SDK-level timing under the same command was
   identical (`a` at 14-15 ms, `abc` at 114 ms, `abcd` at 286-295 ms), and 12
   further native runs matched, so this was scheduler jitter in the official CLI,
   not a tool difference.
+
+
+### Public shell factory verification
+
+The [factory comparison](../tests/reference/sdk-shell-factories.py) invokes Bash and PowerShell tool factories from extensions in both real CLIs. It compares JSON input and output schemas, constrained sampling, working directory overrides, the managed binary directory on PATH, custom operations, and shell selection. The Bash pipe tests cover both a quiet inherited handle and a descendant that keeps writing after the shell exits. The port uses Pi's activity-based grace period and retains output while bytes continue arriving. The macOS run matched all 16 observations. The independent [streaming comparison](../tests/reference/sdk-shell-progress.mjs) matched all 19 scenarios, including spool file contents, progress timing, timeout and cancellation.

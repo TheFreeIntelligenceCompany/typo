@@ -1,5 +1,5 @@
 // Public coding-agent APIs used by extensions. Implemented from Pi v1.0.0.
-import {spawn} from "node:child_process";
+import {spawn, spawnSync} from "node:child_process";
 import {constants as fsConstants, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync} from "node:fs";
 import {
     access as fsAccess, mkdir as fsMkdir, open as fsOpen, readFile as fsReadFile, readdir as fsReaddir,
@@ -450,66 +450,346 @@ function resolveTimeoutMs(timeout) {
     return timeoutMs;
 }
 
-function createShellOperations(shellPath, shellArgs = ["-c"], shellName = "bash") {
+// Local extension shell execution, adapted from Pi 1.0.0 (MIT),
+// utils/shell.ts, utils/child-process.ts and core/tools/{bash,powershell}.ts.
+function isLegacyWslBashPath(path) {
+    const normalized = path.replace(/\//g, "\\").toLowerCase();
+    return /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/.test(normalized);
+}
+
+function getBashShellConfig(shell) {
+    return isLegacyWslBashPath(shell) ? { shell, args: ["-s"], commandTransport: "stdin" } : { shell, args: ["-c"] };
+}
+
+function findExecutableOnPath(executable) {
+    if (process.platform === "win32") {
+        // Windows: Use 'where' and verify file exists (where can return non-existent paths)
+        try {
+            const result = spawnSync("where", [executable], {
+                encoding: "utf-8",
+                timeout: 5000,
+                windowsHide: true,
+            });
+            if (result.status === 0 && result.stdout) {
+                const firstMatch = result.stdout.trim().split(/\r?\n/)[0];
+                if (firstMatch && existsSync(firstMatch)) {
+                    return firstMatch;
+                }
+            }
+        }
+        catch {
+            // Ignore errors
+        }
+        return null;
+    }
+    // Unix: Use 'which' and trust its output (handles Termux and special filesystems)
+    try {
+        const result = spawnSync("which", [executable], { encoding: "utf-8", timeout: 5000 });
+        if (result.status === 0 && result.stdout) {
+            const firstMatch = result.stdout.trim().split(/\r?\n/)[0];
+            if (firstMatch) {
+                return firstMatch;
+            }
+        }
+    }
+    catch {
+        // Ignore errors
+    }
+    return null;
+}
+
+function getShellConfig(customShellPath) {
+    // 1. Check user-specified shell path
+    if (customShellPath) {
+        if (existsSync(customShellPath)) {
+            return getBashShellConfig(customShellPath);
+        }
+        throw new Error(`Custom shell path not found: ${customShellPath}`);
+    }
+    if (process.platform === "win32") {
+        // 2. Try Git Bash in known locations
+        const paths = [];
+        const programFiles = process.env.ProgramFiles;
+        if (programFiles) {
+            paths.push(`${programFiles}\\Git\\bin\\bash.exe`);
+        }
+        const programFilesX86 = process.env["ProgramFiles(x86)"];
+        if (programFilesX86) {
+            paths.push(`${programFilesX86}\\Git\\bin\\bash.exe`);
+        }
+        for (const path of paths) {
+            if (existsSync(path)) {
+                return getBashShellConfig(path);
+            }
+        }
+        // 3. Fallback: search bash.exe on PATH (Cygwin, MSYS2, WSL, etc.)
+        const bashOnPath = findExecutableOnPath("bash.exe");
+        if (bashOnPath) {
+            return getBashShellConfig(bashOnPath);
+        }
+        throw new Error(`No bash shell found. Options:\n` +
+            `  1. Install Git for Windows: https://git-scm.com/download/win\n` +
+            `  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n` +
+            "  3. Set shellPath in settings.json\n\n" +
+            `Searched Git Bash in:\n${paths.map((p) => `  ${p}`).join("\n")}`);
+    }
+    // Unix: try /bin/bash, then bash on PATH, then fallback to sh
+    if (existsSync("/bin/bash")) {
+        return getBashShellConfig("/bin/bash");
+    }
+    const bashOnPath = findExecutableOnPath("bash");
+    if (bashOnPath) {
+        return getBashShellConfig(bashOnPath);
+    }
+    return { shell: "sh", args: ["-c"] };
+}
+
+const POWERSHELL_ARGS = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"];
+
+function getPowerShellConfig() {
+    if (process.platform !== "win32") {
+        throw new Error("The powershell tool is only available on Windows.");
+    }
+    const shell = findExecutableOnPath("pwsh.exe") ?? findExecutableOnPath("powershell.exe");
+    if (!shell) {
+        throw new Error("No PowerShell executable found. Install PowerShell or add powershell.exe/pwsh.exe to PATH.");
+    }
+    return { shell, args: [...POWERSHELL_ARGS] };
+}
+
+function getShellEnv() {
+    const binDir = path.join(getAgentDir(), "bin");
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const currentPath = process.env[pathKey] ?? "";
+    const pathEntries = currentPath.split(path.delimiter).filter(Boolean);
+    const hasBinDir = pathEntries.includes(binDir);
+    const updatedPath = hasBinDir ? currentPath : [binDir, currentPath].filter(Boolean).join(path.delimiter);
     return {
-        exec(command, cwd, {onData, signal, timeout, env}) {
+        ...process.env,
+        [pathKey]: updatedPath,
+    };
+}
+
+function killProcessTree(pid) {
+    if (process.platform === "win32") {
+        // Use the trusted System32 executable so cleanup does not depend on PATH.
+        try {
+            const child = spawn(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/F", "/T", "/PID", String(pid)], {
+                stdio: "ignore",
+                detached: true,
+                windowsHide: true,
+            });
+            // A failed spawn emits "error" asynchronously; consume it to avoid crashing Node.
+            child.once("error", () => { });
+        }
+        catch {
+            // Ignore errors if taskkill fails.
+        }
+    }
+    else {
+        // Use SIGKILL on Unix/Linux/Mac
+        try {
+            process.kill(-pid, "SIGKILL");
+        }
+        catch {
+            // Fallback to killing just the child if process group kill fails
+            try {
+                process.kill(pid, "SIGKILL");
+            }
+            catch {
+                // Process already dead
+            }
+        }
+    }
+}
+
+const EXIT_STDIO_GRACE_MS = 100;
+function waitForChildProcess(child) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        let exited = false;
+        let exitCode = null;
+        let postExitTimer;
+        let stdoutEnded = child.stdout === null;
+        let stderrEnded = child.stderr === null;
+        const cleanup = () => {
+            if (postExitTimer) {
+                clearTimeout(postExitTimer);
+                postExitTimer = undefined;
+            }
+            child.removeListener("error", onError);
+            child.removeListener("exit", onExit);
+            child.removeListener("close", onClose);
+            child.stdout?.removeListener("end", onStdoutEnd);
+            child.stderr?.removeListener("end", onStderrEnd);
+            child.stdout?.removeListener("data", onData);
+            child.stderr?.removeListener("data", onData);
+        };
+        const finalize = (code) => {
+            if (settled)
+                return;
+            settled = true;
+            cleanup();
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            resolve(code);
+        };
+        const maybeFinalizeAfterExit = () => {
+            if (!exited || settled)
+                return;
+            if (stdoutEnded && stderrEnded) {
+                finalize(exitCode);
+            }
+        };
+        const armIdleTimer = () => {
+            if (postExitTimer)
+                clearTimeout(postExitTimer);
+            postExitTimer = setTimeout(() => finalize(exitCode), EXIT_STDIO_GRACE_MS);
+        };
+        const onData = () => {
+            // Output is still arriving after exit; defer finalizing so we don't
+            // destroy the stream mid-write and truncate the tail.
+            if (exited && !settled)
+                armIdleTimer();
+        };
+        const onStdoutEnd = () => {
+            stdoutEnded = true;
+            maybeFinalizeAfterExit();
+        };
+        const onStderrEnd = () => {
+            stderrEnded = true;
+            maybeFinalizeAfterExit();
+        };
+        const onError = (err) => {
+            if (settled)
+                return;
+            settled = true;
+            cleanup();
+            reject(err);
+        };
+        const onExit = (code) => {
+            exited = true;
+            exitCode = code;
+            maybeFinalizeAfterExit();
+            if (!settled) {
+                armIdleTimer();
+            }
+        };
+        const onClose = (code) => {
+            finalize(code);
+        };
+        child.stdout?.once("end", onStdoutEnd);
+        child.stderr?.once("end", onStderrEnd);
+        child.stdout?.on("data", onData);
+        child.stderr?.on("data", onData);
+        child.once("error", onError);
+        child.once("exit", onExit);
+        child.once("close", onClose);
+    });
+}
+
+// Extension reloads can create several instances of this module in one host.
+function trackedShellChildren() {
+    const key = Symbol.for("pi-port.extension-shell-children");
+    if (!globalThis[key]) {
+        const children = new Set();
+        process.once("exit", () => {
+            for (const pid of children) killProcessTree(pid);
+        });
+        globalThis[key] = children;
+    }
+    return globalThis[key];
+}
+
+function createLocalShellOperations(shellName, resolveShellConfig) {
+    return {
+        exec: async (command, cwd, { onData, signal, timeout, env }) => {
             const timeoutMs = resolveTimeoutMs(timeout);
-            if (signal?.aborted) throw new Error("aborted");
-            return fsAccess(cwd, fsConstants.F_OK).catch(() => {
+            if (signal?.aborted) {
+                throw new Error("aborted");
+            }
+            const shellConfig = resolveShellConfig();
+            try {
+                await fsAccess(cwd, fsConstants.F_OK);
+            }
+            catch {
                 throw new Error(`Working directory does not exist: ${cwd}\nCannot execute ${shellName} commands.`);
-            }).then(() => new Promise((resolve, reject) => {
-                const shell = shellPath || (process.platform === "win32" ? "bash.exe" : "/bin/bash");
-                const child = spawn(shell, [...shellArgs, command], {
-                    cwd, detached: process.platform !== "win32", env: env ?? {...process.env, TERM: process.env.TERM || "dumb"},
-                    stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
-                });
-                let timedOut = false;
-                let timer;
-                const kill = () => {
-                    if (!child.pid) return;
-                    try { process.kill(-child.pid, "SIGKILL"); }
-                    catch { try { child.kill("SIGKILL"); } catch {} }
-                };
-                const onAbort = kill;
-                if (timeoutMs !== undefined) timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
+            }
+            const commandFromStdin = shellConfig.commandTransport === "stdin";
+            const child = spawn(shellConfig.shell, commandFromStdin ? shellConfig.args : [...shellConfig.args, command], {
+                cwd,
+                detached: process.platform !== "win32",
+                env: env ?? getShellEnv(),
+                stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "pipe"],
+                windowsHide: true,
+            });
+            if (commandFromStdin) {
+                child.stdin?.on("error", () => { });
+                child.stdin?.end(command);
+            }
+            if (child.pid)
+                trackedShellChildren().add(child.pid);
+            let timedOut = false;
+            let timeoutHandle;
+            const onAbort = () => {
+                if (child.pid)
+                    killProcessTree(child.pid);
+            };
+            try {
+                // Set timeout if provided.
+                if (timeoutMs !== undefined) {
+                    timeoutHandle = setTimeout(() => {
+                        timedOut = true;
+                        if (child.pid)
+                            killProcessTree(child.pid);
+                    }, timeoutMs);
+                }
+                // Stream stdout and stderr.
                 child.stdout?.on("data", onData);
                 child.stderr?.on("data", onData);
+                // Handle abort signal by killing the entire process tree.
                 if (signal) {
-                    if (signal.aborted) kill();
-                    else signal.addEventListener("abort", onAbort, {once: true});
+                    if (signal.aborted)
+                        onAbort();
+                    else
+                        signal.addEventListener("abort", onAbort, { once: true });
                 }
-                child.on("error", (error) => {
-                    if (timer) clearTimeout(timer);
-                    signal?.removeEventListener("abort", onAbort);
-                    reject(error);
-                });
-                child.on("close", (code, signalName) => {
-                    if (timer) clearTimeout(timer);
-                    signal?.removeEventListener("abort", onAbort);
-                    if (signal?.aborted) return reject(new Error("aborted"));
-                    if (timedOut) return reject(new Error(`timeout:${timeout}`));
-                    // A signal-killed shell has no exit code. Use the standard shell convention so
-                    // callers do not mistake the termination for a successful command.
-                    resolve({exitCode: code ?? (signalName ? 128 + (osConstants.signals[signalName] ?? 0) : 1)});
-                });
-            }));
+                // Handle shell spawn errors and wait for the process to terminate without hanging
+                // on inherited stdio handles held by detached descendants.
+                const exitCode = await waitForChildProcess(child);
+                if (signal?.aborted) {
+                    throw new Error("aborted");
+                }
+                if (timedOut) {
+                    throw new Error(`timeout:${timeout}`);
+                }
+                // A signal-killed shell has no exit code. Use the standard shell convention so
+                // callers do not mistake the termination for a successful command.
+                const signalCode = child.signalCode;
+                return { exitCode: exitCode ?? (signalCode ? 128 + (osConstants.signals[signalCode] ?? 0) : 1) };
+            }
+            finally {
+                if (child.pid)
+                    trackedShellChildren().delete(child.pid);
+                if (timeoutHandle)
+                    clearTimeout(timeoutHandle);
+                if (signal)
+                    signal.removeEventListener("abort", onAbort);
+            }
         },
     };
 }
-export function createLocalBashOperations(options) { return createShellOperations(options?.shellPath); }
+
+export function createLocalBashOperations(options) {
+    return createLocalShellOperations("bash", () => getShellConfig(options?.shellPath));
+}
+
+const UTF8_OUTPUT_PREFIX = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n";
+
 export function createLocalPowerShellOperations() {
+    const operations = createLocalShellOperations("PowerShell", getPowerShellConfig);
     return {
-        async exec(command, cwd, options) {
-            if (process.platform !== "win32") throw new Error("The powershell tool is only available on Windows.");
-            for (const executable of ["pwsh.exe", "powershell.exe"]) {
-                if (await commandExists(executable)) {
-                    const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"];
-                    const prefix = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n";
-                    return createShellOperations(executable, args, "PowerShell").exec(prefix + command, cwd, options);
-                }
-            }
-            throw new Error("No PowerShell executable found. Install PowerShell or add powershell.exe/pwsh.exe to PATH.");
-        },
+        exec: (command, cwd, options) => operations.exec(`${UTF8_OUTPUT_PREFIX}${command}`, cwd, options),
     };
 }
 
@@ -666,16 +946,24 @@ function createShellToolDefinition(cwd, config, options = {}) {
     const exposeSessionEnvironment = options.exposeSessionEnvironment ?? true;
     return {
         name: config.name, label: config.label,
-        description: `Execute a ${config.name} command in the current working directory. Returns stdout and stderr. Output is truncated to last ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.`,
+        description: `Execute a ${config.shellName} command in the current working directory. Returns stdout and stderr. Output is truncated to last ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.`,
         promptSnippet: config.promptSnippet,
         promptGuidelines: exposeSessionEnvironment && config.promptGuidelines ? [...config.promptGuidelines] : undefined,
         parameters: {type: "object", properties: {
             command: {type: "string", description: "Shell command to execute"},
             timeout: {type: "number", description: "Timeout in seconds (optional, no default timeout)"},
-        }, required: ["command"], additionalProperties: false},
+        }, required: ["command"]},
+        outputSchema: {type: "object", properties: {
+            output: {type: "string", description: "Combined stdout and stderr, possibly truncated"},
+            truncated: {type: "boolean"},
+            full_output_path: {type: "string", description: "Full output, when truncated"},
+            exit_code: {type: "number"},
+            wall_time_seconds: {type: "number"},
+        }, required: ["output", "truncated", "exit_code", "wall_time_seconds"]},
+        constrainedSampling: {type: "json_schema", strict: "prefer"},
         async execute(_toolCallId, {command, timeout}, signal, onUpdate, ctx) {
             const resolvedCommand = options.commandPrefix ? `${options.commandPrefix}\n${command}` : command;
-            let env = {...process.env, TERM: process.env.TERM || "dumb"};
+            const env = getShellEnv();
             for (const key of ["PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL"]) delete env[key];
             if (exposeSessionEnvironment && ctx) {
                 try {
@@ -773,13 +1061,13 @@ function createShellToolDefinition(cwd, config, options = {}) {
 }
 
 export function createBashToolDefinition(cwd, options) {
-    return createShellToolDefinition(cwd, {name: "bash", label: "bash", prompt: "$",
+    return createShellToolDefinition(cwd, {name: "bash", label: "bash", shellName: "bash", prompt: "$",
         promptSnippet: "Execute bash commands (ls, grep, find, etc.)",
         promptGuidelines: ["You can inspect PI_* environment variables for current model and session details."],
         tempFilePrefix: "pi-bash"}, options);
 }
 export function createPowerShellToolDefinition(cwd, options) {
-    return createShellToolDefinition(cwd, {name: "powershell", label: "powershell", prompt: "PS>",
+    return createShellToolDefinition(cwd, {name: "powershell", label: "powershell", shellName: "PowerShell", prompt: "PS>",
         promptSnippet: "Execute PowerShell commands", tempFilePrefix: "pi-powershell",
         promptGuidelines: ["You can inspect PI_* environment variables for current model and session details."]},
         {...options, operations: options?.operations ?? createLocalPowerShellOperations()});

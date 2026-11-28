@@ -1558,6 +1558,13 @@ impl MarkdownTransformer {
 }
 
 impl Commands {
+    pub(crate) fn dispose_print_context(&self) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.send(&object! {op:"dispose_print_context"})?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn preflight_dispatched(&self, cancel: &Cancellation) -> Result<(), Error> {
         self.host
             .as_ref()

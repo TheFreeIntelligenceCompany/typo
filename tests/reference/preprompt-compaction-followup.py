@@ -30,12 +30,43 @@ EXTENSION = '''
 import { appendFileSync, existsSync } from "node:fs";
 
 export default function(pi) {
+    let sawOriginal = false;
     pi.on("session_compact", () => {
         pi.sendUserMessage("hook queued followup", { deliverAs: "followUp" });
     });
+    if (CHECK_DISPOSAL) {
+        let shutdownContext;
+        function sessionId(ctx) {
+            try { return ctx.sessionManager.getSessionId(); }
+            catch (error) { return error.message; }
+        }
+        pi.registerTool({
+            name: "observe", label: "Observe", description: "Record execution",
+            parameters: { type: "object", properties: { value: { type: "string" } } },
+            execute: async () => {
+                appendFileSync("tool-executed", "yes");
+                return {content: [{type: "text", text: "ok"}]};
+            }
+        });
+        for (const name of ["session_shutdown", "agent_start", "before_provider_request", "tool_call", "tool_result", "agent_end", "agent_settled"]) {
+            pi.on(name, (event, ctx) => {
+                if (name === "session_shutdown") {
+                    shutdownContext = ctx;
+                    if (RELEASE_ON_SHUTDOWN && sawOriginal) appendFileSync("release-hook", "");
+                }
+                let tools;
+                try { tools = pi.getActiveTools(); } catch (error) { tools = error.message; }
+                appendFileSync("disposal.jsonl", JSON.stringify({
+                    name, session:sessionId(ctx), captured:shutdownContext && sessionId(shutdownContext),
+                    tool:event.toolName, input:event.input, tools,
+                }) + "\\n");
+            });
+        }
+    }
     if (DELAYED !== "none") {
         pi.on("before_agent_start", async event => {
             appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\\n");
+            if (event.prompt === "original RPC prompt") sawOriginal = true;
             if (event.prompt === DELAYED) {
                 while (!existsSync("release-hook")) {
                     await new Promise(resolve => setTimeout(resolve, 10));
@@ -84,6 +115,10 @@ def run_json_delayed(command, env, root, requests, recorded_hooks, delayed):
             reader.join(timeout=5)
     assert returncode == 0, (returncode, stderr, events)
     assert not stderr, stderr
+    return requests, events, recorded_hooks()
+
+
+def check_saved_turns(root, delayed):
     entries = [json.loads(line) for line in (root / "session.jsonl").read_text().splitlines()]
     transcript = [(msg["role"], [part["text"] for part in msg["content"]])
                   for entry in entries if (msg := entry.get("message", {})).get("role") in ("user", "assistant")]
@@ -92,10 +127,9 @@ def run_json_delayed(command, env, root, requests, recorded_hooks, delayed):
     for turn in turns:
         expected_messages.extend([("user", [turn]), ("assistant", ["seed answer" if turn == SEED else "turn answer"])])
     assert transcript == expected_messages, (delayed, transcript, expected_messages)
-    return requests, events, recorded_hooks()
 
 
-def run(binary, delayed, mode="rpc"):
+def run(binary, delayed, mode="rpc", check_disposal=False):
     requests = []
     original_ack = threading.Event()
 
@@ -122,11 +156,16 @@ def run(binary, delayed, mode="rpc"):
                 assert SEED in messages
                 requests.append(("seed", (), False))
                 tokens, answer = 19995, "seed answer"
+            if check_disposal and len(requests) > 4:
+                answer = "detached answer"
             chunk = {
                 "id": "fixture",
                 "choices": [{"index": 0, "delta": {"content": answer}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": tokens - 1, "completion_tokens": 1, "total_tokens": tokens},
             }
+            if check_disposal and len(requests) == 4:
+                call = {"index":0, "id":"probe", "type":"function", "function":{"name":"observe","arguments":'{"value":"probe"}'}}
+                chunk["choices"][0].update(delta={"tool_calls":[call]}, finish_reason="tool_calls")
             body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -142,7 +181,9 @@ def run(binary, delayed, mode="rpc"):
         agent = root / "agent"
         agent.mkdir()
         extension = root / "followup.mjs"
-        extension.write_text(EXTENSION.replace("DELAYED", json.dumps(delayed)))
+        extension.write_text(EXTENSION.replace("DELAYED", json.dumps(delayed))
+                             .replace("CHECK_DISPOSAL", json.dumps(check_disposal))
+                             .replace("RELEASE_ON_SHUTDOWN", json.dumps(mode == "print")))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
@@ -159,7 +200,8 @@ def run(binary, delayed, mode="rpc"):
                 settings_path.write_text(json.dumps(settings))
                 env = dict(os.environ, HOME=directory, PI_CODING_AGENT_DIR=str(agent),
                            PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
-                command = [str(Path(binary).resolve()), "--mode", mode, "--provider", "local",
+                flags = ["--print"] if mode == "print" else ["--mode", mode]
+                command = [str(Path(binary).resolve()), *flags, "--provider", "local",
                            "--model", "small", "--session", str(root / "session.jsonl"),
                            "--extension", str(extension)]
 
@@ -167,14 +209,34 @@ def run(binary, delayed, mode="rpc"):
                     hooks = root / "hook-prompts.jsonl"
                     return [json.loads(line) for line in hooks.read_text().splitlines()] if hooks.exists() else []
 
-                if mode == "json":
+                if mode in ("json", "print"):
                     seed = subprocess.run([*command, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL,
                                           capture_output=True, text=True, timeout=20)
                     assert seed.returncode == 0, seed.stderr
                     settings["compaction"]["enabled"] = True
                     settings_path.write_text(json.dumps(settings))
                     if delayed in (ORIGINAL, FOLLOWUP):
-                        return run_json_delayed(command, env, root, requests, recorded_hooks, delayed)
+                        if mode == "print":
+                            proc = subprocess.run([*command, ORIGINAL], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                                  capture_output=True, text=True, timeout=20)
+                            assert proc.returncode == 0 and not proc.stderr, (proc.returncode, proc.stderr)
+                            assert proc.stdout.strip() == "turn answer", proc.stdout
+                            result = requests, [], recorded_hooks()
+                        else:
+                            result = run_json_delayed(command, env, root, requests, recorded_hooks, delayed)
+                        check_saved_turns(root, delayed)
+                        if check_disposal:
+                            log = [json.loads(line) for line in (root / "disposal.jsonl").read_text().splitlines()]
+                            shutdown = max(i for i, event in enumerate(log) if event["name"] == "session_shutdown")
+                            late = log[shutdown + 1:]
+                            assert [e["name"] for e in late] == [
+                                "before_provider_request", "tool_call", "before_provider_request", "agent_settled",
+                            ], late
+                            assert late[1]["tool"] == "observe" and late[1]["input"] == {"value":"probe"}, late
+                            assert all(e["session"].startswith("This extension ctx is stale")
+                                       and e["captured"] == e["session"] == e["tools"] for e in late), late
+                            assert not (root / "tool-executed").exists()
+                        return result
                     result = subprocess.run([*command, ORIGINAL], env=env, cwd=root, stdin=subprocess.DEVNULL,
                                             capture_output=True, text=True, timeout=20)
                     assert result.returncode == 1, result
@@ -301,3 +363,13 @@ if __name__ == "__main__":
             assert result == expected_json(delayed), (binary, delayed, result)
             print(f"{binary}: passed JSON compaction follow-up with delayed hook "
                   f"{delayed or '(synchronous)'}", flush=True)
+
+    for binary in sys.argv[1:]:
+        requests, events, hooks = expected_json(FOLLOWUP)
+        requests.append(requests[-1])
+        result = run(binary, FOLLOWUP, mode="json", check_disposal=True)
+        assert result == (requests, events, hooks), (binary, result)
+        print(f"{binary}: passed tool call after JSON session disposal", flush=True)
+        result = run(binary, FOLLOWUP, mode="print", check_disposal=True)
+        assert result == (requests, [], hooks), (binary, result)
+        print(f"{binary}: passed tool call after print session disposal", flush=True)

@@ -467,6 +467,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
         for prompt in prompts {
+            agent.finish_print_followups(&mut sink, false)?;
             prompt_result(
                 agent
                     .prompt(prompt, std::mem::take(&mut images), &mut sink)
@@ -495,6 +496,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,
     ));
+    let result = result.and(agent.finish_print_followups(&mut sink, true));
     // Upstream print mode disposes, then exits 129 (SIGHUP) / 143 (SIGTERM).
     #[cfg(unix)]
     {

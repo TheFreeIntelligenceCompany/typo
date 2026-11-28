@@ -9294,7 +9294,7 @@ fn json_mode_preprompt_compaction_delayed_followup_reaches_provider_after_settle
     assert!(success);
     assert_eq!(
         requests,
-        ["SUMMARY", "TURN o=1 f=0 s=1", "TURN o=1 f=1 s=1"]
+        ["SUMMARY", "TURN o=1 f=0 s=1", "TURN o=1 f=0 s=1"]
     );
     // The follow-up runs after single-shot disposal, so no new boundaries.
     assert_eq!(

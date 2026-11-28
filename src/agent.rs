@@ -135,6 +135,7 @@ pub struct Agent {
     triggered_messages: std::collections::VecDeque<crate::rpc::StartedInput>,
     hook_stash: Option<(String, Value)>,
     deferred_hooks: Vec<DeferredHook>,
+    print_followups: Vec<DeferredHook>,
     ordered_preflights: Option<OrderedPreflights>,
     messages: Value,
     estimate: crate::context::Estimate,
@@ -780,6 +781,7 @@ impl Agent {
             triggered_messages: Default::default(),
             hook_stash: None,
             deferred_hooks: Vec::new(),
+            print_followups: Vec::new(),
             ordered_preflights: None,
             estimate,
             prompt_resources: prompt_resources.into(),
@@ -4126,6 +4128,24 @@ impl Agent {
             .map(|(target, _)| target)
     }
 
+    fn provider_options<'a>(
+        &'a self,
+        model: &Value,
+        observer: Option<&'a crate::extensions::ProviderObserver<'a>>,
+        message_start: Option<&'a provider::MessageStart<'a>>,
+    ) -> provider::RequestOptions<'a> {
+        provider::RequestOptions {
+            observer,
+            message_start,
+            output_limit: self.estimate.output_limit(model),
+            block_images: self.settings.block_images,
+            cache_session: self.session.as_ref().and_then(|s| s.header["id"].as_str()),
+            cache_retention: None,
+            payload_hook: None,
+            request_metadata: None,
+        }
+    }
+
     fn request_context(
         &self,
         connection: &Connection,
@@ -4680,20 +4700,150 @@ impl Agent {
                 let concurrent_followup = poll_loser(self, &followup_rx).is_some();
                 let text = self.finish_user_prompt(original, &result, sink)?;
                 self.run_deferred_hooks(sink)?;
-                if !concurrent_followup
-                    && let Ok(value) = self.wait_hook_outcome(&followup_rx, &service_rx, sink)
-                {
-                    self.hook_stash = Some((followup_text, value));
-                    let mut muted = Events::new(false);
-                    muted.cancel = sink.cancel.clone();
-                    let _ = self.run_started_input(
-                        crate::rpc::StartedInput::ExtensionUser(followup, expand),
-                        &mut muted,
-                    );
+                if !concurrent_followup {
+                    self.print_followups.push(DeferredHook {
+                        input: crate::rpc::PreflightInput {
+                            input: crate::rpc::StartedInput::ExtensionUser(followup, expand),
+                            request: None,
+                        },
+                        outcome: followup_rx,
+                        service: service_rx,
+                    });
                 }
                 Ok(text)
             }
         }
+    }
+
+    pub(crate) fn finish_print_followups(
+        &mut self,
+        sink: &mut Events,
+        disposed: bool,
+    ) -> Result<(), Error> {
+        if self.print_followups.is_empty() {
+            return Ok(());
+        }
+        if disposed {
+            self.extension_commands().dispose_print_context()?;
+        }
+        for hook in std::mem::take(&mut self.print_followups) {
+            let value = if disposed {
+                self.wait_hook_outcome(&hook.outcome, &hook.service, sink)
+            } else {
+                while let Ok(request) = hook.service.try_recv() {
+                    self.service_hook_request(request, sink)?;
+                }
+                match hook.outcome.try_recv() {
+                    Ok(result) => result.map_err(Into::into),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        self.print_followups.push(hook);
+                        continue;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => continue,
+                }
+            };
+            let Ok(value) = value else { continue };
+            if disposed {
+                let mut quiet = Events::new(false);
+                quiet.cancel = sink.cancel.clone();
+                let _ = self.run_disposed_followup(&value, &quiet);
+            } else if let crate::rpc::StartedInput::ExtensionUser((text, _), _) = &hook.input.input
+            {
+                self.hook_stash = Some((text.clone(), value));
+                self.run_started_input(hook.input.input, sink)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A prompt can outlive the print-mode session that subscribed to agent events.
+    /// Provider and tool-call hooks still run against its final projection.
+    fn run_disposed_followup(&mut self, before: &Value, sink: &Events) -> Result<(), Error> {
+        loop {
+            let selected = self.selected()?.clone();
+            let conn = if selected.descriptor["api"] == "pi-virtual" {
+                self.route_virtual_request(&selected, None, sink)?
+            } else {
+                selected
+            };
+            let observer = self.extensions.observe_provider(
+                || self.extension_context(sink),
+                &sink.cancel,
+                false,
+            )?;
+            let context = self.request_context(
+                &conn,
+                observer.as_ref(),
+                before["systemPrompt"].as_str(),
+                sink,
+            )?;
+            let (messages, definitions) = context
+                .as_ref()
+                .map(|(m, d)| (m, d))
+                .unwrap_or((&self.messages, &self.definitions));
+            let response = provider::complete(
+                &conn,
+                messages,
+                definitions,
+                &self.provider_options(&conn.descriptor, observer.as_ref(), None),
+                &mut crate::stream::Stream::default(),
+                sink,
+            );
+            drop(observer);
+            let turn_outcome = match &response {
+                Err(_) if sink.cancel.aborted() => "aborted",
+                Err(_) => "error",
+                Ok(_) => "completed",
+            };
+            if let Ok((reply, _)) = &response {
+                for call in reply["tool_calls"].members() {
+                    let name = call["function"]["name"].as_str().unwrap_or("");
+                    let arguments =
+                        json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"));
+                    if let Ok(arguments) = arguments {
+                        let _ = self.prepare_tool_call(
+                            ToolInvocation {
+                                name,
+                                id: &call["id"],
+                                nested: None,
+                            },
+                            arguments,
+                            &sink.cancel,
+                            sink,
+                        );
+                    }
+                }
+            }
+            if self.extensions.listens("turn_end") {
+                crate::extensions::boundary::report(
+                    sink,
+                    "turn_end",
+                    &Value::from("<boundary>"),
+                    "turn_end could not resolve the persisted assistant entry ID".to_owned(),
+                )?;
+            }
+            if response.is_ok_and(|(reply, _)| !reply["tool_calls"].is_empty())
+                && !sink.cancel.aborted()
+            {
+                continue;
+            }
+            if self.extensions.listens("agent_before_settle")
+                && !sink.cancel.aborted()
+                && self.run_boundary(
+                    object! {"type":"agent_before_settle",outcome:turn_outcome},
+                    sink,
+                )?
+            {
+                continue;
+            }
+            break;
+        }
+        let event = object! {"type":"agent_settled"};
+        if self.extensions.listens("agent_settled") {
+            let context = self.lifecycle_context(&event, sink)?;
+            self.lifecycle_with_session_actions(event, context, sink)?;
+        }
+        Ok(())
     }
 
     fn before_agent_start_event(&mut self, prompt: &str, images: &[Value]) -> Result<Value, Error> {
@@ -5863,19 +6013,7 @@ impl Agent {
                         &conn,
                         messages,
                         definitions,
-                        &provider::RequestOptions {
-                            observer: observer.as_ref(),
-                            message_start: Some(&start),
-                            output_limit: self.estimate.output_limit(&conn.descriptor),
-                            block_images: self.settings.block_images,
-                            cache_retention: None,
-                            cache_session: self
-                                .session
-                                .as_ref()
-                                .and_then(|s| s.header["id"].as_str()),
-                            payload_hook: None,
-                            request_metadata: None,
-                        },
+                        &self.provider_options(&conn.descriptor, observer.as_ref(), Some(&start)),
                         &mut stream,
                         sink,
                     )

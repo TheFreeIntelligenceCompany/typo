@@ -524,6 +524,7 @@ function convertBedrockBlobs(payload, convert) {
     }
 }
 function requireRuntime() {
+    if (printDisposed) throw Error(STALE_CONTEXT_MESSAGE);
     if (!runtimeState) throw Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
     return runtimeState;
 }
@@ -544,6 +545,8 @@ const flagValues = new Map();
 const dialogs = new Map();
 const STALE_CONTEXT_MESSAGE = "This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().";
 let staleMessage;
+let printDisposed = false;
+const handlerContexts = new WeakMap();
 
 function assertActive(requestId) {
     const store = extensionContext.getStore();
@@ -2280,7 +2283,11 @@ async function initialize(request) {
                 }, getFlag(name) {
                     if (localFlags.has(name)) return flagValues.has(name) ? flagValues.get(name) : pendingDefaults.get(name);
                 }, on(name, handler) {
-                    const registeredHandler = (...args) => handler(...args);
+                    const registeredHandler = (...args) => {
+                        const publicContext = handlerContexts.get(args[1]);
+                        if (publicContext) args[1] = publicContext;
+                        return handler(...args);
+                    };
                     const registration = [name, registeredHandler];
                     listeners.push(registration);
                     return () => {
@@ -2534,6 +2541,12 @@ function emitUIPromptEvent(event,ctx) {
 }
 function commandContext(data,signal,update,terminalDialog) {
     const ctx = buildCommandContext(data,signal,update,terminalDialog);
+    if (data.mode === "json" || data.mode === "print") {
+        handlerContexts.set(ctx, new Proxy(ctx, {get(target, key, receiver) {
+            if (printDisposed) throw Error(STALE_CONTEXT_MESSAGE);
+            return Reflect.get(target, key, receiver);
+        }}));
+    }
     const active = extensionContext.getStore();
     if (active) Object.assign(active,{ctx,update,sessionData:data});
     return ctx;
@@ -3051,6 +3064,11 @@ async function handle(request) {
     extensionContext.getStore().requestId = requestId;
     extensionContext.getStore().sessionActions = request.sessionActions === true;
     const send = message => write(JSON.stringify({requestId,...message}) + "\n");
+    if (request.op === "dispose_print_context") {
+        printDisposed = true;
+        staleMessage = STALE_CONTEXT_MESSAGE;
+        return;
+    }
     if (request.op === "preflight_dispatched") {
         // Let immediately resolved hooks publish their replies before the
         // agent begins inference. A pending promise can finish on a later turn.
@@ -3513,10 +3531,10 @@ async function handle(request) {
                     }
                     if (initial.length === systemPromptOptions.selectedTools.length &&
                         initial.every((name,index) => name === systemPromptOptions.selectedTools[index])) {
-                        systemPromptOptions.selectedTools = [...requireRuntime().activeTools];
+                        systemPromptOptions.selectedTools = [...runtimeState.activeTools];
                     }
                     systemPromptOptions.selectedTools = normalize(systemPromptOptions.selectedTools);
-                    requireRuntime().activeTools = systemPromptOptions.selectedTools;
+                    runtimeState.activeTools = systemPromptOptions.selectedTools;
                     delete extensionContext.getStore().promptLoadout;
                     send({result:{messages,systemPrompt:systemPromptOptions.forceSystemPrompt,sections:renderSections(),selectedTools:systemPromptOptions.selectedTools}});
                     return;

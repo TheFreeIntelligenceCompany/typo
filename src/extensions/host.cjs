@@ -1277,6 +1277,34 @@ export default exports_value;
             if (!provider) throw new Error("No API provider registered for api: " + api);
             return provider;
         }
+        const imagesApiProviders = new Map();
+        export function registerImagesApiProvider({api, generateImages}, sourceId) {
+            const provider = {api, generateImages:(model, context, options) => {
+                if (model.api !== api) throw Error("Mismatched api: " + model.api + " expected " + api);
+                return generateImages(model, context, options);
+            }};
+            imagesApiProviders.set(api, {provider, sourceId});
+        }
+        export function getImagesApiProvider(api) { return imagesApiProviders.get(api)?.provider; }
+        export async function generateImages(model, context, options) {
+            const provider = getImagesApiProvider(model.api);
+            if (!provider) throw Error("No API provider registered for api: " + model.api);
+            return provider.generateImages(model, context, options);
+        }
+        export async function generateImagesOpenRouter(model, context, options) {
+            const timestamp = Date.now();
+            try {
+                return await globalThis[Symbol.for("pi-port.registry-operation")]("models.generateImages", model, context, options);
+            } catch (error) {
+                return {api:model.api, provider:model.provider, model:model.id, output:[], timestamp,
+                    stopReason:options?.signal?.aborted ? "aborted" : "error",
+                    errorMessage:error instanceof Error ? error.message : String(error)};
+            }
+        }
+        export function registerBuiltInImagesApiProviders() {
+            registerImagesApiProvider({api:"openrouter-images", generateImages:generateImagesOpenRouter});
+        }
+        registerBuiltInImagesApiProviders();
         const hostRegistryChat = globalThis[Symbol.for("pi-port.registry-chat")];
         function hostStream(simple, model, context, options) {
             if (typeof hostRegistryChat !== "function")
@@ -1747,6 +1775,7 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
     } : {};
     const hooks = supportsHooks ? {
         fetch:callbacks.fetch !== undefined,
+        fetchIsGlobal:callbacks.fetch !== undefined && callbacks.fetch === globalThis.fetch,
         onPayload:callbacks.onPayload !== undefined,
         onResponse:callbacks.onResponse !== undefined,
         onProviderStreamEvent:callbacks.onProviderStreamEvent !== undefined,

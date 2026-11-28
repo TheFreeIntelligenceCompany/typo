@@ -386,7 +386,7 @@ pub(super) fn request(
     let model = &conn.descriptor;
     let direct_chatgpt = conn.provider == "openai"
         && model["baseUrl"] == "https://api.openai.com/v1"
-        && !api_key.starts_with("sk-");
+        && conn.sdk_has_chatgpt_token.unwrap_or_else(|| !api_key.starts_with("sk-"));
     let compat = &model["compat"];
     let azure = model["api"] == "azure-openai-responses";
     let codex = model["api"] == "openai-codex-responses";

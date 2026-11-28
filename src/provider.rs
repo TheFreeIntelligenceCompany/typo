@@ -954,7 +954,7 @@ fn complete_inner(
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
     let model = &connection.descriptor;
-    if crate::google::uses_api(model) && options.sdk_hooks.is_some_and(|hooks| hooks.has_fetch()) {
+    if crate::google::uses_api(model) && options.sdk_hooks.is_some_and(|hooks| hooks.has_custom_fetch()) {
         let adapter = if model["api"] == "google-vertex" {
             "Google Vertex"
         } else {

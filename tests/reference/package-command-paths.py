@@ -216,6 +216,7 @@ def main() -> int:
 	parser.add_argument("--pi", required=True, type=Path, help="official Pi 1.0.0 executable")
 	parser.add_argument("--rust", required=True, type=Path, help="Rust pi-port executable")
 	parser.add_argument("--artifacts", type=Path, help="optional directory for raw oracle/Rust logs")
+	parser.add_argument("--write-report", action="store_true", help="replace the recorded candidate report")
 	args = parser.parse_args()
 
 	total_started = time.monotonic()
@@ -458,10 +459,21 @@ def main() -> int:
 				"credential, or shared-tree write was used.",
 			],
 		}
-		REPORT.parent.mkdir(parents=True, exist_ok=True)
-		temporary = REPORT.with_suffix(".tmp")
-		temporary.write_text(json.dumps(report, indent=2) + "\n")
-		temporary.replace(REPORT)
+		if args.write_report:
+			REPORT.parent.mkdir(parents=True, exist_ok=True)
+			with tempfile.NamedTemporaryFile(mode="w", dir=REPORT.parent, delete=False) as output:
+				output.write(json.dumps(report, indent=2) + "\n")
+				staged = Path(output.name)
+			staged.replace(REPORT)
+		else:
+			recorded = json.loads(REPORT.read_text())
+			fields = ("line", "title", "status", "evidence")
+			def outcomes(rows):
+				return [tuple(case.get(field) for field in fields) for case in rows]
+			if (recorded["pin"] != PIN or recorded["suite"] != SUITE
+					or outcomes(recorded["cases"]) != outcomes(cases)
+					or recorded["summary"]["oracle"] != report["summary"]["oracle"]):
+				raise RuntimeError("package-path results differ from the recorded suite")
 
 		print(f"oracle: {len(oracle_passed)} passed, {len(titles) - len(oracle_passed)} failed, "
 		      f"{oracle.get('numPendingTests', 0)} pending (exit {oracle_code})")

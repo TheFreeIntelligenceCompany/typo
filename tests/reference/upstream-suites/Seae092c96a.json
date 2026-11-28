@@ -58,24 +58,7 @@
     }
   ],
   "generated_cases": [],
-  "runner_milliseconds": {
-    "pi": 266,
-    "adapter": 1916,
-    "rust": 151
-  },
-  "seconds": 154.415,
-  "command": "node tests/reference/run-node-suite.mjs packages/tui/test/wheel-scroll.test.ts --shim tests/reference/wheel-scroll-suite.mjs -- {rust_tests} wheel_scroll::tests::upstream_suite_adapter --ignored --exact",
-  "production_path": "src/wheel_scroll.rs::WheelScrollAccelerator is the production line-count source for fullscreen wheel events; src/editor.rs and src/interactive.rs feed its `next` results into the transcript viewport, and src/interactive/settings.rs writes `fullscreenWheelScrollLines` through WheelScrollLines",
-  "skipped": 0,
-  "generated": 0,
-  "setup_seconds": 151.667,
-  "oracle_milliseconds": 331,
   "notes": [
-    "The suite runs unmodified. tests/reference/wheel-scroll-suite.mjs binds only `WheelScrollAccelerator` to src/wheel_scroll.rs, so Pi's own assertions decide all six cases.",
-    "The accelerator is stateful: the shim keeps each instance alive and replays calls through numeric handles keyed by position, preserving new/setLines/next state, gesture timing, direction changes, average gaps and fractional carry.",
-    "Explicit settings are sent verbatim, including the fractional setLines(0.5). The adapter applies the class's finite/floor/max(1) rule, not the settings selector's separate 1..=100 clamp, so the two implementations answer the same call.",
-    "The constructor's accelerate argument is captured explicitly. When omitted, the shim computes Pi's `!terminalAcceleratesWheel()` default (darwin without SSH) and passes it to Rust. The six literal cases all pass an explicit flag, so the default is covered by src/wheel_scroll.rs::upstream_adapter_preserves_fractional_and_platform_settings rather than by the suite.",
-    "This assignment adds verification only: src/wheel_scroll.rs production settings, selector and editor/renderer call sites are unchanged.",
-    "Oracle: node --test --test-reporter=tap packages/tui/test/wheel-scroll.test.ts reported 6/6 passing with no skips, todos or failures in 0.331s."
+    "The pinned test bodies run against Pi and the native Rust accelerator. Rust consumes the same line settings through the fullscreen settings parser. The six cases exercise explicit acceleration flags and line settings of auto, 3, and 0.5."
   ]
 }

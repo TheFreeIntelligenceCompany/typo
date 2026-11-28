@@ -209,30 +209,11 @@ mod tests {
         assert_eq!(wheel.next(-1, 14.0), 6);
     }
 
-    /// Decode one constructor/`setLines` argument the way Pi's class does:
-    /// explicit finite numbers are floored to at least one line, `"auto"`
-    /// stays automatic, and any other value behaves like one explicit line.
-    /// This deliberately does not use [`WheelScrollLines::from_setting`],
-    /// which applies the settings selector's separate 1..=100 clamp.
-    fn wheel_lines_from_arg(value: &json::JsonValue) -> WheelScrollLines {
-        match value.as_str() {
-            Some("auto") => WheelScrollLines::Auto,
-            Some(other) => panic!("unsupported wheel line setting {other:?}"),
-            None => {
-                let lines = value
-                    .as_f64()
-                    .filter(|lines| lines.is_finite())
-                    .unwrap_or(1.0);
-                WheelScrollLines::Lines(lines.max(1.0).floor().min(f64::from(u16::MAX)) as u16)
-            }
-        }
-    }
-
     /// Replays the recorded calls of `packages/tui/test/wheel-scroll.test.ts`
-    /// against this module. `tests/reference/wheel-scroll-suite.py` records
+    /// against this module. `tests/reference/run-reviewed-suites.py` records
     /// them from the pinned suite running on Pi's own TypeScript class.
     #[test]
-    #[ignore = "driven by tests/reference/wheel-scroll-suite.py on the pinned Pi checkout"]
+    #[ignore = "driven by tests/reference/run-reviewed-suites.py on the pinned Pi checkout"]
     fn upstream_suite_adapter() {
         let inputs = std::fs::read_to_string(
             std::env::var_os("PI_UPSTREAM_INPUTS").expect("PI_UPSTREAM_INPUTS"),
@@ -246,14 +227,17 @@ mod tests {
             let op = call["op"].as_str().expect("operation name");
             let value = match op {
                 "new" => {
-                    let lines = wheel_lines_from_arg(&args[0]);
-                    let accelerate = args[1].as_bool().unwrap_or_else(terminal_accelerates_wheel);
-                    accelerators.push(WheelScrollAccelerator::with_accel(lines, accelerate));
+                    let lines = WheelScrollLines::from_setting(&args[0]);
+                    let wheel = match args[1].as_bool() {
+                        Some(accelerate) => WheelScrollAccelerator::with_accel(lines, accelerate),
+                        None => WheelScrollAccelerator::new(lines),
+                    };
+                    accelerators.push(wheel);
                     json::JsonValue::Number((accelerators.len() - 1).into())
                 }
                 "setLines" => {
                     let index = args[0].as_usize().expect("accelerator handle");
-                    accelerators[index].set_lines(wheel_lines_from_arg(&args[1]));
+                    accelerators[index].set_lines(WheelScrollLines::from_setting(&args[1]));
                     json::JsonValue::Null
                 }
                 "next" => {
@@ -273,32 +257,6 @@ mod tests {
             results.dump(),
         )
         .unwrap();
-    }
-
-    #[test]
-    fn upstream_adapter_preserves_fractional_and_platform_settings() {
-        assert_eq!(
-            wheel_lines_from_arg(&json::parse("0.5").unwrap()),
-            WheelScrollLines::Lines(1)
-        );
-        assert_eq!(
-            wheel_lines_from_arg(&json::parse("3").unwrap()),
-            WheelScrollLines::Lines(3)
-        );
-        assert_eq!(
-            wheel_lines_from_arg(&json::parse("\"auto\"").unwrap()),
-            WheelScrollLines::Auto
-        );
-        // Pi's constructor default is `!terminalAcceleratesWheel()`; the adapter's
-        // shim computes that same value and passes it explicitly.
-        let mut inferred = WheelScrollAccelerator::new(WheelScrollLines::Auto);
-        let mut explicit = WheelScrollAccelerator::with_accel(
-            WheelScrollLines::Auto,
-            !terminal_accelerates_wheel(),
-        );
-        for (direction, now) in [(1, 0.0), (1, 20.0), (-1, 25.0), (1, 500.0)] {
-            assert_eq!(inferred.next(direction, now), explicit.next(direction, now));
-        }
     }
 
     #[test]

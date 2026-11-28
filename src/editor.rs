@@ -373,7 +373,9 @@ pub struct Editor {
     footer: Option<crate::footer::Footer>,
     widgets: crate::editor_layout::Widgets,
     viewport: Option<crate::editor_viewport::Viewport>,
-    initial_viewport_draw: bool,
+    /// The view must be drawn before the next wait for input: it was just
+    /// created, or a turn added lines to it.
+    viewport_pending: bool,
     scrollbar: crate::editor_viewport::Scrollbar,
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     history: std::collections::VecDeque<String>,
@@ -425,7 +427,7 @@ impl Editor {
             footer: None,
             widgets: Default::default(),
             viewport: None,
-            initial_viewport_draw: false,
+            viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             history: Default::default(),
@@ -474,10 +476,73 @@ impl Editor {
         self.term.key_label(key, fallback)
     }
 
-    /// Raw console handle for output that belongs to a live turn rather than
-    /// the prompt frame.
-    pub(crate) fn raw_output(&mut self) -> &mut dyn std::io::Write {
-        &mut self.term.output
+    /// Place finished lines from a live turn. A fullscreen transcript view owns
+    /// the screen, so they join it and survive repaints, scrolling and
+    /// selection. Otherwise they go straight to the terminal.
+    pub(crate) fn write_turn_output(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        match &mut self.viewport {
+            Some(viewport) => {
+                viewport.append(&String::from_utf8_lossy(bytes));
+                self.viewport_pending = true;
+            }
+            None => {
+                self.term.output.write_all(bytes)?;
+                self.term.output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The echo printed on submit lies outside the transcript view, so give the
+    /// view its own copy of the prompt that starts a turn.
+    pub(crate) fn show_turn_prompt(&mut self, source: &str) {
+        let Some(viewport) = &mut self.viewport else {
+            return;
+        };
+        match &self.markdown {
+            Some(markdown) => viewport.append_prompt(&markdown.render(
+                source,
+                crate::interactive::terminal_width(),
+                "user",
+                false,
+            )),
+            None => viewport.append_prompt(source),
+        }
+    }
+
+    /// Report a failure that happened outside the turn's own output.
+    pub(crate) fn show_turn_error(&mut self, error: &str) {
+        match &mut self.viewport {
+            Some(viewport) => {
+                viewport.append(error);
+                self.viewport_pending = true;
+            }
+            None => eprintln!("{error}"),
+        }
+    }
+
+    /// Move the turn's pending lines above the prompt frame. Returns whether the
+    /// transcript view received them and needs to be drawn.
+    fn absorb_turn_output(
+        &mut self,
+        frame: &mut crate::editor_layout::Frame,
+    ) -> std::io::Result<bool> {
+        let Some(turn) = self.turn.clone().filter(|turn| turn.needs_flush()) else {
+            return Ok(false);
+        };
+        let viewing = self.viewport.is_some();
+        if !viewing {
+            frame.clear(&mut self.term.output)?;
+        }
+        let bytes = turn.take_output();
+        self.write_turn_output(&bytes)?;
+        if !viewing {
+            *frame = crate::editor_layout::Frame::default();
+        }
+        Ok(viewing)
     }
 
     /// Rows the live turn owns above the prompt: the unterminated streamed
@@ -500,15 +565,16 @@ impl Editor {
         frame: &mut crate::editor_layout::Frame,
         widgets: Option<&crate::editor_layout::Widgets>,
     ) -> std::io::Result<()> {
-        if let Some(turn) = self.turn.clone()
-            && turn.needs_flush()
-        {
-            frame.clear(&mut self.term.output)?;
-            let bytes = turn.take_output();
-            self.term.output.write_all(&bytes)?;
-            *frame = crate::editor_layout::Frame::default();
-        }
         let width = self.layout_width();
+        if self.absorb_turn_output(frame)? {
+            let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
+            let height = self.layout_viewport_height(rows);
+            if let Some(viewport) = &mut self.viewport
+                && viewport.draw(self.term.width, height, None, &mut self.term.output)?
+            {
+                *frame = crate::editor_layout::Frame::default();
+            }
+        }
         let extra = self.turn_rows(self.term.width, self.term.height);
         let widgets = widgets.unwrap_or(&self.widgets);
         let combined;
@@ -735,9 +801,11 @@ impl Editor {
             .is_some_and(|v| v.hide_scrollbar_if_due(std::time::Instant::now()))
     }
     fn viewport_height(&self, editor_rows: usize) -> usize {
+        // A live turn draws its own rows between the transcript and the prompt.
+        let turn_rows = self.turn_rows(self.term.width, self.term.height).len();
         self.term
             .height
-            .saturating_sub(2 + editor_rows + self.widgets.height(self.term.height))
+            .saturating_sub(2 + editor_rows + turn_rows + self.widgets.height(self.term.height))
             .max(1)
     }
     fn layout_viewport_height(&self, rows: usize) -> usize {
@@ -758,7 +826,6 @@ impl Editor {
         } else {
             self.term.height.saturating_sub(1)
         };
-        self.initial_viewport_draw = self.term.is_fullscreen();
         self.viewport = Some(
             crate::editor_viewport::Viewport::new(
                 messages,
@@ -767,6 +834,7 @@ impl Editor {
             )
             .show_initial(self.term.width, initial_height, &mut self.term.output)?,
         );
+        self.viewport_pending = self.term.is_fullscreen();
         Ok(())
     }
 
@@ -991,16 +1059,16 @@ impl Editor {
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
         self.refresh_widgets();
         let text = format!("{before}{after}");
-        if std::mem::take(&mut self.initial_viewport_draw) {
-            // The footer and extension widgets can change after the initial history draw.
-            // Establish the actual viewport before accepting the first mouse event.
+        // Draw before waiting for input: a finished turn may have left lines in
+        // the view, and the footer and extension widgets can change after the
+        // initial history draw, before the first mouse event. Otherwise leave
+        // the screen alone, so output from a local command stays visible.
+        if std::mem::take(&mut self.viewport_pending) {
             let layout = crate::editor_layout::Layout::new(
                 &text, before.len(), self.layout_width(), &pastes,
             );
             let height = self.layout_viewport_height(layout.row_count());
-            if let Some(viewport) = &mut self.viewport
-                && viewport.height() != height
-            {
+            if let Some(viewport) = &mut self.viewport {
                 viewport.draw(self.term.width, height, None, &mut self.term.output)?;
             }
         }
@@ -1638,6 +1706,7 @@ impl Editor {
             }
             let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
             self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+            self.absorb_turn_output(&mut frame)?;
             let viewport_height = self.layout_viewport_height(layout.row_count());
             if let Some(viewport) = &mut self.viewport
                 && viewport.draw(

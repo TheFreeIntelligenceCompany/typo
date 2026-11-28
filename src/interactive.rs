@@ -1612,6 +1612,9 @@ pub fn run(
             crate::working_indicator::active(false)?;
             let error = e.to_string();
             if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
+                #[cfg(any(unix, windows))]
+                editor.show_turn_error(&printable(&error));
+                #[cfg(not(any(unix, windows)))]
                 eprintln!("{}", printable(&error));
             }
         }

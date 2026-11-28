@@ -12,7 +12,6 @@ use crate::events::{Draft, EditorChange, Events};
 use crate::rpc::SharedQueue;
 use crate::terminal::{EditKey, EditorEvent, Key};
 use json::JsonValue as Value;
-use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -161,20 +160,15 @@ impl Hooks {
         }
         self.stream().contains(&b'\n')
     }
-    /// Flush whatever is left, terminating a partial line so the idle editor
+    /// Take whatever is left, terminating a partial line so the idle editor
     /// does not draw over it.
-    pub(crate) fn flush_tail(&self, out: &mut dyn Write) -> std::io::Result<()> {
+    pub(crate) fn take_tail(&self) -> Vec<u8> {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
-        if stream.is_empty() {
-            return Ok(());
+        if !stream.is_empty() && !stream.ends_with(b"\n") {
+            stream.push(b'\n');
         }
-        out.write_all(&stream)?;
-        if !stream.ends_with(b"\n") {
-            out.write_all(b"\n")?;
-        }
-        stream.clear();
-        out.flush()
+        std::mem::take(&mut *stream)
     }
     /// Publish the live cursor and collect extension draft edits.
     pub(crate) fn sync_draft(&self, before: String, after: String) -> Vec<EditorChange> {
@@ -288,6 +282,7 @@ pub(crate) fn run(
     let pending = crate::working_indicator::framed(true);
     hooks.stream().extend(pending);
     editor.set_turn(Some(hooks.clone()));
+    editor.show_turn_prompt(&prompt);
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
@@ -312,10 +307,7 @@ pub(crate) fn run(
     hooks.finish();
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
-    {
-        let out = editor.raw_output();
-        hooks.flush_tail(out)?;
-    }
+    editor.write_turn_output(&hooks.take_tail())?;
     sink.frame_terminal_progress(false)?;
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
@@ -367,8 +359,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str) -> Vec<String> {
                     match hooks.restore(&combined) {
                         Some((text, cursor)) => vec![EditorChange::Restore { text, cursor }],
                         None => {
-                            let out = editor.raw_output();
-                            let _ = writeln!(out, "No queued messages to restore");
+                            // A closed terminal surfaces on the next draw.
+                            let _ = editor.write_turn_output(b"No queued messages to restore\n");
                             Vec::new()
                         }
                     }

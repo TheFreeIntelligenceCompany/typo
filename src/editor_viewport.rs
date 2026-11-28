@@ -170,6 +170,39 @@ impl Viewport {
         self.dirty = true;
     }
 
+    /// Add lines printed by a running turn below the transcript, keeping the
+    /// reader's scroll position and selection.
+    pub fn append(&mut self, text: &str) {
+        self.push(false, text);
+    }
+
+    /// Like `append`, for a prompt that prompt-to-prompt scrolling stops at.
+    pub fn append_prompt(&mut self, text: &str) {
+        self.push(true, text);
+    }
+
+    fn push(&mut self, prompt: bool, text: &str) {
+        let text = text.replace('\r', "").replace('\t', "    ");
+        let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
+        let index = self.messages.len();
+        self.messages.push((prompt, text));
+        // Before the first draw there is no width; drawing wraps every message.
+        if self.layout_width > 0 {
+            if prompt {
+                self.prompts.push(self.rows.len());
+            }
+            let rows = display_rows(&self.messages[index].1, self.layout_width);
+            self.rows.extend(rows.into_iter().map(|content| Row {
+                message: index,
+                content,
+            }));
+        }
+        if self.follow {
+            self.top = self.rows.len().saturating_sub(self.height);
+        }
+        self.dirty = true;
+    }
+
     pub fn set_scrollbar(&mut self, scrollbar: Scrollbar) {
         if self.scrollbar == scrollbar {
             return;

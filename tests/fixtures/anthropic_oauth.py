@@ -26,9 +26,10 @@ if sys.argv[1]=="curl":
         assert body["client_id"]=="9d1c250a-e61b-44d9-88ed-5944d1962f5e"
         if body["grant_type"]=="authorization_code":
             code=body["code"];assert code=="fixture-grant"
-            assert body["state"]==body["code_verifier"]
+            assert body["state"]!=body["code_verifier"]
+            assert body["state"]==(root/"state").read_text()
             assert body["redirect_uri"]==(root/"redirect").read_text()
-            assert base64.urlsafe_b64encode(hashlib.sha256(body["state"].encode()).digest()).decode().rstrip("=")==(root/"challenge").read_text()
+            assert base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"].encode()).digest()).decode().rstrip("=")==(root/"challenge").read_text()
             suffix="login"
         else:
             assert body==dict(grant_type="refresh_token",refresh_token="fixture-refresh-login",client_id=body["client_id"])
@@ -86,7 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert fields["code_challenge_method"]==["S256"]
             redirect=fields["redirect_uri"][0]
             assert redirect==("https://platform.claude.com/oauth/code/callback" if mode=="copy" else "http://localhost:53692/callback")
-            (root/"challenge").write_text(fields["code_challenge"][0]);(root/"redirect").write_text(redirect)
+            (root/"challenge").write_text(fields["code_challenge"][0]);(root/"redirect").write_text(redirect);(root/"state").write_text(fields["state"][0])
             if mode=="invalid":
                 send("fixture-grant#wrong-state");expect("OAuth state mismatch");assert (root/"auth.json").read_bytes() == b"{}"
             else:

@@ -114,6 +114,9 @@ mod interactive {
         getrandom::getrandom(&mut entropy).map_err(|e| e.to_string())?;
         let verifier = URL_SAFE_NO_PAD.encode(entropy);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let mut state_entropy = [0u8; 32];
+        getrandom::getrandom(&mut state_entropy).map_err(|e| e.to_string())?;
+        let state = URL_SAFE_NO_PAD.encode(state_entropy);
         let mut url = Url::parse("https://claude.ai/oauth/authorize")?;
         url.query_pairs_mut().extend_pairs([
             ("code", "true"),
@@ -123,7 +126,7 @@ mod interactive {
             ("scope", SCOPE),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
-            ("state", &verifier),
+            ("state", &state),
         ]);
         let mut term = Terminal::open(Mode::DialogInput)?;
         let prompt = if method == 0 {
@@ -139,7 +142,7 @@ mod interactive {
             if let Some((mut stream, _)) = listener.as_ref().and_then(|l| l.accept().ok()) {
                 stream.set_read_timeout(Some(Duration::from_millis(300)))?;
                 if let Ok(Some(callback)) =
-                    crate::mcp::browser_request(&mut stream, &redirect, &verifier)
+                    crate::mcp::browser_request(&mut stream, &redirect, &state)
                 {
                     if let Some((_, error)) = callback.query_pairs().find(|(k, _)| k == "error") {
                         let reason = callback
@@ -148,14 +151,14 @@ mod interactive {
                             .map_or(error, |(_, v)| v);
                         return Err(format!("Anthropic authorization failed: {reason}").into());
                     }
-                    if let Ok(code) = input_code(callback.as_str(), &verifier) {
+                    if let Ok(code) = input_code(callback.as_str(), &state) {
                         break code;
                     }
                 }
             }
             match term.wait_key(Duration::from_millis(25))? {
                 Some(Key::Cancel | Key::Interrupt | Key::Eof) => return Ok(None),
-                Some(Key::Enter) => break input_code(&input, &verifier)?,
+                Some(Key::Enter) => break input_code(&input, &state)?,
                 Some(Key::Text(c)) if !c.is_control() => input.push(c),
                 Some(Key::Paste) => input.push_str(term.paste()?.trim()),
                 Some(Key::Erase) => {
@@ -171,7 +174,7 @@ mod interactive {
         )?;
         term.output.flush()?;
         let value = grant(
-            object! {grant_type:"authorization_code",code:code,state:verifier.as_str(),redirect_uri:redirect.as_str(),code_verifier:verifier.as_str()},
+            object! {grant_type:"authorization_code",code:code,state:state.as_str(),redirect_uri:redirect.as_str(),code_verifier:verifier.as_str()},
             || {
                 matches!(
                     term.poll_key(),

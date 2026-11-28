@@ -342,6 +342,9 @@ fn install(tool: Tool, bin_dir: &Path, base_url: &str) -> Result<PathBuf, Error>
     };
 
     download_file(&url, &archive)?;
+    if let Some(expected_sha256) = fetch_release_asset_sha256(tool, &version, &asset, base_url) {
+        verify_archive_sha256(&archive, &expected_sha256)?;
+    }
     fs::create_dir_all(&extract_dir)?;
     extract_archive(&archive, &extract_dir, &asset)?;
 
@@ -698,6 +701,86 @@ fn download_file(url: &str, destination: &Path) -> Result<(), Error> {
     }
 }
 
+fn parse_release_asset_sha256(release_json: &str, asset_name: &str) -> Option<String> {
+    let parsed = json::parse(release_json).ok()?;
+    for asset in parsed["assets"].members() {
+        if asset["name"].as_str() == Some(asset_name) {
+            if let Some(digest) = asset["digest"].as_str() {
+                if let Some(hex) = digest
+                    .strip_prefix("sha256:")
+                    .or_else(|| digest.strip_prefix("SHA256:"))
+                {
+                    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Some(hex.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn fetch_release_asset_sha256(
+    tool: Tool,
+    version: &str,
+    asset: &str,
+    base_url: &str,
+) -> Option<String> {
+    if base_url.trim_end_matches('/') != "https://github.com" {
+        return None;
+    }
+    let curl = curl_executable()?;
+    let url = format!(
+        "https://api.github.com/repos/{}/releases/tags/{}{}",
+        tool.repo(),
+        tool.tag_prefix(),
+        version
+    );
+    let mut command = curl_base(&curl);
+    command.args([
+        "--location",
+        "--max-time",
+        "10",
+        "--header",
+        "Accept: application/vnd.github+json",
+        "--header",
+        "User-Agent: typo-harness",
+        "--url",
+        &url,
+    ]);
+    let output = command.stdin(Stdio::null()).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_release_asset_sha256(&String::from_utf8_lossy(&output.stdout), asset)
+}
+
+fn verify_archive_sha256(archive: &Path, expected_hex: &str) -> Result<(), Error> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(archive)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if actual != expected_hex.to_ascii_lowercase() {
+        return Err(format!(
+            "Downloaded archive failed SHA-256 verification (expected {expected_hex}, got {actual})"
+        )
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1014,5 +1097,31 @@ mod tests {
         );
         assert_eq!(find_tool(Tool::Rg, None, Some(&search_path)), Some(search));
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn release_asset_sha256_parsing_and_verification() {
+        let dir = temporary_bin("pi-tools-sha256");
+        let archive = dir.join("sample.tar.gz");
+        fs::write(&archive, b"fixture-archive-bytes").unwrap();
+        let expected = {
+            use sha2::{Digest, Sha256};
+            Sha256::digest(b"fixture-archive-bytes")
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        let release_json = format!(
+            r#"{{"assets":[{{"name":"other.tar.gz","digest":"sha256:{}"}},{{"name":"sample.tar.gz","digest":"sha256:{expected}"}}]}}"#,
+            "0".repeat(64)
+        );
+        assert_eq!(
+            parse_release_asset_sha256(&release_json, "sample.tar.gz").as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(parse_release_asset_sha256(&release_json, "missing.tar.gz"), None);
+        assert!(verify_archive_sha256(&archive, &expected).is_ok());
+        assert!(verify_archive_sha256(&archive, &"f".repeat(64)).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

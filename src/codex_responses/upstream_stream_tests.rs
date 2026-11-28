@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -367,6 +367,7 @@ struct Run {
     tool_choice: Option<Value>,
     system: Option<String>,
     key: String,
+    cache_idle: Option<Duration>,
 }
 
 impl Default for Run {
@@ -384,6 +385,7 @@ impl Default for Run {
             tool_choice: None,
             system: Some("You are a helpful assistant.".into()),
             key: TOKEN.into(),
+            cache_idle: None,
         }
     }
 }
@@ -434,6 +436,10 @@ impl Run {
         self.key = key.into();
         self
     }
+    fn cache_idle(mut self, idle: Duration) -> Self {
+        self.cache_idle = Some(idle);
+        self
+    }
 }
 
 fn execute(
@@ -459,6 +465,7 @@ fn execute_observed(
     connection.transport = run.transport.clone();
     connection.http_timeouts.provider = run.timeout;
     connection.websocket_connect_timeout_ms = run.connect_timeout;
+    connection.websocket_cache_idle = run.cache_idle;
     connection.operation_service_tier = run.tier.clone().map(Value::from);
     if let Some(retries) = run.max_retries {
         connection.provider_retries.apply(&object! {
@@ -718,16 +725,16 @@ fn upstream_codex_maps_response_incomplete_to_length() {
 fn upstream_codex_times_out_while_waiting_for_response_headers() {
     let server = HttpServer::new(vec![
         Reply::sse(completion_sse("Hello", None, default_usage()))
-            .delayed(Duration::from_millis(250)),
+            .delayed(Duration::from_millis(500)),
     ]);
     let (result, _) = execute(
         &server,
         &model("gpt-5.1-codex"),
         "Say hello",
-        &Run::default().timeout(20),
+        &Run::default().timeout(100),
     );
     let error = result.unwrap_err().to_string();
-    assert_eq!(error, "Codex SSE response headers timed out after 20ms");
+    assert_eq!(error, "Codex SSE response headers timed out after 100ms");
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -1373,6 +1380,7 @@ fn execute_combined_transcript_with(
     connection.transport = run.transport.clone();
     connection.http_timeouts.provider = run.timeout;
     connection.websocket_connect_timeout_ms = run.connect_timeout;
+    connection.websocket_cache_idle = run.cache_idle;
     connection.operation_service_tier = run.tier.clone().map(Value::from);
     if let Some(retries) = run.max_retries {
         connection.provider_retries.apply(&object! {
@@ -1941,6 +1949,177 @@ fn upstream_codex_uses_exponential_backoff_without_retry_after() {
     );
     assert_eq!(server.requests().len(), 4);
     assert!(started.elapsed() >= Duration::from_millis(6_500));
+}
+
+fn wait_until(label: &str, condition: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !condition() && started.elapsed() < Duration::from_secs(2) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(condition(), "timed out waiting for {label}");
+}
+
+#[test]
+fn upstream_codex_closes_an_idle_cached_websocket_without_a_later_request() {
+    let session = "idle-without-request";
+    websocket::clear_fallback_for_test(session);
+    let ws = Arc::new(|_: usize, socket: &mut Ws, _: &Value| {
+        ws_send_completion(socket, "idle reply", "resp_idle");
+    }) as Arc<WsHandler>;
+    let server = CombinedServer::new(Arc::new(no_http), ws);
+    let model = model("gpt-5.1-codex");
+    let run = Run::default()
+        .session(session)
+        .transport("auto")
+        .cache_idle(Duration::from_millis(150));
+    let (result, _) = execute_combined(&server, &model, "Say hello", &run);
+    assert_eq!(text_of(&result.unwrap().0), "idle reply");
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.closed(), 0);
+    server.wait_closed(1);
+    assert_eq!(server.closed(), 1);
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.requests().len(), 1);
+    wait_until("idle cache entry removal", || {
+        websocket::cached_entry_count_for_test(session) == 0
+    });
+}
+
+#[test]
+fn upstream_codex_replaces_a_server_closed_cached_websocket_instead_of_falling_back() {
+    let session = "server-closed-cache";
+    websocket::clear_fallback_for_test(session);
+    let ws = Arc::new(|_: usize, socket: &mut Ws, _: &Value| {
+        ws_send_completion(socket, "closed reply", "resp_closed");
+        let _ = socket.close(None);
+    }) as Arc<WsHandler>;
+    let server = CombinedServer::new(Arc::new(no_http), ws);
+    let model = model("gpt-5.1-codex");
+    let run = Run::default().session(session).transport("auto");
+
+    let (result, _) = execute_combined(&server, &model, "first", &run);
+    assert_eq!(text_of(&result.unwrap().0), "closed reply");
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.requests().len(), 1);
+
+    // The server closed the cached socket after its response. Reusing it would
+    // fail and force SSE fallback; Pi must notice the pending close first.
+    let (result, _) = execute_combined(&server, &model, "second", &run);
+    assert_eq!(text_of(&result.unwrap().0), "closed reply");
+    assert_eq!(server.connections(), 2);
+    assert_eq!(server.requests().len(), 2);
+    assert_eq!(server.http_requests().len(), 0);
+    assert!(!websocket::fallback_active_for_test(session));
+    server.wait_closed(1);
+    websocket::clear_fallback_for_test(session);
+}
+
+#[test]
+fn upstream_codex_concurrent_accounts_keep_their_own_cached_connection() {
+    let session = "concurrent-accounts";
+    websocket::clear_fallback_for_test(session);
+    let released = Arc::new((Mutex::new(false), Condvar::new()));
+    let ws = {
+        let released = Arc::clone(&released);
+        Arc::new(move |id: usize, socket: &mut Ws, _: &Value| {
+            if id == 0 {
+                let (lock, ready) = &*released;
+                let mut released = lock.lock().unwrap();
+                while !*released {
+                    released = ready.wait(released).unwrap();
+                }
+            }
+            let reply = if id == 0 { "account A" } else { "account B" };
+            ws_send_completion(socket, reply, "resp_account");
+        }) as Arc<WsHandler>
+    };
+    let server = CombinedServer::new(Arc::new(no_http), ws);
+    let model = model("gpt-5.1-codex");
+    let run_a = Run::default().session(session).transport("auto").key(TOKEN);
+    let run_b = Run::default()
+        .session(session)
+        .transport("auto")
+        .key(OTHER_TOKEN);
+
+    thread::scope(|scope| {
+        let first_a = scope.spawn(|| {
+            let (result, _) = execute_combined(&server, &model, "a1", &run_a);
+            assert_eq!(text_of(&result.unwrap().0), "account A");
+        });
+        wait_until("first account websocket request", || {
+            server.requests().len() == 1
+        });
+        assert_eq!(server.connections(), 1);
+
+        let first_b = scope.spawn(|| {
+            let (result, _) = execute_combined(&server, &model, "b1", &run_b);
+            assert_eq!(text_of(&result.unwrap().0), "account B");
+        });
+        first_b.join().unwrap();
+        assert_eq!(server.connections(), 2);
+        assert_eq!(server.requests().len(), 2);
+
+        {
+            let (lock, ready) = &*released;
+            *lock.lock().unwrap() = true;
+            ready.notify_all();
+        }
+        first_a.join().unwrap();
+
+        let (result, _) = execute_combined(&server, &model, "a2", &run_a);
+        assert_eq!(text_of(&result.unwrap().0), "account A");
+        let (result, _) = execute_combined(&server, &model, "b2", &run_b);
+        assert_eq!(text_of(&result.unwrap().0), "account B");
+    });
+
+    let ids: Vec<_> = server
+        .request_records()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, vec![0, 1, 0, 1]);
+    assert_eq!(server.connections(), 2);
+    let headers = server.connected_headers();
+    assert_eq!(headers[0]["chatgpt-account-id"], "acct-test");
+    assert_eq!(headers[1]["chatgpt-account-id"], "other-account");
+}
+
+#[test]
+fn upstream_codex_fallback_survives_without_any_cached_socket() {
+    let session = "fallback-without-socket";
+    websocket::clear_fallback_for_test(session);
+    let http =
+        Arc::new(|_: Request| Reply::sse(completion_sse("fallback reply", None, default_usage())));
+    let ws = Arc::new(|_: usize, socket: &mut Ws, _: &Value| {
+        let _ = socket.close(None);
+    }) as Arc<WsHandler>;
+    let server = CombinedServer::new(http, ws);
+    let model = model("gpt-5.1-codex");
+    let run = Run::default().session(session).transport("auto");
+
+    let (result, _) = execute_combined(&server, &model, "first", &run);
+    assert_eq!(text_of(&result.unwrap().0), "fallback reply");
+    assert!(websocket::fallback_active_for_test(session));
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.http_requests().len(), 1);
+    assert_eq!(websocket::cached_entry_count_for_test(session), 0);
+
+    let (result, _) = execute_combined(&server, &model, "second", &run);
+    assert_eq!(text_of(&result.unwrap().0), "fallback reply");
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.http_requests().len(), 2);
+
+    websocket::close_session(session);
+    assert_eq!(websocket::cached_entry_count_for_test(session), 0);
+    assert!(websocket::fallback_active_for_test(session));
+    let (result, _) = execute_combined(&server, &model, "third", &run);
+    assert_eq!(text_of(&result.unwrap().0), "fallback reply");
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.http_requests().len(), 3);
+    websocket::clear_fallback_for_test(session);
 }
 
 // Keep the websocket module's public surface exercised from this test module so

@@ -1041,6 +1041,14 @@ impl Agent {
         if event["type"] == "session_shutdown" {
             self.cache_warmer.cancel("inactive");
             self.mcp.shutdown();
+            if event["reason"] != "reload"
+                && let Some(id) = self
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.header["id"].as_str())
+            {
+                crate::codex_responses::websocket::close_session(id);
+            }
         }
         if sink.mode() == "tui" {
             if event["type"] == "session_start" {

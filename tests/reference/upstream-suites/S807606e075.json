@@ -1,9 +1,9 @@
 {
   "suite": "packages/ai/test/openai-codex-stream.test.ts",
   "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
-  "rust_test_count": 39,
+  "rust_test_count": 43,
   "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/S807606e075.json {rust_tests} codex_responses::upstream_stream_tests",
-  "seconds": 9.804,
+  "seconds": 8.82,
   "argv": [
     "{python}",
     "tests/reference/compare-vitest-rust.py",
@@ -46,7 +46,7 @@
       "title": "aborts SSE fetch after the configured HTTP timeout when response headers do not arrive",
       "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_times_out_while_waiting_for_response_headers",
-      "reason": "Asserts the deterministic 20 ms header timeout message and exactly one request."
+      "reason": "Asserts the configured 100 ms header timeout message and exactly one request."
     },
     {
       "line": 438,
@@ -287,6 +287,35 @@
       "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_rejects_retry_after_above_the_configured_maximum_for_503",
       "reason": "Asserts the exact server-delay error and exactly one request."
+    }
+  ],
+  "upstream_only": {
+    "websocketDebugStats": "The TypeScript suite inspects resetOpenAICodexWebSocketDebugStats counters (requests, connectionsCreated, connectionsReused, websocketFailures, sseFallbacks, websocketFallbackActive, lastWebSocketError, and context counters). The Rust provider keeps no equivalent debug-stat surface; these tests assert observable loopback behavior (connection/request counts, headers, payloads, and fallback state) instead."
+  },
+  "supplemental_cases": [
+    {
+      "title": "closes an idle cached websocket without a later request",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_closes_an_idle_cached_websocket_without_a_later_request",
+      "reason": "Runs one auto-transport request with a 150 ms per-entry cache idle TTL. After the response, the loopback server observes the cached socket close with no subsequent request; the test then confirms no extra connection or request and an empty session cache."
+    },
+    {
+      "title": "keeps concurrent accounts on their own cached websocket",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_concurrent_accounts_keep_their_own_cached_connection",
+      "reason": "Two accounts share one session but run concurrently. Account A holds its in-flight connection, account B completes on a second connection, and follow-up requests reuse connection 0 then 1 respectively (request ids [0, 1, 0, 1]); account headers prove the sockets were not crossed."
+    },
+    {
+      "title": "keeps SSE fallback active when no cached socket survives",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_fallback_survives_without_any_cached_socket",
+      "reason": "A loopback websocket closes before replying, so the request falls back to SSE and leaves no cached entry. Later requests stay on SSE with no new websocket attempt, including after close_session; fallback is cleared only by the test reset helper."
+    },
+    {
+      "title": "replaces a server-closed cached websocket instead of falling back",
+      "status": "verified",
+      "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_replaces_a_server_closed_cached_websocket_instead_of_falling_back",
+      "reason": "After a completed response the server sends a websocket close. The next request probes the cached socket, detects the buffered close (including a close frame already consumed into the websocket implementation's buffer), opens a fresh websocket instead of reusing the dead one, and never issues an HTTP/SSE request."
     }
   ]
 }

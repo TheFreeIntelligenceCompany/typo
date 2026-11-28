@@ -45,10 +45,48 @@ impl Operation {
     }
 }
 
+enum Probe {
+    Data,
+    Empty,
+    Closed,
+}
+
 enum Wire {
     Tcp(TcpStream),
     #[cfg(all(unix, test))]
     Local(std::os::unix::net::UnixStream),
+}
+
+fn classify_probe(result: io::Result<usize>) -> io::Result<Probe> {
+    match result {
+        Ok(0) => Ok(Probe::Closed),
+        Ok(_) => Ok(Probe::Data),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(Probe::Empty),
+        Err(error) => Err(error),
+    }
+}
+
+impl Wire {
+    fn probe(&self) -> io::Result<Probe> {
+        match self {
+            Self::Tcp(socket) => {
+                socket.set_nonblocking(true)?;
+                let mut byte = [0; 1];
+                let result = classify_probe(socket.peek(&mut byte));
+                socket.set_nonblocking(false)?;
+                result
+            }
+            #[cfg(all(unix, test))]
+            Self::Local(_) => Ok(Probe::Empty),
+        }
+    }
+    fn nonblocking(&self, enabled: bool) -> io::Result<()> {
+        match self {
+            Self::Tcp(socket) => socket.set_nonblocking(enabled),
+            #[cfg(all(unix, test))]
+            Self::Local(socket) => socket.set_nonblocking(enabled),
+        }
+    }
 }
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
@@ -325,6 +363,41 @@ impl Socket {
             }
         })?;
         Ok(Self { ws, timeout })
+    }
+    pub(super) fn reusable(&mut self) -> bool {
+        if !self.ws.can_read() || !self.ws.can_write() {
+            return false;
+        }
+        let pending = match self.ws.get_mut().tcp().socket.probe() {
+            Ok(Probe::Empty) => false,
+            Ok(Probe::Data) => true,
+            Ok(Probe::Closed) | Err(_) => return false,
+        };
+        let Ok(operation) = Operation::new(Duration::from_millis(1), &Cancellation::default())
+        else {
+            return false;
+        };
+        self.ws.get_mut().tcp().operation = operation;
+        if self.ws.get_mut().tcp().socket.nonblocking(true).is_err() {
+            return false;
+        }
+        let reusable = loop {
+            match self.ws.read() {
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
+                Ok(Message::Text(_) | Message::Binary(_) | Message::Close(_)) => break false,
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break !pending;
+                }
+                Err(_) => break false,
+            }
+        };
+        let restored = self.ws.get_mut().tcp().socket.nonblocking(false).is_ok();
+        reusable && restored
     }
     pub(super) fn send_text(&mut self, text: &str, cancel: &Cancellation) -> Result<(), Error> {
         let operation = Operation::new(self.timeout, cancel)?;

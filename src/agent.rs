@@ -1815,9 +1815,6 @@ impl Agent {
                     let queue = sink.queue.as_ref().ok_or("Missing turn queue")?;
                     let mut queue = queue.lock().unwrap();
                     queue.push_custom(message, options["deliverAs"] == "followUp");
-                    let event = queue.event();
-                    drop(queue);
-                    sink.emit(event)?;
                     return Ok(Value::Null);
                 }
                 if settled && options["deliverAs"] != "nextTurn" && options["triggerTurn"] == true {

@@ -8416,12 +8416,15 @@ fi
                 fs::write(
                     dir.join("queue-resume.mjs"),
                     r#"
+import {appendFileSync, existsSync} from "node:fs";
 export default pi => {
-    pi.on("session_compact", () => {
+    pi.on("session_compact", async () => {
         pi.sendMessage(
             {customType:"queue-resume",content:[{type:"text",text:"queued custom"}],display:false},
             {deliverAs:"followUp"},
         );
+        appendFileSync("custom-queued", "yes");
+        while (!existsSync("release-custom")) await new Promise(resolve => setTimeout(resolve, 10));
     });
 };
 "#,
@@ -8435,14 +8438,29 @@ export default pi => {
         let mut frames = Vec::new();
         loop {
             let frame = c.next();
+            frames.push(frame.clone());
+            if frame["type"] == "compaction_start" {
+                let deadline = Instant::now() + FIXTURE_WAIT;
+                while !c.dir.join("custom-queued").exists() {
+                    assert!(Instant::now() < deadline, "custom message was never queued");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                // Pi keeps agent-level custom messages out of the session's
+                // steering/follow-up queue while compaction is still running.
+                assert_eq!(c.cmd("get_state")["data"]["pendingMessageCount"], 0);
+                fs::write(c.dir.join("release-custom"), "").unwrap();
+            }
             let done = frame["type"] == "agent_settled" && calls(&c).iter().any(|c| c == "CUSTOM");
-            frames.push(frame);
             if done {
                 break;
             }
         }
 
         assert_eq!(calls(&c), ["SEED", "SUMMARY", "CUSTOM"]);
+        assert!(
+            !frames.iter().any(|frame| frame["type"] == "queue_update"),
+            "agent custom messages must not appear in session queue updates: {frames:?}"
+        );
         assert_eq!(
             frames
                 .iter()

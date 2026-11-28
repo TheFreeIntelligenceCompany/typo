@@ -317,7 +317,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 
 | Upstream file | Cases | Status | Rust / differential evidence |
 | --- | ---: | --- | --- |
-| `agent-session-auto-compaction-queue.test.ts` | 6 | RUST | [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved) |
+| `agent-session-auto-compaction-queue.test.ts` | 6 | RUST | [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion |
 | `agent-session-branching.test.ts` | 3 | RUST | [tests/rpc.rs::exporting_active_rpc_session_includes_live_agent_context](../tests/rpc.rs) |
 | `agent-session-compaction.test.ts` | 5 | RUST | [tests/sessions.rs::migrates_legacy_session_and_preserves_compaction_boundary](../tests/sessions.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved) |
 | `agent-session-concurrent.test.ts` | 7 | RUST | [tests/rpc.rs::exporting_active_rpc_session_includes_live_agent_context](../tests/rpc.rs) |

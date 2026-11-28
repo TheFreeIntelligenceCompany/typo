@@ -1,0 +1,66 @@
+{
+  "suite": "packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/agent-session-auto-compaction-queue.py",
+    "{pi}",
+    "{rust}"
+  ],
+  "cases": [
+    {
+      "line": 59,
+      "title": "should resume after threshold compaction when only agent-level queued messages exist",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-auto-compaction-queue.py::threshold_resume + tests/rpc.rs::upstream_auto_compaction_queue::runs_custom_followup_sent_by_session_compact_after_threshold"
+    },
+    {
+      "line": 135,
+      "title": "should not compact repeatedly after overflow recovery already attempted",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-auto-compaction-queue.py::overflow_guard + tests/rpc.rs::upstream_auto_compaction_queue::compacts_only_once_after_overflow_recovery_already_attempted"
+    },
+    {
+      "line": 190,
+      "title": "should ignore stale pre-compaction assistant usage on pre-prompt compaction checks",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-auto-compaction-queue.py::stale_pre_prompt + tests/rpc.rs::upstream_auto_compaction_queue::ignores_stale_pre_compaction_assistant_usage_on_pre_prompt_checks"
+    },
+    {
+      "line": 247,
+      "title": "should trigger threshold compaction for error messages using last successful usage",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-auto-compaction-queue.py::error_last_usage + tests/rpc.rs::upstream_auto_compaction_queue::triggers_threshold_compaction_for_error_messages_using_last_successful_usage"
+    },
+    {
+      "line": 320,
+      "title": "should not trigger threshold compaction for error messages when no prior usage exists",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-auto-compaction-queue.py::error_no_usage + tests/rpc.rs::upstream_auto_compaction_queue::does_not_trigger_threshold_compaction_for_error_messages_without_prior_usage"
+    },
+    {
+      "line": 368,
+      "title": "should not trigger threshold compaction for error messages when only kept pre-compaction usage exists",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-auto-compaction-queue.py::error_kept_stale + tests/rpc.rs::upstream_auto_compaction_queue::does_not_trigger_threshold_compaction_for_errors_when_only_kept_pre_compaction_usage_exists"
+    }
+  ],
+  "generated_cases": [],
+  "skips": [],
+  "additional_checks": [
+    {
+      "name": "agent-level custom messages stay out of session-visible pending counts and queue updates",
+      "status": "verified",
+      "evidence": "tests/rpc.rs::upstream_auto_compaction_queue::runs_custom_followup_sent_by_session_compact_after_threshold",
+      "command": "cargo test --locked --test rpc upstream_auto_compaction_queue::runs_custom_followup_sent_by_session_compact_after_threshold -- --exact"
+    }
+  ],
+  "summary": {
+    "literal_cases": 6,
+    "verified": 6,
+    "generated_cases": 0,
+    "skipped_cases": 0,
+    "additional_checks": 1,
+    "scope": "Public JSON/RPC behavior: threshold continuation, the overflow retry guard, and threshold checks driven by stale or failed assistant usage. The comparator double-drives Pi and the Rust port."
+  }
+}

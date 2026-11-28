@@ -620,7 +620,11 @@ impl Events {
         };
         let mut q = queue.lock().unwrap();
         let items = q.take(allow_follow);
-        if !items.is_empty() {
+        // Agent-level custom messages are not reflected in Pi's queue update.
+        if items
+            .iter()
+            .any(|input| matches!(input, crate::rpc::TurnInput::User(_)))
+        {
             let event = q.event();
             drop(q);
             self.emit(event)?

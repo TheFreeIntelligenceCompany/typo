@@ -135,6 +135,15 @@ impl Queues {
     pub fn has_messages(&self) -> bool {
         !self.steer.is_empty() || !self.follow.is_empty()
     }
+    /// Session-visible queued prompts. Agent-level custom messages are not
+    /// part of Pi's steering/follow-up queues and do not affect this count.
+    pub(crate) fn pending_message_count(&self) -> usize {
+        self.steer
+            .iter()
+            .chain(&self.follow)
+            .filter(|input| matches!(input, TurnInput::User(_)))
+            .count()
+    }
     pub(crate) fn pending_messages(&self) -> Result<Vec<Value>, Error> {
         self.steer
             .iter()
@@ -154,8 +163,12 @@ impl Queues {
             .collect()
     }
     fn data(&self) -> Value {
-        object! {steering:self.steer.iter().map(TurnInput::preview).collect::<Vec<_>>(),
-        followUp:self.follow.iter().map(TurnInput::preview).collect::<Vec<_>>()}
+        let user = |input: &TurnInput| match input {
+            TurnInput::User(_) => Some(input.preview().to_owned()),
+            TurnInput::Custom(_) => None,
+        };
+        object! {steering:self.steer.iter().filter_map(user).collect::<Vec<_>>(),
+        followUp:self.follow.iter().filter_map(user).collect::<Vec<_>>()}
     }
     pub fn event(&self) -> Value {
         let mut d = self.data();
@@ -164,16 +177,28 @@ impl Queues {
     }
     /// Rendered queue rows for the live prompt frame: steering then follow-ups.
     pub fn previews(&self) -> (Vec<String>, Vec<String>) {
+        let user = |input: &TurnInput| match input {
+            TurnInput::User(_) => Some(input.preview().to_owned()),
+            TurnInput::Custom(_) => None,
+        };
         (
-            self.steer.iter().map(|i| i.preview().to_owned()).collect(),
-            self.follow.iter().map(|i| i.preview().to_owned()).collect(),
+            self.steer.iter().filter_map(user).collect(),
+            self.follow.iter().filter_map(user).collect(),
         )
     }
-    /// Drain every queued message, steering first, for restoring to the editor.
+    /// Drain session-visible queued prompts, steering first, for restoring to
+    /// the editor. Agent-level custom messages stay in the agent queue.
     pub fn restore(&mut self) -> Vec<String> {
         let mut restored = Vec::new();
         for queue in [&mut self.steer, &mut self.follow] {
-            restored.extend(queue.drain(..).map(|input| input.preview().to_owned()));
+            let mut custom = VecDeque::new();
+            for input in queue.drain(..) {
+                match input {
+                    TurnInput::User(_) => restored.push(input.preview().to_owned()),
+                    TurnInput::Custom(_) => custom.push_back(input),
+                }
+            }
+            *queue = custom;
         }
         restored
     }
@@ -678,7 +703,7 @@ impl Server {
             state["sessionFile"] = file.into_owned().into();
         }
         let queue = self.queue.lock().unwrap();
-        state["pendingMessageCount"] = (queue.steer.len() + queue.follow.len()).into();
+        state["pendingMessageCount"] = queue.pending_message_count().into();
         state["messageCount"] = self.messages.len().into();
         state["steeringMode"] = if queue.modes.all_steer {
             "all"
@@ -827,7 +852,6 @@ impl Server {
                     let message = Agent::custom_turn_input(&draft)?;
                     let mut queue = self.queue.lock().unwrap();
                     queue.push_custom(message, options["deliverAs"] == "followUp");
-                    write(queue.event())?;
                     return Ok(Value::Null);
                 }
                 if options["deliverAs"] != "nextTurn" && options["triggerTurn"] == true {

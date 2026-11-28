@@ -1016,57 +1016,7 @@ packages/coding-agent/test/settings-manager-compaction.test.ts:45 :: matches exa
 packages/coding-agent/test/settings-manager-compaction.test.ts:65 :: merges project model overrides per field before resolving fallbacks
 packages/coding-agent/test/settings-manager-compaction.test.ts:100 :: keeps enabled global and preserves overrides when saving the toggle
 packages/coding-agent/test/settings-manager-compaction.test.ts:178 :: accepts zero in ordinary settings and model overrides
-packages/coding-agent/test/settings-manager.test.ts:29 :: should preserve enabledModels when changing thinking level
-packages/coding-agent/test/settings-manager.test.ts:60 :: should preserve custom settings when changing theme
-packages/coding-agent/test/settings-manager.test.ts:88 :: should let in-memory changes override file changes for same key
-packages/coding-agent/test/settings-manager.test.ts:115 :: creates one global device ID and reuses it in later processes
-packages/coding-agent/test/settings-manager.test.ts:132 :: should keep local-only extensions in extensions array
-packages/coding-agent/test/settings-manager.test.ts:147 :: should handle packages with filtering objects
-packages/coding-agent/test/settings-manager.test.ts:177 :: should reload global settings from disk
-packages/coding-agent/test/settings-manager.test.ts:205 :: should keep previous settings and report the file path when the file is invalid
-packages/coding-agent/test/settings-manager.test.ts:220 :: stores slash-separated automatic theme settings separately from fixed theme names
-packages/coding-agent/test/settings-manager.test.ts:238 :: should collect and clear load errors via drainErrors
-packages/coding-agent/test/settings-manager.test.ts:257 :: should skip project settings when project is not trusted
-packages/coding-agent/test/settings-manager.test.ts:268 :: should reload project settings after trust changes to true
-packages/coding-agent/test/settings-manager.test.ts:279 :: should fail project settings writes when project is not trusted
-packages/coding-agent/test/settings-manager.test.ts:293 :: should read default project trust from global settings only
-packages/coding-agent/test/settings-manager.test.ts:302 :: should default invalid project trust settings to ask
-packages/coding-agent/test/settings-manager.test.ts:312 :: should not create .pi folder when only reading project settings
-packages/coding-agent/test/settings-manager.test.ts:330 :: should create .pi folder when writing project settings
-packages/coding-agent/test/settings-manager.test.ts:356 :: maps explicit values and omits auto values
-packages/coding-agent/test/settings-manager.test.ts:375 :: defaults and overrides agent retry delay cap
-packages/coding-agent/test/settings-manager.test.ts:391 :: should default to 5 minutes
-packages/coding-agent/test/settings-manager.test.ts:396 :: should use merged global and project settings
-packages/coding-agent/test/settings-manager.test.ts:405 :: should reject invalid timeout values
-packages/coding-agent/test/settings-manager.test.ts:414 :: defaults to streaming and ignores project settings
-packages/coding-agent/test/settings-manager.test.ts:427 :: persists the mode globally
-packages/coding-agent/test/settings-manager.test.ts:456 :: should resolve editor commands by precedence
 packages/coding-agent/test/settings-manager.test.ts:467 :: should fall back to platform defaults
-packages/coding-agent/test/settings-manager.test.ts:481 :: defaults to fullscreen and persists regular mode
-packages/coding-agent/test/settings-manager.test.ts:494 :: falls back to fullscreen for unsupported values
-packages/coding-agent/test/settings-manager.test.ts:502 :: does not recognize the old uiMode setting
-packages/coding-agent/test/settings-manager.test.ts:511 :: validates and persists fullscreen settings
-packages/coding-agent/test/settings-manager.test.ts:537 :: persists fullscreen wheel scroll lines
-packages/coding-agent/test/settings-manager.test.ts:558 :: should default to 1 and persist binary values
-packages/coding-agent/test/settings-manager.test.ts:571 :: should treat unsupported outputPad values as default padding
-packages/coding-agent/test/settings-manager.test.ts:581 :: defaults to streaming and persists rendering modes
-packages/coding-agent/test/settings-manager.test.ts:594 :: falls back to streaming for unsupported values
-packages/coding-agent/test/settings-manager.test.ts:602 :: should load shellCommandPrefix from settings
-packages/coding-agent/test/settings-manager.test.ts:611 :: should return undefined when shellCommandPrefix is not set
-packages/coding-agent/test/settings-manager.test.ts:620 :: should preserve shellCommandPrefix when saving unrelated settings
-packages/coding-agent/test/settings-manager.test.ts:635 :: loads global defaults and lets project settings replace them
-packages/coding-agent/test/settings-manager.test.ts:645 :: preserves an empty tool list
-packages/coding-agent/test/settings-manager.test.ts:650 :: applies +name and -name to the default selection
-packages/coding-agent/test/settings-manager.test.ts:663 :: layers project modifiers on top of the global selection
-packages/coding-agent/test/settings-manager.test.ts:680 :: applies project modifiers to the built-in defaults without a global setting
-packages/coding-agent/test/settings-manager.test.ts:694 :: should return undefined when not set
-packages/coding-agent/test/settings-manager.test.ts:700 :: should return global sessionDir
-packages/coding-agent/test/settings-manager.test.ts:706 :: should return project sessionDir, overriding global
-packages/coding-agent/test/settings-manager.test.ts:713 :: should expand ~ in sessionDir
-packages/coding-agent/test/settings-manager.test.ts:721 :: should return undefined when not set
-packages/coding-agent/test/settings-manager.test.ts:727 :: should return an absolute shellPath unchanged
-packages/coding-agent/test/settings-manager.test.ts:733 :: should expand ~ in shellPath
-packages/coding-agent/test/settings-manager.test.ts:742 :: should expand a bare ~ in shellPath
 packages/coding-agent/test/settings-selector.test.ts:25 :: cycles through fullscreen settings
 packages/coding-agent/test/settings-selector.test.ts:66 :: keeps the configured fixed theme marked while browsing
 packages/coding-agent/test/settings-selector.test.ts:93 :: keeps a configured automatic theme marked while browsing

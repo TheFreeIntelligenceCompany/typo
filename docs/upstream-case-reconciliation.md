@@ -2266,7 +2266,62 @@ Cases in `packages/coding-agent/test/settings-manager-compaction.test.ts`:
 - L100 `keeps enabled global and preserves overrides when saving the toggle` → **DIFF** [tests/terminal.rs::mcp_manager_enables_servers_and_saves_tool_exposure](../tests/terminal.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
 - L178 `accepts zero in ordinary settings and model overrides` → **DIFF** [tests/terminal.rs::mcp_manager_enables_servers_and_saves_tool_exposure](../tests/terminal.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
 
-| `settings-manager.test.ts` | 51 | PARTIAL | 0/0/0/0/51 |
+| `settings-manager.test.ts` | 51 | PARTIAL | 50/0/0/0/1 |
+
+Cases in `packages/coding-agent/test/settings-manager.test.ts`:
+
+- L29 `should preserve enabledModels when changing thinking level` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level
+- L60 `should preserve custom settings when changing theme` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve custom settings when changing theme
+- L88 `should let in-memory changes override file changes for same key` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should let in-memory changes override file changes for same key
+- L115 `creates one global device ID and reuses it in later processes` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager deviceId creates one global device ID and reuses it in later processes
+- L132 `should keep local-only extensions in extensions array` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should keep local-only extensions in extensions array
+- L147 `should handle packages with filtering objects` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should handle packages with filtering objects
+- L177 `should reload global settings from disk` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should reload global settings from disk
+- L205 `should keep previous settings and report the file path when the file is invalid` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should keep previous settings and report the file path when the file is invalid
+- L220 `stores slash-separated automatic theme settings separately from fixed theme names` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names
+- L238 `should collect and clear load errors via drainErrors` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager error tracking should collect and clear load errors via drainErrors
+- L257 `should skip project settings when project is not trusted` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should skip project settings when project is not trusted
+- L268 `should reload project settings after trust changes to true` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should reload project settings after trust changes to true
+- L279 `should fail project settings writes when project is not trusted` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should fail project settings writes when project is not trusted
+- L293 `should read default project trust from global settings only` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should read default project trust from global settings only
+- L302 `should default invalid project trust settings to ask` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should default invalid project trust settings to ask
+- L312 `should not create .pi folder when only reading project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should not create .pi folder when only reading project settings
+- L330 `should create .pi folder when writing project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should create .pi folder when writing project settings
+- L356 `maps explicit values and omits auto values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager terminal capability overrides maps explicit values and omits auto values
+- L375 `defaults and overrides agent retry delay cap` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager retry settings defaults and overrides agent retry delay cap
+- L391 `should default to 5 minutes` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should default to 5 minutes
+- L396 `should use merged global and project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should use merged global and project settings
+- L405 `should reject invalid timeout values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should reject invalid timeout values
+- L414 `defaults to streaming and ignores project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming defaults to streaming and ignores project settings
+- L427 `persists the mode globally` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming persists the mode globally
+- L456 `should resolve editor commands by precedence` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager externalEditor should resolve editor commands by precedence
+- L467 `should fall back to platform defaults` → **UNVERIFIED** —
+- L481 `defaults to fullscreen and persists regular mode` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode defaults to fullscreen and persists regular mode
+- L494 `falls back to fullscreen for unsupported values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode falls back to fullscreen for unsupported values
+- L502 `does not recognize the old uiMode setting` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode does not recognize the old uiMode setting
+- L511 `validates and persists fullscreen settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager validates and persists fullscreen settings
+- L537 `persists fullscreen wheel scroll lines` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager persists fullscreen wheel scroll lines
+- L558 `should default to 1 and persist binary values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should default to 1 and persist binary values
+- L571 `should treat unsupported outputPad values as default padding` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should treat unsupported outputPad values as default padding
+- L581 `defaults to streaming and persists rendering modes` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid defaults to streaming and persists rendering modes
+- L594 `falls back to streaming for unsupported values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid falls back to streaming for unsupported values
+- L602 `should load shellCommandPrefix from settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should load shellCommandPrefix from settings
+- L611 `should return undefined when shellCommandPrefix is not set` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set
+- L620 `should preserve shellCommandPrefix when saving unrelated settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings
+- L635 `loads global defaults and lets project settings replace them` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools loads global defaults and lets project settings replace them
+- L645 `preserves an empty tool list` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools preserves an empty tool list
+- L650 `applies +name and -name to the default selection` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies +name and -name to the default selection
+- L663 `layers project modifiers on top of the global selection` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools layers project modifiers on top of the global selection
+- L680 `applies project modifiers to the built-in defaults without a global setting` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting
+- L694 `should return undefined when not set` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return undefined when not set
+- L700 `should return global sessionDir` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return global sessionDir
+- L706 `should return project sessionDir, overriding global` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return project sessionDir, overriding global
+- L713 `should expand ~ in sessionDir` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should expand ~ in sessionDir
+- L721 `should return undefined when not set` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return undefined when not set
+- L727 `should return an absolute shellPath unchanged` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return an absolute shellPath unchanged
+- L733 `should expand ~ in shellPath` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand ~ in shellPath
+- L742 `should expand a bare ~ in shellPath` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand a bare ~ in shellPath
+
 | `settings-selector.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
 Cases in `packages/coding-agent/test/settings-selector.test.ts`:
@@ -6230,10 +6285,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2118
+- REVIEWED: 2168
 - RUST: 2
 - DIFF: 204
 - TS-ONLY: 29
-- UNVERIFIED: 2691
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2926 entries)
+- UNVERIFIED: 2641
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2876 entries)
 

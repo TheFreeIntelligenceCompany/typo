@@ -87,7 +87,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 const raw=result.content[0].text;
                 if(options.isPartial && !ctx.state.refreshScheduled){
                     ctx.state.refreshScheduled=true;
-                    setTimeout(()=>{ctx.state.refreshed=true;ctx.invalidate();},20);
+                    const refreshWhenObserved=()=>{
+                        if(!fs.existsSync("refresh-tool")){setTimeout(refreshWhenObserved,10);return;}
+                        ctx.state.refreshed=true;
+                        ctx.invalidate();
+                    };
+                    setTimeout(refreshWhenObserved,10);
                 }
                 text.setText((options.isPartial && ctx.state.refreshed?"Timer refresh: ":"")+"Plugin "+(options.isPartial?"progress":"complete")+" "+
                     (ctx.lastComponent?"reused":"new")+" "+(options.expanded?raw:raw.split("\\n")[0]));
@@ -162,6 +167,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert b"Plugin progress new interim snapshot one" in first, first
                     # The system theme uses the terminal's default foreground for toolTitle.
                     assert b"\x1b[39mPlugin call call1\x1b[39m" in first, first
+                    (root/"refresh-tool").touch()
                     until(b"Timer refresh: Plugin progress reused interim snapshot one")
                 (root/"continue-tool").touch()
                 second=until(b"interim snapshot two")

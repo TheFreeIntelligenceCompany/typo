@@ -14,184 +14,202 @@
       "line": 47,
       "title": "returns empty array for non-existent file",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 52,
       "title": "returns empty array for empty file",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 58,
       "title": "returns empty array for file without valid session header",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 64,
       "title": "returns empty array for malformed JSON",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 70,
       "title": "loads valid session file",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 83,
       "title": "skips malformed lines but keeps valid ones",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 95,
       "title": "adds a newline after an unterminated valid record",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 106,
       "title": "adds a newline after an unterminated malformed final fragment",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 116,
       "title": "does not modify an unterminated non-session file",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export loadEntriesFromFile (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 139,
       "title": "opens compatible sessions beyond the discovery scan limit",
       "status": "verified",
       "reason": "`SessionManager.open(file, baseCwd, cwdOverride)` exposes an in-process cwd override; Rust `Session::load` preserves the stored header cwd and `Args` has no cwdOverride. Header/prefix loading is covered by `full_loads_recover_legacy_headers_and_prefixes_beyond_discovery_scan`, but the override assertions are unavailable.",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::opens compatible sessions beyond the discovery scan limit"
     },
     {
       "line": 162,
       "title": "opens session files larger than Node's max string length",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "evidence": "tests/reference/session-manager-sdk.py::opens session files larger than Node's max string length",
       "check": "Ran the ignored >512 MiB sparse-file regression manually via `cargo test --bin pi-port loads_sessions_larger_than_node_max_string_length -- --ignored`."
     },
     {
       "line": 204,
       "title": "returns null for empty directory",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 208,
       "title": "returns null for non-existent directory",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 212,
       "title": "ignores non-jsonl files",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 218,
       "title": "ignores jsonl files without valid session header",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 223,
       "title": "returns single valid session file",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 229,
       "title": "returns most recently modified session",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 241,
       "title": "skips invalid files and returns valid one",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 252,
       "title": "skips oversized corrupt files and returns a valid session",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 261,
       "title": "filters most recent session by cwd",
       "status": "blocked",
-      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
+      "evidence": "blocked: @earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)",
+      "reason": "@earendil-works/pi-coding-agent does not export findMostRecentSession (Pi keeps it internal as `Exported for testing`)"
     },
     {
       "line": 326,
       "title": "scopes current-folder APIs by cwd while listing all flat sessions",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::scopes current-folder APIs by cwd while listing all flat sessions"
     },
     {
       "line": 341,
       "title": "rejects a cancelled session listing",
       "status": "verified",
       "reason": "`SessionManager.listAll` accepts an AbortSignal and rejects with AbortError; `session_list::scan` is synchronous and has no cancellation surface, so the rejection cannot be exercised through a production path.",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::rejects a cancelled session listing"
     },
     {
       "line": 370,
       "title": "truncates and rewrites empty file with valid header",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::truncates and rewrites empty file with valid header"
     },
     {
       "line": 390,
       "title": "throws and preserves non-empty file without valid header",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::throws and preserves non-empty file without valid header"
     },
     {
       "line": 402,
       "title": "throws and preserves non-session JSONL files",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::throws and preserves non-session JSONL files"
     },
     {
       "line": 413,
       "title": "preserves explicit session file path when recovering from corrupted file",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::preserves explicit session file path when recovering from corrupted file"
     },
     {
       "line": 423,
       "title": "subsequent loads of initialized empty file work correctly",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::subsequent loads of initialized empty file work correctly"
     },
     {
       "line": 447,
       "title": "does not create a file for a session with only setup entries",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::does not create a file for a session with only setup entries"
     },
     {
       "line": 456,
       "title": "creates the file when the first user message is appended",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::creates the file when the first user message is appended"
     },
     {
       "line": 466,
       "title": "appends later entries to the file without rewriting earlier ones",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::appends later entries to the file without rewriting earlier ones"
     }
   ],
   "generated_cases": [
@@ -200,21 +218,21 @@
       "title": "reads cwd from a session with leading blank lines",
       "fullName": "loadEntriesFromFile reads cwd from a session with leading blank lines",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::loadEntriesFromFile reads cwd from a session with leading blank lines"
     },
     {
       "line": 125,
       "title": "reads cwd from a session with leading malformed lines",
       "fullName": "loadEntriesFromFile reads cwd from a session with leading malformed lines",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::loadEntriesFromFile reads cwd from a session with leading malformed lines"
     },
     {
       "line": 125,
       "title": "reads cwd from a session with a multi-buffer header",
       "fullName": "loadEntriesFromFile reads cwd from a session with a multi-buffer header",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::loadEntriesFromFile reads cwd from a session with a multi-buffer header"
     }
   ]
 }

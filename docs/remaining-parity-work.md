@@ -454,3 +454,9 @@ The Linux arm64 run on `c2868b5` finished with 1,339 passed, two failed and 16 i
 ### Colliding prompts across a tool call
 
 On macOS arm64 at `ce9c9b5`, the 31 controlled JSON and RPC comparisons all matched official Pi 1.0.0. The test releases the competing prompt before the tool-result request, during the request hook, and after settlement. It compares provider requests, lifecycle events, persisted messages, and exit status. All nine native print-run unit tests also passed. When the provider has already received an in-flight request, Pi can either dispose the run or queue the competing prompt. That timing-dependent comparison and the other ungated races remain individually runnable. [Comparison and scenario names](../tests/reference/agent-loop-followups.py)
+
+### Public SessionManager extension API
+
+On macOS arm64 at `7988aeb`, all 64 original file-operations and tree-traversal tests passed in pinned Vitest. The same test bodies ran through the public SessionManager export in official Pi and the Rust extension host. Both passed 46 cases and six supplemental persistence and lifecycle checks. Eighteen cases call private helpers that the package does not export. The 46 include three generated cases. Of the 43 literal cases, 26 were newly reconciled, bringing the ledger to 2,345 of 5,044 with 2,699 open. [Fixture and reproduction commands](../tests/reference/session-manager-sdk/README.md)
+
+The full Linux arm64 suite at `be4f6bf` passed 1,341 tests with 16 ignored after the provider timeout fixture fix. Native Windows remains open. GitHub reports that its Actions budget prevented the last Windows ConPTY job from starting. [Windows run](https://github.com/dennisonbertram/pi-port/actions/runs/46132629759)

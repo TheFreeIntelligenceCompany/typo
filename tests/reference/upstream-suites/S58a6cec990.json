@@ -14,161 +14,161 @@
       "line": 10,
       "title": "appendMessage creates entry with correct parentId chain",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::appendMessage creates entry with correct parentId chain"
     },
     {
       "line": 31,
       "title": "appendThinkingLevelChange integrates into tree",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::appendThinkingLevelChange integrates into tree"
     },
     {
       "line": 49,
       "title": "appendModelChange integrates into tree",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::appendModelChange integrates into tree"
     },
     {
       "line": 69,
       "title": "appendCompaction integrates into tree",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::appendCompaction integrates into tree"
     },
     {
       "line": 100,
       "title": "appendCustomEntry integrates into tree",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::appendCustomEntry integrates into tree"
     },
     {
       "line": 118,
       "title": "leaf pointer advances after each append",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::leaf pointer advances after each append"
     },
     {
       "line": 135,
       "title": "returns empty array for empty session",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "evidence": "tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getPath returns empty array for empty session",
       "fullName": "SessionManager append and tree traversal getPath returns empty array for empty session"
     },
     {
       "line": 140,
       "title": "returns single entry path",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns single entry path"
     },
     {
       "line": 149,
       "title": "returns full path from root to leaf",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns full path from root to leaf"
     },
     {
       "line": 162,
       "title": "returns path from specified entry to root",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns path from specified entry to root"
     },
     {
       "line": 177,
       "title": "returns empty array for empty session",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "evidence": "tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getTree returns empty array for empty session",
       "fullName": "SessionManager append and tree traversal getTree returns empty array for empty session"
     },
     {
       "line": 182,
       "title": "returns single root for linear session",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns single root for linear session"
     },
     {
       "line": 201,
       "title": "returns tree with branches after branch",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns tree with branches after branch"
     },
     {
       "line": 228,
       "title": "handles multiple branches at same point",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::handles multiple branches at same point"
     },
     {
       "line": 255,
       "title": "handles deep branching",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::handles deep branching"
     },
     {
       "line": 288,
       "title": "moves leaf pointer to specified entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::moves leaf pointer to specified entry"
     },
     {
       "line": 301,
       "title": "throws for non-existent entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "evidence": "tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branch throws for non-existent entry",
       "fullName": "SessionManager append and tree traversal branch throws for non-existent entry"
     },
     {
       "line": 308,
       "title": "new appends become children of branch point",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::new appends become children of branch point"
     },
     {
       "line": 324,
       "title": "inserts branch summary with the source and destination and advances leaf",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::inserts branch summary with the source and destination and advances leaf"
     },
     {
       "line": 354,
       "title": "throws for non-existent entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "evidence": "tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branchWithSummary throws for non-existent entry",
       "fullName": "SessionManager append and tree traversal branchWithSummary throws for non-existent entry"
     },
     {
       "line": 363,
       "title": "returns undefined for empty session",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns undefined for empty session"
     },
     {
       "line": 368,
       "title": "returns current leaf entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns current leaf entry"
     },
     {
       "line": 381,
       "title": "returns undefined for non-existent id",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns undefined for non-existent id"
     },
     {
       "line": 386,
       "title": "returns entry by id",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns entry by id"
     },
     {
       "line": 408,
       "title": "returns messages from current branch only",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::returns messages from current branch only"
     },
     {
       "line": 431,
       "title": "throws for non-existent entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "evidence": "tests/reference/session-manager-sdk.py::createBranchedSession throws for non-existent entry",
       "fullName": "createBranchedSession throws for non-existent entry"
     },
     {
@@ -176,31 +176,31 @@
       "title": "creates new session with path to specified leaf (in-memory)",
       "status": "verified",
       "reason": "Rust `Session::branch_from`/`branch` return a new session and leave the receiver unchanged; the pinned case asserts `createBranchedSession` mutates the receiver in place. The extracted path is covered by `branch_extraction_and_missing_target_errors_match_pi`, but the receiver-mutation assertion has no equivalent production API.",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::creates new session with path to specified leaf (in-memory)"
     },
     {
       "line": 462,
       "title": "extracts correct path from branched tree",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::extracts correct path from branched tree"
     },
     {
       "line": 483,
       "title": "does not duplicate entries when forking from before the first user message",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::does not duplicate entries when forking from before the first user message"
     },
     {
       "line": 515,
       "title": "preserves tool and summary usage across a file-backed reload",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::preserves tool and summary usage across a file-backed reload"
     },
     {
       "line": 561,
       "title": "writes file immediately when forking at a user message",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py::writes file immediately when forking at a user message"
     }
   ],
   "generated_cases": []

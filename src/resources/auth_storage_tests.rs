@@ -287,8 +287,15 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
     let auth = auth_path(&dir);
     write_auth_json(&dir, object! {anthropic: api_key("stored")});
     let before = fs::read(&auth).unwrap();
-    let lock = auth.with_extension("json.lock");
+    // A stale lock directory with an unexpected child cannot be reclaimed the
+    // way an empty proper-lockfile directory can, so the write fails.
+    let lock = lock_path(&auth);
     fs::create_dir(&lock).unwrap();
+    fs::write(lock.join("unexpected"), b"x").unwrap();
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
 
     assert!(
         update_json(&dir, "auth.json", |doc| {
@@ -299,7 +306,7 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
     );
     assert_eq!(fs::read(&auth).unwrap(), before);
 
-    fs::remove_dir(&lock).unwrap();
+    fs::remove_dir_all(&lock).unwrap();
     update_json(&dir, "auth.json", |doc| {
         doc["openai"] = api_key("new");
         Ok(())
@@ -309,22 +316,16 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
         read_auth_json(&dir),
         object! {anthropic: api_key("stored"),openai: api_key("new")}
     );
+    assert!(!lock.exists());
     let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
-fn upstream_retries_a_briefly_contended_file_lock() {
+fn upstream_retries_a_briefly_contended_directory_lock() {
     let dir = temp_dir("contended-lock");
     write_auth_json(&dir, object! {anthropic: api_key("stored")});
-    let lock_path = auth_path(&dir).with_extension("json.lock");
-    let held = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .unwrap();
-    held.lock().unwrap();
+    let lock_path = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock_path).unwrap();
 
     let (tx, rx) = mpsc::channel();
     let worker_dir = dir.clone();
@@ -341,7 +342,7 @@ fn upstream_retries_a_briefly_contended_file_lock() {
         rx.recv_timeout(Duration::from_millis(80)).is_err(),
         "the writer must wait for the held lock"
     );
-    drop(held);
+    fs::remove_dir(&lock_path).unwrap();
     rx.recv_timeout(Duration::from_secs(2))
         .expect("the writer resumes after the lock is released")
         .unwrap();
@@ -351,6 +352,7 @@ fn upstream_retries_a_briefly_contended_file_lock() {
         read_auth_json(&dir),
         object! {anthropic: api_key("stored"),openai: api_key("new")}
     );
+    assert!(!lock_path.exists());
     let _ = fs::remove_dir_all(dir);
 }
 
@@ -367,5 +369,423 @@ fn upstream_does_not_overwrite_malformed_auth_files() {
 
     assert!(result.is_err());
     assert_eq!(fs::read(&auth).unwrap(), b"{invalid-json");
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn lock_path(file: &Path) -> PathBuf {
+    let mut value = file.as_os_str().to_owned();
+    value.push(".lock");
+    PathBuf::from(value)
+}
+
+#[test]
+fn lock_directory_uses_pi_path_and_is_removed_after_write() {
+    let dir = temp_dir("lock-cleanup");
+    write_auth_json(&dir, object! {anthropic: api_key("old")});
+    let lock = lock_path(&auth_path(&dir));
+    assert!(!lock.exists());
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["anthropic"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(lock, dir.join("auth.json.lock"));
+    assert!(!lock.exists(), "the lock directory must be removed");
+    assert_eq!(
+        read_auth_json(&dir)["anthropic"]["key"].as_str(),
+        Some("new")
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn reclaims_a_stale_lock_directory_and_removes_it() {
+    let dir = temp_dir("stale-lock");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir),
+        object! {anthropic: api_key("stored"),openai: api_key("new")}
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn reclaims_a_legacy_advisory_lock_file() {
+    let dir = temp_dir("legacy-lock-file");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    fs::write(&lock, b"").unwrap();
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir),
+        object! {anthropic: api_key("stored"),openai: api_key("new")}
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn waits_for_a_legacy_advisory_lock_then_reclaims_it() {
+    let dir = temp_dir("legacy-lock-held");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    let held = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock)
+        .unwrap();
+    held.lock().unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let worker_dir = dir.clone();
+    let worker = thread::spawn(move || {
+        let result = update_json(&worker_dir, "auth.json", |doc| {
+            doc["openai"] = api_key("new");
+            Ok(())
+        })
+        .map_err(|error| error.to_string());
+        tx.send(result).unwrap();
+    });
+
+    assert!(
+        rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        "an older pi-port process still holds the advisory lock"
+    );
+    drop(held);
+    rx.recv_timeout(Duration::from_secs(2))
+        .expect("the writer resumes after the legacy lock is released")
+        .unwrap();
+    worker.join().unwrap();
+
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir),
+        object! {anthropic: api_key("stored"),openai: api_key("new")}
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cancelled_waiter_never_runs_its_mutation() {
+    let dir = temp_dir("cancelled-waiter");
+    let auth = auth_path(&dir);
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(&auth).unwrap();
+    let lock = lock_path(&auth);
+    fs::create_dir(&lock).unwrap();
+
+    let started = std::time::Instant::now();
+    let result = lock_json(&dir, "auth.json", "OAuth refresh cancelled", || {
+        started.elapsed() > Duration::from_millis(40)
+    });
+
+    assert_eq!(result.err().unwrap().to_string(), "OAuth refresh cancelled");
+    // The waiter must not remove a lock it never acquired.
+    assert!(lock.exists());
+    assert_eq!(fs::read(&auth).unwrap(), before);
+
+    fs::remove_dir(&lock).unwrap();
+    thread::sleep(Duration::from_millis(80));
+    assert_eq!(fs::read(&auth).unwrap(), before);
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir)["anthropic"]["key"].as_str(),
+        Some("stored")
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn synchronous_writer_times_out_like_pi_and_leaves_the_holder_alone() {
+    let dir = temp_dir("sync-timeout");
+    let auth = auth_path(&dir);
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(&auth).unwrap();
+    let lock = lock_path(&auth);
+    fs::create_dir(&lock).unwrap();
+
+    let started = std::time::Instant::now();
+    let result = update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    });
+    let elapsed = started.elapsed();
+
+    assert!(result.is_err());
+    assert!(
+        elapsed >= Duration::from_millis(150) && elapsed < Duration::from_secs(2),
+        "sync writes use Pi's bounded retry window, elapsed={elapsed:?}"
+    );
+    assert!(
+        lock.exists(),
+        "the waiter must not remove a lock it never acquired"
+    );
+    assert_eq!(fs::read(&auth).unwrap(), before);
+
+    fs::remove_dir(&lock).unwrap();
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+    assert!(!lock.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn synchronous_lock_does_not_spawn_a_heartbeat() {
+    let dir = temp_dir("sync-lock");
+    let guard = lock_json_with_timing(&dir, "auth.json", "cancelled", SYNC_LOCK, || false).unwrap();
+    assert!(guard.heartbeat.is_none());
+    guard.ensure_owned().unwrap();
+    drop(guard);
+    assert!(!dir.join("auth.json.lock").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn held_lock_stays_empty_and_heartbeat_refreshes_its_mtime() {
+    let dir = temp_dir("heartbeat");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    let guard = JsonLock::acquire(lock.clone(), ASYNC_LOCK).unwrap();
+    assert_eq!(fs::read_dir(&lock).unwrap().count(), 0);
+    assert!(guard.held.heartbeat());
+
+    let age = fs::metadata(&lock)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .unwrap();
+    assert!(
+        age < Duration::from_secs(5),
+        "mtime was not refreshed: {age:?}"
+    );
+    drop(guard);
+    assert!(!lock.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn drop_does_not_remove_a_replacement_lock() {
+    let dir = temp_dir("drop-replacement");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    let guard = JsonLock::acquire(lock.clone(), ASYNC_LOCK).unwrap();
+
+    fs::remove_dir(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let replacement = fs::metadata(&lock).unwrap();
+    drop(guard);
+
+    assert!(lock.is_dir(), "the replacement lock must survive");
+    assert_eq!(
+        fs::metadata(&lock).unwrap().modified().unwrap(),
+        replacement.modified().unwrap()
+    );
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ownership_loss_refuses_the_rotated_credential_write() {
+    let dir = temp_dir("write-loss");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let (path, guard) = lock_auth_json(&dir, || false).expect("acquire the credential lock");
+    let lock = lock_path(&path);
+    fs::remove_dir(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let result = update_json_if_locked(
+        &guard,
+        &path,
+        "auth.json",
+        || Ok(read_auth_json(&dir)),
+        |doc| {
+            doc["openai"] = api_key("stale");
+            Ok(true)
+        },
+    );
+
+    assert!(result.is_err(), "a lost owner must not write");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(guard);
+    assert!(
+        lock.is_dir(),
+        "a lost owner must not remove the replacement"
+    );
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn deleted_lock_refuses_write_and_is_not_recreated() {
+    let dir = temp_dir("write-deleted");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let (path, guard) = lock_auth_json(&dir, || false).expect("acquire the credential lock");
+    let lock = lock_path(&path);
+    fs::remove_dir(&lock).unwrap();
+
+    let result = update_json_if_locked(
+        &guard,
+        &path,
+        "auth.json",
+        || Ok(read_auth_json(&dir)),
+        |doc| {
+            doc["openai"] = api_key("stale");
+            Ok(true)
+        },
+    );
+
+    assert!(result.is_err(), "a deleted owner must not write");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(guard);
+    assert!(!lock.exists(), "a deleted owner must not recreate the lock");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn legacy_reclaim_preserves_a_replacement_file() {
+    let dir = temp_dir("legacy-lock-replaced");
+    let lock = dir.join("auth.json.lock");
+    fs::write(&lock, b"legacy").unwrap();
+    let old = fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+    old.try_lock().unwrap();
+    let observed = snapshot_of(&old).unwrap();
+    fs::rename(&lock, dir.join("old")).unwrap();
+    fs::write(&lock, b"replacement").unwrap();
+
+    assert!(!reclaim_observed_lock(&lock, &observed).unwrap());
+    assert_eq!(fs::read(&lock).unwrap(), b"replacement");
+    drop(old);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stale_reclaim_restores_a_lock_touched_after_the_snapshot() {
+    let dir = temp_dir("reclaim-touched");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    let snapshot = lock_snapshot(&lock).unwrap();
+
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now())
+        .unwrap();
+    let before = fs::metadata(&lock).unwrap().modified().unwrap();
+    assert!(!reclaim_observed_lock(&lock, &snapshot).unwrap());
+
+    assert!(lock.is_dir());
+    assert_eq!(fs::metadata(&lock).unwrap().modified().unwrap(), before);
+    assert!(!fs::read_dir(&dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("-reclaim-")
+    }));
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_reclaim_restores_a_non_empty_directory() {
+    let dir = temp_dir("reclaim-nonempty");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    fs::write(lock.join("unexpected"), b"x").unwrap();
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    let snapshot = lock_snapshot(&lock).unwrap();
+
+    assert!(reclaim_observed_lock(&lock, &snapshot).is_err());
+    assert!(lock.join("unexpected").is_file());
+    fs::remove_dir_all(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn restore_displaced_keeps_a_fresh_lock() {
+    let dir = temp_dir("reclaim-fresh");
+    let lock = lock_path(&auth_path(&dir));
+    let tombstone = dir.join(".auth.json.lock-reclaim-fresh.tmp");
+    fs::create_dir(&tombstone).unwrap();
+    fs::write(tombstone.join("old"), b"x").unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let result = restore_displaced(&tombstone, &lock);
+
+    assert!(result.is_err(), "restore must not replace a fresh lock");
+    assert!(lock.is_dir());
+    assert!(!lock.join("old").exists());
+    assert!(tombstone.join("old").is_file());
+    fs::remove_dir_all(&tombstone).unwrap();
+    fs::remove_dir(&lock).unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn stale_reclaim_leaves_no_tombstones() {
+    let dir = temp_dir("reclaim-clean");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    open_lock_dir(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(!lock.exists());
+    assert!(!fs::read_dir(&dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("-reclaim-")
+    }));
     let _ = fs::remove_dir_all(dir);
 }

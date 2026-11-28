@@ -12,7 +12,11 @@ The native Linux clipboard comparison ran with Xvfb and Weston on Linux ARM64. A
 
 RPC now accepts a normal prompt during an extension branch summary. A release gate holds each model request independently. Both completion orders matched Pi at `c3261fb`, including streaming flags, projected messages and saved parent links. All 11 command scenarios matched and all 169 Rust RPC tests passed. The timing of the extension's `session_tree` notification and history seen by turns it triggers remain open. [RPC evidence](docs/rpc-summary-first-navigation.md)
 
-The full runs exposed two regressions during integration. Non-streaming model registry calls now preserve Pi's original cancellation diagnostic. The focused registry test and all 41 provider abort scenarios passed after the fix. The viewport fixture now supplies the saved model so an unavailable-model warning does not displace its first transcript row. The focused viewport fixture passed. The combined native reruns are on `3969375`.
+The full runs exposed two regressions during integration. Non-streaming model registry calls now preserve Pi's original cancellation diagnostic. The focused registry test and all 41 provider abort scenarios passed after the fix. The viewport fixture now supplies the saved model so an unavailable-model warning does not displace its first transcript row. The focused viewport fixture passed. The combined runs at `3969375` passed 1,377 tests on macOS arm64 (16 ignored) and 1,397 on Linux arm64 (17 ignored).
+
+Twelve direct edit-history comparisons passed after integrating the built-in tool preparation fix. For an edit specified as a JSON string or as one object, the following live model request and turn-end event see the prepared array. The session file, resumed request and initial execution event keep the original form. Extension-defined tool preparers are a separate open item. [Tool argument history](docs/tool-argument-history.md)
+
+The public chat SDK comparison caught a cancellation after response headers but before the first content chunk. Matching the diagnostic to the start of the response restored this case. The full chat callback comparison and all 41 abort-suite scenarios passed after the correction.
 
 ## November 28 provider and dogfood checks
 

@@ -6,6 +6,22 @@ plan: native platforms and migrations. It records what was actually run,
 where, and whether the run was native or emulated. Historical results from
 `HANDOFF.md` are labelled as such and are not re-claimed as fresh evidence.
 
+## Native test and release checks at `4d65113`
+
+The full default Rust suite passed on native Linux x86-64 and Linux arm64 at `4d65113` (1,354 passed on each) and on native macOS arm64 at `fb8038b` (1,353 passed). Each run ignored 16 tests. The difference between those revisions is limited to three documentation and coverage files. Native Windows verification remains open.
+
+On Linux x86-64, the clean install verified all manifest file hashes, attribution, the installed documentation and the full normalized system prompt. Both CLIs reported an estimated 644 tokens for the normalized prompt. The archive SHA-256 was `a74301fdee9c2ac3cf316c43f2fbf7b3e12f20943e1b756b6e7dd61d170095a3`. The strict artifact check passed with one version warning. The Rust project reports `0.1.0` and the reference reports `1.0.0`. The coordinator verified the source SHA on GitHub separately from the isolated benchmark VM. [Artifact report](../benchmarks/results/linux-x86_64-4d65113-artifacts.json)
+
+| Linux x86-64 workload | Official Pi median | Rust median | Official peak RSS median | Rust peak RSS median |
+|---|---:|---:|---:|---:|
+| Version | 326.39 ms | 2.23 ms | 129.94 MiB | 5.92 MiB |
+| HTML export | 336.82 ms | 6.12 ms | 137.23 MiB | 10.86 MiB |
+| RPC startup and state | 418.98 ms | 7.43 ms | 134.53 MiB | 14.50 MiB |
+| Resume and read 20,000 messages | 490.84 ms | 149.70 ms | 171.18 MiB | 99.45 MiB |
+| Loopback read-tool turn | 473.33 ms | 24.01 ms | 136.31 MiB | 13.18 MiB |
+
+These measurements use the extracted executable, 11 samples for small workloads and five for heavy workloads. The tool turn uses a local provider. All five workload correctness checks passed. [Raw samples and binary hashes](../benchmarks/results/linux-x86_64-4d65113.json)
+
 ## Terminal rendering verification at `31f588e`
 
 All 68 reviewed upstream suites passed together on macOS arm64, covering 1,754 literal cases. An earlier run at `2e91270` saw the official CLI return an empty key once for the shell-command credential fixture. That case passed on its own, the repeated 87-case registry suite passed, and the complete run at `31f588e` passed.

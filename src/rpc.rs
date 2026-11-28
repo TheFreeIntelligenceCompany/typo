@@ -368,6 +368,9 @@ struct Server {
     before_switch_hook: bool,
     before_fork_hook: bool,
     pending_switches: VecDeque<(Value, Replacement)>,
+    /// A tree navigation owns the session. It reports `isCompacting` like a
+    /// compaction, but Pi cancels it when the session is switched.
+    navigating: bool,
 }
 impl Server {
     fn is_settling(&self) -> bool {
@@ -1279,7 +1282,11 @@ impl Server {
                 return Ok(None);
             }
             "abort_retry" => {
-                self.cancel.abort_retry();
+                // Pi leaves a navigation's summary retry waiting; only an agent
+                // turn's retry is cancelled by this command.
+                if !self.navigating {
+                    self.cancel.abort_retry();
+                }
                 return Ok(None);
             }
             "abort" => return Ok(None),
@@ -1441,6 +1448,7 @@ impl Server {
         let mut agent = self.agent.take().ok_or("Agent is busy")?;
         self.active = Some(crate::agent::ActiveRun::begin(&mut agent));
         self.state["isCompacting"] = true.into();
+        self.navigating = true;
         self.cancel = Default::default();
         let mut sink = Events::new(true);
         sink.channel = Some(self.sender.clone());
@@ -1607,8 +1615,8 @@ impl Server {
             }
             self.pending_switches.push_back((cmd.clone(), target));
             // Pi queues a fork/switch behind a running compaction instead of
-            // cancelling it (#9178); an active turn is aborted as before.
-            if self.state["isCompacting"] != true {
+            // cancelling it (#9178); an active turn or tree navigation is aborted.
+            if self.state["isCompacting"] != true || self.navigating {
                 self.cancel.abort();
             }
             return Ok(());
@@ -2121,6 +2129,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         before_switch_hook: false,
         before_fork_hook: false,
         pending_switches: VecDeque::new(),
+        navigating: false,
     };
     s.bind(Box::new(agent))?;
     s.relative_session_file = s.args.relative_session_dir.is_some()
@@ -2372,6 +2381,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.active = None;
                 s.agent = Some(agent);
                 s.state["isCompacting"] = false.into();
+                s.navigating = false;
                 let result = (|| -> Result<Value, Error> {
                     let agent = s.agent.as_mut().unwrap();
                     if std::mem::take(&mut s.idle_history_recorded) {

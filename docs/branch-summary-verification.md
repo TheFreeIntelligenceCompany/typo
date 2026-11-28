@@ -77,7 +77,7 @@ python3 tests/reference/run-reviewed-suites.py --candidate S3a0e421904 S05ab4786
 Needs tmux. No API key. `reviewed.txt` and the case ledger are left to the
 coordinator.
 
-## Not covered
+## Open at the original branch-summary check
 
 - Cancelling a summary or its retry delay, on either navigation path.
 - The text interactive mode shows while a summary retry is waiting.
@@ -96,4 +96,22 @@ Run the comparisons from the repository root with the official Pi 1.0.0 executab
 python3 tests/reference/branch-summaries.py "$PI" "$RUST" rpc
 python3 tests/reference/branch-summaries.py "$PI" "$RUST" related
 python3 tests/reference/interactive-turn-history.py "$RUST"
+```
+
+## RPC commands during extension navigation at `91e42b1`
+
+The broader dogfood comparison starts a summary with `ctx.navigateTree`, holds the provider request or its retry delay, then sends each command to official Pi 1.0.0 and the Rust executable. It compares reply timing, extension notifications, provider calls, the saved summary count and final session state. The original four inspect/abort checks also pass, as do all 163 native Rust RPC tests on macOS arm64.
+
+| Command during the summary | Observed behavior at `91e42b1` |
+|---|---|
+| `abort` | Both acknowledge immediately, report cancelled navigation, preserve the original session bytes and accept another navigation. |
+| `new_session`, `switch_session`, `fork`, `clone` | Both acknowledge while the provider is held, cancel navigation and save zero summaries. |
+| `abort_retry` during a summary retry delay | Both acknowledge immediately and keep the summary waiting for its retry. |
+| Ordinary `prompt` | **Open.** Pi accepts the prompt during navigation and sends a second model request. Rust returns the manual-compaction error and sends only the summary request. |
+
+At `91e42b1`, 20 of 21 scenarios matched. The previous published runtime (`fb8038b`) matched 15 of the 21 scenarios. Four session-replacement commands waited for the summary and persisted it, and `abort_retry` prematurely failed the summary. Those five differences were reproduced before applying the fix. The following commands replay the broader comparison or just the remaining difference.
+
+```sh
+python3 tests/reference/rpc-summary-commands.py "$PI" "$RUST"
+python3 tests/reference/rpc-summary-commands.py "$PI" "$RUST" plain_prompt
 ```

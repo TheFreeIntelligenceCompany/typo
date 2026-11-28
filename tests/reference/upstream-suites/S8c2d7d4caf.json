@@ -1,0 +1,500 @@
+{
+  "suite": "packages/coding-agent/test/plan-mode-utils.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/plan-mode-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/plan-mode-suite.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "seconds": 52.896,
+  "hosts": {
+    "official": {
+      "binary": "/private/tmp/pi-v100-darwin-reference/pi/pi",
+      "version": "1.0.0",
+      "probe_seconds": 2.154,
+      "stay_seconds": 5.16,
+      "execute_seconds": 4.82
+    },
+    "rust": {
+      "binary": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/debug/pi-port",
+      "version": "0.1.0",
+      "probe_seconds": 2.258,
+      "stay_seconds": 4.534,
+      "execute_seconds": 4.226
+    }
+  },
+  "pinned_assets": {
+    "upstream_revision": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+    "plan_mode_dir": "packages/coding-agent/examples/extensions/plan-mode",
+    "asset_sha256": {
+      "README.md": "1ff8d611b8fbafef4ca1e3dbc72136fbcc166461b69f859b5e961b15147bff39",
+      "index.ts": "90fae53e2fada97165f7488520bd54f3cbfe5d2c7e4cfd3bd2aa07ee796e61e8",
+      "utils.ts": "12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9"
+    },
+    "test_path": "packages/coding-agent/test/plan-mode-utils.test.ts",
+    "pinned_test_sha256": "392e5a603b3a83e13fec88bc2958af33f1d71c7242b84d34efc8f13c433b1091",
+    "generated_test_sha256": "9ea98fb4bdef3494936bb4cff089e340f6c5bda5146326cc4ddc44326ea2a7b0",
+    "round_trip_sha256": "392e5a603b3a83e13fec88bc2958af33f1d71c7242b84d34efc8f13c433b1091",
+    "vitest_import_replacement": {
+      "from": "import { describe, expect, it } from \"vitest\";",
+      "to": "import { describe, expect, it } from \"../vitest-shim.ts\";"
+    }
+  },
+  "distribution": {
+    "archive": "pi-port-0.1.0-aarch64-apple-darwin.tar.gz",
+    "archive_sha256": "c62a69692a08fc2b331243e139aff3a094711385cde164f98104b1905e7dff37",
+    "manifest_sha256": "879d47d2094e48bab9f723989a4ec096cd4e226e9a2fa54a1181d685ca71de8e",
+    "target": "aarch64-apple-darwin",
+    "asset_sha256": {
+      "examples/extensions/plan-mode/README.md": "1ff8d611b8fbafef4ca1e3dbc72136fbcc166461b69f859b5e961b15147bff39",
+      "examples/extensions/plan-mode/index.ts": "90fae53e2fada97165f7488520bd54f3cbfe5d2c7e4cfd3bd2aa07ee796e61e8",
+      "examples/extensions/plan-mode/utils.ts": "12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9"
+    },
+    "staged_files": 195,
+    "note": "The archive and manifest hashes cover the full release and vary with the binary build; the staged and extracted plan-mode asset hashes are the stable check."
+  },
+  "oracle": {
+    "runner": "pinned vitest bodies in real extension hosts",
+    "cases": 33,
+    "shim": "tests/reference/plan-mode-probe/vitest-shim.ts",
+    "control": "the shim rejected a known-wrong expectation in both hosts",
+    "shim_sha256": "15839a818829b7302fc2aa26a2e7385ce200b6cee9c709f93f2d1d1b87074a72",
+    "loader_sha256": "1d5eb79bb0c2133cd7bc8546c27d4158b7fafa0bb8e7e2c98032a2205135fd05",
+    "runtime_sha256": "2c77fe02ffa8d4ab121610816bc7f65b83127212655be96d6861b39e5e8d83d5"
+  },
+  "runtime_checks": {
+    "official": {
+      "stay": {
+        "seconds": 5.16,
+        "normal_mode_tools": [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "probe_tool"
+        ],
+        "plan_mode_tools": [
+          "read",
+          "bash",
+          "probe_tool",
+          "grep",
+          "find",
+          "ls"
+        ],
+        "scratch_preserved": true,
+        "select_options": [
+          "Execute the plan (track progress)",
+          "Stay in plan mode",
+          "Refine the plan"
+        ],
+        "todos": [
+          {
+            "step": 1,
+            "text": "Inspect the project files",
+            "completed": false
+          },
+          {
+            "step": 2,
+            "text": "README documentation",
+            "completed": false
+          }
+        ],
+        "blocked_message": "Plan mode: command blocked (not allowlisted). Use /plan to disable plan mode first.\nCommand: rm scratch.txt",
+        "entries": {
+          "plan_mode_states": 3,
+          "custom_messages": 3
+        }
+      },
+      "execute": {
+        "seconds": 4.82,
+        "exec_tools": [
+          "read",
+          "bash",
+          "probe_tool",
+          "edit",
+          "write"
+        ],
+        "select_options": [
+          "Execute the plan (track progress)",
+          "Stay in plan mode",
+          "Refine the plan"
+        ],
+        "todos": [
+          {
+            "step": 1,
+            "text": "Inspect the project files",
+            "completed": true
+          },
+          {
+            "step": 2,
+            "text": "README documentation",
+            "completed": true
+          }
+        ],
+        "messages": {
+          "plan-todo-list": "**Plan Steps (2):**\n\n1. \u2610 Inspect the project files\n2. \u2610 README documentation",
+          "plan-mode-execute": "Execute the plan.\n\nRemaining steps:\n1. Inspect the project files\n2. README documentation\n\nStart with: Inspect the project files\nAfter completing a step, include a [DONE:n] tag in your response.",
+          "plan-complete": "**Plan Complete!** \u2713\n\n~~Inspect the project files~~\n~~README documentation~~",
+          "plan-execution-context": "[EXECUTING PLAN - Full tool access enabled]\n\nRemaining steps:\n2. README documentation\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response."
+        },
+        "scratch_preserved": true
+      }
+    },
+    "rust": {
+      "stay": {
+        "seconds": 4.534,
+        "normal_mode_tools": [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "probe_tool"
+        ],
+        "plan_mode_tools": [
+          "read",
+          "bash",
+          "probe_tool",
+          "grep",
+          "find",
+          "ls"
+        ],
+        "scratch_preserved": true,
+        "select_options": [
+          "Execute the plan (track progress)",
+          "Stay in plan mode",
+          "Refine the plan"
+        ],
+        "todos": [
+          {
+            "step": 1,
+            "text": "Inspect the project files",
+            "completed": false
+          },
+          {
+            "step": 2,
+            "text": "README documentation",
+            "completed": false
+          }
+        ],
+        "blocked_message": "Plan mode: command blocked (not allowlisted). Use /plan to disable plan mode first.\nCommand: rm scratch.txt",
+        "entries": {
+          "plan_mode_states": 3,
+          "custom_messages": 3
+        }
+      },
+      "execute": {
+        "seconds": 4.226,
+        "exec_tools": [
+          "read",
+          "bash",
+          "probe_tool",
+          "edit",
+          "write"
+        ],
+        "select_options": [
+          "Execute the plan (track progress)",
+          "Stay in plan mode",
+          "Refine the plan"
+        ],
+        "todos": [
+          {
+            "step": 1,
+            "text": "Inspect the project files",
+            "completed": true
+          },
+          {
+            "step": 2,
+            "text": "README documentation",
+            "completed": true
+          }
+        ],
+        "messages": {
+          "plan-todo-list": "**Plan Steps (2):**\n\n1. \u2610 Inspect the project files\n2. \u2610 README documentation",
+          "plan-mode-execute": "Execute the plan.\n\nRemaining steps:\n1. Inspect the project files\n2. README documentation\n\nStart with: Inspect the project files\nAfter completing a step, include a [DONE:n] tag in your response.",
+          "plan-complete": "**Plan Complete!** \u2713\n\n~~Inspect the project files~~\n~~README documentation~~",
+          "plan-execution-context": "[EXECUTING PLAN - Full tool access enabled]\n\nRemaining steps:\n2. README documentation\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response."
+        },
+        "scratch_preserved": true
+      }
+    }
+  },
+  "notes": [
+    "The plan-mode extension is the unmodified Pi 1.0.0 example; the test file is byte-identical except for its single vitest import line.",
+    "src/plan_mode.rs is not built, imported, or called by this adapter. The host adapter is the shipped src/extensions/host.cjs (Rust host) or the official Pi binary's Bun loader.",
+    "The interactive checks use a local loopback mock provider and a fake bash tool that never executes a shell command.",
+    "The distribution check runs scripts/package_distribution.py and hash-compares the staged/extracted plan-mode assets with the pinned checkout.",
+    "A timed-out interactive host session is retried up to three times; any retry error is retained in runtime_checks."
+  ],
+  "cases": [
+    {
+      "line": 13,
+      "title": "allows basic read commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > safe commands > allows basic read commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 22,
+      "title": "allows git read commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > safe commands > allows git read commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 29,
+      "title": "allows npm/yarn read commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > safe commands > allows npm/yarn read commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 35,
+      "title": "allows other safe commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > safe commands > allows other safe commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 45,
+      "title": "blocks file modification commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > destructive commands > blocks file modification commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 54,
+      "title": "blocks git write commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > destructive commands > blocks git write commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 62,
+      "title": "blocks package manager installs",
+      "status": "verified",
+      "fullName": "isSafeCommand > destructive commands > blocks package manager installs",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 69,
+      "title": "blocks redirects",
+      "status": "verified",
+      "fullName": "isSafeCommand > destructive commands > blocks redirects",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 75,
+      "title": "blocks dangerous commands",
+      "status": "verified",
+      "fullName": "isSafeCommand > destructive commands > blocks dangerous commands",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 81,
+      "title": "blocks editors",
+      "status": "verified",
+      "fullName": "isSafeCommand > destructive commands > blocks editors",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 89,
+      "title": "requires command to be in safe list (not just non-destructive)",
+      "status": "verified",
+      "fullName": "isSafeCommand > edge cases > requires command to be in safe list (not just non-destructive)",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 94,
+      "title": "handles commands with leading whitespace",
+      "status": "verified",
+      "fullName": "isSafeCommand > edge cases > handles commands with leading whitespace",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 102,
+      "title": "removes markdown bold/italic",
+      "status": "verified",
+      "fullName": "cleanStepText > removes markdown bold/italic",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 107,
+      "title": "removes markdown code",
+      "status": "verified",
+      "fullName": "cleanStepText > removes markdown code",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 112,
+      "title": "removes leading action words",
+      "status": "verified",
+      "fullName": "cleanStepText > removes leading action words",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 118,
+      "title": "capitalizes first letter",
+      "status": "verified",
+      "fullName": "cleanStepText > capitalizes first letter",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 122,
+      "title": "truncates long text",
+      "status": "verified",
+      "fullName": "cleanStepText > truncates long text",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 129,
+      "title": "normalizes whitespace",
+      "status": "verified",
+      "fullName": "cleanStepText > normalizes whitespace",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 135,
+      "title": "extracts numbered items after Plan: header",
+      "status": "verified",
+      "fullName": "extractTodoItems > extracts numbered items after Plan: header",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 150,
+      "title": "handles bold Plan header",
+      "status": "verified",
+      "fullName": "extractTodoItems > handles bold Plan header",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 158,
+      "title": "handles parenthesis-style numbering",
+      "status": "verified",
+      "fullName": "extractTodoItems > handles parenthesis-style numbering",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 167,
+      "title": "returns empty array without Plan header",
+      "status": "verified",
+      "fullName": "extractTodoItems > returns empty array without Plan header",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 176,
+      "title": "filters out short items",
+      "status": "verified",
+      "fullName": "extractTodoItems > filters out short items",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 186,
+      "title": "filters out code-like items",
+      "status": "verified",
+      "fullName": "extractTodoItems > filters out code-like items",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 197,
+      "title": "extracts single DONE marker",
+      "status": "verified",
+      "fullName": "extractDoneSteps > extracts single DONE marker",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 202,
+      "title": "extracts multiple DONE markers",
+      "status": "verified",
+      "fullName": "extractDoneSteps > extracts multiple DONE markers",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 207,
+      "title": "handles case insensitivity",
+      "status": "verified",
+      "fullName": "extractDoneSteps > handles case insensitivity",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 212,
+      "title": "returns empty array with no markers",
+      "status": "verified",
+      "fullName": "extractDoneSteps > returns empty array with no markers",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 217,
+      "title": "ignores malformed markers",
+      "status": "verified",
+      "fullName": "extractDoneSteps > ignores malformed markers",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 224,
+      "title": "marks matching items as completed",
+      "status": "verified",
+      "fullName": "markCompletedSteps > marks matching items as completed",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 239,
+      "title": "returns count of completed items",
+      "status": "verified",
+      "fullName": "markCompletedSteps > returns count of completed items",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 246,
+      "title": "ignores markers for non-existent steps",
+      "status": "verified",
+      "fullName": "markCompletedSteps > ignores markers for non-existent steps",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    },
+    {
+      "line": 255,
+      "title": "doesn't double-complete already completed items",
+      "status": "verified",
+      "fullName": "markCompletedSteps > doesn't double-complete already completed items",
+      "evidence": "tests/reference/plan-mode-suite.py::run_helper_probe",
+      "check": "Pinned Vitest body passed in the official Pi 1.0.0 and Rust extension hosts; the untouched utils.ts has SHA-256 12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9; only the vitest import line was replaced by tests/reference/plan-mode-probe/vitest-shim.ts."
+    }
+  ]
+}

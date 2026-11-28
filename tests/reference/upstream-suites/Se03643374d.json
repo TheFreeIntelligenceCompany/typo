@@ -1,0 +1,96 @@
+{
+  "suite": "packages/coding-agent/test/path-utils.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tool-path-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/tool-path-suite.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "cases": [
+    {
+      "line": 9,
+      "title": "should expand ~ to home directory",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 14,
+      "title": "should expand ~/path to home directory",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 19,
+      "title": "should keep tilde-prefixed filenames literal",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 24,
+      "title": "should normalize Unicode spaces",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 33,
+      "title": "should resolve absolute paths as-is",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 39,
+      "title": "should resolve relative paths against cwd",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 44,
+      "title": "should resolve tilde-prefixed filenames against cwd",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 71,
+      "title": "should resolve existing file path",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 79,
+      "title": "should handle NFC vs NFD Unicode normalization (macOS filenames with accents)",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 107,
+      "title": "should handle curly quotes vs straight quotes (macOS filenames)",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 127,
+      "title": "should handle combined NFC + curly quote (French macOS screenshots)",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 144,
+      "title": "should handle macOS screenshot AM/PM variant with narrow no-break space",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    },
+    {
+      "line": 159,
+      "title": "should handle macOS screenshot lowercase am/pm variant (en_AU locale)",
+      "status": "verified",
+      "evidence": "tests/reference/tool-path-suite.py::native_calls and public tool factories"
+    }
+  ],
+  "generated_cases": []
+}

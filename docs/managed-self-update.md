@@ -4,10 +4,10 @@ This document covers the installer-managed branch of `pi-port update --self`.
 It is separate from the Cargo self-update path and from the upstream
 JavaScript/npm managed installer.
 
-The original reconciliation ledger (`tests/reference/upstream-suites/S9ad47f43fb.json`,
-`docs/upstream-case-reconciliation.md`, and `docs/unverified-upstream-cases.txt`)
-is unchanged. New evidence is in `tests/reference/managed-self-update.py` and
-`tests/reference/managed-self-update-report.json`.
+The package-command comparison retains the results from its JavaScript-managed
+fixture. The Rust distribution checks run separately in
+`tests/reference/managed-self-update.py`. The genuine-package results cover
+both macOS arm64 and Linux x86-64.
 
 ## Scope and safety boundary
 
@@ -272,9 +272,14 @@ adapter limitation, not a missing product behavior for Rust-managed installs.
 - **Single target artifact.** The updater selects `PI_PORT_TARGET`, compiled
   into the binary by `build.rs`. Universal or cross-target bundles are not
   selected automatically.
-- **Distribution evidence is per host.** The genuine-package leg was exercised
-  for `aarch64-apple-darwin` only, with an archive built from a scratch snapshot
-  at `0.1.1`. Linux runs against a Linux package on the VM gate; Windows
-  activation still relies on archive-format coverage rather than a Windows
-  runner. The 0.1.1 snapshot and its `dist/` output are test data and are not
-  committed.
+- **Distribution verification by platform.** The macOS arm64 and Linux x86-64
+  gates both installed a scratch 0.1.1 release. Native Windows activation
+  remains open. The scratch release was served by a local HTTP fixture.
+
+On Linux x86-64, the 0.1.0 executable at `1bc189c` installed a 198-file
+archive built by the project packager from `0ba976b` with its version changed
+to 0.1.1. All 23 assertions in the genuine-package case passed, including
+installed file hashes and sizes, retention of the original executable, and
+a second launch that fetched only the latest-version pointer. The full
+Linux driver passed 13 cases. GNU tar on that host skipped the optional
+zip extraction check. [Linux distribution test result](../tests/reference/managed-self-update-linux-x86_64.json)

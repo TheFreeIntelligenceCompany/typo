@@ -209,7 +209,7 @@
       "seconds": 0.016,
       "rust_failure": "AssertionError: expected \"vi.fn()\" to be called once, but got 0 times",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port has no pi.dev update-version request to intercept and uses Cargo-based self-update. Rust result: AssertionError: expected \"vi.fn()\" to be called once, but got 0 times"
+      "reason": "The upstream fixture intercepts the JavaScript process's version lookup. The standalone Rust updater uses its own release endpoint. Observed Rust result: AssertionError: expected \"vi.fn()\" to be called once, but got 0 times"
     },
     {
       "line": 647,
@@ -218,7 +218,7 @@
       "seconds": 0.02,
       "rust_failure": "AssertionError: expected \"vi.fn()\" to be called 3 times, but got 0 times",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port has no pi.dev update-version request to intercept and uses Cargo-based self-update. Rust result: AssertionError: expected \"vi.fn()\" to be called 3 times, but got 0 times"
+      "reason": "The upstream fixture intercepts the JavaScript process's version lookup. The standalone Rust updater uses its own release endpoint. Observed Rust result: AssertionError: expected \"vi.fn()\" to be called 3 times, but got 0 times"
     },
     {
       "line": 671,
@@ -227,7 +227,7 @@
       "seconds": 0.013,
       "rust_failure": "AssertionError: expected '1.0.0\\n' to be '1.0.1\\n' // Object.is equality",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: AssertionError: expected '1.0.0\\n' to be '1.0.1\\n' // Object.is equality"
+      "reason": "The upstream fixture constructs a JavaScript-managed install. The Rust installer requires its executable under the Rust managed release root. The equivalent staged update is exercised by managed-self-update.py. Observed Rust result: AssertionError: expected '1.0.0\\n' to be '1.0.1\\n' // Object.is equality"
     },
     {
       "line": 700,
@@ -236,7 +236,7 @@
       "seconds": 0.017,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Another managed Pi update is already \u2026'",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Another managed Pi update is already \u2026'"
+      "reason": "The upstream fixture constructs a JavaScript-managed install. The Rust installer requires its executable under the Rust managed release root. The equivalent staged update is exercised by managed-self-update.py. Observed Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Another managed Pi update is already \u2026'"
     },
     {
       "line": 723,
@@ -245,7 +245,7 @@
       "seconds": 0.015,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Managed pi installations do not suppo\u2026'",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Managed pi installations do not suppo\u2026'"
+      "reason": "The upstream fixture constructs a JavaScript-managed install. The Rust installer requires its executable under the Rust managed release root. The equivalent staged update is exercised by managed-self-update.py. Observed Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'Managed pi installations do not suppo\u2026'"
     },
     {
       "line": 740,
@@ -254,7 +254,7 @@
       "seconds": 0.017,
       "rust_failure": "Error: ENOENT: no such file or directory, scandir '<tempdir>'",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port has no staged installer-managed release or managed-update lock file. Rust result: Error: ENOENT: no such file or directory, scandir '<tempdir>'"
+      "reason": "The upstream fixture constructs a JavaScript-managed install. The Rust installer requires its executable under the Rust managed release root. The equivalent staged update is exercised by managed-self-update.py. Observed Rust result: Error: ENOENT: no such file or directory, scandir '<tempdir>'"
     },
     {
       "line": 757,
@@ -263,7 +263,7 @@
       "seconds": 0.015,
       "rust_failure": "AssertionError: expected 1 to be undefined",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 1 to be undefined"
+      "reason": "The upstream fixture invokes the npm or pnpm installer. The Rust distribution uses Cargo or its managed release installer. Observed Rust result: AssertionError: expected 1 to be undefined"
     },
     {
       "line": 817,
@@ -272,7 +272,7 @@
       "seconds": 0.016,
       "rust_failure": "AssertionError: expected 1 to be undefined",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 1 to be undefined"
+      "reason": "The upstream fixture invokes the npm or pnpm installer. The Rust distribution uses Cargo or its managed release installer. Observed Rust result: AssertionError: expected 1 to be undefined"
     },
     {
       "line": 863,
@@ -281,7 +281,7 @@
       "seconds": 0.019,
       "rust_failure": "AssertionError: expected 1 to be undefined",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 1 to be undefined"
+      "reason": "The upstream fixture invokes the npm or pnpm installer. The Rust distribution uses Cargo or its managed release installer. Observed Rust result: AssertionError: expected 1 to be undefined"
     },
     {
       "line": 914,
@@ -290,7 +290,7 @@
       "seconds": 0.014,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'"
+      "reason": "The upstream fixture invokes the npm or pnpm installer. The Rust distribution uses Cargo or its managed release installer. Observed Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'"
     },
     {
       "line": 958,
@@ -299,7 +299,7 @@
       "seconds": 0.035,
       "rust_failure": "AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'",
       "evidence": "src/packages/self_update.rs::run",
-      "reason": "Pi 1.0.0 passes; the Rust port is Cargo-distributed and does not run an npm/pnpm package self-update. Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'"
+      "reason": "The upstream fixture invokes the npm or pnpm installer. The Rust distribution uses Cargo or its managed release installer. Observed Rust result: AssertionError: expected 'error: pi cannot self-update this ins\u2026' to contain 'exited with code 23'"
     },
     {
       "line": 1014,

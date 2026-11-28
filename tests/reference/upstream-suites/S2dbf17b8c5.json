@@ -1,0 +1,25 @@
+{
+  "suite": "packages/ai/test/anthropic-adaptive-thinking-models.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "anthropic-adaptive-thinking-models"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite anthropic-adaptive-thinking-models",
+  "cases": [
+    {
+      "line": 29,
+      "title": "marks built-in Anthropic Messages models that use adaptive thinking",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

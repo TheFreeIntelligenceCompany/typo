@@ -2170,7 +2170,6 @@ packages/ai/test/abort.test.ts:319 :: should handle immediate abort
 packages/ai/test/abort.test.ts:339 :: should abort mid-stream
 packages/ai/test/abort.test.ts:343 :: should handle immediate abort
 packages/ai/test/abort.test.ts:347 :: should handle abort then new message
-packages/ai/test/anthropic-adaptive-thinking-models.test.ts:29 :: marks built-in Anthropic Messages models that use adaptive thinking
 packages/ai/test/anthropic-auth-token.test.ts:93 :: resolves ANTHROPIC_AUTH_TOKEN as a bearer Authorization header
 packages/ai/test/anthropic-auth-token.test.ts:114 :: preserves ANTHROPIC_OAUTH_TOKEN as OAuth-shaped API auth
 packages/ai/test/anthropic-auth-token.test.ts:134 :: uses Authorization headers without OAuth-mode request shaping
@@ -2239,12 +2238,6 @@ packages/ai/test/anthropic-sse-parsing.test.ts:652 :: treats message_delta witho
 packages/ai/test/anthropic-sse-parsing.test.ts:680 :: ignores unknown SSE events after message_stop
 packages/ai/test/anthropic-strict-tool-schema.test.ts:71 :: only sends the full input schema for strict JSON-schema tools
 packages/ai/test/anthropic-strict-tool-schema.test.ts:102 :: sends prefer tools non-strict when they use keywords Anthropic strict mode rejects
-packages/ai/test/anthropic-temperature-compat.test.ts:68 :: omits temperature for Claude Opus 4.7
-packages/ai/test/anthropic-temperature-compat.test.ts:74 :: omits temperature for Claude Opus 4.8
-packages/ai/test/anthropic-temperature-compat.test.ts:80 :: omits default temperature for Claude Opus 4.7
-packages/ai/test/anthropic-temperature-compat.test.ts:86 :: keeps temperature for Claude Opus 4.6
-packages/ai/test/anthropic-temperature-compat.test.ts:92 :: keeps temperature for Claude Sonnet 4.6
-packages/ai/test/anthropic-temperature-compat.test.ts:98 :: omits temperature for custom models with supportsTemperature disabled
 packages/ai/test/anthropic-thinking-binding-e2e.test.ts:35 :: replays managed effort markers required by signed Fable thinking
 packages/ai/test/anthropic-thinking-disable.test.ts:113 :: sends thinking.type=disabled for budget-based reasoning models when thinking is off
 packages/ai/test/anthropic-thinking-disable.test.ts:120 :: sends thinking.type=disabled for adaptive reasoning models when thinking is off
@@ -2459,11 +2452,6 @@ packages/ai/test/error-body.test.ts:186 :: surfaces status and body without a pr
 packages/ai/test/error-body.test.ts:201 :: applies a provider prefix with status and body
 packages/ai/test/error-body.test.ts:214 :: preserves the message (with prefix + status) when it already carries the body
 packages/ai/test/error-body.test.ts:221 :: returns the bare message for a non-Error value
-packages/ai/test/event-stream.test.ts:6 :: drains buffered events in order and ignores events pushed after completion
-packages/ai/test/event-stream.test.ts:25 :: preserves order when events arrive after buffered draining starts
-packages/ai/test/event-stream.test.ts:44 :: delivers events to waiting consumers in registration order
-packages/ai/test/event-stream.test.ts:61 :: drains buffered events after end and resolves the explicit result
-packages/ai/test/event-stream.test.ts:79 :: wakes all waiting consumers when ended without a result
 packages/ai/test/faux-provider.test.ts:31 :: registers a custom provider and estimates usage
 packages/ai/test/faux-provider.test.ts:49 :: supports helper blocks for text, thinking, and tool calls
 packages/ai/test/faux-provider.test.ts:70 :: supports multiple models with per-model reasoning and model-aware factories
@@ -3015,22 +3003,9 @@ packages/ai/test/stream.test.ts:1725 :: should handle tool calling
 packages/ai/test/stream.test.ts:1729 :: should handle streaming
 packages/ai/test/stream.test.ts:1733 :: should handle thinking mode
 packages/ai/test/stream.test.ts:1737 :: should handle multi-turn with thinking and tools
-packages/ai/test/system-message-replay.test.ts:44 :: replays content, sections, and tools into one leading message
-packages/ai/test/system-message-replay.test.ts:56 :: collapse keeps only non-system messages after the replayed head
-packages/ai/test/system-message-replay.test.ts:62 :: replay of a transcript without system messages is empty
-packages/ai/test/system-message-replay.test.ts:69 :: a late full patch on a transcript without a leading message replays as the prompt
-packages/ai/test/system-message-replay.test.ts:86 :: renders complete prompts and framed updates
-packages/ai/test/system-message-replay.test.ts:100 :: normalizes the legacy prompt and tool fields into a leading system message
-packages/ai/test/system-message-replay.test.ts:110 :: compares tool declarations without executable or undefined fields
-packages/ai/test/system-message-replay.test.ts:117 :: tool state changes treat changed definitions as removal plus addition
-packages/ai/test/system-message-replay.test.ts:126 :: detects non-additive tool history and redefinitions
 packages/ai/test/telemetry-options.test.ts:69 :: is inherited by every request option surface and simple-stream conversion
 packages/ai/test/telemetry-options.test.ts:75 :: survives provider and Models stream/deferred dispatch
 packages/ai/test/telemetry-options.test.ts:122 :: survives direct and Models image dispatch
-packages/ai/test/text.test.ts:12 :: extracts assistant text blocks
-packages/ai/test/text.test.ts:16 :: supports custom separators
-packages/ai/test/text.test.ts:20 :: passes string content through
-packages/ai/test/text.test.ts:24 :: extracts text from tool-result content
 packages/ai/test/together-models.test.ts:16 :: registers the default Kimi K3 model via OpenAI-compatible Chat Completions API
 packages/ai/test/together-models.test.ts:45 :: models Together reasoning controls from the Together API surface
 packages/ai/test/together-models.test.ts:80 :: resolves TOGETHER_API_KEY from the environment
@@ -3065,14 +3040,6 @@ packages/ai/test/typesafe-system-one.test.ts:223 :: ignores malformed usage
 packages/ai/test/uuid.test.ts:17 :: generates ordered UUIDv7s while preserving follower timestamps
 packages/ai/test/uuid.test.ts:39 :: uses fresh randomness for every UUID tail
 packages/ai/test/validation.test.ts:37 :: still validates when Function constructor is unavailable
-packages/ai/test/validation.test.ts:64 :: coerces serialized plain JSON schemas with AJV-compatible primitive rules
-packages/ai/test/validation.test.ts:101 :: treats null as omission for optional non-nullable properties
-packages/ai/test/validation.test.ts:126 :: preserves optional nulls whose referenced schema is nullable
-packages/ai/test/validation.test.ts:146 :: preserves a value that already matches a nullable union arm
-packages/ai/test/validation.test.ts:164 :: preserves a value that already matches a oneOf nullable union arm
-packages/ai/test/validation.test.ts:173 :: still coerces nullable unions when the original value does not match any arm
-packages/ai/test/validation.test.ts:182 :: accepts null for nullable array schemas with items
-packages/ai/test/validation.test.ts:194 :: rejects invalid coercions for serialized plain JSON schemas
 packages/ai/test/xai-oauth.test.ts:85 :: uses the device grant, delays polling, and handles pending and slow_down
 packages/ai/test/xai-oauth.test.ts:158 :: falls back to the default poll interval when the response reports interval 0
 packages/ai/test/xai-oauth.test.ts:181 :: prefers verification_uri_complete when the server provides it
@@ -3097,9 +3064,6 @@ packages/ai/test/xhigh.test.ts:20 :: should work with openai-responses
 packages/ai/test/xhigh.test.ts:39 :: should error with openai-responses when using xhigh
 packages/ai/test/xhigh.test.ts:52 :: should error with openai-completions when using xhigh
 packages/ai/test/xiaomi-token-plan-ams-anthropic-empty-signature-smoke.test.ts:74 :: reproduces empty thinking signatures and preserves them for replay
-packages/ai/test/zai-coding-plan-models.test.ts:4 :: exposes GLM-4.6V on the China Coding Plan catalog
-packages/ai/test/zai-coding-plan-models.test.ts:25 :: uses API-equivalent reference costs for Coding Plan models
-packages/ai/test/zai-coding-plan-models.test.ts:42 :: keeps zero costs for Coding Plan models without a matching API price
 packages/ai/test/zen.test.ts:15 :: ${label}: ${model.id}
 packages/tui/test/autocomplete-skill-slash.test.ts:24 :: ranks skill:research-idea first for query 'idea'
 packages/tui/test/autocomplete-skill-slash.test.ts:30 :: keeps ordinary slash commands matching

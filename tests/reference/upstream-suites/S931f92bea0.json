@@ -1,0 +1,55 @@
+{
+  "suite": "packages/ai/test/anthropic-temperature-compat.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "anthropic-temperature-compat"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite anthropic-temperature-compat",
+  "cases": [
+    {
+      "line": 68,
+      "title": "omits temperature for Claude Opus 4.7",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 74,
+      "title": "omits temperature for Claude Opus 4.8",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 80,
+      "title": "omits default temperature for Claude Opus 4.7",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 86,
+      "title": "keeps temperature for Claude Opus 4.6",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 92,
+      "title": "keeps temperature for Claude Sonnet 4.6",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 98,
+      "title": "omits temperature for custom models with supportsTemperature disabled",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

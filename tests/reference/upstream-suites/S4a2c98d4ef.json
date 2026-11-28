@@ -1,0 +1,37 @@
+{
+  "suite": "packages/ai/test/zai-coding-plan-models.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "zai-coding-plan-models"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite zai-coding-plan-models",
+  "cases": [
+    {
+      "line": 4,
+      "title": "exposes GLM-4.6V on the China Coding Plan catalog",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 25,
+      "title": "uses API-equivalent reference costs for Coding Plan models",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 42,
+      "title": "keeps zero costs for Coding Plan models without a matching API price",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

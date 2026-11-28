@@ -1,0 +1,73 @@
+{
+  "suite": "packages/ai/test/validation.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "validation"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite validation",
+  "cases": [
+    {
+      "line": 37,
+      "title": "still validates when Function constructor is unavailable",
+      "status": "divergent",
+      "reason": "The original assertion passes in pinned Vitest and Rust. The standalone Pi executable throws while TypeBox constructs the validator."
+    },
+    {
+      "line": 64,
+      "title": "coerces serialized plain JSON schemas with AJV-compatible primitive rules",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 101,
+      "title": "treats null as omission for optional non-nullable properties",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 126,
+      "title": "preserves optional nulls whose referenced schema is nullable",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 146,
+      "title": "preserves a value that already matches a nullable union arm",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 164,
+      "title": "preserves a value that already matches a oneOf nullable union arm",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 173,
+      "title": "still coerces nullable unions when the original value does not match any arm",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 182,
+      "title": "accepts null for nullable array schemas with items",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 194,
+      "title": "rejects invalid coercions for serialized plain JSON schemas",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

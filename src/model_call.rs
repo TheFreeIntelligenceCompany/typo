@@ -467,17 +467,17 @@ fn post(connection: &Connection, body: &Value, cancel: &Cancellation) -> Result<
 }
 
 pub(crate) fn chat(
-    args: &Value,
-    sdk_provider: bool,
+    operation: &Value,
     providers: &crate::catalog::ProviderRegistrations,
     events: &mut crate::events::Events,
     hooks: Option<&ModelHooks>,
 ) -> Result<Value, Error> {
+    let args = &operation["args"];
     let model = &args[0];
     let context = &args[1];
     let options = &args[2];
     let provider = model["provider"].as_str().ok_or("Missing model provider")?;
-    let mut connection = if sdk_provider {
+    let mut connection = if operation["sdkProvider"] == true {
         Connection::sdk_model(model, &Default::default(), options)?
     } else {
         let mut registry = providers.clone();
@@ -519,6 +519,12 @@ pub(crate) fn chat(
         } else {
             crate::thinking::clamp(model, level)
         };
+    } else if operation["name"] == "models.streamSimple"
+        && model["api"] == "anthropic-messages"
+        && connection.stream_host.is_none()
+    {
+        // The Anthropic simple API explicitly disables thinking when reasoning is omitted.
+        connection.thinking = "off";
     }
     if let Some(transport) = options["transport"].as_str() {
         connection.transport = transport.into();

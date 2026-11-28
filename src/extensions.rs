@@ -1021,8 +1021,7 @@ eval(source.toString('utf8'));"#,
                             }
                         });
                         let result = crate::model_call::chat(
-                            &operation["args"],
-                            operation["sdkProvider"] == true,
+                            &operation,
                             &providers,
                             &mut events,
                             Some(&hooks),

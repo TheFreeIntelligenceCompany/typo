@@ -1,20 +1,36 @@
 #!/usr/bin/env python3
-"""Run Pi 1.0.0's model runtime assertions through the extension SDK of each binary."""
+"""Run pinned Pi AI suites against the public SDK of both extension hosts."""
 import argparse
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 
 from reconcile_upstream_cases import extract_cases, PI_REVISION
 
 HERE = Path(__file__).resolve().parent
-SUITE = "packages/ai/test/models-runtime.test.ts"
-REPORT = HERE / "upstream-suites/S0083a13919.json"
+SUITES = {
+    "models-runtime": "S0083a13919",
+    "anthropic-adaptive-thinking-models": "S2dbf17b8c5",
+    "anthropic-temperature-compat": "S931f92bea0",
+    "event-stream": "S5e2ef690a9",
+    "system-message-replay": "S1db1fbf501",
+    "text": "S978d807f9b",
+    "validation": "S666b8a56c5",
+    "zai-coding-plan-models": "S4a2c98d4ef",
+}
+ROOT = "@earendil-works/pi-ai"
+MODULES = {
+    "auth/credential-store": ROOT, "models": ROOT, "models-store": ROOT, "index": ROOT,
+    "utils/event-stream": ROOT, "utils/text": ROOT, "utils/transcript": ROOT, "utils/validation": ROOT,
+    "compat": ROOT + "/compat", "providers/all": ROOT + "/providers/all",
+}
+# The standalone Pi executable and its Node/Vitest source disagree on this case.
+VALIDATION_LIMIT = "still validates when Function constructor is unavailable"
 sdk = runpy.run_path(str(HERE / "agent-sdk-suite.py"))
 
-REGISTER = """
-import {appendFileSync, writeFileSync} from "node:fs";
+STREAM_IDENTITY = """
 import * as root from "@earendil-works/pi-ai";
 import * as compat from "@earendil-works/pi-ai/compat";
 for (const name of ["createModels", "createProvider", "ModelsError", "InMemoryCredentialStore", "InMemoryModelsStore",
@@ -51,9 +67,14 @@ for (const name of ["createModels", "createProvider", "ModelsError", "InMemoryCr
     expect(failure.errorMessage).toBe("setup failed");
     for await (const value of failed) expect(value.error).toBe(failure);
 }
+"""
+
+REGISTER = """
+import {appendFileSync, writeFileSync} from "node:fs";
 const cases = [];
 const describe = (_name, callback) => callback();
 const it = (title, body) => cases.push([title, body, title]);
+const test = it;
 """
 
 
@@ -62,14 +83,17 @@ def main():
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--pi", type=Path, required=True)
     parser.add_argument("--rust", type=Path, required=True)
+    parser.add_argument("--suite", choices=SUITES, default="models-runtime")
     parser.add_argument("--write-report", action="store_true")
     args = parser.parse_args()
     upstream = args.upstream.resolve(strict=True)
-    source = upstream / SUITE
+    suite = f"packages/ai/test/{args.suite}.test.ts"
+    source = upstream / suite
+    report_path = HERE / "upstream-suites" / (SUITES[args.suite] + ".json")
     revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
     if revision != PI_REVISION:
         raise SystemExit(f"Unexpected Pi revision {revision}")
-    subprocess.run(["git", "-C", upstream, "diff", "--exit-code", "HEAD", "--", SUITE], check=True)
+    subprocess.run(["git", "-C", upstream, "diff", "--exit-code", "HEAD", "--", suite], check=True)
     inventory = extract_cases(source)
     titles = [title for title, _ in inventory]
     oracle = sdk["oracle"](upstream, source)
@@ -79,32 +103,54 @@ def main():
     # Strip types before remapping the suite's implementation imports to the public SDK.
     original = sdk["strip_types"](source.read_text())
     matcher = (upstream / "node_modules/vitest/dist/index.js").resolve(strict=True).as_uri()
-    original = original.replace('import { describe, expect, it, vi } from "vitest";',
-                                'import { expect, vi } from ' + json.dumps(matcher) + ';')
-    for module in ["auth/credential-store", "models", "models-store", "utils/event-stream"]:
-        name = f'"../src/{module}.ts"'
-        if original.count(name) != 1:
-            raise SystemExit(f"Unexpected import for {name}")
-        original = original.replace(name, '"@earendil-works/pi-ai"')
-    extension = REGISTER + original + sdk["EXECUTE"]
+    # Collection stays in this process. The original bodies use Vitest's real matchers.
+    vitest = re.compile(r'import \{ ([a-zA-Z, ]+) \} from "vitest";')
+    match = vitest.search(original)
+    if not match or original.count('from "vitest"') != 1:
+        raise SystemExit(f"Unexpected Vitest imports in {suite}")
+    names = set(match[1].split(", "))
+    if "expect" not in names or names - {"describe", "it", "test", "expect", "vi"}:
+        raise SystemExit(f"Unsupported Vitest declarations in {suite}: {names}")
+    matchers = ", ".join(sorted(names & {"expect", "vi"}))
+    original = vitest.sub('import {' + matchers + '} from ' + json.dumps(matcher) + ';', original)
+
+    def public_module(match):
+        return "from " + json.dumps(MODULES[match[1]])
+
+    original = re.sub(r'from "\.\./src/([\w/-]+)\.ts"', public_module, original)
+    identity = STREAM_IDENTITY if args.suite == "models-runtime" else ""
+    extension = REGISTER + identity + original + sdk["EXECUTE"]
     for label, binary in [("Pi", args.pi), ("Rust", args.rust)]:
         rows, _ = sdk["execute"](binary, extension, 120)
         if [row["title"] for row in rows] != titles:
             raise SystemExit(f"{label} executed a different set or order of tests")
         failed = [(row["title"], row.get("error")) for row in rows if not row["passed"]]
-        if failed:
+        if args.suite == "validation" and label == "Pi":
+            if (len(failed) != 1 or failed[0][0] != VALIDATION_LIMIT
+                    or "is not a constructor" not in failed[0][1] or "validateToolArguments" not in failed[0][1]):
+                raise SystemExit(f"Recheck the pinned standalone validator discrepancy: {failed}")
+        elif failed:
             raise SystemExit(f"{label} assertion failures: {failed}")
-        print(f"{label}: {len(rows)}/{len(titles)} passed", flush=True)
+        print(f"{label}: {len(rows) - len(failed)}/{len(titles)} passed", flush=True)
 
     argv = ["{python}", "tests/reference/models-runtime-parity.py", "--upstream", "{upstream}",
             "--pi", "{pi}", "--rust", "{rust}"]
-    report = {"suite": SUITE, "pin": revision, "argv": argv, "command": " ".join(argv),
-              "cases": [{"line": line, "title": title, "status": "verified",
-                         "evidence": "tests/reference/models-runtime-parity.py::main"} for title, line in inventory]}
+    if args.suite != "models-runtime":
+        argv.extend(["--suite", args.suite])
+    cases = []
+    for title, line in inventory:
+        case = {"line": line, "title": title}
+        if args.suite == "validation" and title == VALIDATION_LIMIT:
+            case.update(status="divergent", reason="The original assertion passes in pinned Vitest and Rust. "
+                        "The standalone Pi executable throws while TypeBox constructs the validator.")
+        else:
+            case.update(status="verified", evidence="tests/reference/models-runtime-parity.py::main")
+        cases.append(case)
+    report = {"suite": suite, "pin": revision, "argv": argv, "command": " ".join(argv), "cases": cases}
     if args.write_report:
-        REPORT.write_text(json.dumps(report, indent=2) + "\n")
-    elif report != json.loads(REPORT.read_text()):
-        raise SystemExit("Model runtime inventory changed")
+        report_path.write_text(json.dumps(report, indent=2) + "\n")
+    elif report != json.loads(report_path.read_text()):
+        raise SystemExit("Pinned suite inventory changed")
 
 
 if __name__ == "__main__":

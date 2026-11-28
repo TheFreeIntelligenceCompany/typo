@@ -1,0 +1,73 @@
+{
+  "suite": "packages/ai/test/system-message-replay.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "system-message-replay"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite system-message-replay",
+  "cases": [
+    {
+      "line": 44,
+      "title": "replays content, sections, and tools into one leading message",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 56,
+      "title": "collapse keeps only non-system messages after the replayed head",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 62,
+      "title": "replay of a transcript without system messages is empty",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 69,
+      "title": "a late full patch on a transcript without a leading message replays as the prompt",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 86,
+      "title": "renders complete prompts and framed updates",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 100,
+      "title": "normalizes the legacy prompt and tool fields into a leading system message",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 110,
+      "title": "compares tool declarations without executable or undefined fields",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 117,
+      "title": "tool state changes treat changed definitions as removal plus addition",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 126,
+      "title": "detects non-additive tool history and redefinitions",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

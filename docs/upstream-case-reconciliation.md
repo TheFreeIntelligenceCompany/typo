@@ -2981,11 +2981,11 @@ Cases in `packages/agent/test/proxy.test.ts`:
 | Upstream file | Cases | File verdict | Reviewed / Rust name / differential lead / TS-only lead / no lead |
 | --- | ---: | --- | --- |
 | `abort.test.ts` | 39 | PARTIAL | 0/0/0/0/39 |
-| `anthropic-adaptive-thinking-models.test.ts` | 1 | RUST | 0/0/0/0/1 |
+| `anthropic-adaptive-thinking-models.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/ai/test/anthropic-adaptive-thinking-models.test.ts`:
 
-- L29 `marks built-in Anthropic Messages models that use adaptive thinking` → **UNVERIFIED** —
+- L29 `marks built-in Anthropic Messages models that use adaptive thinking` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `anthropic-auth-token.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
 
@@ -3107,16 +3107,16 @@ Cases in `packages/ai/test/anthropic-strict-tool-schema.test.ts`:
 - L71 `only sends the full input schema for strict JSON-schema tools` → **DIFF** [tests/events.rs::google_tool_modes_respect_explicit_choice_and_strict_schema](../tests/events.rs) + DIFF: [provider-tool-sampling.py](../tests/reference/provider-tool-sampling.py)
 - L102 `sends prefer tools non-strict when they use keywords Anthropic strict mode rejects` → **DIFF** [tests/events.rs::google_tool_modes_respect_explicit_choice_and_strict_schema](../tests/events.rs) + DIFF: [provider-tool-sampling.py](../tests/reference/provider-tool-sampling.py)
 
-| `anthropic-temperature-compat.test.ts` | 6 | RUST | 0/0/0/0/6 |
+| `anthropic-temperature-compat.test.ts` | 6 | RUST | 6/0/0/0/0 |
 
 Cases in `packages/ai/test/anthropic-temperature-compat.test.ts`:
 
-- L68 `omits temperature for Claude Opus 4.7` → **UNVERIFIED** —
-- L74 `omits temperature for Claude Opus 4.8` → **UNVERIFIED** —
-- L80 `omits default temperature for Claude Opus 4.7` → **UNVERIFIED** —
-- L86 `keeps temperature for Claude Opus 4.6` → **UNVERIFIED** —
-- L92 `keeps temperature for Claude Sonnet 4.6` → **UNVERIFIED** —
-- L98 `omits temperature for custom models with supportsTemperature disabled` → **UNVERIFIED** —
+- L68 `omits temperature for Claude Opus 4.7` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L74 `omits temperature for Claude Opus 4.8` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L80 `omits default temperature for Claude Opus 4.7` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L86 `keeps temperature for Claude Opus 4.6` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L92 `keeps temperature for Claude Sonnet 4.6` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L98 `omits temperature for custom models with supportsTemperature disabled` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `anthropic-thinking-binding-e2e.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -3500,15 +3500,15 @@ Cases in `packages/ai/test/env-api-keys.test.ts`:
 - L109 `falls back to ANTHROPIC_API_KEY for API key lookup` → **UNVERIFIED** —
 
 | `error-body.test.ts` | 16 | RUST | 0/0/0/0/16 |
-| `event-stream.test.ts` | 5 | RUST | 0/0/0/0/5 |
+| `event-stream.test.ts` | 5 | RUST | 5/0/0/0/0 |
 
 Cases in `packages/ai/test/event-stream.test.ts`:
 
-- L6 `drains buffered events in order and ignores events pushed after completion` → **UNVERIFIED** —
-- L25 `preserves order when events arrive after buffered draining starts` → **UNVERIFIED** —
-- L44 `delivers events to waiting consumers in registration order` → **UNVERIFIED** —
-- L61 `drains buffered events after end and resolves the explicit result` → **UNVERIFIED** —
-- L79 `wakes all waiting consumers when ended without a result` → **UNVERIFIED** —
+- L6 `drains buffered events in order and ignores events pushed after completion` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L25 `preserves order when events arrive after buffered draining starts` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L44 `delivers events to waiting consumers in registration order` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L61 `drains buffered events after end and resolves the explicit result` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L79 `wakes all waiting consumers when ended without a result` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `faux-provider.test.ts` | 23 | PARTIAL | 0/0/0/0/23 |
 | `fetch-option.test.ts` | 6 | PARTIAL | 0/0/0/0/6 |
@@ -4571,19 +4571,19 @@ Cases in `packages/ai/test/supports-xhigh.test.ts`:
 - L243 `includes xhigh but not off or max for xAI Grok 4.6` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
 - L249 `includes xhigh and max but not off for Bedrock Claude Fable 5` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
 
-| `system-message-replay.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
+| `system-message-replay.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
 Cases in `packages/ai/test/system-message-replay.test.ts`:
 
-- L44 `replays content, sections, and tools into one leading message` → **UNVERIFIED** —
-- L56 `collapse keeps only non-system messages after the replayed head` → **UNVERIFIED** —
-- L62 `replay of a transcript without system messages is empty` → **UNVERIFIED** —
-- L69 `a late full patch on a transcript without a leading message replays as the prompt` → **UNVERIFIED** —
-- L86 `renders complete prompts and framed updates` → **UNVERIFIED** —
-- L100 `normalizes the legacy prompt and tool fields into a leading system message` → **UNVERIFIED** —
-- L110 `compares tool declarations without executable or undefined fields` → **UNVERIFIED** —
-- L117 `tool state changes treat changed definitions as removal plus addition` → **UNVERIFIED** —
-- L126 `detects non-additive tool history and redefinitions` → **UNVERIFIED** —
+- L44 `replays content, sections, and tools into one leading message` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L56 `collapse keeps only non-system messages after the replayed head` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L62 `replay of a transcript without system messages is empty` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L69 `a late full patch on a transcript without a leading message replays as the prompt` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L86 `renders complete prompts and framed updates` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L100 `normalizes the legacy prompt and tool fields into a leading system message` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L110 `compares tool declarations without executable or undefined fields` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L117 `tool state changes treat changed definitions as removal plus addition` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L126 `detects non-additive tool history and redefinitions` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `telemetry-options.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
 
@@ -4593,14 +4593,14 @@ Cases in `packages/ai/test/telemetry-options.test.ts`:
 - L75 `survives provider and Models stream/deferred dispatch` → **UNVERIFIED** —
 - L122 `survives direct and Models image dispatch` → **UNVERIFIED** —
 
-| `text.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `text.test.ts` | 4 | PARTIAL | 4/0/0/0/0 |
 
 Cases in `packages/ai/test/text.test.ts`:
 
-- L12 `extracts assistant text blocks` → **UNVERIFIED** —
-- L16 `supports custom separators` → **UNVERIFIED** —
-- L20 `passes string content through` → **UNVERIFIED** —
-- L24 `extracts text from tool-result content` → **UNVERIFIED** —
+- L12 `extracts assistant text blocks` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L16 `supports custom separators` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L20 `passes string content through` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L24 `extracts text from tool-result content` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `together-models.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
 
@@ -4843,19 +4843,19 @@ Cases in `packages/ai/test/uuid.test.ts`:
 - L17 `generates ordered UUIDv7s while preserving follower timestamps` → **UNVERIFIED** —
 - L39 `uses fresh randomness for every UUID tail` → **UNVERIFIED** —
 
-| `validation.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
+| `validation.test.ts` | 9 | PARTIAL | 8/0/0/0/1 |
 
 Cases in `packages/ai/test/validation.test.ts`:
 
 - L37 `still validates when Function constructor is unavailable` → **UNVERIFIED** —
-- L64 `coerces serialized plain JSON schemas with AJV-compatible primitive rules` → **UNVERIFIED** —
-- L101 `treats null as omission for optional non-nullable properties` → **UNVERIFIED** —
-- L126 `preserves optional nulls whose referenced schema is nullable` → **UNVERIFIED** —
-- L146 `preserves a value that already matches a nullable union arm` → **UNVERIFIED** —
-- L164 `preserves a value that already matches a oneOf nullable union arm` → **UNVERIFIED** —
-- L173 `still coerces nullable unions when the original value does not match any arm` → **UNVERIFIED** —
-- L182 `accepts null for nullable array schemas with items` → **UNVERIFIED** —
-- L194 `rejects invalid coercions for serialized plain JSON schemas` → **UNVERIFIED** —
+- L64 `coerces serialized plain JSON schemas with AJV-compatible primitive rules` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L101 `treats null as omission for optional non-nullable properties` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L126 `preserves optional nulls whose referenced schema is nullable` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L146 `preserves a value that already matches a nullable union arm` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L164 `preserves a value that already matches a oneOf nullable union arm` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L173 `still coerces nullable unions when the original value does not match any arm` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L182 `accepts null for nullable array schemas with items` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L194 `rejects invalid coercions for serialized plain JSON schemas` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `xai-oauth.test.ts` | 9 | RUST | 0/0/0/0/9 |
 
@@ -4906,13 +4906,13 @@ Cases in `packages/ai/test/xiaomi-token-plan-ams-anthropic-empty-signature-smoke
 
 - L74 `reproduces empty thinking signatures and preserves them for replay` → **UNVERIFIED** —
 
-| `zai-coding-plan-models.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
+| `zai-coding-plan-models.test.ts` | 3 | PARTIAL | 3/0/0/0/0 |
 
 Cases in `packages/ai/test/zai-coding-plan-models.test.ts`:
 
-- L4 `exposes GLM-4.6V on the China Coding Plan catalog` → **UNVERIFIED** —
-- L25 `uses API-equivalent reference costs for Coding Plan models` → **UNVERIFIED** —
-- L42 `keeps zero costs for Coding Plan models without a matching API price` → **UNVERIFIED** —
+- L4 `exposes GLM-4.6V on the China Coding Plan catalog` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L25 `uses API-equivalent reference costs for Coding Plan models` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L42 `keeps zero costs for Coding Plan models without a matching API price` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `zen.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
 
@@ -5468,10 +5468,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1266
+- REVIEWED: 1302
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3513
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3778 entries)
+- UNVERIFIED: 3477
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3742 entries)
 

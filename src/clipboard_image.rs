@@ -83,7 +83,14 @@ struct SystemBackend;
 
 impl ClipboardBackend for SystemBackend {
     fn native_available(&mut self) -> bool {
-        cfg!(any(target_os = "macos", target_os = "windows"))
+        #[cfg(target_os = "linux")]
+        {
+            return crate::clipboard_native_linux::available();
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            cfg!(any(target_os = "macos", target_os = "windows"))
+        }
     }
 
     fn native_image(&mut self) -> Result<Option<Vec<u8>>, String> {
@@ -93,6 +100,11 @@ impl ClipboardBackend for SystemBackend {
         if cfg!(target_os = "windows") {
             return read_windows_image();
         }
+        #[cfg(target_os = "linux")]
+        {
+            return crate::clipboard_native_linux::read_image();
+        }
+        #[cfg(not(target_os = "linux"))]
         Ok(None)
     }
 
@@ -119,6 +131,15 @@ JSON.stringify(ObjC.unwrap(text) ?? null)"#;
                 ],
                 TEXT_TIMEOUT,
             )?
+        } else if cfg!(target_os = "linux") {
+            #[cfg(target_os = "linux")]
+            {
+                return crate::clipboard_native_linux::read_text().ok().flatten();
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return None;
+            }
         } else {
             return None;
         };

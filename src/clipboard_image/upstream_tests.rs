@@ -438,12 +438,13 @@ fn file_paths_reject_control_characters_and_quote_in_bash_mode() {
         [EditorChange::Paste(text)] if text == "'/tmp/My File.png'"
     ));
 
+    // Finder paths arrive as JSON, so an embedded newline reaches this check
+    // instead of being split into two paths by a line-oriented parser.
     fake.paths = Some(Ok(Some(vec!["/tmp/bad\nname".to_owned()])));
     assert_eq!(
         paste_changes_with(&mut fake, &env(Host::Darwin), "", ""),
         Err("Clipboard file path contains control characters".to_owned())
     );
-
 }
 
 #[test]

@@ -15,6 +15,8 @@ mod classifier;
 mod clipboard;
 mod clipboard_command;
 mod clipboard_image;
+#[cfg(target_os = "linux")]
+mod clipboard_native_linux;
 mod cloudflare;
 mod codemode;
 mod codex_oauth;

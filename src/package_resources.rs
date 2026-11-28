@@ -338,7 +338,13 @@ fn collect(root: &Path, source: &ConfiguredSource, kind: &str) -> Vec<PackageRes
             && !source.filter.is_object()
             && !KINDS.iter().any(|k| root.join(k).is_dir())
         {
-            paths.extend(resource_files(root, kind));
+            if source.scope == "temporary" {
+                // `-e` on a plain directory names that directory as one extension,
+                // which then needs an index file.
+                paths.push(root.to_owned());
+            } else {
+                paths.extend(resource_files(root, kind));
+            }
         }
     }
     let patterns: Vec<_> = configured.members().filter_map(Value::as_str).collect();

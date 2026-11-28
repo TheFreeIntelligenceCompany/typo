@@ -1033,6 +1033,8 @@ pub fn merge_settings(global: &Value, project: &Value) -> Value {
 pub struct Resources {
     pub(crate) runtime_key: Option<std::sync::Arc<(String, String)>>,
     pub(crate) extension_sources: Vec<String>,
+    /// A `/reload` keeps going when an `-e` path has since disappeared.
+    pub(crate) reloading: bool,
     no_extensions: bool,
     pub(crate) unavailable_packages:
         std::collections::HashMap<&'static str, std::collections::HashSet<String>>,
@@ -1058,6 +1060,7 @@ impl Resources {
         Self {
             runtime_key: None,
             extension_sources,
+            reloading: false,
             no_extensions: false,
             unavailable_packages: std::collections::HashMap::new(),
             bootstrap_host: None,
@@ -1260,6 +1263,7 @@ impl Resources {
         let user_settings = read_runtime_settings(&agent, previous.map(|(global, _)| global));
         let mut resources = Self {
             runtime_key: None,
+            reloading: false,
             no_extensions: args.is_some_and(|a| a.no_extensions),
             extension_sources: args.map(|a| a.extension.clone()).unwrap_or_default(),
             cwd,

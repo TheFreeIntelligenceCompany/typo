@@ -235,6 +235,8 @@ pub struct Agent {
     estimate: crate::context::Estimate,
     nested: crate::nested_calls::NestedCalls,
     pub prompt_resources: std::sync::Arc<PromptResources>,
+    /// `-e` paths the last reload could no longer find.
+    pub(crate) missing_extensions: Vec<std::path::PathBuf>,
 }
 
 pub struct AgentSettings {
@@ -1079,6 +1081,7 @@ impl Agent {
             extensions,
             configured_tools: selected,
             definitions,
+            missing_extensions: Vec::new(),
             prepared_loadout: Value::Null,
             unfiltered_tool_section: None,
             next_turn_custom: Vec::new(),
@@ -1392,6 +1395,7 @@ impl Agent {
             previous.as_ref().map(|s| (&s.global, &s.project)),
         )?;
         resources.runtime_key = self.prompt_resources.providers.runtime_key.clone();
+        resources.reloading = true;
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
         let configured = resources.initial_tool_names(args);
@@ -1436,6 +1440,7 @@ impl Agent {
         self.scope = scope;
         self.settings = AgentSettings::load(&resources, args)?;
         self.set_tools_expanded(tools_expanded)?;
+        self.missing_extensions = crate::extensions::missing_extension_paths(&resources);
         self.session_event(object! {"type":"session_start",reason:"reload"}, sink)
     }
     fn extension_replacement_result(&self, options: &Value, sink: &Events) -> Result<Value, Error> {

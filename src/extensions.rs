@@ -153,7 +153,48 @@ pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
         .into_iter()
         .collect()
 }
+/// `path.resolve`: join to `base` and collapse `.` and `..` without touching disk.
+fn resolve_lexically(base: &Path, path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in base.join(path).components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                resolved.pop();
+            }
+            other => resolved.push(other),
+        }
+    }
+    resolved
+}
+
+/// Local `-e` paths that do not exist. Pi refuses to start rather than run
+/// without an extension the user asked for; settings entries are only skipped.
+pub(crate) fn missing_extension_paths(resources: &Resources) -> Vec<PathBuf> {
+    const REMOTE: [&str; 7] = [
+        "npm:", "git:", "github:", "http:", "https:", "ssh:", "builtin:",
+    ];
+    resources
+        .extension_sources
+        .iter()
+        .map(|source| source.trim())
+        .filter(|source| !REMOTE.iter().any(|prefix| source.starts_with(prefix)))
+        .filter_map(|source| {
+            let path = crate::path_input::normalize(source).unwrap_or_else(|_| source.into());
+            let path = resolve_lexically(&resources.cwd, &path);
+            (!path.exists()).then_some(path)
+        })
+        .collect()
+}
+
+#[cfg(test)]
 pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
+    discover_reporting(resources, args, &mut Vec::new())
+}
+
+/// The extension paths to load. A path that was asked for and cannot be loaded
+/// adds a message to `errors`.
+fn discover_reporting(resources: &Resources, args: &Args, errors: &mut Vec<String>) -> Vec<Value> {
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for root in resource_paths::roots(resources, "extensions", args.no_extensions, &[]) {
@@ -165,6 +206,7 @@ pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
                 candidates = package(&root.path);
             }
             if candidates.is_empty()
+                && root.source != "cli"
                 && let Ok(dir) = root.path.read_dir()
             {
                 let mut entries: Vec<_> = dir.flatten().map(|e| e.path()).collect();
@@ -180,13 +222,13 @@ pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
                     }
                 }
             }
-        } else if root.source == "local"
-            && !root
-                .path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("builtin:"))
-        {
-            eprintln!("Extension not found: {}", root.path.display());
+        }
+        // A directory given with `-e` that holds nothing to load is an error.
+        if root.source == "cli" && candidates.is_empty() && root.path.is_dir() {
+            let path = root.path.display();
+            errors.push(format!(
+                "Failed to load extension \"{path}\": Failed to load extension: Cannot find module '{path}'"
+            ));
         }
         for entry in candidates {
             if root.enabled(&entry)
@@ -2652,12 +2694,20 @@ impl Extensions {
         resource_commands: impl Iterator<Item = &'a Value>,
         scope: &[crate::model_scope::ScopedModel],
     ) -> Result<(Option<Arc<Host>>, Value), Error> {
-        let builtin_errors = Self::unknown_builtin_errors(resources);
-        let paths = discover(resources, args);
+        let mut source_errors = Self::unknown_builtin_errors(resources);
+        let paths = discover_reporting(resources, args, &mut source_errors);
+        if !resources.reloading {
+            source_errors.extend(missing_extension_paths(resources).iter().map(|path| {
+                let path = path.display();
+                format!(
+                    "Failed to load extension \"{path}\": Extension path does not exist: {path}"
+                )
+            }));
+        }
         if paths.is_empty() {
             let mut all = Value::new_object();
-            if !builtin_errors.is_empty() {
-                all["errors"] = builtin_errors.into_iter().map(Value::from).collect::<Vec<_>>().into();
+            if !source_errors.is_empty() {
+                all["errors"] = source_errors.into_iter().map(Value::from).collect::<Vec<_>>().into();
             }
             return Ok((None, all));
         }
@@ -2739,11 +2789,11 @@ impl Extensions {
         }
         let mut all = host.request(request, &Cancellation::default(), |_| Ok(()))?;
         all["warnings"] = crate::package_resources::extension_warnings(resources).into();
-        if !builtin_errors.is_empty() {
+        if !source_errors.is_empty() {
             if !all["errors"].is_array() {
                 all["errors"] = Value::new_array();
             }
-            for error in builtin_errors {
+            for error in source_errors {
                 all["errors"].push(error).ok();
             }
         }

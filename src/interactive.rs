@@ -529,6 +529,16 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
 
 const RELOADED: &str = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
 
+/// The reload notice, preceded by any `-e` path that has since disappeared.
+fn reload_notice(agent: &Agent) -> String {
+    agent
+        .missing_extensions
+        .iter()
+        .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
+        .chain([RELOADED.to_owned()])
+        .collect()
+}
+
 fn command(
     line: &str,
     agent: &mut Agent,
@@ -755,7 +765,7 @@ fn command(
             // Fullscreen prints the notice into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
-                println!(" {RELOADED}");
+                println!(" {}", reload_notice(agent));
             }
         }
         "/compact" => {
@@ -1774,7 +1784,7 @@ pub fn run(
                             // which is why earlier messages stay on screen.
                             if fullscreen {
                                 editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
-                                editor.show_status(RELOADED);
+                                editor.show_status(&reload_notice(&agent));
                             }
                         }
                         #[cfg(any(unix, windows))]

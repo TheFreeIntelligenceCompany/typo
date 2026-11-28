@@ -566,11 +566,15 @@ impl Terminal {
     }
     pub fn branch_summary() -> Result<Self, Error> {
         let mut terminal = Self::open(Mode::Selector)?;
-        writeln!(
-            terminal.output,
-            "\x1b[H\x1b[2JSummarizing branch…   Esc cancel"
-        )?;
+        terminal.summary_status(Self::SUMMARIZING)?;
         Ok(terminal)
+    }
+    pub const SUMMARIZING: &str = "Summarizing branch…   Esc cancel";
+    /// Replace the summary screen's single status line.
+    pub fn summary_status(&mut self, status: &str) -> Result<(), Error> {
+        writeln!(self.output, "\x1b[H\x1b[2J{status}")?;
+        self.output.flush()?;
+        Ok(())
     }
     pub fn summary_cancelled(&mut self) -> Result<bool, Error> {
         Ok(matches!(

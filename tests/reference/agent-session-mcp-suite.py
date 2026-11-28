@@ -619,13 +619,21 @@ def slow_never():
 
 @check("slow_description")
 def slow_description():
-    spec = scenario("slow-description", "codemode", init_delay=.02, settings={},
-                    prompts=("one", "two"), requests=((), ()))
+    code = 'return (await tools.mcp__docs__search({query:"ready"})).structuredContent.hits;'
+    spec = scenario("slow-description", "codemode", init_gate=True, release_after_request=1,
+                    wait_ready=True, settings={"defaultTools": ["codemode"]}, prompts=("one", "two"),
+                    requests=((), (("c", "codemode", {"code": code}),), ()))
+    def matches(observed):
+        descriptions = [tools.get("codemode") for tools in observed["descriptions"]]
+        return (observed["exited"] and observed["gated_requests"] == [1]
+                and len(descriptions) == 3 and bool(descriptions[0])
+                and len(set(descriptions)) == 1
+                and observed["calls"] == ['search:{"query":"ready"}']
+                and not observed["results"][0]["error"]
+                and json.loads(last_text(observed["results"][0])) == ["ready guide", "ready faq"])
     pi, rust = pair("slow_description", spec)
-    descriptions = [d.get("codemode") for d in rust["descriptions"]]
-    ok = len(descriptions) >= 2 and all(descriptions) and len(set(descriptions)) == 1
-    return ("verified" if ok else "divergent",
-            "src/mcp/registry.rs::declaration(codemode) independent of connection registry")
+    return ("verified" if matches(pi) and matches(rust) else "divergent",
+            "tests/reference/agent-session-mcp-suite.py::slow_description captures the declared description while initialize is held and after a successful nested call")
 
 
 @check("slow_section")
@@ -1062,7 +1070,6 @@ def main():
         "reachable":"The upstream case also checks UI notifications during discovery.",
         "deferred_codemode":"The script sees the deferred tool; the upstream case also checks the activation notification stream.",
         "describe":"The namespace comparison does not yet cover the exact tool_search description.",
-        "slow_description":"The fixture does not yet witness a description before the connection completes.",
         "ext_server":"The upstream case also observes the registered server scope through the MCP connection callback.",
         "late_server":"Reachability changes on unregister, but connection callbacks and active tools require separate checks.",
         "withdraw_direct":"The prompt-boundary observations do not establish immediate withdrawal and restoration after each notification.",

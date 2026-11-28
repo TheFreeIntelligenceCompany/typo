@@ -1,82 +1,142 @@
-// Public @earendil-works/pi-ai/api/llama-cpp-classify compatibility.
-// The pure helpers below follow Pi 1.0.0's public implementation; transport,
-// prompt rendering, retries, token caching, and probability decoding stay in
-// the native models.classify operation through the established SDK bridge.
-
+// Public classifier helpers adapted from Pi 1.0.0, copyright 2025 Mario Zechner (MIT).
 const nativeClassify = (model, context, options = {}) =>
 	globalThis[Symbol.for("pi-port.registry-operation")]("models.classify", model, context, options);
 
+const CHOICE_LABELS = [
+    ..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+];
+const SCORE_LABELS = [
+    ..."0123456789"
+];
+const BOOL_LABELS = [
+    "Yes",
+    "No"
+];
 export function llamaServerRoot(baseUrl) {
-	return new URL(baseUrl).pathname.replace(/\/+$/, "").endsWith("/v1")
-		? baseUrl.replace(/\/v1\/?$/, "")
-		: baseUrl;
+    return baseUrl.replace(/\/+$/u, "").replace(/\/v1$/u, "");
 }
-
-export function renderQuestion(id, question) {
-	if (question.type === "bool") {
-		const values = question.criteria;
-		return `<question id="${id}">\n${question.instructions}\nAnswer Yes or No.\n</question>\nRespond with exactly Yes or No.`;
-	}
-	if (question.type === "choice") {
-		const options = Object.keys(question.criteria);
-		return options.length === 2
-			? `<question id="${id}">\n${question.instructions}\nAnswer with one option number.\n1. ${options[0]}\n2. ${options[1]}\n</question>\nRespond with exactly one option number.`
-			: `<question id="${id}">\n${question.instructions}\nAnswer with one option number.\n${options.map((option, index) => `${index + 1}. ${option}`).join("\n")}\n</question>\nRespond with exactly one option number.`;
-	}
-	const criteria = question.criteria;
-	return `<question id="${id}">\n${question.instructions}\nAnswer with one level number.\n${criteria.map((level, index) => `${index + 1}. ${level}`).join("\n")}\n</question>\nRespond with exactly one level number.`;
+function renderState(state) {
+    return `State:\n${JSON.stringify(state, null, 1)}`;
 }
-
-export function labelProbabilities(logprobs, labels, temperature = 1) {
-	const probabilities = {};
-	let total = 0;
-	for (const label of labels) {
-		const logprob = logprobs.get(label);
-		const probability = Math.exp((logprob ?? -1e4) / temperature);
-		probabilities[label] = probability;
-		total += probability;
-	}
-	if (total <= 0) return probabilities;
-	for (const label of labels) probabilities[label] /= total;
-	return probabilities;
+function questionLabels(question) {
+    if (question.type === "choice") {
+        const keys = Object.keys(question.criteria);
+        if (keys.length < 2 || keys.length > CHOICE_LABELS.length) {
+            throw new Error(`A choice question needs 2 to ${CHOICE_LABELS.length} options, got ${keys.length}`);
+        }
+        return {
+            labels: CHOICE_LABELS.slice(0, keys.length),
+            keys
+        };
+    }
+    if (question.type === "score") {
+        if (question.criteria.length < 2 || question.criteria.length > SCORE_LABELS.length) {
+            throw new Error(`A score question needs 2 to ${SCORE_LABELS.length} levels, got ${question.criteria.length}`);
+        }
+        const labels = SCORE_LABELS.slice(0, question.criteria.length);
+        return {
+            labels,
+            keys: labels
+        };
+    }
+    return {
+        labels: BOOL_LABELS,
+        keys: [
+            "true",
+            "false"
+        ]
+    };
 }
-
-export function answerFromProbabilities(question, probabilities) {
-	if (question.type === "bool") {
-		const yes = probabilities.Yes ?? 0;
-		const no = probabilities.No ?? 0;
-		return { type: "bool", probability: yes };
-	}
-	if (question.type === "score") {
-		const levels = question.criteria.map((_, index) => String(index + 1));
-		let expectation = 0;
-		let maximumProbability = 0;
-		for (const level of levels) {
-			const probability = probabilities[level] ?? 0;
-			expectation += probability * Number(level);
-			maximumProbability = Math.max(maximumProbability, probability);
-		}
-		return {
-			type: "score",
-			score: expectation / question.criteria.length,
-			confidence: maximumProbability,
-		};
-	}
-	const options = Object.keys(question.criteria);
-	let choice = options[0];
-	let confidence = 0;
-	options.forEach((option, index) => {
-		const probability = probabilities[String(index + 1)] ?? 0;
-		if (probability > confidence) {
-			confidence = probability;
-			choice = option;
-		}
-	});
-	return { type: "choice", choice, probabilities, confidence };
+function renderTask(question, labels) {
+    const head = `Question: ${question.instructions}`;
+    if (question.type === "choice") {
+        const lines = Object.entries(question.criteria).map(([key, description], index)=>{
+            const option = `${key}${description ? `: ${description}` : ""}`;
+            return labels ? `${labels[index]}. ${option}` : `- ${option}`;
+        });
+        return `${head}\n\nOptions:\n${lines.join("\n")}`;
+    }
+    if (question.type === "score") {
+        const lines = question.criteria.map((level, index)=>`${index}. ${level}`);
+        return `${head}\n\nLevels:\n${lines.join("\n")}`;
+    }
+    const meanings = [
+        question.criteria.true ? `Yes means: ${question.criteria.true}` : "",
+        question.criteria.false ? `No means: ${question.criteria.false}` : ""
+    ].filter(Boolean);
+    return meanings.length > 0 ? `${head}\n\n${meanings.join("\n")}` : head;
 }
-
+function answerInstruction(question) {
+    if (question.type === "choice") return "Answer with one letter.";
+    if (question.type === "score") return "Answer with one level number.";
+    return "Answer Yes or No.";
+}
+function renderOverview(context) {
+    const questions = Object.values(context.questions);
+    const intro = questions.length === 1 ? "Task: answer the following question about the state." : "Task: answer each of the following questions about the state.";
+    return [
+        intro,
+        ...questions.map((question)=>renderTask(question, undefined))
+    ].join("\n\n");
+}
+export function renderQuestion(context, id) {
+    const question = context.questions[id];
+    if (!question) throw new Error(`Unknown question: ${id}`);
+    const { labels, keys } = questionLabels(question);
+    const state = renderState(context.state);
+    const final = `${renderTask(question, labels)}\n\n${answerInstruction(question)}`;
+    return {
+        content: [
+            state,
+            renderOverview(context),
+            state,
+            final
+        ].join("\n\n"),
+        labels,
+        keys
+    };
+}
+export function labelProbabilities(logprobs, temperature) {
+    const scaled = logprobs.map((logprob)=>logprob / temperature);
+    const max = Math.max(...scaled);
+    const weights = scaled.map((value)=>Math.exp(value - max));
+    const total = weights.reduce((sum, weight)=>sum + weight, 0);
+    return weights.map((weight)=>weight / total);
+}
 export function peakConfidence(probabilities) {
-	return Math.max(0, ...Object.values(probabilities));
+    const n = probabilities.length;
+    const peak = Math.max(...probabilities);
+    return Math.min(1, Math.max(0, (n * peak - 1) / (n - 1)));
+}
+export function answerFromProbabilities(question, keys, probabilities) {
+    if (question.type === "bool") {
+        return {
+            type: "bool",
+            probability: probabilities[keys.indexOf("true")]
+        };
+    }
+    const confidence = peakConfidence(probabilities);
+    if (question.type === "score") {
+        const score = probabilities.reduce((sum, probability, index)=>sum + index * probability, 0);
+        return {
+            type: "score",
+            score,
+            confidence
+        };
+    }
+    let best = 0;
+    for(let index = 1; index < probabilities.length; index++){
+        if (probabilities[index] > probabilities[best]) best = index;
+    }
+    return {
+        type: "choice",
+        choice: keys[best],
+        probabilities: Object.fromEntries(keys.map((key, index)=>[
+                key,
+                probabilities[index]
+            ])),
+        confidence
+    };
 }
 
 export async function classify(model, context, options = {}) {

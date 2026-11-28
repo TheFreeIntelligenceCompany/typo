@@ -1,3 +1,29 @@
+extra("matches the public classifier helper signatures and results", () => {
+    const pick = { type: "choice", instructions: "Pick", criteria: { a: "first", b: "second" } } as const;
+    const score = { type: "score", instructions: "Rate", criteria: ["low", "high"] };
+    const yes = { type: "bool", instructions: "Check", criteria: { true: "ready", false: "waiting" } } as const;
+    const context = { state: { ready: true }, questions: { pick, yes } };
+    const rendered = renderQuestion(context, "pick");
+    expect(rendered.keys).toEqual(["a", "b"]);
+    expect(rendered.labels).toEqual(["A", "B"]);
+    expect(rendered.content).toContain("A. a: first");
+    expect(rendered.content).toContain("No means: waiting");
+    expect(() => renderQuestion(context, "missing")).toThrow("Unknown question: missing");
+    expect(llamaServerRoot("http://localhost:8080/v1///")).toBe("http://localhost:8080");
+    const probabilities = labelProbabilities([-10000, -10000], 0.5);
+    expect(probabilities).toEqual([0.5, 0.5]);
+    expect(peakConfidence(probabilities)).toBe(0);
+    expect(peakConfidence([0.75, 0.25])).toBe(0.5);
+    expect(answerFromProbabilities(pick, ["a", "b"], [0.25, 0.75])).toEqual({
+        type: "choice", choice: "b", probabilities: { a: 0.25, b: 0.75 }, confidence: 0.5,
+    });
+    expect(answerFromProbabilities(yes, ["false", "true"], [0.25, 0.75])).toEqual({
+        type: "bool", probability: 0.75,
+    });
+    expect(answerFromProbabilities(score, ["0", "1"], [0.25, 0.75])).toEqual({
+        type: "score", score: 0.75, confidence: 0.5,
+    });
+});
 
 extra("separates cached label IDs by server root and model ID", async () => {
 	const questions: ClassifierContext["questions"] = {

@@ -263,10 +263,12 @@ def effort(body, field="reasoning_effort"):
 
 def ui_survey(exe, args, server_url):
     root, _ = setup(server_url, {"fake/reasoner": "low"})
+    (root / "keybindings.json").write_text(json.dumps({"app.thinking.cycle": ["f4"]}))
     term = launch_ui(exe, args, root)
     try:
         open_settings(term)
         summary = settings_summary(term)
+        wait_text(term, "F4 cycles in-session.")
         key(term, b"\r")
         wait_text(term, "Per-Model Thinking Level")
         models = model_rows(text(term))

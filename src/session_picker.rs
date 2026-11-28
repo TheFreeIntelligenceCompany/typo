@@ -473,9 +473,9 @@ pub(crate) enum SettingChoices {
     Submenu,
 }
 
-pub(crate) struct SettingRow {
+pub(crate) struct SettingRow<'a> {
     pub label: &'static str,
-    pub description: &'static str,
+    pub description: &'a str,
     pub choices: SettingChoices,
     pub current: String,
 }
@@ -495,7 +495,7 @@ pub(crate) trait SettingsHandler {
 }
 
 pub fn settings_menu(
-    rows: &mut [SettingRow],
+    rows: &mut [SettingRow<'_>],
     handler: &mut impl SettingsHandler,
 ) -> Result<(), Error> {
     let mut query = String::new();

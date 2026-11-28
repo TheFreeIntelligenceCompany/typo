@@ -16,6 +16,7 @@ use crate::session_picker::{
 use crate::terminal::Terminal;
 use json::JsonValue as Value;
 
+const MODEL_THINKING_DESCRIPTION: &str = "Override the default thinking level for specific models.";
 const BOOLEANS: &[&str] = &["true", "false"];
 const QUEUE: &[&str] = &["one-at-a-time", "all"];
 const EDITOR_PADDING: &[&str] = &["0", "1", "2", "3"];
@@ -213,7 +214,7 @@ const SETTINGS: &[Setting] = &[
         id: "model-thinking",
         path: &["modelThinkingLevels"],
         label: "Default thinking level per model",
-        description: "Override the default thinking level for specific models. Shift+Tab cycles in-session.",
+        description: MODEL_THINKING_DESCRIPTION,
         choices: Choices::Submenu,
         kind: Kind::Text,
     },
@@ -465,11 +466,24 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
                     .is_some_and(|protocol| protocol.available_in(agent.settings.fullscreen))
         })
         .collect();
+    let bindings = crate::keybindings::Bindings::load(crate::terminal::Mode::InlineEditor);
+    let key = bindings.label(
+        crate::terminal::Key::Edit(crate::terminal::EditKey::App(
+            crate::terminal::EditorEvent::CycleThinking,
+        )),
+        "shift+tab",
+    );
+    let key = crate::keybindings::format_keys(if key == "unbound" { "" } else { key }, true);
+    let thinking_description = format!("{MODEL_THINKING_DESCRIPTION} {key} cycles in-session.");
     let mut rows: Vec<_> = active
         .iter()
         .map(|setting| SettingRow {
             label: setting.label,
-            description: setting.description,
+            description: if setting.id == "model-thinking" {
+                &thinking_description
+            } else {
+                setting.description
+            },
             choices: setting.choices,
             current: value(agent, setting),
         })

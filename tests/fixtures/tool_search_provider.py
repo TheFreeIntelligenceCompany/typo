@@ -9,7 +9,7 @@ messages = request["messages"]
 assert "- mcp__peer (tool_search)" in messages[0]["content"]
 name = "mcp__peer__echo_count"
 anchored = request["model"] == "fixture/anchored"
-resumed = messages[-1]["content"] == [{"type": "text", "text": "resume check"}]
+resumed = messages[-1].get("content") == [{"type": "text", "text": "resume check"}]
 if anchored:
     declarations = [m for m in messages if "tools" in m]
     assert names == ["tool_search"]

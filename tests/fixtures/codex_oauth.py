@@ -136,11 +136,12 @@ with tempfile.TemporaryDirectory() as folder:
         doc["openai-codex"]["expires"]=0
         auth.write_text(json.dumps(doc))
         send("test refresh")
-        expect(b"\x1b[7m \x1b[0m")
-        for _ in range(300):
-            if (root/"model-request").exists():break
-            time.sleep(.05)
+        deadline = time.monotonic() + 15
+        while not (root/"model-request").exists() and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.05)[0]:
+                pending.extend(os.read(master, 32768))
         assert (root/"model-request").exists()
+        expect(b"\x1b[7m \x1b[0m")
         record=json.loads(auth.read_text())["openai-codex"]
         assert record["accountId"]=="account-refreshed" and record["refresh"]=="refresh-fixture-refreshed"
         send("/quit")

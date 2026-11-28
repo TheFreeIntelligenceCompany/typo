@@ -555,10 +555,22 @@ fn quote_if_needed(value: &str) -> String {
 }
 
 fn write_clipboard_image(image: &ClipboardImage) -> Result<String, String> {
+    use std::io::Write;
     let extension = extension_for_image_mime_type(&image.mime_type).unwrap_or("png");
     let name = format!("pi-clipboard-{}.{}", random_uuid()?, extension);
     let path: PathBuf = env::temp_dir().join(name);
-    fs::write(&path, &image.bytes).map_err(|error| error.to_string())?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path).map_err(|error| error.to_string())?;
+    if let Err(error) = file.write_all(&image.bytes) {
+        let _ = fs::remove_file(&path);
+        return Err(error.to_string());
+    }
     Ok(path.to_string_lossy().into_owned())
 }
 

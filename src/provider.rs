@@ -751,7 +751,11 @@ pub(crate) fn tool_declaration(tool: &Value) -> Value {
 }
 
 pub(crate) fn tool_declarations(tools: &Value) -> Value {
-    tools.members().map(tool_declaration).collect::<Vec<_>>().into()
+    tools
+        .members()
+        .map(tool_declaration)
+        .collect::<Vec<_>>()
+        .into()
 }
 
 pub fn wire_context(
@@ -959,7 +963,11 @@ fn complete_inner(
     if !warming && !sink.print_run.begin_request() {
         return Err("Request aborted".into());
     }
-    if crate::google::uses_api(model) && options.sdk_hooks.is_some_and(|hooks| hooks.has_custom_fetch()) {
+    if crate::google::uses_api(model)
+        && options
+            .sdk_hooks
+            .is_some_and(|hooks| hooks.has_custom_fetch())
+    {
         let adapter = if model["api"] == "google-vertex" {
             "Google Vertex"
         } else {
@@ -1251,10 +1259,7 @@ fn complete_inner(
                     }
                     if accepted && openai_nonstream {
                         let body = crate::stream::read_openai_nonstream_response(
-                            reader,
-                            model,
-                            status,
-                            &headers,
+                            reader, model, status, &headers,
                         )?;
                         if let Some(hook) = response_hook {
                             hook.dispatch(
@@ -1336,7 +1341,7 @@ fn complete_inner(
                 match hooks.fetch_stream(
                     &url,
                     headers_value(&headers),
-                    &request.dump(),
+                    &crate::unicode::sanitized_dump(&request),
                     &cancel,
                     Some(fetch_timeout),
                 ) {
@@ -1532,8 +1537,28 @@ fn codex_retryable_error(status: u16, body: &str) -> bool {
     .any(|pattern| lower.contains(pattern))
 }
 
-static COMPRESSED_BODY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 struct TempBody(std::path::PathBuf);
+impl TempBody {
+    fn write(bytes: &[u8]) -> Result<Self, Error> {
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let path = std::env::temp_dir().join(format!(
+            "pi-codex-body-{:032x}.zst",
+            u128::from_ne_bytes(random)
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        let temp = Self(path);
+        file.write_all(bytes)?;
+        Ok(temp)
+    }
+}
 impl Drop for TempBody {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -1552,7 +1577,7 @@ fn post_with_headers<T>(
         Option<(u16, String, json::JsonValue)>,
     ) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let payload = request.dump();
+    let payload = crate::unicode::sanitized_dump(request);
     let mut config = if connection.descriptor["api"] == "bedrock-converse-stream" {
         let bearer = headers
             .iter()
@@ -1567,21 +1592,16 @@ fn post_with_headers<T>(
     let mut compressed_body = None;
     if connection.descriptor["api"] == "openai-codex-responses" {
         let compressed = zstd::bulk::compress(payload.as_bytes(), 3)?;
-        let path = std::env::temp_dir().join(format!(
-            "pi-codex-body-{}-{}.zst",
-            std::process::id(),
-            COMPRESSED_BODY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::write(&path, compressed)?;
+        let temp = TempBody::write(&compressed)?;
         config.push_str(&format!(
             "header = {}\n",
             config_value("content-encoding: zstd")
         ));
         config.push_str(&format!(
             "data-binary = {}\n",
-            config_value(&format!("@{}", path.display()))
+            config_value(&format!("@{}", temp.0.display()))
         ));
-        compressed_body = Some(TempBody(path));
+        compressed_body = Some(temp);
     } else {
         config.push_str(&format!("data-binary = {}\n", config_value(&payload)));
     }
@@ -1793,5 +1813,22 @@ mod transcript_tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["content"], "start\n\nreplacement");
         assert_eq!(tools[0]["function"]["name"], "write");
+    }
+
+    #[test]
+    fn temp_body_uses_random_private_file_and_cleans_up() {
+        let first = TempBody::write(b"secret-payload-1").unwrap();
+        let second = TempBody::write(b"secret-payload-2").unwrap();
+        assert_ne!(first.0, second.0);
+        let first_path = first.0.clone();
+        assert_eq!(std::fs::read(&first_path).unwrap(), b"secret-payload-1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        drop(first);
+        assert!(!first_path.exists());
     }
 }

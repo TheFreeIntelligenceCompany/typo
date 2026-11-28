@@ -1,0 +1,233 @@
+//! Reversible handling for JavaScript strings with unpaired UTF-16 surrogates.
+//!
+//! JSON accepts `\ud800` and JavaScript keeps the resulting lone UTF-16 code unit
+//! in its strings. Rust `String` cannot store unpaired surrogates directly, so the
+//! vendored JSON parser encodes lone surrogate escapes using the Unicode
+//! noncharacter `U+FDD0` (`\u{FDD0}hXXXX` / `\u{FDD0}lXXXX`, with literal
+//! `\u{FDD0}` escaped as `\u{FDD0}0`), and the JSON serializer emits the original
+//! `\uXXXX` escape back. Using a Unicode noncharacter avoids colliding with ASCII
+//! control characters such as `Ctrl+A` (`\u{0001}`).
+
+use json::JsonValue as Value;
+use std::borrow::Cow;
+
+pub(crate) const MARKER: char = '\u{FDD0}';
+
+#[derive(Clone, Copy)]
+struct Marker {
+    high: bool,
+    unit: u16,
+    literal: bool,
+    len: usize,
+}
+
+impl Marker {
+    fn combine(self, low: Marker) -> Option<char> {
+        (!self.literal && self.high && !low.literal && !low.high)
+            .then(|| 0x10000 + ((self.unit as u32 - 0xd800) << 10) + (low.unit as u32 - 0xdc00))
+            .and_then(char::from_u32)
+    }
+}
+
+fn marker_at(text: &str, at: usize) -> Option<Marker> {
+    if !text[at..].starts_with(MARKER) {
+        return None;
+    }
+    let mut chars = text[at + MARKER.len_utf8()..].chars();
+    let tag = chars.next()?;
+    if tag == '0' {
+        return Some(Marker {
+            high: false,
+            unit: 0,
+            literal: true,
+            len: MARKER.len_utf8() + 1,
+        });
+    }
+    if tag != 'h' && tag != 'l' {
+        return None;
+    }
+    let mut unit = 0u16;
+    for _ in 0..4 {
+        unit = (unit << 4) | chars.next()?.to_digit(16)? as u16;
+    }
+    Some(Marker {
+        high: tag == 'h',
+        unit,
+        literal: false,
+        len: MARKER.len_utf8() + 5,
+    })
+}
+
+/// Join any adjacent high+low surrogate markers after concatenating streamed deltas.
+pub(crate) fn combine_markers(text: &mut String) -> bool {
+    if !text.contains(MARKER) {
+        return false;
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut changed = false;
+    while at < text.len() {
+        if text[at..].starts_with(MARKER)
+            && let Some(high) = marker_at(text, at)
+            && !high.literal
+            && high.high
+        {
+            let next = at + high.len;
+            if let Some(low) = marker_at(text, next)
+                && let Some(combined) = high.combine(low)
+            {
+                output.push(combined);
+                at = next + low.len;
+                changed = true;
+                continue;
+            }
+        }
+        let ch = text[at..].chars().next().expect("valid UTF-8 boundary");
+        output.push(ch);
+        at += ch.len_utf8();
+    }
+    if changed {
+        *text = output;
+    }
+    changed
+}
+
+/// Pi's `sanitizeSurrogates`: keep combined valid pairs, drop unpaired surrogates.
+pub(crate) fn sanitize(text: &str) -> Cow<'_, str> {
+    if !text.contains(MARKER) {
+        return Cow::Borrowed(text);
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        if text[at..].starts_with(MARKER)
+            && let Some(marker) = marker_at(text, at)
+        {
+            if marker.literal {
+                output.push(MARKER);
+                at += marker.len;
+                continue;
+            }
+            let next = at + marker.len;
+            if marker.high
+                && let Some(low) = marker_at(text, next)
+                && let Some(combined) = marker.combine(low)
+            {
+                output.push(combined);
+                at = next + low.len;
+                continue;
+            }
+            at = next;
+            continue;
+        }
+        let ch = text[at..].chars().next().expect("valid UTF-8 boundary");
+        output.push(ch);
+        at += ch.len_utf8();
+    }
+    Cow::Owned(output)
+}
+
+/// Convert internal markers to valid UTF-8 for stdout/files (Node replaces lone
+/// UTF-16 surrogates with U+FFFD when encoding to UTF-8).
+pub(crate) fn replace_lone(text: &str) -> Cow<'_, str> {
+    if !text.contains(MARKER) {
+        return Cow::Borrowed(text);
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        if text[at..].starts_with(MARKER)
+            && let Some(marker) = marker_at(text, at)
+        {
+            if marker.literal {
+                output.push(MARKER);
+                at += marker.len;
+                continue;
+            }
+            let next = at + marker.len;
+            if marker.high
+                && let Some(low) = marker_at(text, next)
+                && let Some(combined) = marker.combine(low)
+            {
+                output.push(combined);
+                at = next + low.len;
+                continue;
+            }
+            output.push('\u{fffd}');
+            at = next;
+            continue;
+        }
+        let ch = text[at..].chars().next().expect("valid UTF-8 boundary");
+        output.push(ch);
+        at += ch.len_utf8();
+    }
+    Cow::Owned(output)
+}
+
+pub(crate) fn sanitize_value(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            if let Cow::Owned(clean) = sanitize(text) {
+                *text = clean;
+            }
+        }
+        Value::Short(text) => {
+            if let Cow::Owned(clean) = sanitize(text) {
+                *value = Value::String(clean);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(sanitize_value),
+        Value::Object(object) => object.iter_mut().for_each(|(_, v)| sanitize_value(v)),
+        _ => {}
+    }
+}
+
+pub(crate) fn sanitized_dump(value: &Value) -> String {
+    let mut value = value.clone();
+    sanitize_value(&mut value);
+    value.dump()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_round_trips_lone_surrogates_and_preserves_ctrl_a() {
+        let parsed = json::parse(r#"{"x":"a\ud800b","ctrl":"\u0001","lit":"a\\ud800b"}"#).unwrap();
+        assert_eq!(parsed["ctrl"].as_str(), Some("\u{0001}"));
+        assert_eq!(
+            parsed.dump(),
+            r#"{"x":"a\ud800b","ctrl":"\u0001","lit":"a\\ud800b"}"#
+        );
+    }
+
+    #[test]
+    fn valid_surrogate_pairs_remain_real_unicode() {
+        let parsed = json::parse(r#""a\ud83d\ude00b""#).unwrap();
+        assert_eq!(parsed.as_str(), Some("a😀b"));
+        assert_eq!(parsed.dump(), r#""a😀b""#);
+    }
+
+    #[test]
+    fn split_surrogates_combine_across_stream_chunks() {
+        let mut text = json::parse(r#""a\ud83d""#)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let low = json::parse(r#""\ude00b""#).unwrap();
+        text.push_str(low.as_str().unwrap());
+        assert!(combine_markers(&mut text));
+        assert_eq!(text, "a😀b");
+    }
+
+    #[test]
+    fn lone_surrogates_sanitize_for_providers_and_replace_for_utf8_output() {
+        let lone = json::parse(r#""a\ud800b""#).unwrap();
+        assert_eq!(sanitize(lone.as_str().unwrap()).as_ref(), "ab");
+        assert_eq!(replace_lone(lone.as_str().unwrap()).as_ref(), "a\u{fffd}b");
+        assert!(json::parse(r#""\ud83d\u12""#).is_err());
+        assert!(json::parse(r#""\ud83d\ud83d""#).is_ok());
+    }
+}

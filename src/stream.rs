@@ -130,6 +130,7 @@ impl Stream {
                 }
             };
             self.text.push_str(text);
+            crate::unicode::combine_markers(&mut self.text);
             events.update(object! {"type":"text_delta",contentIndex:index,delta:text})?;
         }
         if let Some((field, thinking)) = ["reasoning_content", "reasoning", "reasoning_text"]
@@ -140,6 +141,7 @@ impl Stream {
             let signature = crate::chat_reasoning::reasoning_field(model, field);
             let index = self.start_thinking(signature, events)?;
             self.thinking.push_str(thinking);
+            crate::unicode::combine_markers(&mut self.thinking);
             events.update(object! {"type":"thinking_delta",contentIndex:index,delta:thinking})?;
         }
         for part in delta["tool_calls"].members() {
@@ -211,11 +213,13 @@ impl Stream {
             .filter(|args| !args.is_empty())
         {
             tool.arguments.push_str(args);
+            crate::unicode::combine_markers(&mut tool.arguments);
             args.to_owned()
         } else if let Some(args) = custom["input"].as_str().filter(|args| !args.is_empty())
             && tool.input_property.is_some()
         {
             tool.arguments.push_str(args);
+            crate::unicode::combine_markers(&mut tool.arguments);
             tool.argument_delta(args)
         } else {
             String::new()

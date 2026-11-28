@@ -1,10 +1,10 @@
 # Upstream case reconciliation — Pi 1.0.0 (B20)
 
-The extractor indexes literal test titles. Parameterized and generated cases need a separate review. REVIEWED identifies cases checked against specific Rust assertions. A matching Rust name, a file-level differential, or a TypeScript exclusion is a review lead. The pending list includes every extracted case without a reviewed mapping here. Other parity documents may already contain evidence.
+The extractor indexes literal test titles. Parameterized and generated cases need a separate review. REVIEWED identifies cases with an approved parity receipt or assertion mapping, split in the summary between Native Rust verified (exercising Rust production code directly or via binary/IPC differential) and Extension-host/Vendored JS only (exercising Node extension-host or vendored Pi JS modules without a Rust feature path). A matching Rust name, a file-level differential, or a TypeScript exclusion is a review lead. The pending list includes every extracted case without a reviewed mapping here. Other parity documents may already contain evidence.
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1483 normalized keys
+- Rust tests indexed: 1491 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1752,39 +1752,39 @@ Cases in `packages/coding-agent/test/plan-mode-extension.test.ts`:
 
 Cases in `packages/coding-agent/test/plan-mode-utils.test.ts`:
 
-- L13 `allows basic read commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L22 `allows git read commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L29 `allows npm/yarn read commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L35 `allows other safe commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L45 `blocks file modification commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L54 `blocks git write commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L62 `blocks package manager installs` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L69 `blocks redirects` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L75 `blocks dangerous commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L81 `blocks editors` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L89 `requires command to be in safe list (not just non-destructive)` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L94 `handles commands with leading whitespace` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L102 `removes markdown bold/italic` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L107 `removes markdown code` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L112 `removes leading action words` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L118 `capitalizes first letter` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L122 `truncates long text` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L129 `normalizes whitespace` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L135 `extracts numbered items after Plan: header` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L150 `handles bold Plan header` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L158 `handles parenthesis-style numbering` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L167 `returns empty array without Plan header` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L176 `filters out short items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L186 `filters out code-like items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L197 `extracts single DONE marker` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L202 `extracts multiple DONE markers` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L207 `handles case insensitivity` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L212 `returns empty array with no markers` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L217 `ignores malformed markers` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L224 `marks matching items as completed` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L239 `returns count of completed items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L246 `ignores markers for non-existent steps` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
-- L255 `doesn't double-complete already completed items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L13 `allows basic read commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L22 `allows git read commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L29 `allows npm/yarn read commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L35 `allows other safe commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L45 `blocks file modification commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L54 `blocks git write commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L62 `blocks package manager installs` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L69 `blocks redirects` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L75 `blocks dangerous commands` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L81 `blocks editors` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L89 `requires command to be in safe list (not just non-destructive)` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L94 `handles commands with leading whitespace` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L102 `removes markdown bold/italic` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L107 `removes markdown code` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L112 `removes leading action words` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L118 `capitalizes first letter` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L122 `truncates long text` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L129 `normalizes whitespace` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L135 `extracts numbered items after Plan: header` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L150 `handles bold Plan header` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L158 `handles parenthesis-style numbering` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L167 `returns empty array without Plan header` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L176 `filters out short items` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L186 `filters out code-like items` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L197 `extracts single DONE marker` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L202 `extracts multiple DONE markers` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L207 `handles case insensitivity` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L212 `returns empty array with no markers` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L217 `ignores malformed markers` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L224 `marks matching items as completed` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L239 `returns count of completed items` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L246 `ignores markers for non-existent steps` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
+- L255 `doesn't double-complete already completed items` → **REVIEWED** [js-sdk-only] tests/reference/plan-mode-suite.py::run_helper_probe
 
 | `powershell-tool.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
 
@@ -2184,8 +2184,8 @@ Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 - L95 `adds a newline after an unterminated valid record` → **UNVERIFIED** —
 - L106 `adds a newline after an unterminated malformed final fragment` → **UNVERIFIED** —
 - L116 `does not modify an unterminated non-session file` → **UNVERIFIED** —
-- L139 `opens compatible sessions beyond the discovery scan limit` → **REVIEWED** tests/reference/session-manager-sdk.py::opens compatible sessions beyond the discovery scan limit
-- L162 `opens session files larger than Node's max string length` → **REVIEWED** tests/reference/session-manager-sdk.py::opens session files larger than Node's max string length
+- L139 `opens compatible sessions beyond the discovery scan limit` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::opens compatible sessions beyond the discovery scan limit
+- L162 `opens session files larger than Node's max string length` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::opens session files larger than Node's max string length
 - L204 `returns null for empty directory` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
 - L208 `returns null for non-existent directory` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
 - L212 `ignores non-jsonl files` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
@@ -2195,16 +2195,16 @@ Cases in `packages/coding-agent/test/session-manager/file-operations.test.ts`:
 - L241 `skips invalid files and returns valid one` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
 - L252 `skips oversized corrupt files and returns a valid session` → **UNVERIFIED** —
 - L261 `filters most recent session by cwd` → **REVIEWED** src/session.rs::recent_session_uses_file_mtime_and_skips_invalid_candidates
-- L326 `scopes current-folder APIs by cwd while listing all flat sessions` → **REVIEWED** tests/reference/session-manager-sdk.py::scopes current-folder APIs by cwd while listing all flat sessions
-- L341 `rejects a cancelled session listing` → **REVIEWED** tests/reference/session-manager-sdk.py::rejects a cancelled session listing
-- L370 `truncates and rewrites empty file with valid header` → **REVIEWED** tests/reference/session-manager-sdk.py::truncates and rewrites empty file with valid header
-- L390 `throws and preserves non-empty file without valid header` → **REVIEWED** tests/reference/session-manager-sdk.py::throws and preserves non-empty file without valid header
-- L402 `throws and preserves non-session JSONL files` → **REVIEWED** tests/reference/session-manager-sdk.py::throws and preserves non-session JSONL files
-- L413 `preserves explicit session file path when recovering from corrupted file` → **REVIEWED** tests/reference/session-manager-sdk.py::preserves explicit session file path when recovering from corrupted file
-- L423 `subsequent loads of initialized empty file work correctly` → **REVIEWED** tests/reference/session-manager-sdk.py::subsequent loads of initialized empty file work correctly
-- L447 `does not create a file for a session with only setup entries` → **REVIEWED** tests/reference/session-manager-sdk.py::does not create a file for a session with only setup entries
-- L456 `creates the file when the first user message is appended` → **REVIEWED** tests/reference/session-manager-sdk.py::creates the file when the first user message is appended
-- L466 `appends later entries to the file without rewriting earlier ones` → **REVIEWED** tests/reference/session-manager-sdk.py::appends later entries to the file without rewriting earlier ones
+- L326 `scopes current-folder APIs by cwd while listing all flat sessions` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::scopes current-folder APIs by cwd while listing all flat sessions
+- L341 `rejects a cancelled session listing` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::rejects a cancelled session listing
+- L370 `truncates and rewrites empty file with valid header` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::truncates and rewrites empty file with valid header
+- L390 `throws and preserves non-empty file without valid header` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::throws and preserves non-empty file without valid header
+- L402 `throws and preserves non-session JSONL files` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::throws and preserves non-session JSONL files
+- L413 `preserves explicit session file path when recovering from corrupted file` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::preserves explicit session file path when recovering from corrupted file
+- L423 `subsequent loads of initialized empty file work correctly` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::subsequent loads of initialized empty file work correctly
+- L447 `does not create a file for a session with only setup entries` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::does not create a file for a session with only setup entries
+- L456 `creates the file when the first user message is appended` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::creates the file when the first user message is appended
+- L466 `appends later entries to the file without rewriting earlier ones` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::appends later entries to the file without rewriting earlier ones
 
 | `session-manager/labels.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
@@ -2238,37 +2238,37 @@ Cases in `packages/coding-agent/test/session-manager/save-entry.test.ts`:
 
 Cases in `packages/coding-agent/test/session-manager/tree-traversal.test.ts`:
 
-- L10 `appendMessage creates entry with correct parentId chain` → **REVIEWED** tests/reference/session-manager-sdk.py::appendMessage creates entry with correct parentId chain
-- L31 `appendThinkingLevelChange integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendThinkingLevelChange integrates into tree
-- L49 `appendModelChange integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendModelChange integrates into tree
-- L69 `appendCompaction integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendCompaction integrates into tree
-- L100 `appendCustomEntry integrates into tree` → **REVIEWED** tests/reference/session-manager-sdk.py::appendCustomEntry integrates into tree
-- L118 `leaf pointer advances after each append` → **REVIEWED** tests/reference/session-manager-sdk.py::leaf pointer advances after each append
-- L135 `returns empty array for empty session` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getPath returns empty array for empty session
-- L140 `returns single entry path` → **REVIEWED** tests/reference/session-manager-sdk.py::returns single entry path
-- L149 `returns full path from root to leaf` → **REVIEWED** tests/reference/session-manager-sdk.py::returns full path from root to leaf
-- L162 `returns path from specified entry to root` → **REVIEWED** tests/reference/session-manager-sdk.py::returns path from specified entry to root
-- L177 `returns empty array for empty session` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getTree returns empty array for empty session
-- L182 `returns single root for linear session` → **REVIEWED** tests/reference/session-manager-sdk.py::returns single root for linear session
-- L201 `returns tree with branches after branch` → **REVIEWED** tests/reference/session-manager-sdk.py::returns tree with branches after branch
-- L228 `handles multiple branches at same point` → **REVIEWED** tests/reference/session-manager-sdk.py::handles multiple branches at same point
-- L255 `handles deep branching` → **REVIEWED** tests/reference/session-manager-sdk.py::handles deep branching
-- L288 `moves leaf pointer to specified entry` → **REVIEWED** tests/reference/session-manager-sdk.py::moves leaf pointer to specified entry
-- L301 `throws for non-existent entry` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branch throws for non-existent entry
-- L308 `new appends become children of branch point` → **REVIEWED** tests/reference/session-manager-sdk.py::new appends become children of branch point
-- L324 `inserts branch summary with the source and destination and advances leaf` → **REVIEWED** tests/reference/session-manager-sdk.py::inserts branch summary with the source and destination and advances leaf
-- L354 `throws for non-existent entry` → **REVIEWED** tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branchWithSummary throws for non-existent entry
-- L363 `returns undefined for empty session` → **REVIEWED** tests/reference/session-manager-sdk.py::returns undefined for empty session
-- L368 `returns current leaf entry` → **REVIEWED** tests/reference/session-manager-sdk.py::returns current leaf entry
-- L381 `returns undefined for non-existent id` → **REVIEWED** tests/reference/session-manager-sdk.py::returns undefined for non-existent id
-- L386 `returns entry by id` → **REVIEWED** tests/reference/session-manager-sdk.py::returns entry by id
-- L408 `returns messages from current branch only` → **REVIEWED** tests/reference/session-manager-sdk.py::returns messages from current branch only
-- L431 `throws for non-existent entry` → **REVIEWED** tests/reference/session-manager-sdk.py::createBranchedSession throws for non-existent entry
-- L438 `creates new session with path to specified leaf (in-memory)` → **REVIEWED** tests/reference/session-manager-sdk.py::creates new session with path to specified leaf (in-memory)
-- L462 `extracts correct path from branched tree` → **REVIEWED** tests/reference/session-manager-sdk.py::extracts correct path from branched tree
-- L483 `does not duplicate entries when forking from before the first user message` → **REVIEWED** tests/reference/session-manager-sdk.py::does not duplicate entries when forking from before the first user message
-- L515 `preserves tool and summary usage across a file-backed reload` → **REVIEWED** tests/reference/session-manager-sdk.py::preserves tool and summary usage across a file-backed reload
-- L561 `writes file immediately when forking at a user message` → **REVIEWED** tests/reference/session-manager-sdk.py::writes file immediately when forking at a user message
+- L10 `appendMessage creates entry with correct parentId chain` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::appendMessage creates entry with correct parentId chain
+- L31 `appendThinkingLevelChange integrates into tree` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::appendThinkingLevelChange integrates into tree
+- L49 `appendModelChange integrates into tree` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::appendModelChange integrates into tree
+- L69 `appendCompaction integrates into tree` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::appendCompaction integrates into tree
+- L100 `appendCustomEntry integrates into tree` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::appendCustomEntry integrates into tree
+- L118 `leaf pointer advances after each append` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::leaf pointer advances after each append
+- L135 `returns empty array for empty session` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getPath returns empty array for empty session
+- L140 `returns single entry path` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns single entry path
+- L149 `returns full path from root to leaf` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns full path from root to leaf
+- L162 `returns path from specified entry to root` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns path from specified entry to root
+- L177 `returns empty array for empty session` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::SessionManager append and tree traversal getTree returns empty array for empty session
+- L182 `returns single root for linear session` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns single root for linear session
+- L201 `returns tree with branches after branch` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns tree with branches after branch
+- L228 `handles multiple branches at same point` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::handles multiple branches at same point
+- L255 `handles deep branching` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::handles deep branching
+- L288 `moves leaf pointer to specified entry` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::moves leaf pointer to specified entry
+- L301 `throws for non-existent entry` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branch throws for non-existent entry
+- L308 `new appends become children of branch point` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::new appends become children of branch point
+- L324 `inserts branch summary with the source and destination and advances leaf` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::inserts branch summary with the source and destination and advances leaf
+- L354 `throws for non-existent entry` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::SessionManager append and tree traversal branchWithSummary throws for non-existent entry
+- L363 `returns undefined for empty session` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns undefined for empty session
+- L368 `returns current leaf entry` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns current leaf entry
+- L381 `returns undefined for non-existent id` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns undefined for non-existent id
+- L386 `returns entry by id` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns entry by id
+- L408 `returns messages from current branch only` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::returns messages from current branch only
+- L431 `throws for non-existent entry` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::createBranchedSession throws for non-existent entry
+- L438 `creates new session with path to specified leaf (in-memory)` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::creates new session with path to specified leaf (in-memory)
+- L462 `extracts correct path from branched tree` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::extracts correct path from branched tree
+- L483 `does not duplicate entries when forking from before the first user message` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::does not duplicate entries when forking from before the first user message
+- L515 `preserves tool and summary usage across a file-backed reload` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::preserves tool and summary usage across a file-backed reload
+- L561 `writes file immediately when forking at a user message` → **REVIEWED** [js-sdk-only] tests/reference/session-manager-sdk.py::writes file immediately when forking at a user message
 
 | `session-selector-path-delete.test.ts` | 8 | RUST | 0/0/0/0/8 |
 
@@ -2344,57 +2344,57 @@ Cases in `packages/coding-agent/test/settings-manager-compaction.test.ts`:
 
 Cases in `packages/coding-agent/test/settings-manager.test.ts`:
 
-- L29 `should preserve enabledModels when changing thinking level` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level
-- L60 `should preserve custom settings when changing theme` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve custom settings when changing theme
-- L88 `should let in-memory changes override file changes for same key` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should let in-memory changes override file changes for same key
-- L115 `creates one global device ID and reuses it in later processes` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager deviceId creates one global device ID and reuses it in later processes
-- L132 `should keep local-only extensions in extensions array` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should keep local-only extensions in extensions array
-- L147 `should handle packages with filtering objects` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should handle packages with filtering objects
-- L177 `should reload global settings from disk` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should reload global settings from disk
-- L205 `should keep previous settings and report the file path when the file is invalid` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should keep previous settings and report the file path when the file is invalid
-- L220 `stores slash-separated automatic theme settings separately from fixed theme names` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names
-- L238 `should collect and clear load errors via drainErrors` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager error tracking should collect and clear load errors via drainErrors
-- L257 `should skip project settings when project is not trusted` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should skip project settings when project is not trusted
-- L268 `should reload project settings after trust changes to true` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should reload project settings after trust changes to true
-- L279 `should fail project settings writes when project is not trusted` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should fail project settings writes when project is not trusted
-- L293 `should read default project trust from global settings only` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should read default project trust from global settings only
-- L302 `should default invalid project trust settings to ask` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should default invalid project trust settings to ask
-- L312 `should not create .pi folder when only reading project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should not create .pi folder when only reading project settings
-- L330 `should create .pi folder when writing project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should create .pi folder when writing project settings
-- L356 `maps explicit values and omits auto values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager terminal capability overrides maps explicit values and omits auto values
-- L375 `defaults and overrides agent retry delay cap` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager retry settings defaults and overrides agent retry delay cap
-- L391 `should default to 5 minutes` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should default to 5 minutes
-- L396 `should use merged global and project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should use merged global and project settings
-- L405 `should reject invalid timeout values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should reject invalid timeout values
-- L414 `defaults to streaming and ignores project settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming defaults to streaming and ignores project settings
-- L427 `persists the mode globally` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming persists the mode globally
-- L456 `should resolve editor commands by precedence` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager externalEditor should resolve editor commands by precedence
+- L29 `should preserve enabledModels when changing thinking level` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve enabledModels when changing thinking level
+- L60 `should preserve custom settings when changing theme` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should preserve custom settings when changing theme
+- L88 `should let in-memory changes override file changes for same key` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager preserves externally added settings should let in-memory changes override file changes for same key
+- L115 `creates one global device ID and reuses it in later processes` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager deviceId creates one global device ID and reuses it in later processes
+- L132 `should keep local-only extensions in extensions array` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should keep local-only extensions in extensions array
+- L147 `should handle packages with filtering objects` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager packages migration should handle packages with filtering objects
+- L177 `should reload global settings from disk` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should reload global settings from disk
+- L205 `should keep previous settings and report the file path when the file is invalid` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager reload should keep previous settings and report the file path when the file is invalid
+- L220 `stores slash-separated automatic theme settings separately from fixed theme names` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager theme setting stores slash-separated automatic theme settings separately from fixed theme names
+- L238 `should collect and clear load errors via drainErrors` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager error tracking should collect and clear load errors via drainErrors
+- L257 `should skip project settings when project is not trusted` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should skip project settings when project is not trusted
+- L268 `should reload project settings after trust changes to true` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should reload project settings after trust changes to true
+- L279 `should fail project settings writes when project is not trusted` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should fail project settings writes when project is not trusted
+- L293 `should read default project trust from global settings only` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should read default project trust from global settings only
+- L302 `should default invalid project trust settings to ask` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project trust should default invalid project trust settings to ask
+- L312 `should not create .pi folder when only reading project settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should not create .pi folder when only reading project settings
+- L330 `should create .pi folder when writing project settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager project settings directory creation should create .pi folder when writing project settings
+- L356 `maps explicit values and omits auto values` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager terminal capability overrides maps explicit values and omits auto values
+- L375 `defaults and overrides agent retry delay cap` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager retry settings defaults and overrides agent retry delay cap
+- L391 `should default to 5 minutes` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should default to 5 minutes
+- L396 `should use merged global and project settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should use merged global and project settings
+- L405 `should reject invalid timeout values` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager httpIdleTimeoutMs should reject invalid timeout values
+- L414 `defaults to streaming and ignores project settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming defaults to streaming and ignores project settings
+- L427 `persists the mode globally` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager cacheWarming persists the mode globally
+- L456 `should resolve editor commands by precedence` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager externalEditor should resolve editor commands by precedence
 - L467 `should fall back to platform defaults` → **UNVERIFIED** —
-- L481 `defaults to fullscreen and persists regular mode` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode defaults to fullscreen and persists regular mode
-- L494 `falls back to fullscreen for unsupported values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode falls back to fullscreen for unsupported values
-- L502 `does not recognize the old uiMode setting` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode does not recognize the old uiMode setting
-- L511 `validates and persists fullscreen settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager validates and persists fullscreen settings
-- L537 `persists fullscreen wheel scroll lines` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager persists fullscreen wheel scroll lines
-- L558 `should default to 1 and persist binary values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should default to 1 and persist binary values
-- L571 `should treat unsupported outputPad values as default padding` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should treat unsupported outputPad values as default padding
-- L581 `defaults to streaming and persists rendering modes` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid defaults to streaming and persists rendering modes
-- L594 `falls back to streaming for unsupported values` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid falls back to streaming for unsupported values
-- L602 `should load shellCommandPrefix from settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should load shellCommandPrefix from settings
-- L611 `should return undefined when shellCommandPrefix is not set` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set
-- L620 `should preserve shellCommandPrefix when saving unrelated settings` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings
-- L635 `loads global defaults and lets project settings replace them` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools loads global defaults and lets project settings replace them
-- L645 `preserves an empty tool list` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools preserves an empty tool list
-- L650 `applies +name and -name to the default selection` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies +name and -name to the default selection
-- L663 `layers project modifiers on top of the global selection` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools layers project modifiers on top of the global selection
-- L680 `applies project modifiers to the built-in defaults without a global setting` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting
-- L694 `should return undefined when not set` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return undefined when not set
-- L700 `should return global sessionDir` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return global sessionDir
-- L706 `should return project sessionDir, overriding global` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return project sessionDir, overriding global
-- L713 `should expand ~ in sessionDir` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should expand ~ in sessionDir
-- L721 `should return undefined when not set` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return undefined when not set
-- L727 `should return an absolute shellPath unchanged` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return an absolute shellPath unchanged
-- L733 `should expand ~ in shellPath` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand ~ in shellPath
-- L742 `should expand a bare ~ in shellPath` → **REVIEWED** tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand a bare ~ in shellPath
+- L481 `defaults to fullscreen and persists regular mode` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode defaults to fullscreen and persists regular mode
+- L494 `falls back to fullscreen for unsupported values` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode falls back to fullscreen for unsupported values
+- L502 `does not recognize the old uiMode setting` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager TUI mode does not recognize the old uiMode setting
+- L511 `validates and persists fullscreen settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager validates and persists fullscreen settings
+- L537 `persists fullscreen wheel scroll lines` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager persists fullscreen wheel scroll lines
+- L558 `should default to 1 and persist binary values` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should default to 1 and persist binary values
+- L571 `should treat unsupported outputPad values as default padding` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager outputPad should treat unsupported outputPad values as default padding
+- L581 `defaults to streaming and persists rendering modes` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid defaults to streaming and persists rendering modes
+- L594 `falls back to streaming for unsupported values` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager markdown.mermaid falls back to streaming for unsupported values
+- L602 `should load shellCommandPrefix from settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should load shellCommandPrefix from settings
+- L611 `should return undefined when shellCommandPrefix is not set` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should return undefined when shellCommandPrefix is not set
+- L620 `should preserve shellCommandPrefix when saving unrelated settings` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager shellCommandPrefix should preserve shellCommandPrefix when saving unrelated settings
+- L635 `loads global defaults and lets project settings replace them` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools loads global defaults and lets project settings replace them
+- L645 `preserves an empty tool list` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools preserves an empty tool list
+- L650 `applies +name and -name to the default selection` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies +name and -name to the default selection
+- L663 `layers project modifiers on top of the global selection` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools layers project modifiers on top of the global selection
+- L680 `applies project modifiers to the built-in defaults without a global setting` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager defaultTools applies project modifiers to the built-in defaults without a global setting
+- L694 `should return undefined when not set` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return undefined when not set
+- L700 `should return global sessionDir` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return global sessionDir
+- L706 `should return project sessionDir, overriding global` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should return project sessionDir, overriding global
+- L713 `should expand ~ in sessionDir` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getSessionDir should expand ~ in sessionDir
+- L721 `should return undefined when not set` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return undefined when not set
+- L727 `should return an absolute shellPath unchanged` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should return an absolute shellPath unchanged
+- L733 `should expand ~ in shellPath` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand ~ in shellPath
+- L742 `should expand a bare ~ in shellPath` → **REVIEWED** [js-sdk-only] tests/reference/upstream-suites/df71-settings-manager.mjs::SettingsManager getShellPath should expand a bare ~ in shellPath
 
 | `settings-selector.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
@@ -3559,74 +3559,74 @@ Cases in `packages/coding-agent/test/version-check.test.ts`:
 
 Cases in `packages/agent/test/agent-loop.test.ts`:
 
-- L94 `uses the configured default when a legacy caller omits streamFn` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L128 `should emit events with AgentMessage types` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L174 `should build provider context exclusively from transcript messages` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L213 `should handle custom message types via convertToLlm` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L267 `should apply transformContext before convertToLlm` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L319 `should handle tool calls and results` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L415 `should not execute tool calls from a length-truncated assistant message` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L487 `should execute mutated beforeToolCall args without revalidation` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L548 `should prepare tool arguments for validation` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L627 `should emit tool_execution_end in completion order but persist tool results in source order` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L721 `should inject queued messages after all tool calls complete` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L826 `should force sequential execution when a tool has executionMode=sequential even with default parallel config` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L908 `should force sequential execution when one of multiple tools has executionMode=sequential` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L994 `should allow parallel execution when all tools have executionMode=parallel` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1067 `runs finishTurn after tool-result messages and before turn_end` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1176 `action:end skips queue polling and next-turn preparation` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1232 `makes exactly one context-only request when no natural request satisfies continuation` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1266 `lets a natural tool-result request satisfy continuation` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1363 `prepares the initial request after pending messages and can replace request state` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1417 `does not poll steering after prepareRequest` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1462 `should use prepareNextTurn snapshot before continuing` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1539 `picks up steering queued during prepareNextTurn before the next request` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1592 `action:end receives finalized turn context and stops before queue polling` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1691 `should stop after a tool batch when every tool result sets terminate=true` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1742 `should stop after a blocked tool call when beforeToolCall sets terminate=true` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1800 `should continue after a mixed batch with one terminating blocked call` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1858 `should continue after parallel tool calls when not all tool results terminate` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1923 `should allow afterToolCall to mark a tool batch as terminating` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1972 `should throw when context has no messages` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L1990 `should continue from existing context without emitting user message events` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L2031 `should allow custom message types as last message (caller responsibility)` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L2126 `validates, runs the hooks, and reports failures as error outcomes` → **REVIEWED** tests/reference/agent-core-suite.py::execute
-- L2173 `lets afterToolCall replace structured content and drops it when only content is replaced` → **REVIEWED** tests/reference/agent-core-suite.py::execute
+- L94 `uses the configured default when a legacy caller omits streamFn` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L128 `should emit events with AgentMessage types` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L174 `should build provider context exclusively from transcript messages` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L213 `should handle custom message types via convertToLlm` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L267 `should apply transformContext before convertToLlm` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L319 `should handle tool calls and results` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L415 `should not execute tool calls from a length-truncated assistant message` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L487 `should execute mutated beforeToolCall args without revalidation` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L548 `should prepare tool arguments for validation` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L627 `should emit tool_execution_end in completion order but persist tool results in source order` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L721 `should inject queued messages after all tool calls complete` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L826 `should force sequential execution when a tool has executionMode=sequential even with default parallel config` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L908 `should force sequential execution when one of multiple tools has executionMode=sequential` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L994 `should allow parallel execution when all tools have executionMode=parallel` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1067 `runs finishTurn after tool-result messages and before turn_end` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1176 `action:end skips queue polling and next-turn preparation` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1232 `makes exactly one context-only request when no natural request satisfies continuation` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1266 `lets a natural tool-result request satisfy continuation` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1363 `prepares the initial request after pending messages and can replace request state` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1417 `does not poll steering after prepareRequest` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1462 `should use prepareNextTurn snapshot before continuing` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1539 `picks up steering queued during prepareNextTurn before the next request` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1592 `action:end receives finalized turn context and stops before queue polling` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1691 `should stop after a tool batch when every tool result sets terminate=true` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1742 `should stop after a blocked tool call when beforeToolCall sets terminate=true` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1800 `should continue after a mixed batch with one terminating blocked call` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1858 `should continue after parallel tool calls when not all tool results terminate` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1923 `should allow afterToolCall to mark a tool batch as terminating` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1972 `should throw when context has no messages` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L1990 `should continue from existing context without emitting user message events` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L2031 `should allow custom message types as last message (caller responsibility)` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L2126 `validates, runs the hooks, and reports failures as error outcomes` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
+- L2173 `lets afterToolCall replace structured content and drops it when only content is replaced` → **REVIEWED** [js-sdk-only] tests/reference/agent-core-suite.py::execute
 
 | `agent.test.ts` | 30 | DIFF | 30/0/0/0/0 |
 
 Cases in `packages/agent/test/agent.test.ts`:
 
-- L107 `uses the configured default when a legacy caller omits streamFn` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L128 `should create an agent instance with default state` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L142 `should create an agent instance with custom initial state` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L158 `converts initial prompt and tools into transcript state` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L178 `declares tool loadout changes to the model before the next request` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L226 `merges tool changes into a pending system message` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L261 `rewrites pending tool declarations to match the executable set` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L296 `restores the transcript baseline when reset` → **REVIEWED** src/extensions/agent-core.mjs::Agent.reset
-- L323 `should subscribe to events` → **REVIEWED** src/extensions/agent-core.mjs::Agent.processEvents
-- L345 `emits full lifecycle events for thrown run failures` → **REVIEWED** src/extensions/agent-core.mjs::Agent.processEvents
-- L376 `should await async subscribers before prompt resolves` → **REVIEWED** src/extensions/agent-core.mjs::Agent.processEvents
-- L414 `waitForIdle should wait for async subscribers` → **REVIEWED** src/extensions/agent-core.mjs::Agent.processEvents
-- L449 `should pass the active abort signal to subscribers` → **REVIEWED** src/extensions/agent-core.mjs::Agent.abort
-- L487 `should ignore tool updates after the tool execution settles` → **REVIEWED** src/extensions/agent-core.mjs::executePreparedToolCall
-- L552 `should ignore a settled parallel tool update while another tool is still running` → **REVIEWED** src/extensions/agent-core.mjs::executePreparedToolCall
-- L628 `should update state with mutators` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L663 `should support steering message queue` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L673 `should support follow-up message queue` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L683 `should handle abort controller` → **REVIEWED** src/extensions/agent-core.mjs::Agent.abort
-- L690 `should reject reset while processing without corrupting the transcript` → **REVIEWED** src/extensions/agent-core.mjs::Agent.reset
-- L724 `should throw when prompt() called while streaming` → **REVIEWED** src/extensions/agent-core.mjs::Agent
-- L764 `should throw when continue() called while streaming` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L800 `continue() should process queued follow-up messages after an assistant turn` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L874 `keeps legacy prepareNextTurn signal callback behavior` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L915 `forwards finishTurn through AgentOptions with the active abort signal` → **REVIEWED** src/extensions/agent-core.mjs::Agent.abort
-- L1057 `keeps steering ahead of follow-up from a non-assistant continuation tail` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L1123 `keeps queues when finishTurn ends the run` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L1150 `previews the next selected queued messages without consuming them` → **REVIEWED** src/extensions/agent-core.mjs::runLoop
-- L1169 `forwards provider stream event observers through AgentOptions` → **REVIEWED** src/extensions/agent-core.mjs::streamAssistantResponse
-- L1191 `forwards sessionId to streamFunction options` → **REVIEWED** src/extensions/agent-core.mjs::streamAssistantResponse
+- L107 `uses the configured default when a legacy caller omits streamFn` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L128 `should create an agent instance with default state` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L142 `should create an agent instance with custom initial state` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L158 `converts initial prompt and tools into transcript state` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L178 `declares tool loadout changes to the model before the next request` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L226 `merges tool changes into a pending system message` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L261 `rewrites pending tool declarations to match the executable set` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L296 `restores the transcript baseline when reset` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.reset
+- L323 `should subscribe to events` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.processEvents
+- L345 `emits full lifecycle events for thrown run failures` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.processEvents
+- L376 `should await async subscribers before prompt resolves` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.processEvents
+- L414 `waitForIdle should wait for async subscribers` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.processEvents
+- L449 `should pass the active abort signal to subscribers` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.abort
+- L487 `should ignore tool updates after the tool execution settles` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::executePreparedToolCall
+- L552 `should ignore a settled parallel tool update while another tool is still running` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::executePreparedToolCall
+- L628 `should update state with mutators` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L663 `should support steering message queue` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L673 `should support follow-up message queue` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L683 `should handle abort controller` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.abort
+- L690 `should reject reset while processing without corrupting the transcript` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.reset
+- L724 `should throw when prompt() called while streaming` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent
+- L764 `should throw when continue() called while streaming` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L800 `continue() should process queued follow-up messages after an assistant turn` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L874 `keeps legacy prepareNextTurn signal callback behavior` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L915 `forwards finishTurn through AgentOptions with the active abort signal` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::Agent.abort
+- L1057 `keeps steering ahead of follow-up from a non-assistant continuation tail` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L1123 `keeps queues when finishTurn ends the run` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L1150 `previews the next selected queued messages without consuming them` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::runLoop
+- L1169 `forwards provider stream event observers through AgentOptions` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::streamAssistantResponse
+- L1191 `forwards sessionId to streamFunction options` → **REVIEWED** [js-sdk-only] src/extensions/agent-core.mjs::streamAssistantResponse
 
 | `e2e.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
 
@@ -3704,7 +3704,7 @@ Cases in `packages/ai/test/abort.test.ts`:
 
 Cases in `packages/ai/test/anthropic-adaptive-thinking-models.test.ts`:
 
-- L29 `marks built-in Anthropic Messages models that use adaptive thinking` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L29 `marks built-in Anthropic Messages models that use adaptive thinking` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `anthropic-auth-token.test.ts` | 10 | PARTIAL | 0/0/0/0/10 |
 
@@ -3869,26 +3869,26 @@ Cases in `packages/ai/test/anthropic-tool-name-normalization.test.ts`:
 
 Cases in `packages/ai/test/assistant-message-frame.test.ts`:
 
-- L41 `uses authoritative text end content and signature` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L64 `preserves provider thinking level from the stream start` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L74 `preserves initial and final thinking metadata, including redaction` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L108 `parses unfinished tool JSON once and uses authoritative completed arguments` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L147 `round-trips OpenAI Responses content supplied only by authoritative end events` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L230 `reconciles queued text events against one advanced live partial without duplicate content` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L252 `trims only the covered prefix when a start snapshot lands inside a delta` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L268 `checkpoints queued tool JSON without replaying covered deltas` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L296 `resumes legacy grammar tool JSON from initial arguments` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L331 `streams tool JSON compactly from an empty argument start` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L359 `accepts a pre-generation error but rejects success or updates before start` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L382 `treats end signature metadata, including absence, as authoritative` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L424 `stores authoritative final arguments in toolcall_end frames` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L451 `whitelists public block fields from provider-shaped partials` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L489 `supports interleaved streams by contentIndex` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L514 `snapshots mutable event data and keeps reduction pure` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L545 `omits terminal events because settlement is separate` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L558 `returns undefined when there is no start frame` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L563 `rejects frames before start, wrong block kinds, duplicate ends, and index gaps` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
-- L597 `rejects conversion events whose contentIndex points to the wrong block kind` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L41 `uses authoritative text end content and signature` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L64 `preserves provider thinking level from the stream start` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L74 `preserves initial and final thinking metadata, including redaction` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L108 `parses unfinished tool JSON once and uses authoritative completed arguments` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L147 `round-trips OpenAI Responses content supplied only by authoritative end events` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L230 `reconciles queued text events against one advanced live partial without duplicate content` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L252 `trims only the covered prefix when a start snapshot lands inside a delta` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L268 `checkpoints queued tool JSON without replaying covered deltas` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L296 `resumes legacy grammar tool JSON from initial arguments` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L331 `streams tool JSON compactly from an empty argument start` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L359 `accepts a pre-generation error but rejects success or updates before start` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L382 `treats end signature metadata, including absence, as authoritative` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L424 `stores authoritative final arguments in toolcall_end frames` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L451 `whitelists public block fields from provider-shaped partials` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L489 `supports interleaved streams by contentIndex` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L514 `snapshots mutable event data and keeps reduction pure` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L545 `omits terminal events because settlement is separate` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L558 `returns undefined when there is no start frame` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L563 `rejects frames before start, wrong block kinds, duplicate ends, and index gaps` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
+- L597 `rejects conversion events whose contentIndex points to the wrong block kind` → **REVIEWED** [js-sdk-only] tests/reference/assistant-message-frames-public-suite.py::main
 
 | `azure-openai-base-url.test.ts` | 17 | PARTIAL | 17/0/0/0/0 |
 
@@ -4094,7 +4094,7 @@ Cases in `packages/ai/test/cloudflare-workers-ai-system-one.test.ts`:
 
 Cases in `packages/ai/test/compat-env.test.ts`:
 
-- L46 `dispatches unknown providers through the legacy API registry` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L46 `dispatches unknown providers through the legacy API registry` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `constrained-sampling.test.ts` | 7 | RUST | 0/0/7/0/0 |
 
@@ -4234,24 +4234,24 @@ Cases in `packages/ai/test/empty.test.ts`:
 
 Cases in `packages/ai/test/env-api-keys.test.ts`:
 
-- L57 `does not treat generic GitHub tokens as GitHub Copilot credentials` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L66 `resolves GitHub Copilot credentials from COPILOT_GITHUB_TOKEN` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L75 `resolves ZAI China Coding Plan credentials from ZAI_CODING_CN_API_KEY` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L82 `reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L91 `does not return ANTHROPIC_AUTH_TOKEN as an API key` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L100 `preserves ANTHROPIC_OAUTH_TOKEN as an API key` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L109 `falls back to ANTHROPIC_API_KEY for API key lookup` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L57 `does not treat generic GitHub tokens as GitHub Copilot credentials` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L66 `resolves GitHub Copilot credentials from COPILOT_GITHUB_TOKEN` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L75 `resolves ZAI China Coding Plan credentials from ZAI_CODING_CN_API_KEY` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L82 `reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L91 `does not return ANTHROPIC_AUTH_TOKEN as an API key` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L100 `preserves ANTHROPIC_OAUTH_TOKEN as an API key` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L109 `falls back to ANTHROPIC_API_KEY for API key lookup` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `error-body.test.ts` | 16 | RUST | 0/0/0/0/16 |
 | `event-stream.test.ts` | 5 | RUST | 5/0/0/0/0 |
 
 Cases in `packages/ai/test/event-stream.test.ts`:
 
-- L6 `drains buffered events in order and ignores events pushed after completion` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L25 `preserves order when events arrive after buffered draining starts` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L44 `delivers events to waiting consumers in registration order` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L61 `drains buffered events after end and resolves the explicit result` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L79 `wakes all waiting consumers when ended without a result` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L6 `drains buffered events in order and ignores events pushed after completion` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L25 `preserves order when events arrive after buffered draining starts` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L44 `delivers events to waiting consumers in registration order` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L61 `drains buffered events after end and resolves the explicit result` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L79 `wakes all waiting consumers when ended without a result` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `faux-provider.test.ts` | 23 | PARTIAL | 23/0/0/0/0 |
 
@@ -4645,46 +4645,46 @@ Cases in `packages/ai/test/models-entry.test.ts`:
 
 Cases in `packages/ai/test/models-runtime.test.ts`:
 
-- L110 `enumerates credential metadata without exposing secrets` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L126 `applies request-wide pricing tiers above the configured input threshold` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L162 `registers, replaces, and deletes providers` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L180 `lists and finds models per provider` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L201 `keeps chat reads independent from the all-model catalog` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L215 `swallows provider source failures for both all-provider and single-provider listing` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L233 `refresh() updates every configured dynamic provider and reports failures` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L274 `restricts refresh work to selected providers` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L294 `restores cached models before waiting for network auth` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L338 `lets providers choose persistent deletion and ephemeral publication atomically` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L379 `persists dynamic catalogs and restores them without network access` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L410 `passes effective API-key credentials and refresh options while skipping unconfigured providers` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L442 `refreshes expired OAuth before refreshing models` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L476 `always gives providers a concrete signal` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L494 `binds model-store waits to the provider refresh signal` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L529 `returns aborted state without reporting cancellation as a provider error` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L547 `stops waiting on abort when a provider ignores its signal` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L584 `rejects late publication from a superseded non-cooperative provider` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L631 `passes caller signals to provider auth callbacks` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L663 `stops waiting for non-cooperative auth callbacks` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L718 `cancels queued credential mutations without running them later` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L749 `passes cancellation to OAuth refresh and preserves the previous credential` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L791 `resolves auth: stored credential owns the provider, ambient only when nothing stored` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L820 `checks provider auth without refreshing OAuth and filters available models` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L854 `runs provider login and logout through the credential store` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L872 `a stored credential without a matching handler blocks ambient fallback` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L882 `refreshes expired oauth credentials and persists the rotated credential` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L901 `refreshes oauth credentials with less than five minutes remaining` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L921 `honors a caller's longer OAuth minimum validity` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L941 `rejects with code oauth when refresh fails, preserving the stored credential` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L957 `serializes concurrent OAuth refreshes through store.modify (no double refresh)` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L979 `valid oauth tokens resolve without touching modify` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1004 `wraps credential store failures in ModelsError` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1032 `keeps the underlying reason in wrapped oauth refresh errors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1054 `wraps api-key auth failures in ModelsError` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1066 `uses explicit request api key and env during provider auth resolution` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1090 `merges resolved auth into stream options; explicit options win per field` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1122 `adds model headers only for model auth and transforms assembled headers once` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1152 `produces an error stream for unknown providers instead of throwing` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L1159 `streams through the provider` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L110 `enumerates credential metadata without exposing secrets` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L126 `applies request-wide pricing tiers above the configured input threshold` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L162 `registers, replaces, and deletes providers` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L180 `lists and finds models per provider` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L201 `keeps chat reads independent from the all-model catalog` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L215 `swallows provider source failures for both all-provider and single-provider listing` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L233 `refresh() updates every configured dynamic provider and reports failures` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L274 `restricts refresh work to selected providers` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L294 `restores cached models before waiting for network auth` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L338 `lets providers choose persistent deletion and ephemeral publication atomically` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L379 `persists dynamic catalogs and restores them without network access` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L410 `passes effective API-key credentials and refresh options while skipping unconfigured providers` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L442 `refreshes expired OAuth before refreshing models` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L476 `always gives providers a concrete signal` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L494 `binds model-store waits to the provider refresh signal` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L529 `returns aborted state without reporting cancellation as a provider error` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L547 `stops waiting on abort when a provider ignores its signal` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L584 `rejects late publication from a superseded non-cooperative provider` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L631 `passes caller signals to provider auth callbacks` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L663 `stops waiting for non-cooperative auth callbacks` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L718 `cancels queued credential mutations without running them later` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L749 `passes cancellation to OAuth refresh and preserves the previous credential` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L791 `resolves auth: stored credential owns the provider, ambient only when nothing stored` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L820 `checks provider auth without refreshing OAuth and filters available models` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L854 `runs provider login and logout through the credential store` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L872 `a stored credential without a matching handler blocks ambient fallback` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L882 `refreshes expired oauth credentials and persists the rotated credential` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L901 `refreshes oauth credentials with less than five minutes remaining` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L921 `honors a caller's longer OAuth minimum validity` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L941 `rejects with code oauth when refresh fails, preserving the stored credential` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L957 `serializes concurrent OAuth refreshes through store.modify (no double refresh)` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L979 `valid oauth tokens resolve without touching modify` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1004 `wraps credential store failures in ModelsError` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1032 `keeps the underlying reason in wrapped oauth refresh errors` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1054 `wraps api-key auth failures in ModelsError` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1066 `uses explicit request api key and env during provider auth resolution` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1090 `merges resolved auth into stream options; explicit options win per field` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1122 `adds model headers only for model auth and transforms assembled headers once` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1152 `produces an error stream for unknown providers instead of throwing` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L1159 `streams through the provider` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `node-http-proxy.test.ts` | 5 | RUST | 0/0/0/0/5 |
 
@@ -5486,15 +5486,15 @@ Cases in `packages/ai/test/supports-xhigh.test.ts`:
 
 Cases in `packages/ai/test/system-message-replay.test.ts`:
 
-- L44 `replays content, sections, and tools into one leading message` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L56 `collapse keeps only non-system messages after the replayed head` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L62 `replay of a transcript without system messages is empty` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L69 `a late full patch on a transcript without a leading message replays as the prompt` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L86 `renders complete prompts and framed updates` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L100 `normalizes the legacy prompt and tool fields into a leading system message` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L110 `compares tool declarations without executable or undefined fields` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L117 `tool state changes treat changed definitions as removal plus addition` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L126 `detects non-additive tool history and redefinitions` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L44 `replays content, sections, and tools into one leading message` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L56 `collapse keeps only non-system messages after the replayed head` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L62 `replay of a transcript without system messages is empty` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L69 `a late full patch on a transcript without a leading message replays as the prompt` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L86 `renders complete prompts and framed updates` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L100 `normalizes the legacy prompt and tool fields into a leading system message` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L110 `compares tool declarations without executable or undefined fields` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L117 `tool state changes treat changed definitions as removal plus addition` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L126 `detects non-additive tool history and redefinitions` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `telemetry-options.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
 
@@ -5508,18 +5508,18 @@ Cases in `packages/ai/test/telemetry-options.test.ts`:
 
 Cases in `packages/ai/test/text.test.ts`:
 
-- L12 `extracts assistant text blocks` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L16 `supports custom separators` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L20 `passes string content through` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L24 `extracts text from tool-result content` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L12 `extracts assistant text blocks` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L16 `supports custom separators` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L20 `passes string content through` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L24 `extracts text from tool-result content` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `together-models.test.ts` | 3 | PARTIAL | 3/0/0/0/0 |
 
 Cases in `packages/ai/test/together-models.test.ts`:
 
-- L16 `registers the default Kimi K3 model via OpenAI-compatible Chat Completions API` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L45 `models Together reasoning controls from the Together API surface` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L80 `resolves TOGETHER_API_KEY from the environment` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L16 `registers the default Kimi K3 model via OpenAI-compatible Chat Completions API` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L45 `models Together reasoning controls from the Together API surface` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L80 `resolves TOGETHER_API_KEY from the environment` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `tokens.test.ts` | 27 | PARTIAL | 23/0/0/0/4 |
 
@@ -5759,14 +5759,14 @@ Cases in `packages/ai/test/uuid.test.ts`:
 Cases in `packages/ai/test/validation.test.ts`:
 
 - L37 `still validates when Function constructor is unavailable` → **UNVERIFIED** —
-- L64 `coerces serialized plain JSON schemas with AJV-compatible primitive rules` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L101 `treats null as omission for optional non-nullable properties` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L126 `preserves optional nulls whose referenced schema is nullable` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L146 `preserves a value that already matches a nullable union arm` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L164 `preserves a value that already matches a oneOf nullable union arm` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L173 `still coerces nullable unions when the original value does not match any arm` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L182 `accepts null for nullable array schemas with items` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L194 `rejects invalid coercions for serialized plain JSON schemas` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L64 `coerces serialized plain JSON schemas with AJV-compatible primitive rules` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L101 `treats null as omission for optional non-nullable properties` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L126 `preserves optional nulls whose referenced schema is nullable` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L146 `preserves a value that already matches a nullable union arm` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L164 `preserves a value that already matches a oneOf nullable union arm` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L173 `still coerces nullable unions when the original value does not match any arm` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L182 `accepts null for nullable array schemas with items` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L194 `rejects invalid coercions for serialized plain JSON schemas` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `xai-oauth.test.ts` | 9 | RUST | 0/0/0/0/9 |
 
@@ -5821,9 +5821,9 @@ Cases in `packages/ai/test/xiaomi-token-plan-ams-anthropic-empty-signature-smoke
 
 Cases in `packages/ai/test/zai-coding-plan-models.test.ts`:
 
-- L4 `exposes GLM-4.6V on the China Coding Plan catalog` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L25 `uses API-equivalent reference costs for Coding Plan models` → **REVIEWED** tests/reference/models-runtime-parity.py::main
-- L42 `keeps zero costs for Coding Plan models without a matching API price` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L4 `exposes GLM-4.6V on the China Coding Plan catalog` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L25 `uses API-equivalent reference costs for Coding Plan models` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
+- L42 `keeps zero costs for Coding Plan models without a matching API price` → **REVIEWED** [js-sdk-only] tests/reference/models-runtime-parity.py::main
 
 | `zen.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
 
@@ -5928,198 +5928,198 @@ Cases in `packages/tui/test/editor-history-keybindings.test.ts`:
 
 Cases in `packages/tui/test/editor.test.ts`:
 
-- L47 `does nothing on Up arrow when history is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L55 `shows most recent history entry on Up arrow when editor is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L66 `cycles through history entries on repeated Up arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L86 `jumps to start before entering history from a non-empty draft` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L106 `navigates forward through history with Down arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L131 `exits history mode when typing a character` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L142 `exits history mode on setText` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L156 `does not add empty strings to history` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L171 `does not add consecutive duplicates to history` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L185 `allows non-consecutive duplicates in history` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L202 `uses cursor movement instead of history when editor has content` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L218 `limits history to 100 entries` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L239 `places cursor at start after browsing history upward` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L254 `places cursor at end after browsing history downward` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L273 `allows opposite-direction cursor movement within multi-line history entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L292 `returns cursor position` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L307 `returns lines as a defensive copy` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L320 `inserts backslash immediately (no buffering)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L329 `converts standalone backslash to newline on Enter` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L338 `inserts backslash normally when followed by other characters` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L347 `does not trigger newline when backslash is not immediately before cursor` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L363 `only removes one backslash when multiple are present` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L378 `ignores printable CSI-u sequences with unsupported modifiers` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L386 `inserts shifted CSI-u letters as text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L394 `inserts shifted xterm modifyOtherKeys letters as text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L404 `inserts mixed ASCII, umlauts, and emojis as literal text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L423 `deletes single-code-unit unicode characters (umlauts) with Backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L437 `deletes multi-code-unit emojis with single Backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L450 `inserts characters at the correct position after cursor movement over umlauts` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L468 `moves cursor across multi-code-unit emojis with single arrow key` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L488 `preserves umlauts across line breaks` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L503 `replaces the entire document with unicode text via setText (paste simulation)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L513 `moves cursor to document start on Ctrl+A and inserts at the beginning` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L525 `deletes words correctly with Ctrl+W and Alt+Backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L575 `navigates words correctly with Ctrl+Left/Right` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L629 `stops at fullwidth Chinese punctuation (issue #4972)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L661 `handles mixed CJK and ASCII word movement` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L707 `centers scroll indicators on wide borders` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L720 `keeps truncated scroll indicators within width and preserves their color (issue #6962)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L745 `wraps lines correctly when text contains wide emojis` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L760 `wraps long text with emojis at correct positions` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L777 `renders isolated Thai and Lao AM clusters without width drift` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L789 `wraps CJK characters correctly (each is 2 columns wide)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L809 `handles mixed ASCII and wide characters in wrapping` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L825 `renders cursor correctly on wide characters` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L841 `does not exceed terminal width with emoji at wrap boundary` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L856 `shows cursor at end of line before wrap, wraps on next char` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L878 `wraps at word boundaries instead of mid-word` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L900 `does not start lines with leading whitespace after word wrap` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L921 `breaks long words (URLs) at character level` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L935 `preserves multiple spaces within words on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L947 `handles empty string` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L958 `handles single word that fits exactly` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L971 `wraps word to next line when it ends exactly at terminal width` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L981 `keeps whitespace at terminal width boundary on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L991 `handles unbreakable word filling width exactly followed by space` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L999 `wraps word to next line when it fits width but not remaining space` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1007 `keeps word with multi-space and following word together when they fit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1015 `keeps word with multi-space and following word when they fill width exactly` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1023 `splits when word plus multi-space plus word exceeds width` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1032 `breaks long whitespace at line boundary` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1041 `breaks long whitespace at line boundary 2` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1050 `breaks whitespace spanning full lines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1059 `force-breaks when wide char after word boundary wrap still overflows` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1077 `splits oversized atomic segment across multiple chunks` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1102 `splits oversized atomic segment at start of line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1122 `splits oversized atomic segment at end of line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1141 `splits consecutive oversized atomic segments` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1163 `wraps normally after oversized atomic segment` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1201 `Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1214 `Ctrl+U saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1234 `Ctrl+K saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1247 `Ctrl+Y does nothing when kill ring is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1255 `Alt+Y cycles through kill ring after Ctrl+Y` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1282 `Alt+Y does nothing if not preceded by yank` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1298 `Alt+Y does nothing if kill ring has ≤1 entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1311 `consecutive Ctrl+W accumulates into one kill ring entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1326 `Ctrl+U accumulates multiline deletes including newlines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1358 `backward deletions prepend, forward deletions append during accumulation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1374 `non-delete actions break kill accumulation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1397 `non-yank actions break Alt+Y chain` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1416 `kill ring rotation persists after cycling` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1444 `consecutive deletions across lines coalesce into one entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1469 `Ctrl+K at line end deletes newline and coalesces` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1496 `handles yank in middle of text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1511 `handles yank-pop in middle of text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1536 `multiline yank and yank-pop in middle of text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1564 `Alt+D deletes word forward and saves to kill ring` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1581 `Alt+D at end of line deletes newline` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1598 `does nothing when undo stack is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1605 `coalesces consecutive word characters into one undo unit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1630 `undoes spaces one at a time` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1652 `undoes newlines and signals next word to capture state` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1678 `undoes backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1693 `undoes forward delete` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1710 `undoes Ctrl+W (delete word backward)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1733 `undoes Ctrl+K (delete to line end)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1760 `undoes Ctrl+U (delete to line start)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1784 `undoes yank` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1801 `undoes single-line paste atomically` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1820 `does not trigger autocomplete during single-line paste` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1840 `decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux popup)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1850 `undoes multi-line paste atomically` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1869 `undoes insertTextAtCursor atomically` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1888 `insertTextAtCursor handles multiline text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1909 `insertTextAtCursor normalizes CRLF and CR line endings` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1926 `undoes setText to empty string` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1949 `clears undo stack on submit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L1971 `exits history browsing mode on undo` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2003 `undo restores to pre-history state even after multiple history navigations` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2042 `cursor movement starts new undo unit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2075 `no-op delete operations do not push undo snapshots` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2096 `undoes autocomplete` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2135 `triggers and debounces symbol completion after CJK punctuation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2178 `does not auto-trigger after CJK letters or for unprefixed paths` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2221 `requests path completion after CJK punctuation only on Tab` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2242 `completes Chinese path prefixes after whitespace or CJK punctuation with Tab` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2264 `ends unquoted trigger and debounce contexts at whitespace or CJK punctuation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2297 `re-triggers CJK path completion after accepting directories and deleting` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2347 `auto-applies single force-file suggestion without showing menu` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2388 `shows menu when force-file has multiple suggestions` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2432 `keeps suggestions open when typing in force mode (Tab-triggered)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2484 `debounces @ autocomplete while typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2517 `re-queries the autocomplete picker when the cursor moves back into the command name` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2576 `debounces # autocomplete while typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2609 `debounces custom triggerCharacters autocomplete while typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2635 `resets custom triggerCharacters when provider changes` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2661 `aborts active @ autocomplete when typing continues` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2698 `hides autocomplete when backspacing slash command to empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2738 `applies exact typed slash-argument value on Enter even when first item is highlighted` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2794 `selects first prefix match on Enter when typed arg is not exact match` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2845 `highlights unique prefix match as user types (before full exact match)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2894 `selects first prefix match when multiple items match` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L2940 `works for built-in-style command argument completion path (model-like)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3003 `awaits async slash command argument completions` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3028 `ignores invalid slash command argument completion results` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3051 `does not show argument completions when command has no argument completer` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3079 `jumps forward to first occurrence of character on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3092 `jumps forward to next occurrence after cursor` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3107 `jumps forward across multiple lines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3123 `jumps backward to first occurrence before cursor on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3136 `jumps backward across multiple lines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3149 `does nothing when character is not found (forward)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3162 `does nothing when character is not found (backward)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3175 `is case-sensitive` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3195 `cancels jump mode when Ctrl+] is pressed again` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3210 `cancels jump mode on Escape and processes the Escape` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3228 `cancels backward jump mode when Ctrl+Alt+] is pressed again` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3243 `searches for special characters` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3263 `handles empty text gracefully` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3275 `resets lastAction when jumping` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3311 `preserves target column when moving up through a shorter line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3334 `preserves target column when moving down through a shorter line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3355 `resets sticky column on horizontal movement (left arrow)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3380 `resets sticky column on horizontal movement (right arrow)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3407 `resets sticky column on typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3431 `resets sticky column on backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3455 `resets sticky column on Ctrl+A (move to line start)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3476 `resets sticky column on Ctrl+E (move to line end)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3500 `resets sticky column on word movement (Ctrl+Left)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3523 `resets sticky column on word movement (Ctrl+Right)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3549 `resets sticky column on undo` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3587 `handles multiple consecutive up/down movements` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3612 `moves correctly through wrapped visual lines without getting stuck` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3636 `handles setText resetting sticky column` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3656 `sets preferredVisualCol when pressing right at end of prompt (last line)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3685 `handles editor resizes when preferredVisualCol is on the same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3710 `handles editor resizes when preferredVisualCol is on a different line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3748 `rewrapped lines: target fits current visual column` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3774 `rewrapped lines: target shorter than current visual column` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3815 `creates a paste marker for large pastes` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3821 `treats paste marker as single unit for right arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3846 `treats paste marker as single unit for left arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3868 `treats paste marker as single unit for backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3890 `treats paste marker as single unit for forward delete` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3906 `treats paste marker as single unit for word movement` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3930 `undo restores marker after backspace deletion` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3952 `undo after paste marker deletion restores the paste registry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3967 `undo after deleting the first of two paste markers restores both registry entries` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L3986 `renumbers the paste registry in ascending id order when markers are out of order in text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4007 `undo after setText restores paste markers and registry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4022 `handles multiple paste markers in same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4051 `does not treat manually typed marker-like text as atomic (no valid paste ID)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4066 `does not crash when paste marker is wider than terminal width` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4089 `does not crash when text + paste marker exceeds terminal width with cursor on marker` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4124 `wordWrapLine re-checks overflow after backtracking to wrap opportunity` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4153 `expands large pasted content literally in getExpandedText` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4175 `snaps to the paste marker start when navigating down into it` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4210 `preserves sticky column when navigating through paste marker line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4252 `does not get stuck moving down from a multi-visual-line paste marker` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4313 `skips marker continuation VLs when preferred col falls in marker tail` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
-- L4354 `submits large pasted content literally` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L47 `does nothing on Up arrow when history is empty` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L55 `shows most recent history entry on Up arrow when editor is empty` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L66 `cycles through history entries on repeated Up arrow` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L86 `jumps to start before entering history from a non-empty draft` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L106 `navigates forward through history with Down arrow` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L131 `exits history mode when typing a character` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L142 `exits history mode on setText` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L156 `does not add empty strings to history` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L171 `does not add consecutive duplicates to history` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L185 `allows non-consecutive duplicates in history` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L202 `uses cursor movement instead of history when editor has content` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L218 `limits history to 100 entries` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L239 `places cursor at start after browsing history upward` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L254 `places cursor at end after browsing history downward` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L273 `allows opposite-direction cursor movement within multi-line history entry` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L292 `returns cursor position` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L307 `returns lines as a defensive copy` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L320 `inserts backslash immediately (no buffering)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L329 `converts standalone backslash to newline on Enter` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L338 `inserts backslash normally when followed by other characters` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L347 `does not trigger newline when backslash is not immediately before cursor` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L363 `only removes one backslash when multiple are present` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L378 `ignores printable CSI-u sequences with unsupported modifiers` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L386 `inserts shifted CSI-u letters as text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L394 `inserts shifted xterm modifyOtherKeys letters as text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L404 `inserts mixed ASCII, umlauts, and emojis as literal text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L423 `deletes single-code-unit unicode characters (umlauts) with Backspace` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L437 `deletes multi-code-unit emojis with single Backspace` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L450 `inserts characters at the correct position after cursor movement over umlauts` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L468 `moves cursor across multi-code-unit emojis with single arrow key` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L488 `preserves umlauts across line breaks` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L503 `replaces the entire document with unicode text via setText (paste simulation)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L513 `moves cursor to document start on Ctrl+A and inserts at the beginning` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L525 `deletes words correctly with Ctrl+W and Alt+Backspace` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L575 `navigates words correctly with Ctrl+Left/Right` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L629 `stops at fullwidth Chinese punctuation (issue #4972)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L661 `handles mixed CJK and ASCII word movement` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L707 `centers scroll indicators on wide borders` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L720 `keeps truncated scroll indicators within width and preserves their color (issue #6962)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L745 `wraps lines correctly when text contains wide emojis` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L760 `wraps long text with emojis at correct positions` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L777 `renders isolated Thai and Lao AM clusters without width drift` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L789 `wraps CJK characters correctly (each is 2 columns wide)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L809 `handles mixed ASCII and wide characters in wrapping` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L825 `renders cursor correctly on wide characters` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L841 `does not exceed terminal width with emoji at wrap boundary` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L856 `shows cursor at end of line before wrap, wraps on next char` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L878 `wraps at word boundaries instead of mid-word` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L900 `does not start lines with leading whitespace after word wrap` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L921 `breaks long words (URLs) at character level` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L935 `preserves multiple spaces within words on same line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L947 `handles empty string` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L958 `handles single word that fits exactly` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L971 `wraps word to next line when it ends exactly at terminal width` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L981 `keeps whitespace at terminal width boundary on same line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L991 `handles unbreakable word filling width exactly followed by space` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L999 `wraps word to next line when it fits width but not remaining space` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1007 `keeps word with multi-space and following word together when they fit` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1015 `keeps word with multi-space and following word when they fill width exactly` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1023 `splits when word plus multi-space plus word exceeds width` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1032 `breaks long whitespace at line boundary` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1041 `breaks long whitespace at line boundary 2` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1050 `breaks whitespace spanning full lines` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1059 `force-breaks when wide char after word boundary wrap still overflows` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1077 `splits oversized atomic segment across multiple chunks` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1102 `splits oversized atomic segment at start of line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1122 `splits oversized atomic segment at end of line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1141 `splits consecutive oversized atomic segments` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1163 `wraps normally after oversized atomic segment` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1201 `Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1214 `Ctrl+U saves deleted text to kill ring` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1234 `Ctrl+K saves deleted text to kill ring` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1247 `Ctrl+Y does nothing when kill ring is empty` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1255 `Alt+Y cycles through kill ring after Ctrl+Y` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1282 `Alt+Y does nothing if not preceded by yank` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1298 `Alt+Y does nothing if kill ring has ≤1 entry` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1311 `consecutive Ctrl+W accumulates into one kill ring entry` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1326 `Ctrl+U accumulates multiline deletes including newlines` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1358 `backward deletions prepend, forward deletions append during accumulation` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1374 `non-delete actions break kill accumulation` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1397 `non-yank actions break Alt+Y chain` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1416 `kill ring rotation persists after cycling` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1444 `consecutive deletions across lines coalesce into one entry` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1469 `Ctrl+K at line end deletes newline and coalesces` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1496 `handles yank in middle of text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1511 `handles yank-pop in middle of text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1536 `multiline yank and yank-pop in middle of text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1564 `Alt+D deletes word forward and saves to kill ring` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1581 `Alt+D at end of line deletes newline` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1598 `does nothing when undo stack is empty` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1605 `coalesces consecutive word characters into one undo unit` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1630 `undoes spaces one at a time` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1652 `undoes newlines and signals next word to capture state` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1678 `undoes backspace` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1693 `undoes forward delete` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1710 `undoes Ctrl+W (delete word backward)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1733 `undoes Ctrl+K (delete to line end)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1760 `undoes Ctrl+U (delete to line start)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1784 `undoes yank` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1801 `undoes single-line paste atomically` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1820 `does not trigger autocomplete during single-line paste` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1840 `decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux popup)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1850 `undoes multi-line paste atomically` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1869 `undoes insertTextAtCursor atomically` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1888 `insertTextAtCursor handles multiline text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1909 `insertTextAtCursor normalizes CRLF and CR line endings` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1926 `undoes setText to empty string` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1949 `clears undo stack on submit` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L1971 `exits history browsing mode on undo` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2003 `undo restores to pre-history state even after multiple history navigations` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2042 `cursor movement starts new undo unit` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2075 `no-op delete operations do not push undo snapshots` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2096 `undoes autocomplete` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2135 `triggers and debounces symbol completion after CJK punctuation` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2178 `does not auto-trigger after CJK letters or for unprefixed paths` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2221 `requests path completion after CJK punctuation only on Tab` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2242 `completes Chinese path prefixes after whitespace or CJK punctuation with Tab` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2264 `ends unquoted trigger and debounce contexts at whitespace or CJK punctuation` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2297 `re-triggers CJK path completion after accepting directories and deleting` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2347 `auto-applies single force-file suggestion without showing menu` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2388 `shows menu when force-file has multiple suggestions` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2432 `keeps suggestions open when typing in force mode (Tab-triggered)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2484 `debounces @ autocomplete while typing` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2517 `re-queries the autocomplete picker when the cursor moves back into the command name` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2576 `debounces # autocomplete while typing` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2609 `debounces custom triggerCharacters autocomplete while typing` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2635 `resets custom triggerCharacters when provider changes` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2661 `aborts active @ autocomplete when typing continues` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2698 `hides autocomplete when backspacing slash command to empty` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2738 `applies exact typed slash-argument value on Enter even when first item is highlighted` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2794 `selects first prefix match on Enter when typed arg is not exact match` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2845 `highlights unique prefix match as user types (before full exact match)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2894 `selects first prefix match when multiple items match` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L2940 `works for built-in-style command argument completion path (model-like)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3003 `awaits async slash command argument completions` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3028 `ignores invalid slash command argument completion results` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3051 `does not show argument completions when command has no argument completer` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3079 `jumps forward to first occurrence of character on same line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3092 `jumps forward to next occurrence after cursor` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3107 `jumps forward across multiple lines` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3123 `jumps backward to first occurrence before cursor on same line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3136 `jumps backward across multiple lines` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3149 `does nothing when character is not found (forward)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3162 `does nothing when character is not found (backward)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3175 `is case-sensitive` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3195 `cancels jump mode when Ctrl+] is pressed again` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3210 `cancels jump mode on Escape and processes the Escape` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3228 `cancels backward jump mode when Ctrl+Alt+] is pressed again` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3243 `searches for special characters` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3263 `handles empty text gracefully` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3275 `resets lastAction when jumping` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3311 `preserves target column when moving up through a shorter line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3334 `preserves target column when moving down through a shorter line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3355 `resets sticky column on horizontal movement (left arrow)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3380 `resets sticky column on horizontal movement (right arrow)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3407 `resets sticky column on typing` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3431 `resets sticky column on backspace` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3455 `resets sticky column on Ctrl+A (move to line start)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3476 `resets sticky column on Ctrl+E (move to line end)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3500 `resets sticky column on word movement (Ctrl+Left)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3523 `resets sticky column on word movement (Ctrl+Right)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3549 `resets sticky column on undo` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3587 `handles multiple consecutive up/down movements` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3612 `moves correctly through wrapped visual lines without getting stuck` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3636 `handles setText resetting sticky column` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3656 `sets preferredVisualCol when pressing right at end of prompt (last line)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3685 `handles editor resizes when preferredVisualCol is on the same line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3710 `handles editor resizes when preferredVisualCol is on a different line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3748 `rewrapped lines: target fits current visual column` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3774 `rewrapped lines: target shorter than current visual column` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3815 `creates a paste marker for large pastes` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3821 `treats paste marker as single unit for right arrow` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3846 `treats paste marker as single unit for left arrow` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3868 `treats paste marker as single unit for backspace` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3890 `treats paste marker as single unit for forward delete` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3906 `treats paste marker as single unit for word movement` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3930 `undo restores marker after backspace deletion` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3952 `undo after paste marker deletion restores the paste registry` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3967 `undo after deleting the first of two paste markers restores both registry entries` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L3986 `renumbers the paste registry in ascending id order when markers are out of order in text` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4007 `undo after setText restores paste markers and registry` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4022 `handles multiple paste markers in same line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4051 `does not treat manually typed marker-like text as atomic (no valid paste ID)` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4066 `does not crash when paste marker is wider than terminal width` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4089 `does not crash when text + paste marker exceeds terminal width with cursor on marker` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4124 `wordWrapLine re-checks overflow after backtracking to wrap opportunity` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4153 `expands large pasted content literally in getExpandedText` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4175 `snaps to the paste marker start when navigating down into it` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4210 `preserves sticky column when navigating through paste marker line` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4252 `does not get stuck moving down from a multi-visual-line paste marker` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4313 `skips marker continuation VLs when preferred col falls in marker tail` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
+- L4354 `submits large pasted content literally` → **REVIEWED** src/editor.rs::editor_suite_adapter + tests/reference/tui-editor-sdk.py::public Editor
 
 | `fuzzy.test.ts` | 14 | PARTIAL | 14/0/0/0/0 |
 
@@ -6144,42 +6144,42 @@ Cases in `packages/tui/test/fuzzy.test.ts`:
 
 Cases in `packages/tui/test/input.test.ts`:
 
-- L7 `submits value including backslash on Enter` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L28 `inserts backslash as regular character` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L38 `supports a custom prompt and styled placeholder` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L55 `does not overflow with wide CJK and fullwidth text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L88 `keeps the cursor visible when horizontally scrolling wide text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L104 `Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L120 `Ctrl+W preserves ASCII punctuation boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L134 `Ctrl+W handles Unicode word boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L154 `Ctrl+U saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L169 `Ctrl+K saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L182 `Ctrl+Y does nothing when kill ring is empty` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L191 `Alt+Y cycles through kill ring after Ctrl+Y` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L220 `Alt+Y does nothing if not preceded by yank` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L237 `Alt+Y does nothing if kill ring has one entry` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L251 `consecutive Ctrl+W accumulates into one kill ring entry` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L266 `non-delete actions break kill accumulation` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L287 `non-yank actions break Alt+Y chain` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L308 `kill ring rotation persists after cycling` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L335 `backward deletions prepend, forward deletions append during accumulation` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L350 `Alt+D deletes word forward and saves to kill ring` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L367 `Alt+D preserves ASCII punctuation boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L380 `Alt+D handles Unicode word boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L400 `handles yank in middle of text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L415 `handles yank-pop in middle of text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L440 `does nothing when undo stack is empty` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L447 `coalesces consecutive word characters into one undo unit` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L472 `undoes spaces one at a time` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L494 `undoes backspace` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L509 `undoes forward delete` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L526 `undoes Ctrl+W (delete word backward)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L549 `undoes Ctrl+K (delete to line end)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L573 `undoes Ctrl+U (delete to line start)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L597 `undoes yank` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L614 `undoes paste atomically` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L630 `undoes Alt+D (delete word forward)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
-- L643 `cursor movement starts new undo unit` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L7 `submits value including backslash on Enter` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L28 `inserts backslash as regular character` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L38 `supports a custom prompt and styled placeholder` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L55 `does not overflow with wide CJK and fullwidth text` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L88 `keeps the cursor visible when horizontally scrolling wide text` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L104 `Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L120 `Ctrl+W preserves ASCII punctuation boundaries` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L134 `Ctrl+W handles Unicode word boundaries` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L154 `Ctrl+U saves deleted text to kill ring` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L169 `Ctrl+K saves deleted text to kill ring` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L182 `Ctrl+Y does nothing when kill ring is empty` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L191 `Alt+Y cycles through kill ring after Ctrl+Y` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L220 `Alt+Y does nothing if not preceded by yank` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L237 `Alt+Y does nothing if kill ring has one entry` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L251 `consecutive Ctrl+W accumulates into one kill ring entry` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L266 `non-delete actions break kill accumulation` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L287 `non-yank actions break Alt+Y chain` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L308 `kill ring rotation persists after cycling` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L335 `backward deletions prepend, forward deletions append during accumulation` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L350 `Alt+D deletes word forward and saves to kill ring` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L367 `Alt+D preserves ASCII punctuation boundaries` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L380 `Alt+D handles Unicode word boundaries` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L400 `handles yank in middle of text` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L415 `handles yank-pop in middle of text` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L440 `does nothing when undo stack is empty` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L447 `coalesces consecutive word characters into one undo unit` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L472 `undoes spaces one at a time` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L494 `undoes backspace` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L509 `undoes forward delete` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L526 `undoes Ctrl+W (delete word backward)` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L549 `undoes Ctrl+K (delete to line end)` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L573 `undoes Ctrl+U (delete to line start)` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L597 `undoes yank` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L614 `undoes paste atomically` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L630 `undoes Alt+D (delete word forward)` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
+- L643 `cursor movement starts new undo unit` → **REVIEWED** [js-sdk-only] tests/reference/tui-input-sdk.py::public Input
 
 | `keybindings.test.ts` | 7 | PARTIAL | 0/0/0/0/7 |
 
@@ -6484,25 +6484,25 @@ Cases in `packages/tui/test/regression-sigwinch-kill-eacces.test.ts`:
 
 Cases in `packages/tui/test/regression-slice-by-column-ansi-order.test.ts`:
 
-- L7 `keeps a reset at the slice start after earlier style codes` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L12 `does not leak color into text after a highlighted token` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L7 `keeps a reset at the slice start after earlier style codes` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L12 `does not leak color into text after a highlighted token` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
 
 | `select-list.test.ts` | 5 | PARTIAL | 5/0/0/0/0 |
 
 Cases in `packages/tui/test/select-list.test.ts`:
 
-- L21 `normalizes multiline descriptions to single line` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L38 `keeps descriptions aligned when the primary text is truncated` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L54 `uses the configured minimum primary column width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L70 `uses the configured maximum primary column width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L90 `allows overriding primary truncation while preserving description alignment` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L21 `normalizes multiline descriptions to single line` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L38 `keeps descriptions aligned when the primary text is truncated` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L54 `uses the configured minimum primary column width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L70 `uses the configured maximum primary column width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L90 `allows overriding primary truncation while preserving description alignment` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
 
 | `settings-list.test.ts` | 2 | PARTIAL | 2/0/0/0/0 |
 
 Cases in `packages/tui/test/settings-list.test.ts`:
 
-- L23 `includes spaces in an active search instead of changing the selected setting` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L43 `keeps Space as a change shortcut before a search query is entered` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L23 `includes spaces in an active search instead of changing the selected setting` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L43 `keeps Space as a change shortcut before a search query is entered` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
 
 | `stdin-buffer.test.ts` | 59 | DIFF | 59/0/0/0/0 |
 
@@ -6696,36 +6696,36 @@ Cases in `packages/tui/test/terminal.test.ts`:
 
 Cases in `packages/tui/test/truncate-to-width.test.ts`:
 
-- L6 `keeps output within width for very large unicode input` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L14 `preserves ANSI styling for kept text and resets before and after ellipsis` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L23 `closes a BEL-terminated OSC 8 link when truncating its label` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L31 `handles malformed ANSI escape prefixes without hanging` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L38 `clips wide ellipsis safely and brackets it with resets` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L44 `returns the original text when it already fits even if ellipsis is too wide` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L49 `pads truncated output to requested width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L54 `adds a trailing reset when truncating without an ellipsis` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L60 `keeps a contiguous prefix instead of skipping a wide grapheme and resuming later` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L67 `counts tabs inline and skips ANSI inline` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L71 `counts Indic conjunct spacing code points within grapheme clusters` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L82 `keeps ordinary combining marks zero-width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L93 `keeps CJK and Japanese width accounting unchanged` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L100 `counts Myanmar marks that terminals allocate cells for` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L114 `keeps Thai and Lao AM clusters at their normal cell width` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L6 `keeps output within width for very large unicode input` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L14 `preserves ANSI styling for kept text and resets before and after ellipsis` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L23 `closes a BEL-terminated OSC 8 link when truncating its label` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L31 `handles malformed ANSI escape prefixes without hanging` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L38 `clips wide ellipsis safely and brackets it with resets` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L44 `returns the original text when it already fits even if ellipsis is too wide` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L49 `pads truncated output to requested width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L54 `adds a trailing reset when truncating without an ellipsis` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L60 `keeps a contiguous prefix instead of skipping a wide grapheme and resuming later` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L67 `counts tabs inline and skips ANSI inline` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L71 `counts Indic conjunct spacing code points within grapheme clusters` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L82 `keeps ordinary combining marks zero-width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L93 `keeps CJK and Japanese width accounting unchanged` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L100 `counts Myanmar marks that terminals allocate cells for` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L114 `keeps Thai and Lao AM clusters at their normal cell width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
 - L121 `normalizes Thai and Lao AM vowels only for terminal output` → **UNVERIFIED** —
 
 | `truncated-text.test.ts` | 9 | PARTIAL | 9/0/0/0/0 |
 
 Cases in `packages/tui/test/truncated-text.test.ts`:
 
-- L11 `pads output lines to exactly match width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L23 `pads output with vertical padding lines to width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L36 `truncates long text and pads to width` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L51 `preserves ANSI codes in output and pads correctly` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L65 `truncates styled text and adds reset code before ellipsis` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L79 `handles text that fits exactly` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L93 `handles empty text` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L101 `stops at newline and only shows first line` → **REVIEWED** tests/reference/tui-text-sdk.py
-- L116 `truncates first line even with newlines in text` → **REVIEWED** tests/reference/tui-text-sdk.py
+- L11 `pads output lines to exactly match width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L23 `pads output with vertical padding lines to width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L36 `truncates long text and pads to width` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L51 `preserves ANSI codes in output and pads correctly` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L65 `truncates styled text and adds reset code before ellipsis` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L79 `handles text that fits exactly` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L93 `handles empty text` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L101 `stops at newline and only shows first line` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
+- L116 `truncates first line even with newlines in text` → **REVIEWED** [js-sdk-only] tests/reference/tui-text-sdk.py
 
 | `tui-alt-screen.test.ts` | 63 | PARTIAL | 0/0/0/0/63 |
 | `tui-cell-size-input.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
@@ -6827,6 +6827,8 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
 - REVIEWED: 2678
+  - Native Rust verified: 2319
+  - Extension-host / vendored JS only: 359
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29

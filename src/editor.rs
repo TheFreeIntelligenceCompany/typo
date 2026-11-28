@@ -35,17 +35,18 @@ fn word_bytes(text: &str, backward: bool) -> usize {
         return usize::from(!text.is_empty());
     }
     let segmenter = icu_segmenter::WordSegmenter::new_dictionary(Default::default());
-    let parts = segmenter.segment_str(line).iter_with_word_type().skip(1).scan(
-        0,
-        |start, (end, kind)| {
+    let parts = segmenter
+        .segment_str(line)
+        .iter_with_word_type()
+        .skip(1)
+        .scan(0, |start, (end, kind)| {
             let segment = &line[*start..end];
             *start = end;
             // ICU4X can tag the final word of a dictionary run as None when
             // its cache empties at a punctuation boundary.
             let word_like = kind.is_word_like() || segment.chars().any(dictionary_word);
             Some((segment, word_like))
-        },
-    );
+        });
     let mut parts: Box<dyn Iterator<Item = (&str, bool)>> = if backward {
         Box::new(parts.collect::<Vec<_>>().into_iter().rev())
     } else {
@@ -154,6 +155,20 @@ impl Pastes {
             .into_owned()
     }
 
+    fn contains_id(text: &str, target: usize) -> bool {
+        text.contains("[paste #")
+            && MARKER
+                .captures_iter(text)
+                .any(|c| c[1].parse::<usize>().ok() == Some(target))
+    }
+
+    fn marker_id(marker: &str) -> Option<usize> {
+        marker
+            .strip_prefix("[paste #")
+            .and_then(|rest| rest.split_once([' ', ']']))
+            .and_then(|(id, _)| id.parse::<usize>().ok())
+    }
+
     fn renumber_after_removal(text: &mut String, removed: usize) {
         if text.contains("[paste #") {
             let updated = MARKER.replace_all(text, |c: &regex_lite::Captures<'_>| {
@@ -183,7 +198,9 @@ impl Pastes {
                     &text[..marker.start()]
                 };
                 if plain.is_empty()
-                    || (word && !plain.contains('\n') && plain.chars().all(pi_port::ecmascript_whitespace))
+                    || (word
+                        && !plain.contains('\n')
+                        && plain.chars().all(pi_port::ecmascript_whitespace))
                 {
                     return plain.len() + marker.len();
                 }
@@ -210,12 +227,77 @@ enum Action {
     Yank,
 }
 
+#[cfg(any(not(windows), test))]
+fn split_editor_command(command: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut token_started = false;
+    for ch in command.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            token_started = true;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if in_double {
+            match ch {
+                '"' => in_double = false,
+                '\\' => escaped = true,
+                _ => current.push(ch),
+            }
+            continue;
+        }
+        match ch {
+            '\\' => {
+                escaped = true;
+                token_started = true;
+            }
+            '\'' => {
+                in_single = true;
+                token_started = true;
+            }
+            '"' => {
+                in_double = true;
+                token_started = true;
+            }
+            c if c.is_whitespace() => {
+                if token_started {
+                    args.push(std::mem::take(&mut current));
+                    token_started = false;
+                }
+            }
+            _ => {
+                current.push(ch);
+                token_started = true;
+            }
+        }
+    }
+    if escaped {
+        current.push('\\');
+    }
+    if token_started {
+        args.push(current);
+    }
+    args
+}
+
 #[cfg(not(windows))]
 fn run_external_editor(
     command: &str,
     path: &std::path::Path,
 ) -> std::io::Result<std::process::ExitStatus> {
-    let mut parts = command.split(' ');
+    let mut parts = split_editor_command(command).into_iter();
     crate::process_env::command(parts.next().unwrap_or_default())
         .args(parts)
         .arg(path)
@@ -280,7 +362,9 @@ fn external_edit(command: &str, content: &str) -> Result<String, Error> {
 
 fn normalize_editor_text(text: String) -> String {
     if text.contains(['\r', '\t']) {
-        text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ")
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', "    ")
     } else {
         text
     }
@@ -438,11 +522,17 @@ enum ReplayInteraction {
 
 #[cfg(test)]
 fn replay_lines(value: &json::JsonValue) -> Vec<String> {
-    value.members().filter_map(|line| line.as_str()).map(str::to_owned).collect()
+    value
+        .members()
+        .filter_map(|line| line.as_str())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
-fn replay_provider(value: &json::JsonValue) -> std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider> {
+fn replay_provider(
+    value: &json::JsonValue,
+) -> std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider> {
     let triggers = value["triggers"]
         .members()
         .filter_map(|trigger| trigger.as_str())
@@ -456,9 +546,8 @@ fn replay_provider(value: &json::JsonValue) -> std::sync::Arc<dyn crate::editor_
                 line: interaction["line"].as_usize().unwrap_or(0),
                 column: interaction["column"].as_usize().unwrap_or(0),
                 force: interaction["force"] == true,
-                result: (interaction["result"].is_object()
-                    || interaction["result"].is_array())
-                .then(|| interaction["result"].clone()),
+                result: (interaction["result"].is_object() || interaction["result"].is_array())
+                    .then(|| interaction["result"].clone()),
                 aborted: interaction["aborted"] == true,
             }),
             "apply" => Some(ReplayInteraction::Apply {
@@ -495,12 +584,7 @@ impl crate::editor_completion::AutocompleteProvider for ReplayProvider {
     fn trigger_characters(&self) -> Vec<String> {
         self.triggers.clone()
     }
-    fn should_trigger_file_completion(
-        &self,
-        lines: &[String],
-        line: usize,
-        column: usize,
-    ) -> bool {
+    fn should_trigger_file_completion(&self, lines: &[String], line: usize, column: usize) -> bool {
         let mut consumed = self.consumed.lock().unwrap();
         for (index, interaction) in self.interactions.iter().enumerate() {
             if consumed[index] {
@@ -525,10 +609,9 @@ impl crate::editor_completion::AutocompleteProvider for ReplayProvider {
             .iter()
             .any(|interaction| matches!(interaction, ReplayInteraction::Should { .. }))
         {
-            self.unexpected
-                .lock()
-                .unwrap()
-                .push(format!("should_trigger_file_completion({lines:?}, {line}, {column})"));
+            self.unexpected.lock().unwrap().push(format!(
+                "should_trigger_file_completion({lines:?}, {line}, {column})"
+            ));
         }
         true
     }
@@ -835,17 +918,26 @@ impl Editor {
     }
 
     pub(crate) fn finish_turn_input(&mut self, draft: &mut crate::events::Draft, queued: String) {
-        let state = self.continued_input
+        let state = self
+            .continued_input
             .get_or_insert_with(|| EditingState::new(self.history.len()));
         apply_changes(
             std::mem::take(&mut draft.changes),
-            &mut state.before, &mut state.after, &mut state.pastes, &mut state.undo,
+            &mut state.before,
+            &mut state.after,
+            &mut state.pastes,
+            &mut state.undo,
         );
         if !queued.is_empty() {
             let current = format!("{}{}", state.before, state.after);
             let combined = crate::turn_input::restored_editor_text(queued, &current);
-            apply_changes(vec![EditorChange::Set(combined)],
-                          &mut state.before, &mut state.after, &mut state.pastes, &mut state.undo);
+            apply_changes(
+                vec![EditorChange::Set(combined)],
+                &mut state.before,
+                &mut state.after,
+                &mut state.pastes,
+                &mut state.undo,
+            );
             self.scroll = 0;
             state.menu.dismiss();
             state.action = Action::Other;
@@ -1081,7 +1173,10 @@ impl Editor {
             return Ok(false);
         }
         let binding = |action: &str| raw.is_some_and(|raw| self.term.matches_binding(raw, action));
-        let open = self.viewport.as_ref().is_some_and(|viewport| viewport.search_open());
+        let open = self
+            .viewport
+            .as_ref()
+            .is_some_and(|viewport| viewport.search_open());
         let toggle = binding("tui.altScreen.search") || *key == Key::Edit(EditKey::Search);
         if !open {
             if !toggle {
@@ -1329,11 +1424,9 @@ impl Editor {
 
     fn default_footer(&self) -> Vec<String> {
         match (&self.footer, &self.markdown) {
-            (Some(footer), Some(theme)) => footer.render(
-                self.term.width,
-                theme,
-                self.widget_data["status"].as_str(),
-            ),
+            (Some(footer), Some(theme)) => {
+                footer.render(self.term.width, theme, self.widget_data["status"].as_str())
+            }
             _ => Vec::new(),
         }
     }
@@ -1413,10 +1506,15 @@ impl Editor {
             .max(1)
     }
     fn layout_viewport_height(&self, rows: usize) -> usize {
-        let limit = self.term.height
+        let limit = self
+            .term
+            .height
             .saturating_sub(3 + self.widgets.height(self.term.height))
             .max(1);
-        self.viewport_height(rows.min(limit).min(crate::editor_layout::max_visible_lines(self.term.height)))
+        self.viewport_height(
+            rows.min(limit)
+                .min(crate::editor_layout::max_visible_lines(self.term.height)),
+        )
     }
 
     pub fn show_initial_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
@@ -1676,9 +1774,20 @@ impl Editor {
         mut next_key: impl FnMut(&mut Self) -> Result<Key, Error>,
     ) -> Result<Option<String>, Error> {
         let EditingState {
-            mut before, mut after, mut pastes, mut undo, mut action, mut preferred,
-            mut jump_forward, history_draft: mut draft, history_index: mut index, mut menu,
-        } = self.continued_input.take().unwrap_or_else(|| EditingState::new(self.history.len()));
+            mut before,
+            mut after,
+            mut pastes,
+            mut undo,
+            mut action,
+            mut preferred,
+            mut jump_forward,
+            history_draft: mut draft,
+            history_index: mut index,
+            mut menu,
+        } = self
+            .continued_input
+            .take()
+            .unwrap_or_else(|| EditingState::new(self.history.len()));
         #[cfg(test)]
         if self.suite.is_some() {
             menu.set_virtual_clock();
@@ -1689,7 +1798,10 @@ impl Editor {
         let mut frame = crate::editor_layout::Frame::default();
         let mut synced_editor_text: Option<String> = None;
         self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
-        if changes.iter().any(|change| matches!(change, EditorChange::Set(_))) {
+        if changes
+            .iter()
+            .any(|change| matches!(change, EditorChange::Set(_)))
+        {
             self.scroll = 0;
         }
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
@@ -1701,7 +1813,10 @@ impl Editor {
         // the screen alone, so output from a local command stays visible.
         if std::mem::take(&mut self.viewport_pending) {
             let layout = crate::editor_layout::Layout::new(
-                &text, before.len(), self.layout_width(), &pastes,
+                &text,
+                before.len(),
+                self.layout_width(),
+                &pastes,
             );
             let height = self.layout_viewport_height(layout.row_count());
             if let Some(viewport) = &mut self.viewport {
@@ -1714,10 +1829,7 @@ impl Editor {
             self.completion_pending = menu.pending();
             if let Some(turn) = self.turn.clone() {
                 // Extension draft edits and the cursor stay live mid-turn.
-                let changes = turn.sync_draft(
-                    pastes.expand(&before),
-                    pastes.expand(&after),
-                );
+                let changes = turn.sync_draft(pastes.expand(&before), pastes.expand(&after));
                 if !changes.is_empty() {
                     apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
                     index = self.history.len();
@@ -1869,8 +1981,16 @@ impl Editor {
             if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
                 frame.clear(&mut self.term.output)?;
                 self.continued_input = Some(EditingState {
-                    before, after, pastes, undo, action, preferred, jump_forward,
-                    history_draft: draft, history_index: index, menu,
+                    before,
+                    after,
+                    pastes,
+                    undo,
+                    action,
+                    preferred,
+                    jump_forward,
+                    history_draft: draft,
+                    history_index: index,
+                    menu,
                 });
                 return Ok(None);
             }
@@ -2035,8 +2155,11 @@ impl Editor {
                         && self.term.is_fullscreen()
                         && self.viewport.as_mut().is_some_and(|v| v.copy_selection()) => {}
                 Key::Edit(EditKey::App(event)) => {
-                    let edits_queue = matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
-                    if !edits_queue && !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug) {
+                    let edits_queue =
+                        matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
+                    if !edits_queue
+                        && !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug)
+                    {
                         self.viewport = None;
                     }
                     // Queue edits stay in the live viewport. Only an inline dequeue
@@ -2130,13 +2253,7 @@ impl Editor {
                     if !self.widgets.is_empty() {
                         let text = format!("{before}{after}");
                         let empty = crate::editor_layout::Widgets::default();
-                        self.draw_draft(
-                            &text,
-                            before.len(),
-                            &pastes,
-                            &mut frame,
-                            Some(&empty),
-                        )?;
+                        self.draw_draft(&text, before.len(), &pastes, &mut frame, Some(&empty))?;
                     }
                     self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);
@@ -2206,8 +2323,33 @@ impl Editor {
                 Key::Delete | Key::Edit(EditKey::DeleteForward) => {
                     let len = pastes.motion(&after, false, false);
                     if len > 0 {
-                        remember();
-                        after.drain(..len);
+                        let removed = Pastes::marker_id(&after[..len]);
+                        if let Some(id) = removed
+                            && id >= 1
+                            && id <= pastes.0.len()
+                            && !Pastes::contains_id(&before, id)
+                            && !Pastes::contains_id(&after[len..], id)
+                            && !self
+                                .kills
+                                .iter()
+                                .any(|entry| Pastes::contains_id(entry, id))
+                        {
+                            let content = pastes.0.remove(id - 1);
+                            undo.push((
+                                before.clone(),
+                                after.clone(),
+                                PasteUndo::Reinsert {
+                                    index: id - 1,
+                                    content,
+                                },
+                            ));
+                            after.drain(..len);
+                            Pastes::renumber_after_removal(&mut before, id);
+                            Pastes::renumber_after_removal(&mut after, id);
+                        } else {
+                            remember();
+                            after.drain(..len);
+                        }
                     }
                     index = self.history.len();
                 }
@@ -2234,7 +2376,9 @@ impl Editor {
                     }
                     action = Action::Typing;
                     before.push(c);
-                    if after.is_empty()
+                    if self.show_hardware_cursor
+                        && c.is_ascii()
+                        && after.is_empty()
                         && before.len() <= width
                         && !before.contains('\n')
                         && !menu.visible()
@@ -2293,11 +2437,17 @@ impl Editor {
                     if n > 0 {
                         let start = before.len() - n;
                         // Motion returned one grapheme or one complete registered paste marker.
-                        let removed = before[start..]
-                            .strip_prefix("[paste #")
-                            .and_then(|marker| marker.split_once([' ', ']']))
-                            .and_then(|(id, _)| id.parse::<usize>().ok());
-                        if let Some(id) = removed {
+                        let removed = Pastes::marker_id(&before[start..]);
+                        if let Some(id) = removed
+                            && id >= 1
+                            && id <= pastes.0.len()
+                            && !Pastes::contains_id(&before[..start], id)
+                            && !Pastes::contains_id(&after, id)
+                            && !self
+                                .kills
+                                .iter()
+                                .any(|entry| Pastes::contains_id(entry, id))
+                        {
                             let content = pastes.0.remove(id - 1);
                             undo.push((
                                 before.clone(),
@@ -2367,6 +2517,10 @@ impl Editor {
                             last.push_str(&deleted);
                         }
                     } else {
+                        const MAX_KILLS: usize = 100;
+                        if self.kills.len() >= MAX_KILLS {
+                            self.kills.remove(0);
+                        }
                         self.kills.push(deleted);
                     }
                     action = Action::Kill;
@@ -2539,7 +2693,11 @@ impl Editor {
                     &mut output,
                 )
                 .unwrap();
-            String::from_utf8(output).unwrap().split("\r\n").map(str::to_owned).collect()
+            String::from_utf8(output)
+                .unwrap()
+                .split("\r\n")
+                .map(str::to_owned)
+                .collect()
         } else {
             Vec::new()
         };
@@ -2601,6 +2759,46 @@ mod tests {
         );
         let expected = format!("PI_EDITOR_TEST_DRAFT=\"{}\"", draft.display());
         assert!(arguments.lines().any(|line| line == expected));
+    }
+
+    #[test]
+    fn split_editor_command_handles_quotes_escapes_and_extra_spaces() {
+        assert_eq!(
+            split_editor_command("  code   --wait  "),
+            vec!["code", "--wait"]
+        );
+        assert_eq!(
+            split_editor_command(r#""/Applications/Visual Studio Code.app/bin/code" --wait"#),
+            vec!["/Applications/Visual Studio Code.app/bin/code", "--wait"]
+        );
+        assert_eq!(
+            split_editor_command(r#"sh -c 'vim "$1"' _"#),
+            vec!["sh", "-c", r#"vim "$1""#, "_"]
+        );
+        assert_eq!(
+            split_editor_command(r#"/my\ path/editor --arg="a \"b\"""#),
+            vec!["/my path/editor", r#"--arg=a "b""#]
+        );
+    }
+
+    #[test]
+    fn pastes_contains_id_protects_duplicated_markers() {
+        let mut pastes = Pastes::default();
+        let m1 = pastes.insert("x".repeat(1001));
+        let m2 = pastes.insert("y".repeat(1001));
+        let text = format!("{m1} {m1} {m2}");
+        assert!(Pastes::contains_id(&text, 1));
+        assert!(Pastes::contains_id(&text, 2));
+        assert!(!Pastes::contains_id(&text, 3));
+        assert_eq!(Pastes::marker_id(&m1), Some(1));
+        assert_eq!(Pastes::marker_id(&m2), Some(2));
+        // Removing one copy of m1 while another remains leaves pastes intact.
+        let after_one_delete = format!("{m1} {m2}");
+        assert!(Pastes::contains_id(&after_one_delete, 1));
+        assert_eq!(
+            pastes.expand(&after_one_delete),
+            format!("{} {}", "x".repeat(1001), "y".repeat(1001))
+        );
     }
 
     #[test]

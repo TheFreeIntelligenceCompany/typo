@@ -78,13 +78,14 @@ mod session_message;
 mod session_picker;
 mod session_tree;
 mod startup_session;
+mod system_theme;
+mod terminal_palette;
 #[cfg(any(unix, windows))]
 mod transcript_search;
 mod turn_input;
+mod unicode;
 #[cfg(test)]
 mod upstream_test_adapter;
-mod system_theme;
-mod terminal_palette;
 mod xai_oauth;
 #[cfg(not(any(unix, windows)))]
 mod session_picker {
@@ -322,11 +323,6 @@ mod session_picker {
     }
 }
 mod display_rows;
-#[cfg_attr(not(test), allow(dead_code))]
-mod stdin_buffer;
-mod wheel_scroll;
-mod width;
-mod wrap;
 #[cfg(any(unix, windows))]
 mod editor;
 #[cfg(any(unix, windows))]
@@ -338,17 +334,19 @@ mod editor_viewport;
 mod keybinding_config;
 #[cfg(any(unix, windows))]
 mod keybindings;
-#[cfg(test)]
-mod model_resolver_cases;
-#[cfg(all(test, any(unix, windows)))]
-mod stdin_buffer_cases;
-#[cfg(test)]
-mod resource_loader_cases;
 #[cfg(any(unix, windows))]
 mod keyboard_protocol;
 mod legacy_auth;
+#[cfg(test)]
+mod model_resolver_cases;
+#[cfg(test)]
+mod resource_loader_cases;
 mod shell;
 mod skills;
+#[cfg_attr(not(test), allow(dead_code))]
+mod stdin_buffer;
+#[cfg(all(test, any(unix, windows)))]
+mod stdin_buffer_cases;
 mod stream;
 mod stream_json;
 mod system_prompt;
@@ -367,10 +365,13 @@ mod upstream_keys_cases;
 mod usage;
 mod user_bash;
 mod vertex_auth;
+mod wheel_scroll;
+mod width;
 #[cfg(windows)]
 mod windows_console;
 #[cfg(any(unix, windows))]
 mod working_indicator;
+mod wrap;
 use pi_port::{Args, parse_args};
 use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
@@ -514,7 +515,10 @@ fn run(mut args: Args) -> Result<(), Error> {
                         .into());
                 }
                 for block in message["content"].members().filter(|b| b["type"] == "text") {
-                    println!("{}", block["text"].as_str().unwrap_or_default());
+                    println!(
+                        "{}",
+                        crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default())
+                    );
                 }
             }
         }

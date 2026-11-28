@@ -12,6 +12,7 @@ impl StreamingArguments {
     pub fn append(&mut self, delta: &str) {
         if !delta.is_empty() {
             self.source.push_str(delta);
+            crate::unicode::combine_markers(&mut self.source);
             self.parsed.take();
         }
     }

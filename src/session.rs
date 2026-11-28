@@ -145,7 +145,7 @@ fn format_uuid(bytes: [u8; 16]) -> String {
 fn parse_entry(line: &[u8]) -> Option<Value> {
     json::parse(&String::from_utf8_lossy(line))
         .ok()
-        .filter(|v| !v.is_null())
+        .filter(Value::is_object)
 }
 
 fn valid_header(entry: &Value) -> bool {
@@ -1154,7 +1154,8 @@ impl Session {
                 // appeared during the import is a collision, not a failure.
                 Err(e)
                     if e.kind() == std::io::ErrorKind::AlreadyExists
-                        || (cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied
+                        || (cfg!(windows)
+                            && e.kind() == std::io::ErrorKind::PermissionDenied
                             && destination.try_exists().unwrap_or(false)) =>
                 {
                     Ok(None)
@@ -1247,7 +1248,17 @@ impl Session {
         Ok(session)
     }
     fn from_raw(path: PathBuf, raw: &[u8]) -> Result<Self, Error> {
-        let mut records = raw.split(|b| *b == b'\n').filter_map(parse_entry);
+        let mut skipped_corrupt = 0usize;
+        let mut records = raw.split(|b| *b == b'\n').filter_map(|line| {
+            if let Some(entry) = parse_entry(line) {
+                Some(entry)
+            } else {
+                if !line.iter().all(|b| b.is_ascii_whitespace()) {
+                    skipped_corrupt += 1;
+                }
+                None
+            }
+        });
         let h = records.next().ok_or("Empty or invalid session file")?;
         if !valid_header(&h) || !h["version"].as_f64().is_some_and(|version| version >= 3.0) {
             return Err("Expected Pi v3 or newer session file".into());
@@ -1267,13 +1278,18 @@ impl Session {
         let mut ancestry: Vec<_> = branch_entries_value(&transcript, Some(leaf.clone())).collect();
         if let Some(last) = ancestry.last() {
             let parent = &last["parentId"];
-            if !parent.is_null()
-                && parent != false
-                && parent.as_f64() != Some(0.0)
-                && parent != ""
-                && ancestry.iter().any(|entry| entry["id"] == *parent)
+            if !parent.is_null() && parent != false && parent.as_f64() != Some(0.0) && parent != ""
             {
-                return Err("Cycle in session tree".into());
+                if ancestry.iter().any(|entry| entry["id"] == *parent) {
+                    return Err("Cycle in session tree".into());
+                }
+                if skipped_corrupt > 0 {
+                    eprintln!(
+                        "Warning: session {} skipped {skipped_corrupt} malformed JSONL line(s); branch ancestry stopped at missing parent {}.",
+                        path.display(),
+                        parent.dump()
+                    );
+                }
             }
         }
         ancestry.reverse();
@@ -1482,7 +1498,11 @@ mod discovery_tests {
             (r"\\server\share\work", r"\\server\share\work"),
             (r"\\?\Volume{abcd}\work", r"\\?\Volume{abcd}\work"),
         ] {
-            assert_eq!(crate::path_input::canonical_windows_path(canonical).as_ref(), stored, "{canonical}");
+            assert_eq!(
+                crate::path_input::canonical_windows_path(canonical).as_ref(),
+                stored,
+                "{canonical}"
+            );
             #[cfg(windows)]
             assert_eq!(
                 header_for(Some("path"), Path::new(canonical)).unwrap()["cwd"],
@@ -1963,13 +1983,20 @@ mod discovery_tests {
         let write = |name: &str, body: &str, seconds| {
             let path = root.join(name);
             fs::write(&path, body).unwrap();
-            fs::OpenOptions::new().write(true).open(&path).unwrap()
-                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)).unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
             path
         };
-        let header = |cwd: &str| object! {
-            "type":"session",id:"fixture",timestamp:"2025-01-01T00:00:00Z",cwd:cwd
-        }.dump();
+        let header = |cwd: &str| {
+            object! {
+                "type":"session",id:"fixture",timestamp:"2025-01-01T00:00:00Z",cwd:cwd
+            }
+            .dump()
+        };
         write("ignored.txt", &header("/work"), 140);
         write("broken.jsonl", "{}", 130);
         assert_eq!(discover_recent(&root, None).unwrap(), None);
@@ -1977,7 +2004,10 @@ mod discovery_tests {
         assert_eq!(discover_recent(&root, None).unwrap(), Some(older.clone()));
         let newer = write("a.jsonl", &header("/other"), 120);
         assert_eq!(discover_recent(&root, None).unwrap(), Some(newer));
-        assert_eq!(discover_recent(&root, Some(Path::new("/work"))).unwrap(), Some(older));
+        assert_eq!(
+            discover_recent(&root, Some(Path::new("/work"))).unwrap(),
+            Some(older)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2006,6 +2036,25 @@ mod discovery_tests {
         let loaded = Session::load(path).unwrap();
         assert_eq!(loaded.transcript.len(), 1);
         assert_eq!(loaded.header["id"], "large");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn non_object_jsonl_lines_do_not_wipe_session_leaf() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let path = root.join("non-object.jsonl");
+        let header =
+            object! {"type":"session",version:3,id:"non-obj",cwd:root.to_string_lossy().as_ref()};
+        let message = object! {
+            "type":"message","id":"u1","parentId":Value::Null,
+            "message":{role:"user",content:"kept"}
+        };
+        fs::write(&path, format!("{header}\n{message}\n123\n[]\n\"junk\"\n")).unwrap();
+        let loaded = Session::load(path).unwrap();
+        assert_eq!(loaded.transcript.len(), 1);
+        assert_eq!(loaded.leaf.as_str(), Some("u1"));
+        assert_eq!(loaded.history.len(), 1);
         fs::remove_dir_all(&root).unwrap();
     }
 }

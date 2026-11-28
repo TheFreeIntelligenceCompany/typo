@@ -89,6 +89,10 @@ pub trait Generator {
 
     #[inline(always)]
     fn write_string(&mut self, string: &str) -> io::Result<()> {
+        if string.contains('\u{FDD0}') {
+            return self.write_string_with_markers(string);
+        }
+
         self.write_char(b'"')?;
 
         for (index, ch) in string.bytes().enumerate() {
@@ -98,6 +102,68 @@ pub trait Generator {
         }
 
         self.write(string.as_bytes())?;
+        self.write_char(b'"')
+    }
+
+    #[inline(never)]
+    fn write_string_with_markers(&mut self, string: &str) -> io::Result<()> {
+        self.write_char(b'"')?;
+        let mut chars = string.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\u{FDD0}' {
+                let mut look = chars.clone();
+                match look.next() {
+                    Some('0') => {
+                        chars.next();
+                        self.write(b"\\ufdd0")?;
+                    }
+                    Some('h' | 'l') => {
+                        let mut unit = 0u16;
+                        let mut valid = true;
+                        for _ in 0..4 {
+                            match look.next().and_then(|d| d.to_digit(16)) {
+                                Some(digit) => unit = (unit << 4) | digit as u16,
+                                None => {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if valid {
+                            chars.next();
+                            for _ in 0..4 {
+                                chars.next();
+                            }
+                            write!(self.get_writer(), "\\u{unit:04x}")?;
+                        } else {
+                            let mut buf = [0; 4];
+                            self.write(ch.encode_utf8(&mut buf).as_bytes())?;
+                        }
+                    }
+                    _ => {
+                        let mut buf = [0; 4];
+                        self.write(ch.encode_utf8(&mut buf).as_bytes())?;
+                    }
+                }
+                continue;
+            }
+            match ch {
+                '"' => self.write(b"\\\"")?,
+                '\\' => self.write(b"\\\\")?,
+                '\u{8}' => self.write(b"\\b")?,
+                '\u{c}' => self.write(b"\\f")?,
+                '\n' => self.write(b"\\n")?,
+                '\r' => self.write(b"\\r")?,
+                '\t' => self.write(b"\\t")?,
+                ch if (ch as u32) < 0x20 => {
+                    write!(self.get_writer(), "\\u{:04x}", ch as u32)?;
+                }
+                ch => {
+                    let mut buf = [0; 4];
+                    self.write(ch.encode_utf8(&mut buf).as_bytes())?;
+                }
+            }
+        }
         self.write_char(b'"')
     }
 

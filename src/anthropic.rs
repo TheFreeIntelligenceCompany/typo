@@ -322,8 +322,18 @@ fn unsupported_strict_keyword(key: &str, value: &Value) -> bool {
         "minItems" => !matches!(value.as_f64(), Some(0.0 | 1.0)),
         "format" => !matches!(
             value.as_str(),
-            Some("date-time" | "time" | "date" | "duration" | "email" | "hostname" | "uri"
-                | "ipv4" | "ipv6" | "uuid")
+            Some(
+                "date-time"
+                    | "time"
+                    | "date"
+                    | "duration"
+                    | "email"
+                    | "hostname"
+                    | "uri"
+                    | "ipv4"
+                    | "ipv6"
+                    | "uuid"
+            )
         ),
         _ => false,
     }
@@ -461,8 +471,10 @@ pub fn request(
                             content
                                 .push(object! {type:kind,tool:{type:"tool_reference",name:name}});
                             if field == "toolsAdded" && declared.insert(name) {
-                                let mut definition =
-                                    tool_definition(&crate::provider::tool_declaration(tool), model)?;
+                                let mut definition = tool_definition(
+                                    &crate::provider::tool_declaration(tool),
+                                    model,
+                                )?;
                                 definition["defer_loading"] = true.into();
                                 deferred.push(definition);
                             }
@@ -482,11 +494,8 @@ pub fn request(
                 let same = source0["api"] == model["api"]
                     && source0["provider"] == conn.provider.as_str()
                     && source0["model"] == conn.model.as_str();
-                let blocks = assistant_blocks(
-                    msg,
-                    same,
-                    model["compat"]["allowEmptySignature"] == true,
-                )?;
+                let blocks =
+                    assistant_blocks(msg, same, model["compat"]["allowEmptySignature"] == true)?;
                 let source = &msg["_sourceBlocks"];
                 if managed
                     && !blocks.is_empty()
@@ -551,7 +560,8 @@ pub fn request(
             .filter(|m| m["role"] == "user" || m["role"] == "system")
         {
             if let Some(text) = m["content"].as_str() {
-                m["content"] = json::array![object! {type:"text",text:text,cache_control:cache.clone()}];
+                m["content"] =
+                    json::array![object! {type:"text",text:text,cache_control:cache.clone()}];
             } else if let Some(block) = m["content"].members_mut().last() {
                 block["cache_control"] = cache.clone();
             }
@@ -921,6 +931,7 @@ impl Response {
                     } else {
                         let mut text = b[field].take_string().unwrap_or_default();
                         text.push_str(delta);
+                        crate::unicode::combine_markers(&mut text);
                         b[field] = text.into();
                     }
                     if let Some(kind) = update {

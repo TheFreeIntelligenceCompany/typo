@@ -435,32 +435,64 @@ impl<'a> Parser<'a> {
             | self.read_hexdec_digit()?)
     }
 
-    // Oh look, some action. This method reads an escaped unicode
-    // sequence such as `\uDEAD` from the string. Except `DEAD` is
-    // not a valid codepoint, so it also needs to handle errors...
-    fn read_codepoint(&mut self) -> Result<()> {
+    fn push_codepoint(&mut self, code: char) {
         let mut buf = [0; 4];
-        let codepoint = self.read_hexdec_codepoint()?;
+        if code == '\u{FDD0}' {
+            self.buffer
+                .extend_from_slice('\u{FDD0}'.encode_utf8(&mut buf).as_bytes());
+            self.buffer.push(b'0');
+        } else {
+            self.buffer
+                .extend_from_slice(code.encode_utf8(&mut buf).as_bytes());
+        }
+    }
 
-        let unicode = match char::try_from(codepoint as u32) {
-            Ok(code) => code,
-            // Handle surrogate pairs
-            Err(_) => {
-                expect_sequence!(self, b'\\', b'u');
-
-                match decode_utf16([codepoint, self.read_hexdec_codepoint()?].iter().copied())
-                    .next()
-                {
-                    Some(Ok(code)) => code,
-                    _ => return Err(Error::FailedUtf8Parsing),
-                }
-            }
-        };
-
+    fn push_surrogate_marker(&mut self, high: bool, unit: u16) {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut buf = [0; 4];
         self.buffer
-            .extend_from_slice(unicode.encode_utf8(&mut buf).as_bytes());
+            .extend_from_slice('\u{FDD0}'.encode_utf8(&mut buf).as_bytes());
+        self.buffer.push(if high { b'h' } else { b'l' });
+        self.buffer.push(HEX[((unit >> 12) & 0xf) as usize]);
+        self.buffer.push(HEX[((unit >> 8) & 0xf) as usize]);
+        self.buffer.push(HEX[((unit >> 4) & 0xf) as usize]);
+        self.buffer.push(HEX[(unit & 0xf) as usize]);
+    }
 
-        Ok(())
+    // Oh look, some action. This method reads an escaped unicode
+    // sequence such as `\uDEAD` from the string. Unpaired UTF-16 surrogates
+    // are preserved via internal U+FDD0 markers so split stream chunks can
+    // recombine and JSON serialization round-trips them like JavaScript.
+    fn read_codepoint(&mut self) -> Result<()> {
+        let codepoint = self.read_hexdec_codepoint()?;
+        if let Ok(code) = char::try_from(codepoint as u32) {
+            self.push_codepoint(code);
+            return Ok(());
+        }
+        if (0xD800..=0xDBFF).contains(&codepoint) {
+            let saved = self.index;
+            if self.index + 2 <= self.length
+                && self.source.as_bytes()[self.index] == b'\\'
+                && self.source.as_bytes()[self.index + 1] == b'u'
+            {
+                self.index += 2;
+                let low = self.read_hexdec_codepoint()?;
+                if (0xDC00..=0xDFFF).contains(&low) {
+                    if let Some(Ok(code)) = decode_utf16([codepoint, low].iter().copied()).next() {
+                        self.push_codepoint(code);
+                        return Ok(());
+                    }
+                }
+                self.index = saved;
+            }
+            self.push_surrogate_marker(true, codepoint);
+            return Ok(());
+        }
+        if (0xDC00..=0xDFFF).contains(&codepoint) {
+            self.push_surrogate_marker(false, codepoint);
+            return Ok(());
+        }
+        Err(Error::FailedUtf8Parsing)
     }
 
     // What's so complex about strings you may ask? Not that much really.

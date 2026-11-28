@@ -77,7 +77,7 @@ const HELP: &str = r#"Usage:
   pi-port mcp logout <server>
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
-Reads ~/.pi/agent/mcp.json and, in trusted projects, .pi/mcp.json.
+Reads ~/.pi-port/agent/mcp.json and, in trusted projects, .pi/mcp.json.
 
 Commands:
   add <server>            Add or replace a server in mcp.json

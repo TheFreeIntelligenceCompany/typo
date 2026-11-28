@@ -301,9 +301,41 @@ def pinned_suites(upstream: pathlib.Path):
                 for member in archive if member.isfile() and member.name.endswith(".test.ts")}
 
 
+# Reviewed suites that verify the Node extension-host / vendored JS compatibility
+# surface without exercising a native Rust implementation of the tested feature.
+# Keeping this set explicit lets the reconciliation report distinguish Native
+# Rust parity from Extension-host/Vendored JS parity.
+JS_SDK_ONLY_SUITES = {
+    "Sfd0e125e70",  # packages/agent/test/agent-loop.test.ts (src/extensions/agent-core.mjs)
+    "S08f85356a0",  # packages/agent/test/agent.test.ts (src/extensions/agent-core.mjs)
+    "Sd6c79c9bdd",  # packages/coding-agent/test/settings-manager.test.ts (src/extensions/core-api.mjs)
+    "S0083a13919",  # packages/ai/test/models-runtime.test.ts (vendor/pi-ai/models.mjs)
+    "S65559470f4",  # packages/tui/test/input.test.ts (src/extensions/render-components.mjs)
+    "S8c2d7d4caf",  # packages/coding-agent/test/plan-mode-utils.test.ts (upstream TS plan-mode)
+    "S58a6cec990",  # packages/coding-agent/test/session-manager/tree-traversal.test.ts (session-manager.mjs)
+    "S292d81af2d",  # packages/coding-agent/test/session-manager/file-operations.test.ts (session-manager.mjs)
+    "S1447781930",  # packages/ai/test/assistant-message-frame.test.ts (vendor/pi-ai/assistant-message-frame.mjs)
+    "S01ccbba207",  # packages/tui/test/truncate-to-width.test.ts (vendor/pi-tui/text.mjs)
+    "Scf3c4be43b",  # packages/tui/test/regression-slice-by-column-ansi-order.test.ts (vendor/pi-tui/text.mjs)
+    "S90f42ce8bf",  # packages/tui/test/truncated-text.test.ts (render-components.mjs)
+    "Sc6cb6b5218",  # packages/tui/test/select-list.test.ts (render-components.mjs)
+    "S22ed1243a8",  # packages/tui/test/settings-list.test.ts (render-components.mjs)
+    "S1db1fbf501",  # packages/ai/test/system-message-replay.test.ts (vendor/pi-ai/transcript.mjs)
+    "S2dbf17b8c5",  # packages/ai/test/anthropic-adaptive-thinking-models.test.ts (vendor/pi-ai/models.mjs)
+    "S4a2c98d4ef",  # packages/ai/test/zai-coding-plan-models.test.ts (vendor/pi-ai/models.mjs)
+    "S5e2ef690a9",  # packages/ai/test/event-stream.test.ts (host.cjs)
+    "S666b8a56c5",  # packages/ai/test/validation.test.ts (vendor/typebox/validation.mjs)
+    "S978d807f9b",  # packages/ai/test/text.test.ts (vendor/pi-ai/model-utils.mjs)
+    "S2467507f83",  # packages/ai/test/compat-env.test.ts (builtin-catalog.mjs)
+    "S3406ba6b67",  # packages/ai/test/together-models.test.ts (vendor/pi-ai/models.mjs)
+    "S99a6d2ac92",  # packages/ai/test/env-api-keys.test.ts (host.cjs)
+    "S7540b12cfe",  # packages/tui/test/editor.test.ts public SDK (vendor/pi-tui/editor.mjs; paired with native Rust S7c1a0a9c6f)
+}
+
+
 def reviewed_suite_cases(repo: pathlib.Path, suites):
     reports = repo / "tests/reference/upstream-suites"
-    reviewed = {}
+    reviewed = {}  # (suite, line, title) -> {"evidences": [...], "rust_backed": bool, "layers": set()}
     for label in (reports / "reviewed.txt").read_text().splitlines():
         if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
             raise ValueError(f"invalid reviewed suite ID {label!r}")
@@ -313,6 +345,7 @@ def reviewed_suite_cases(repo: pathlib.Path, suites):
                 or not suite.endswith(".test.ts") or ".." in pathlib.Path(suite).parts
                 or not any(suite.startswith(f"packages/{tree}/") for tree in TREES)):
             raise ValueError(f"{label}: unexpected suite or upstream revision")
+        layer = "js-sdk" if label in JS_SDK_ONLY_SUITES else "rust"
         literals = set(suites[suite])
         seen = set()
         for case in report["cases"]:
@@ -331,12 +364,29 @@ def reviewed_suite_cases(repo: pathlib.Path, suites):
             if path.is_absolute() or ".." in path.parts or not (repo / path).is_file():
                 raise ValueError(f"{label}: missing repository evidence for {key}")
             full_key = suite, case["line"], case["title"]
-            if full_key in reviewed:
-                raise ValueError(f"{label}: repeated reviewed case {key}")
-            reviewed[full_key] = evidence
+            entry = reviewed.get(full_key)
+            if entry is not None:
+                if layer in entry["layers"]:
+                    raise ValueError(f"{label}: repeated {layer} reviewed case {key}")
+                entry["layers"].add(layer)
+                entry["evidences"].append(evidence)
+                if layer == "rust":
+                    entry["rust_backed"] = True
+            else:
+                reviewed[full_key] = {
+                    "evidences": [evidence],
+                    "rust_backed": layer == "rust",
+                    "layers": {layer},
+                }
         if literals != seen:
             raise ValueError(f"{label}: missing dispositions for {len(literals - seen)} literal cases")
-    return reviewed
+    return {
+        full_key: (
+            " + ".join(entry["evidences"]),
+            entry["rust_backed"],
+        )
+        for full_key, entry in reviewed.items()
+    }
 
 
 def parse_inventory(path: pathlib.Path):
@@ -395,6 +445,7 @@ def main() -> int:
     out_lines = []
     unverified = []
     stats = {"REVIEWED": 0, "RUST": 0, "DIFF": 0, "TS-ONLY": 0, "UNVERIFIED": 0}
+    reviewed_layers = {"rust": 0, "js_sdk_only": 0}
     file_rows = []
     total_files = 0
     total_cases = 0
@@ -403,9 +454,12 @@ def main() -> int:
     out_lines.append("")
     out_lines.append(
         "The extractor indexes literal test titles. Parameterized and generated cases need a separate review. "
-        "REVIEWED identifies cases checked against specific Rust assertions. A matching Rust name, a "
-        "file-level differential, or a TypeScript exclusion is a review lead. The pending list includes "
-        "every extracted case without a reviewed mapping here. Other parity documents may already contain evidence."
+        "REVIEWED identifies cases with an approved parity receipt or assertion mapping, split in the summary "
+        "between Native Rust verified (exercising Rust production code directly or via binary/IPC differential) "
+        "and Extension-host/Vendored JS only (exercising Node extension-host or vendored Pi JS modules without a "
+        "Rust feature path). A matching Rust name, a file-level differential, or a TypeScript exclusion is a review "
+        "lead. The pending list includes every extracted case without a reviewed mapping here. Other parity "
+        "documents may already contain evidence."
     )
     out_lines.append("")
     out_lines.append(f"- Upstream tree: `{args.upstream}` (`packages/*/test`)")
@@ -439,9 +493,16 @@ def main() -> int:
             for title, line in cases:
                 key = norm_title(title)
                 if (full, line, title) in suite_reviews:
-                    verdict, ev = "REVIEWED", suite_reviews[full, line, title]
+                    ev, rust_backed = suite_reviews[full, line, title]
+                    verdict = "REVIEWED"
+                    if rust_backed:
+                        reviewed_layers["rust"] += 1
+                    else:
+                        reviewed_layers["js_sdk_only"] += 1
+                        ev = f"[js-sdk-only] {ev}"
                 elif (full, title) in REVIEWED:
                     verdict, ev = "REVIEWED", REVIEWED[full, title]
+                    reviewed_layers["rust"] += 1
                 elif file_verdict.startswith("TS-ONLY"):
                     verdict, ev = "TS-ONLY", evidence or "TypeScript internals; no CLI/RPC surface."
                 elif key in rust:
@@ -483,14 +544,20 @@ def main() -> int:
     out_lines.append("")
     out_lines.append(f"- Upstream test files walked: {total_files}")
     out_lines.append(f"- Upstream cases extracted: {total_cases}")
-    for k in ("REVIEWED", "RUST", "DIFF", "TS-ONLY", "UNVERIFIED"):
+    out_lines.append(f"- REVIEWED: {stats['REVIEWED']}")
+    out_lines.append(f"  - Native Rust verified: {reviewed_layers['rust']}")
+    out_lines.append(f"  - Extension-host / vendored JS only: {reviewed_layers['js_sdk_only']}")
+    for k in ("RUST", "DIFF", "TS-ONLY", "UNVERIFIED"):
         out_lines.append(f"- {k}: {stats[k]}")
     out_lines.append(f"- Auditable unverified list: `{args.unverified}` ({len(unverified)} entries)")
     out_lines.append("")
 
     pathlib.Path(args.out).write_text("\n".join(out_lines) + "\n")
     pathlib.Path(args.unverified).write_text("\n".join(unverified) + ("\n" if unverified else ""))
-    print(f"files={total_files} cases={total_cases} stats={stats} unverified={len(unverified)} missing={len(missing)}")
+    print(
+        f"files={total_files} cases={total_cases} stats={stats} "
+        f"reviewed_layers={reviewed_layers} unverified={len(unverified)} missing={len(missing)}"
+    )
     return 0
 
 

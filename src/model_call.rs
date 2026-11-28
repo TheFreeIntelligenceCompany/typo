@@ -382,7 +382,7 @@ fn hook_post_json(
         match hooks.fetch(
             url,
             headers.clone(),
-            &request.dump(),
+            &crate::unicode::sanitized_dump(&request),
             cancel,
             timeout,
             api == HookApi::Image || timeout.is_some() || hooks.has_signal(),
@@ -487,7 +487,10 @@ pub(crate) fn chat(
     let simple = operation["name"] == "models.streamSimple";
     let anthropic_sdk = model["api"] == "anthropic-messages"
         && connection.stream_host.is_none()
-        && matches!(operation["name"].as_str(), Some("models.stream" | "models.streamSimple"));
+        && matches!(
+            operation["name"].as_str(),
+            Some("models.stream" | "models.streamSimple")
+        );
     let cap = model["maxTokens"].as_u64().unwrap_or(4096).max(1);
     let output_limit = if anthropic_sdk {
         crate::anthropic::apply_sdk_options(&mut connection, model, context, options, simple)
@@ -533,10 +536,7 @@ pub(crate) fn chat(
         } else {
             crate::thinking::clamp(model, level)
         };
-    } else if simple
-        && model["api"] == "anthropic-messages"
-        && connection.stream_host.is_none()
-    {
+    } else if simple && model["api"] == "anthropic-messages" && connection.stream_host.is_none() {
         // The Anthropic simple API explicitly disables thinking when reasoning is omitted.
         connection.thinking = "off";
     }
@@ -597,7 +597,14 @@ pub(crate) fn chat(
     } else {
         result
     };
-    finish_chat_reply(stream, &mut reply, model, connection.thinking, result, aborted);
+    finish_chat_reply(
+        stream,
+        &mut reply,
+        model,
+        connection.thinking,
+        result,
+        aborted,
+    );
     Ok(reply)
 }
 

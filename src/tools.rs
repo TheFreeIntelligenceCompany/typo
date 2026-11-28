@@ -2,8 +2,7 @@ use crate::Error;
 pub(crate) mod strict_schema;
 use json::{JsonValue, object};
 use std::{
-    fs,
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -253,6 +252,7 @@ pub(crate) fn execute_prepared(
             if cancel.aborted() {
                 return Err("Operation aborted".into());
             }
+            let content = crate::unicode::replace_lone(content);
             crate::file_mutation::write_contents(&mut file, &[], content.as_bytes(), regular)?;
             if cancel.aborted() {
                 return Err("Operation aborted".into());

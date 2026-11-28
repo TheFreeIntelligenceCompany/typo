@@ -187,10 +187,19 @@
       "status": "verified",
       "evidence": "tests/reference/azure-openai-base-url.py::preserves_query_params_on_non_azure_proxy_urls",
       "observed": {
+        "connect": "my-proxy.example.com:443",
         "path": "/v1",
         "query": "custom=true%2Fresponses&api-version=v1",
-        "rust_query": "custom=true&api-version=v1",
-        "note": "suite asserts baseURL query preservation; openai SDK folds the appended path into the query, port composes /responses before the query"
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
       }
     },
     {
@@ -200,7 +209,7 @@
       "evidence": "tests/reference/azure-openai-base-url.py::throws_on_invalid_urls",
       "observed": {
         "pi_error": "Invalid Azure OpenAI base URL: not-a-url",
-        "rust_error": "Invalid Azure OpenAI base URL"
+        "rust_error": "Invalid Azure OpenAI base URL: not-a-url"
       }
     },
     {
@@ -290,9 +299,14 @@
     {
       "line": 234,
       "title": "forwards parsed events in order before normalizing the response",
-      "status": "skipped",
+      "status": "verified",
       "evidence": "tests/reference/azure-openai-base-url.py::forwards_provider_stream_events",
-      "reason": "onProviderStreamEvent is an SDK callback; the CLI exposes no equivalent hook for this case"
+      "observed": {
+        "response_ids": [
+          "resp_azure",
+          "resp_hook"
+        ]
+      }
     },
     {
       "line": 266,
@@ -369,6 +383,25 @@
         "connect": "my-resource.openai.azure.com:443",
         "path": "/openai/v1/responses",
         "query": "api-version=preview-2025",
+        "api_key": "present and equal",
+        "user_agent": "pi (darwin 25.6.0; arm64)",
+        "body": {
+          "model": "fixture-deployment",
+          "store": false,
+          "prompt_cache_key_length": 36,
+          "tools": 4,
+          "tools_with_strict": 4,
+          "stream": true
+        }
+      }
+    },
+    {
+      "title": "serializes duplicate and numeric proxy query keys",
+      "evidence": "tests/reference/azure-openai-base-url.py::probe_proxy_query_encoding",
+      "observed": {
+        "connect": "my-proxy.example.com:443",
+        "path": "/v1",
+        "query": "2=early&z=last%2A%20~&route=x&api-version=v1",
         "api_key": "present and equal",
         "user_agent": "pi (darwin 25.6.0; arm64)",
         "body": {

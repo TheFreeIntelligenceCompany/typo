@@ -30,8 +30,8 @@ Case mapping notes (each one is reported per source line):
   tool and the assertion is the same: no serialized tool carries `strict`.
 * The explicit-User-Agent case passes headers per request in the suite; the CLI
   equivalent is the model `headers` block in models.json.
-* `onProviderStreamEvent` is an SDK callback with no CLI surface, so that case
-  is reported as skipped rather than claimed as verified.
+* The public SDK fixture checks awaited raw events before normalization and
+  the effect of mutating the received event on the returned response ID.
 * Http-vs-https: nothing is downgraded here; all cloud cases use https through
   the MITM proxy. The invalid-URL case never reaches the network.
 * Header comparison covers the headers the suite asserts (`User-Agent` and its
@@ -49,6 +49,7 @@ import json
 import os
 import platform
 import re
+import runpy
 import shutil
 import socketserver
 import ssl
@@ -84,9 +85,6 @@ HOSTS = [
 class Mismatch(Exception):
     pass
 
-
-class Skipped(Exception):
-    pass
 
 
 def require(condition, message):
@@ -474,39 +472,19 @@ def url_case(base):
 
     def probe(driver):
         pi, rust = driver.pair(base, base=base)
-        if base == "https://my-proxy.example.com/v1?custom=true":
-            # The pinned suite only asserts that the client keeps `?custom=true`.
-            # openai@7.19.0 builds the wire URL by string concatenation
-            # (`baseURL + "/responses"`), which folds the appended path into the
-            # query (`custom=true%2Fresponses`); the port composes it correctly.
-            # Compare the preserved query parameter rather than that SDK quirk.
-            equal(pi.request["path"], "/v1", "pi proxy path")
-            equal(rust.request["path"], "/v1/responses", "rust proxy path")
-            for side, seen in (("pi", pi), ("rust", rust)):
-                query = seen.request["query"]
-                require("custom=true" in query, f"{side} proxy query lost: {query!r}")
-                require("api-version=v1" in query, f"{side} api-version missing: {query!r}")
-                equal(seen.request["headers"].get("host"), "my-proxy.example.com",
-                      f"{side} proxy host")
-                equal(seen.connects, ["my-proxy.example.com:443"], f"{side} proxy connect")
-            equal(pi.request["headers"].get("api-key"), rust.request["headers"].get("api-key"),
-                  "proxy query api-key")
-            equal(pi.request["body"].get("model"), DEPLOYMENT, "proxy query pi deployment")
-            equal(rust.request["body"].get("model"), DEPLOYMENT, "proxy query rust deployment")
-            driver.compare_bodies("proxy query", pi.request["body"], rust.request["body"])
-            return {
-                "path": pi.request["path"], "query": pi.request["query"],
-                "rust_query": rust.request["query"],
-                "note": "suite asserts baseURL query preservation; openai SDK folds "
-                        "the appended path into the query, port composes /responses "
-                        "before the query",
-            }
-        evidence = driver.compare_transport(base, pi, rust)
+        proxy_query = urlsplit(base).query == "custom=true"
+        evidence = driver.compare_transport(base, pi, rust, api_version=None if proxy_query else "v1")
         host = urlsplit(base).hostname
         for side, seen in (("pi", pi), ("rust", rust)):
             equal(seen.request["headers"].get("host"), host, f"{base} {side} host")
             equal(seen.connects, [f"{host}:443"], f"{base} {side} connect")
-            equal(seen.request["path"], f"{normalized}/responses",
+            if proxy_query:
+                equal(seen.request["query"], "custom=true%2Fresponses&api-version=v1",
+                      f"{base} {side} query")
+                expected_path = urlsplit(base).path
+            else:
+                expected_path = f"{normalized}/responses"
+            equal(seen.request["path"], expected_path,
                   f"{base} {side} path")
         return evidence
     return probe
@@ -559,8 +537,8 @@ def throws_on_invalid_urls(driver):
     equal(rust.assistant.get("stopReason"), "error", "invalid URL rust stopReason")
     pi_message = pi.assistant.get("errorMessage") or ""
     rust_message = rust.assistant.get("errorMessage") or ""
-    require(expected in pi_message, f"pi error message: {pi_message!r}")
-    require(expected in rust_message, f"rust error message: {rust_message!r}")
+    equal(pi_message, expected + ": not-a-url", "official invalid URL error")
+    equal(rust_message, pi_message, "Rust invalid URL error")
     return {"pi_error": pi_message, "rust_error": rust_message}
 
 
@@ -605,9 +583,20 @@ def builds_default_url_from_resource_name(driver):
     return evidence
 
 
+sdk_suite = runpy.run_path(str(Path(__file__).with_name("agent-sdk-suite.py")))
+
+
 def forwards_provider_stream_events(driver):
-    raise Skipped("onProviderStreamEvent is an SDK callback; the CLI exposes no "
-                  "equivalent hook for this case")
+    here = Path(__file__).resolve().parent
+    execute = sdk_suite["execute"]
+    source = (here / "azure-stream-event-fixture.mjs").read_text()
+    observed = []
+    for exe in (driver.pi, driver.rust):
+        rows, _ = execute(Path(exe), source, 45)
+        observed.append(rows)
+    equal(observed[0], observed[1], "Azure SDK stream callback")
+    equal(observed[0], ["resp_azure", "resp_hook"], "response IDs after the awaited callback")
+    return {"response_ids": observed[0]}
 
 
 def uses_pi_user_agent_by_default(driver):
@@ -701,12 +690,23 @@ def probe_custom_api_version(driver):
     return evidence
 
 
+def probe_proxy_query_encoding(driver):
+    base = "https://my-proxy.example.com/v1?z=first&2=early&route=x&z=last%2A+~&api-version=old"
+    pi, rust = driver.pair("proxy query serialization", base=base)
+    evidence = driver.compare_transport("proxy query serialization", pi, rust, api_version=None)
+    equal(pi.request["path"], "/v1", "proxy path with a query")
+    equal(pi.request["query"], "2=early&z=last%2A%20~&route=x&api-version=v1",
+          "proxy query replacement, ordering and escaping")
+    return evidence
+
+
 PROBES = [
     ("deployment map falls back to the catalog model id", probe_deployment_fallback),
     ("deployment map uses the last entry and trims whitespace", probe_deployment_last_entry),
     ("deployment map ignores empty values and malformed entries",
      probe_deployment_empty_entries),
     ("honors a custom AZURE_OPENAI_API_VERSION", probe_custom_api_version),
+    ("serializes duplicate and numeric proxy query keys", probe_proxy_query_encoding),
 ]
 
 
@@ -728,18 +728,17 @@ def main():
         expected_titles = [title for title, _probe in CASES]
         require(titles == expected_titles,
                 f"case table drifted from {SUITE}:\n  source={titles}\n  driver={expected_titles}")
+        upstream = args.upstream.resolve()
+        revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
+        require(revision == PIN, f"unexpected upstream revision: {revision}")
+        subprocess.run(["git", "-C", upstream, "diff", "--quiet", PIN, "--", SUITE], check=True)
+        original = sdk_suite["oracle"](upstream, driver.suite)
+        equal([(case["title"], case["status"]) for case in original],
+              [(title, "passed") for title in expected_titles], "original Vitest cases")
         for line, title in cases:
             probe = dict(CASES)[title]
             try:
                 evidence = probe(driver)
-            except Skipped as exc:
-                results[title] = {
-                    "line": line, "title": title, "status": "skipped",
-                    "evidence": f"tests/reference/azure-openai-base-url.py::{probe.__name__}",
-                    "reason": str(exc),
-                }
-                print(f"[skipped] line {line} {title}: {exc}")
-                continue
             except Mismatch as exc:
                 failures.append(f"line {line} {title}: {exc}")
                 print(f"[failed] line {line} {title}: {exc}")
@@ -769,7 +768,7 @@ def main():
         driver.close()
 
     verified = sum(1 for result in results.values() if result["status"] == "verified")
-    skipped = sum(1 for result in results.values() if result["status"] == "skipped")
+    skipped = sum(1 for result in results.values() if result["status"] == "blocked")
     print(f"summary: {verified} verified, {skipped} skipped, {len(probe_results)} probes, "
           f"{len(failures)} failures")
     if failures:
@@ -783,6 +782,7 @@ def main():
             "pin": PIN,
             "argv": ARGV,
             "command": COMMAND,
+            "oracle": {"passed": len(original), "skipped": 0},
             "cases": [results[title] for _line, title in cases],
             "probes": probe_results,
         }

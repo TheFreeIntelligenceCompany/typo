@@ -1846,7 +1846,7 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
         const operation = {id,name,sdkProvider,args:[model,context,settings]};
         if (hooks) operation.hooks = hooks;
         const message = JSON.stringify({requestId,modelOperation:operation});
-        modelOperations.set(id,{name,resolve,reject,cleanup,onEvent,requestId,callbacks,api:model?.api});
+        modelOperations.set(id,{name,model,resolve,reject,cleanup,onEvent,requestId,callbacks,api:model?.api});
         signal?.addEventListener("abort",abort,{once:true});
         write(message+"\n");
     });
@@ -1951,8 +1951,8 @@ async function runModelHook(request) {
                 return {defined:true,value:null};
             }
             if (request.hook === "onProviderStreamEvent") {
-                await operation.callbacks.onProviderStreamEvent?.(request.data,request.model);
-                return {defined:true,value:null};
+                await operation.callbacks.onProviderStreamEvent?.(request.data,operation.model);
+                return request.data;
             }
             throw Error(`Unknown model operation hook ${request.hook}`);
         });

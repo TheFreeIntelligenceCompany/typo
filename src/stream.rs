@@ -623,7 +623,7 @@ pub fn read(
             let mut document = value.to_owned();
             document.push('\n');
             input.read_to_string(&mut document)?;
-            let body = json::parse(&document)?;
+            let mut body = json::parse(&document)?;
             if !body["error"].is_null() {
                 return Err(body["error"]["message"]
                     .as_str()
@@ -635,7 +635,7 @@ pub fn read(
                 start.publish(None, events)?;
             }
             if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
-                hook.on_stream_event(&body, model, &events.cancel)
+                hook.on_stream_event(&mut body, model, &events.cancel)
                     .map_err(crate::model_call::hook_error)?;
             }
             let result = stream.google.event(&body, model, events);
@@ -714,7 +714,7 @@ pub fn read(
                     start.publish(None, events)?;
                 }
                 if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
-                    hook.on_stream_event(&packet, model, &events.cancel)
+                    hook.on_stream_event(&mut packet, model, &events.cancel)
                         .map_err(crate::model_call::hook_error)?;
                 }
                 if let Some(observer) = observer {

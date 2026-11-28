@@ -27,15 +27,9 @@ pub fn endpoint(config: Option<&str>, env: &Value) -> Result<String, Error> {
     let base = if let Some(base) = setting("AZURE_OPENAI_BASE_URL", env) {
         base
     } else if let Some(resource) = setting("AZURE_OPENAI_RESOURCE_NAME", env) {
-        if !resource
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return Err("Invalid Azure OpenAI resource name".into());
-        }
         format!("https://{resource}.openai.azure.com/openai/v1")
     } else {
-        config.filter(|s| !s.is_empty()).ok_or("Azure OpenAI base URL is required. Set AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME.")?.to_owned()
+        config.filter(|s| !s.is_empty()).ok_or("Azure OpenAI base URL is required. Set AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME, or pass azureBaseUrl, azureResourceName, or model.baseUrl.")?.to_owned()
     };
     response_url(
         &base,
@@ -46,25 +40,9 @@ pub fn endpoint(config: Option<&str>, env: &Value) -> Result<String, Error> {
 }
 
 fn response_url(base: &str, version: &str) -> Result<String, Error> {
-    use std::fmt::Write;
-    let base = base.trim().split('#').next().unwrap_or("");
-    let (location, query) = base.split_once('?').unwrap_or((base, ""));
-    let (scheme, rest) = location
-        .split_once("://")
-        .ok_or("Invalid Azure OpenAI base URL")?;
-    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if !matches!(scheme, "https" | "http")
-        || authority.is_empty()
-        || authority.contains(['@', '\\'])
-        || location.chars().any(char::is_whitespace)
-    {
-        return Err("Invalid Azure OpenAI base URL".into());
-    }
-    let host = authority
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let invalid = || format!("Invalid Azure OpenAI base URL: {base}");
+    let mut url = url::Url::parse(base.trim().trim_end_matches('/')).map_err(|_| invalid())?;
+    let host = url.host_str().ok_or_else(invalid)?;
     let azure = [
         ".openai.azure.com",
         ".cognitiveservices.azure.com",
@@ -72,34 +50,46 @@ fn response_url(base: &str, version: &str) -> Result<String, Error> {
     ]
     .iter()
     .any(|suffix| host.ends_with(suffix));
-    let path = path.trim_end_matches('/');
-    let normalize = azure && matches!(path, "" | "openai" | "openai/v1/responses");
-    let mut url = format!("{scheme}://{authority}");
-    if normalize {
-        url.push_str("/openai/v1");
-    } else if !path.is_empty() {
-        url.push('/');
-        url.push_str(path);
+    if azure
+        && matches!(
+            url.path().trim_end_matches('/'),
+            "" | "/openai" | "/openai/v1/responses"
+        )
+    {
+        url.set_path("/openai/v1");
+        url.set_query(None);
     }
-    url.push_str("/responses?");
-    if !normalize {
-        for pair in query
-            .split('&')
-            .filter(|p| !p.is_empty() && p.split('=').next() != Some("api-version"))
-        {
-            url.push_str(pair);
-            url.push('&');
-        }
-    }
-    url.push_str("api-version=");
-    for b in version.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-            url.push(char::from(b));
+
+    // The pinned SDK appends the resource to the normalized base string before
+    // parsing its query. On a proxy base with a query the suffix is query data.
+    let mut url = url::Url::parse(&format!("{}/responses", url.as_str().trim_end_matches('/')))?;
+    let mut params = Vec::<(String, String)>::new();
+    for (key, value) in url
+        .query_pairs()
+        .chain(std::iter::once(("api-version".into(), version.into())))
+    {
+        if let Some((_, previous)) = params.iter_mut().find(|(name, _)| name == &key) {
+            *previous = value.into_owned();
         } else {
-            write!(url, "%{b:02X}")?;
+            params.push((key.into_owned(), value.into_owned()));
         }
     }
-    Ok(url)
+    // The SDK spreads URLSearchParams into a JS object before serializing.
+    // Array-index keys enumerate first, followed by other keys in input order.
+    params.sort_by_key(|(key, _)| {
+        key.parse::<u32>()
+            .ok()
+            .filter(|index| key == &index.to_string())
+            .unwrap_or(u32::MAX)
+    });
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(params)
+        .finish()
+        .replace('+', "%20")
+        .replace('*', "%2A")
+        .replace("%7E", "~");
+    url.set_query(Some(&query));
+    Ok(url.into())
 }
 
 #[cfg(test)]
@@ -119,7 +109,7 @@ mod tests {
                 "preview 2"
             )
             .unwrap(),
-            "https://proxy.invalid/gateway/responses?route=x&api-version=preview%202"
+            "https://proxy.invalid/gateway/?route=x&api-version=preview%202"
         );
         // Loopback fixture bases keep the /responses suffix and version query.
         assert_eq!(

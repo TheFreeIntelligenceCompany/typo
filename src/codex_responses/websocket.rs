@@ -595,11 +595,11 @@ pub(crate) fn complete(
                         }
                     })
                     .map_err(Failure::Transport)?;
-                let event = json::parse(&text).map_err(|err| {
+                let mut event = json::parse(&text).map_err(|err| {
                     Failure::Provider(format!("Invalid Codex WebSocket JSON: {err}").into())
                 })?;
                 if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
-                    hook.on_stream_event(&event, model, &sink.cancel)
+                    hook.on_stream_event(&mut event, model, &sink.cancel)
                         .map_err(|error| Failure::Provider(crate::model_call::hook_error(error)))?;
                 }
                 if let Some(observer) = observer {

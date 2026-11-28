@@ -9,7 +9,7 @@
 # so a moved upstream checkout fails instead of silently vendoring new code.
 set -eu
 
-upstream=${1:-/tmp/pi-v100-tag-current}
+upstream=$(CDPATH= cd -- "${1:-/tmp/pi-v100-tag-current}" && pwd)
 esbuild=${ESBUILD:-"$upstream/node_modules/.bin/esbuild"}
 output=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/vendor/pi-ai/assistant-message-frame.mjs
 
@@ -51,14 +51,14 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-"$esbuild" "$upstream/packages/ai/src/utils/assistant-message-frame.ts" \
+(cd "$upstream" && "$esbuild" packages/ai/src/utils/assistant-message-frame.ts \
     --bundle \
     --format=iife \
     --global-name=__PI_ASSISTANT_MESSAGE_FRAMES__ \
     --platform=node \
     --target=node24 \
     --legal-comments=none \
-    --outfile="$tmp/bundle.mjs"
+    --outfile="$tmp/bundle.mjs")
 
 {
     cat <<'EOF'

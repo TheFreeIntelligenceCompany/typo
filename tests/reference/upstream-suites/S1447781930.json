@@ -45,7 +45,7 @@
     ],
     "throws": 6,
     "helper": "vendor/pi-ai/assistant-message-frame.mjs",
-    "helper_sha256": "95bc075d952d2a38aa30225e443f1cb5009120a7063eb10918012b4286a4a183",
+    "helper_sha256": "6cfde2d902c9d9d67cf738b262890e3553677c7b982887a13e5d6811078168d1",
     "manifest_entry": {
       "name": "assistantMessageFrames",
       "files": [

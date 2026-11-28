@@ -1514,7 +1514,25 @@ mod tests {
     }
 
     fn pty_terminal_output(mode: Mode, output: &str) -> (Terminal, File) {
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open pty");
+        // A child started by a parallel test must not keep the PTY master open.
+        // Darwin supports O_CLOEXEC here but rustix does not name that bit on Darwin.
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+        let cloexec = OpenptFlags::from_bits_retain(rustix::fs::OFlags::CLOEXEC.bits() as _);
+        let master = openpt(flags | cloexec)
+            .or_else(|error| {
+                if error != rustix::io::Errno::INVAL {
+                    return Err(error);
+                }
+                let fd = openpt(flags)?;
+                rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
+                Ok(fd)
+            })
+            .expect("open pty");
+        assert!(
+            rustix::io::fcntl_getfd(&master)
+                .unwrap()
+                .contains(rustix::io::FdFlags::CLOEXEC)
+        );
         grantpt(&master).expect("grant pty");
         unlockpt(&master).expect("unlock pty");
         let name = ptsname(&master, Vec::new()).expect("pty name");

@@ -933,6 +933,7 @@ export default exports_value;
         ["@earendil-works/pi-coding-agent", `
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
+            export const VERSION = "1.0.0";
             export const CONFIG_DIR_NAME = ".pi";
             export const getAgentDir = () => ${JSON.stringify(request.agentDir)};
             export class DynamicBorder {

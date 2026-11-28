@@ -2,6 +2,19 @@
 use std::process::Command;
 
 #[test]
+fn interactive_debug_stays_local_and_preserves_the_draft() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/interactive-debug.py"),
+            env!("CARGO_BIN_EXE_pi-port"),
+            "--check-write-error",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn mcp_sign_in_accepts_loopback_and_pasted_redirects_in_the_terminal() {
     let status = Command::new("python3")
         .args([

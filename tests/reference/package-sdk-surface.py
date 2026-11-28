@@ -292,6 +292,7 @@ export default function (pi) {
         typeof tui.Editor, typeof tui.Text],
     });
     record("coding", {
+      version: coding.VERSION,
       configDir: coding.CONFIG_DIR_NAME,
       agentDir: coding.getAgentDir() === process.env.PI_CODING_AGENT_DIR,
       legacyAgentDir: legacyCoding.getAgentDir() === process.env.PI_CODING_AGENT_DIR,

@@ -28,3 +28,16 @@ The [single-follow-up probe](../tests/reference/preprompt-compaction-followup.py
 The [Unicode provider comparison](../tests/reference/unicode-surrogate-suite.py) covers tool results passed to model SDKs. The separate [saved-session RPC comparison](../tests/reference/session-surrogate-replay.py) reproduces a remaining difference. Pi replays a user message containing a lone surrogate and an opaque extension object with three distinct keys. Rust drops both entries during load, leaving the next message pointing to a missing parent. Preserve the original JS strings during session loading, branching and extension access, and check the normalized text at the provider boundary.
 
 The terminal input checks also exercised an extension consuming just the low surrogate of a typed emoji. Pi passes the remaining lone surrogate to the prompt input hook. The Rust editor currently supplies U+FFFD in that case. Preserve the original code unit through the editor and extension boundary alongside the saved-session string work.
+
+## Interactive dogfood regressions from fe958d3
+
+The macOS report used the Rust binary at `fe958d3`. Direct comparisons below use the official Pi 1.0.0 executable and an isolated agent directory.
+
+| Area | Evidence and remaining work |
+| --- | --- |
+| Turn input | Reproduce Esc and Ctrl+C during a delayed response in regular and fullscreen mode. Check visible input, steering, follow-up, dequeue, tool cancellation and the number of subsequent provider requests. Shell-command and RPC cancellation have separate input paths. |
+| Default footer | Compare the displayed working directory, model, context use and cost before and after a fixture turn. Include zero usage, resizing and an extension replacing or restoring the footer. |
+| Debug command | [Interactive debug comparison](../tests/reference/interactive-debug.py) exercises the command and two encodings of Ctrl+Shift+D. Both binaries preserve the draft and write terminal rows with cell widths and session messages to `pi-debug.log`. The Rust check also exercises recovery from an unwritable log. Differences in the underlying rendered UI, including the default footer, remain visible in the log. |
+| Settings | Compare the full list, option values, persistence and effect on the next render. The report found eleven entries and identified missing theme, display mode and trust controls. |
+| Example extensions | A direct RPC load of the fourteen examples named in the report’s table reproduced fourteen missing-export errors at `5bb55f9`. All fourteen reached `get_state` in official Pi. Restoring the SDK’s `VERSION` export lets `custom-header.ts` render its mascot and restore the built-in header in both terminal modes. Thirteen other imports still failed on the subsequent run. Exercise their registered commands, tools or renderers after restoring the imports. Failures caused by missing third-party dependencies or fixture files were excluded from this count. |
+| Managed search tools | Run with isolated PATH and agent bin directories. Compare discovery and installation of `rg` and `fd`, cached binaries, offline behavior and a real search after installation. |

@@ -7519,10 +7519,11 @@ fn startup_extension_applies_a_preset_before_the_first_rpc_prompt() {
             command_test_node(dir);
             fs::write(dir.join("models.json"), r#"{"providers":{"local":{"baseUrl":"https://local.invalid/v1","api":"openai-completions","apiKey":"fixture","models":[{"id":"initial","reasoning":false},{"id":"focused","reasoning":true}]}}}"#).unwrap();
             fs::write(dir.join("preset.mjs"), r#"
-import {CONFIG_DIR_NAME,getAgentDir,DynamicBorder} from "@earendil-works/pi-coding-agent";
+import {VERSION,CONFIG_DIR_NAME,getAgentDir,DynamicBorder} from "@earendil-works/pi-coding-agent";
 import {existsSync} from "node:fs";
 export default pi => {
     pi.on("session_start", async (_,ctx) => {
+        if (VERSION !== "1.0.0") throw Error("wrong Pi SDK version");
         if (CONFIG_DIR_NAME !== ".pi" || !existsSync(getAgentDir() + "/models.json")) throw Error("wrong config");
         if (new DynamicBorder(text => text).render(3).join("") !== "───") throw Error("wrong border");
         if (await pi.setModel(ctx.modelRegistry.find("local","focused"))) {

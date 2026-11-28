@@ -127,6 +127,16 @@ impl Client {
     fn until(&self, key: &str, value: &str) -> Value {
         self.until_before(key, value, Instant::now() + FIXTURE_WAIT)
     }
+    /// Read frames until `done` accepts everything collected so far. Callers keep
+    /// unrelated frames instead of skipping them the way `until` does.
+    #[track_caller]
+    fn gather(&self, deadline: Instant, mut done: impl FnMut(&[Value]) -> bool) -> Vec<Value> {
+        let mut frames = Vec::new();
+        while !done(&frames) {
+            frames.push(self.read_before(deadline, "queued RPC frames"));
+        }
+        frames
+    }
     #[track_caller]
     fn cmd(&mut self, kind: &str) -> Value {
         self.send(object! {"type":kind,id:"query"});
@@ -3932,6 +3942,421 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"summary text"},"finish_r
     assert!(request.contains("summary text"), "{request}");
     assert!(request.contains("kept request"), "{request}");
     assert!(!request.contains("old request"), "{request}");
+}
+
+#[test]
+fn rpc_prompt_runs_while_extension_navigation_holds_branch_summary() {
+    let mut c = Client::configured(
+        "navigation-prompt",
+        r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    while [ ! -f finish-summary ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"FIXTURE-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}'
+else
+    cp request prompt-request
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}'
+fi"#,
+        |dir| {
+            command_test_node(dir);
+            fs::write(
+                dir.join("extensions/jump.ts"),
+                r#"export default pi => {
+ pi.registerCommand("jump", {handler: async (args, ctx) => {
+   try {
+     const result = await ctx.navigateTree(args, {summarize: true});
+     ctx.ui.notify("JUMP " + JSON.stringify(result), "info");
+   } catch (error) {
+     ctx.ui.notify("JUMP-ERROR " + error.message, "error");
+   }
+ }});
+};"#,
+            )
+            .unwrap();
+            fs::write(
+                dir.join("history.jsonl"),
+                r#"{"type":"session","version":3,"id":"history"}
+{"type":"message","id":"u1","message":{"role":"user","content":"first branch"}}
+{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","content":"first reply"}}
+{"type":"message","id":"u2","parentId":"a1","message":{"role":"user","content":"abandoned branch work"}}
+{"type":"message","id":"a2","parentId":"u2","message":{"role":"assistant","content":"abandoned reply"}}
+"#,
+            )
+            .unwrap();
+        },
+    );
+    c.send(object! {"type":"switch_session","sessionPath":"history.jsonl","id":"switch"});
+    assert_eq!(c.until("id", "switch")["success"], true);
+    c.send(object! {"type":"prompt","message":"/jump u1","id":"jump"});
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while !c.dir.join("summary-request").exists() {
+        assert!(Instant::now() < deadline, "summary request did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    c.send(object! {"type":"prompt","message":"while-summarising","id":"prompt"});
+    let response = c.until_before("id", "prompt", Instant::now() + RESPONSIVE_WAIT);
+    assert_eq!(response["success"], true, "{response}");
+    let summary = fs::read_to_string(c.dir.join("summary-request")).unwrap();
+    assert!(!summary.contains("while-summarising"), "{summary}");
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while !c.dir.join("prompt-request").exists() {
+        assert!(Instant::now() < deadline, "prompt request did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let prompt = fs::read_to_string(c.dir.join("prompt-request")).unwrap();
+    assert!(prompt.contains("while-summarising"), "{prompt}");
+    fs::write(c.dir.join("finish-summary"), "").unwrap();
+    let note = c.until("method", "notify");
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("JUMP {\"cancelled\":false}"),
+        "{note}"
+    );
+    let state = c.cmd("get_state");
+    assert_eq!(state["data"]["isCompacting"], false);
+    assert_eq!(state["data"]["isStreaming"], false);
+    assert_eq!(state["data"]["messageCount"], 1);
+    let entries: Vec<_> = c.cmd("get_entries")["data"]["entries"]
+        .members()
+        .cloned()
+        .collect();
+    let at = entries
+        .iter()
+        .position(|entry| entry["type"] == "branch_summary")
+        .expect("saved branch summary");
+    assert_eq!(entries[at]["fromId"], entries[at - 1]["id"]);
+    assert_eq!(entries[at - 1]["message"]["role"], "assistant");
+    assert!(entries[..at].iter().any(|entry| {
+        entry["message"]["role"] == "user" && entry.dump().contains("while-summarising")
+    }));
+    let messages = c.cmd("get_messages")["data"]["messages"].dump();
+    assert!(messages.contains("FIXTURE-SUMMARY"), "{messages}");
+}
+
+const HELD_NAVIGATION_SCRIPT: &str = r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    while [ ! -f finish-summary ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"FIXTURE-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}'
+else
+    cp request prompt-request
+    while [ ! -f finish-prompt ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}'
+fi"#;
+const NAVIGATION_EXTENSION: &str = r#"export default pi => {
+ pi.registerCommand("jump", {handler: async (args, ctx) => {
+   try {
+     const result = await ctx.navigateTree(args, {summarize: true});
+     ctx.ui.notify("JUMP " + JSON.stringify(result), "info");
+   } catch (error) {
+     ctx.ui.notify("JUMP-ERROR " + error.message, "error");
+   }
+ }});
+};"#;
+const NAVIGATION_HISTORY: &str = r#"{"type":"session","version":3,"id":"history"}
+{"type":"message","id":"u1","message":{"role":"user","content":"first branch"}}
+{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","content":"first reply"}}
+{"type":"message","id":"u2","parentId":"a1","message":{"role":"user","content":"abandoned branch work"}}
+{"type":"message","id":"a2","parentId":"u2","message":{"role":"assistant","content":"abandoned reply"}}
+"#;
+
+fn held_navigation_client(label: &str, script: &str) -> Client {
+    Client::configured(label, script, |dir| {
+        command_test_node(dir);
+        fs::write(dir.join("extensions/jump.ts"), NAVIGATION_EXTENSION).unwrap();
+        fs::write(dir.join("history.jsonl"), NAVIGATION_HISTORY).unwrap();
+    })
+}
+
+fn switch_to_navigation_history(c: &mut Client) {
+    c.send(object! {"type":"switch_session","sessionPath":"history.jsonl","id":"switch"});
+    assert_eq!(c.until("id", "switch")["success"], true);
+}
+
+fn wait_for_file(dir: &std::path::Path, name: &str) {
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while !dir.join(name).exists() {
+        assert!(Instant::now() < deadline, "{name} did not appear");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn entries(client: &mut Client) -> Vec<Value> {
+    client.cmd("get_entries")["data"]["entries"]
+        .members()
+        .cloned()
+        .collect()
+}
+
+/// The summary can finish while the prompt navigation accepted is still
+/// streaming. It must become the durable branch immediately, and the later
+/// assistant reply must attach to it.
+#[test]
+fn rpc_branch_summary_finishes_before_the_prompt_it_accepted() {
+    let mut c = held_navigation_client("summary-first", HELD_NAVIGATION_SCRIPT);
+    switch_to_navigation_history(&mut c);
+    c.send(object! {"type":"prompt","message":"/jump u1","id":"jump"});
+    wait_for_file(&c.dir, "summary-request");
+    c.send(object! {"type":"prompt","message":"while-summarising","id":"prompt"});
+    let response = c.until_before("id", "prompt", Instant::now() + RESPONSIVE_WAIT);
+    assert_eq!(response["success"], true, "{response}");
+    wait_for_file(&c.dir, "prompt-request");
+    fs::write(c.dir.join("finish-summary"), "").unwrap();
+    let note = c.until("method", "notify");
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("JUMP {\"cancelled\":false}"),
+        "{note}"
+    );
+    // The summary committed, but the prompt it accepted still owns the turn.
+    let state = c.cmd("get_state");
+    assert_eq!(state["data"]["isCompacting"], false, "{state}");
+    assert_eq!(state["data"]["isStreaming"], true, "{state}");
+    assert_eq!(state["data"]["messageCount"], 1, "{state}");
+    let messages = c.cmd("get_messages")["data"]["messages"].clone();
+    assert_eq!(messages.len(), 1, "{messages}");
+    assert_eq!(messages[0]["role"], "branchSummary", "{messages}");
+    let before = entries(&mut c);
+    let at = before
+        .iter()
+        .position(|entry| entry["type"] == "branch_summary")
+        .expect("saved branch summary");
+    assert!(before[at]["parentId"].is_null(), "{}", before[at]);
+    let user = before
+        .iter()
+        .position(|entry| {
+            entry["message"]["role"] == "user" && entry.dump().contains("while-summarising")
+        })
+        .expect("held prompt on the abandoned branch");
+    assert_eq!(before[at]["fromId"], before[user]["id"], "{}", before[at]);
+    assert_eq!(user + 1, at, "summary must be appended at the abandoned leaf");
+    fs::write(c.dir.join("finish-prompt"), "").unwrap();
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    let state = loop {
+        let state = c.cmd("get_state");
+        if state["data"]["isStreaming"] == false && state["data"]["isCompacting"] == false {
+            break state;
+        }
+        assert!(Instant::now() < deadline, "navigation never settled: {state}");
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(state["data"]["messageCount"], 2, "{state}");
+    let after = entries(&mut c);
+    let at = after
+        .iter()
+        .position(|entry| entry["type"] == "branch_summary")
+        .expect("saved branch summary");
+    let reply = after
+        .iter()
+        .position(|entry| {
+            entry["message"]["role"] == "assistant" && entry["parentId"] == after[at]["id"]
+        })
+        .expect("assistant reply on the summary branch");
+    assert_eq!(reply, at + 1, "{}", after[at].dump());
+    let messages = c.cmd("get_messages")["data"]["messages"].clone();
+    let roles: Vec<_> = messages
+        .members()
+        .map(|message| message["role"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(roles, ["branchSummary", "assistant"], "{messages}");
+    assert!(messages.dump().contains("answer"), "{messages}");
+}
+
+/// Aborting while the summary and the accepted prompt are both held cancels
+/// both without appending a summary or leaking a second response.
+#[test]
+fn rpc_abort_cancels_the_held_summary_and_the_prompt_it_accepted() {
+    let mut c = held_navigation_client("summary-abort", HELD_NAVIGATION_SCRIPT);
+    switch_to_navigation_history(&mut c);
+    c.send(object! {"type":"prompt","message":"/jump u1","id":"jump"});
+    wait_for_file(&c.dir, "summary-request");
+    c.send(object! {"type":"prompt","message":"while-summarising","id":"prompt"});
+    let response = c.until_before("id", "prompt", Instant::now() + RESPONSIVE_WAIT);
+    assert_eq!(response["success"], true, "{response}");
+    wait_for_file(&c.dir, "prompt-request");
+    c.send(object! {"type":"abort","id":"abort"});
+    let frames = c.gather(Instant::now() + FIXTURE_WAIT, |frames| {
+        frames.iter().any(|frame| frame["id"] == "abort")
+            && frames.iter().any(|frame| frame["method"] == "notify")
+    });
+    let reply = frames
+        .iter()
+        .find(|frame| frame["id"] == "abort")
+        .expect("abort response");
+    assert_eq!(reply["success"], true, "{reply}");
+    let note = frames
+        .iter()
+        .find(|frame| frame["method"] == "notify")
+        .expect("navigation notification");
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("JUMP {\"cancelled\":true}"),
+        "{note}"
+    );
+    let state = c.cmd("get_state");
+    assert_eq!(state["data"]["isCompacting"], false, "{state}");
+    assert_eq!(state["data"]["isStreaming"], false, "{state}");
+    let after = entries(&mut c);
+    assert!(
+        !after.iter().any(|entry| entry["type"] == "branch_summary"),
+        "aborted navigation saved a summary"
+    );
+    let messages = c.cmd("get_messages")["data"]["messages"].dump();
+    assert!(!messages.contains("FIXTURE-SUMMARY"), "{messages}");
+}
+
+/// Aborting after the summary committed stops the held prompt but keeps the
+/// durable summary and attaches the aborted assistant reply to it.
+#[test]
+fn rpc_abort_after_the_summary_committed_keeps_the_summary() {
+    let mut c = held_navigation_client("summary-abort-after", HELD_NAVIGATION_SCRIPT);
+    switch_to_navigation_history(&mut c);
+    c.send(object! {"type":"prompt","message":"/jump u1","id":"jump"});
+    wait_for_file(&c.dir, "summary-request");
+    c.send(object! {"type":"prompt","message":"while-summarising","id":"prompt"});
+    let response = c.until_before("id", "prompt", Instant::now() + RESPONSIVE_WAIT);
+    assert_eq!(response["success"], true, "{response}");
+    wait_for_file(&c.dir, "prompt-request");
+    fs::write(c.dir.join("finish-summary"), "").unwrap();
+    let note = c.until("method", "notify");
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("JUMP {\"cancelled\":false}"),
+        "{note}"
+    );
+    c.send(object! {"type":"abort","id":"abort"});
+    let reply = c.until("id", "abort");
+    assert_eq!(reply["success"], true, "{reply}");
+    let state = c.cmd("get_state");
+    assert_eq!(state["data"]["isCompacting"], false, "{state}");
+    assert_eq!(state["data"]["isStreaming"], false, "{state}");
+    assert_eq!(state["data"]["messageCount"], 2, "{state}");
+    let after = entries(&mut c);
+    let at = after
+        .iter()
+        .position(|entry| entry["type"] == "branch_summary")
+        .expect("saved branch summary");
+    let reply = after
+        .iter()
+        .position(|entry| {
+            entry["message"]["role"] == "assistant" && entry["parentId"] == after[at]["id"]
+        })
+        .expect("aborted assistant attached to the summary");
+    assert_eq!(reply, at + 1, "{}", after[at].dump());
+    let messages = c.cmd("get_messages")["data"]["messages"].clone();
+    let roles: Vec<_> = messages
+        .members()
+        .map(|message| message["role"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(roles, ["branchSummary", "assistant"], "{messages}");
+}
+
+/// Two prompts issued while the summary is held must each receive exactly one
+/// response: the first is accepted, the second is rejected because the first is
+/// already streaming.
+#[test]
+fn rpc_two_prompts_during_navigation_each_answer_once() {
+    let mut c = held_navigation_client(
+        "summary-two-prompts",
+        r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    while [ ! -f finish-summary ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"FIXTURE-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}'
+else
+    cp request "$(mktemp prompt-request-XXXXXX)"
+    while [ ! -f finish-prompt ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}'
+fi"#,
+    );
+    switch_to_navigation_history(&mut c);
+    c.send(object! {"type":"prompt","message":"/jump u1","id":"jump"});
+    wait_for_file(&c.dir, "summary-request");
+    c.send(object! {"type":"prompt","message":"one","id":"p1"});
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while fs::read_dir(&c.dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .all(|entry| {
+            !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("prompt-request-")
+        })
+    {
+        assert!(Instant::now() < deadline, "the first prompt never started");
+        thread::sleep(Duration::from_millis(10));
+    }
+    c.send(object! {"type":"prompt","message":"two","id":"p2"});
+    let frames = c.gather(Instant::now() + FIXTURE_WAIT, |frames| {
+        ["p1", "p2"]
+            .iter()
+            .all(|id| frames.iter().any(|frame| frame["id"] == *id))
+    });
+    for id in ["p1", "p2"] {
+        let replies: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame["id"] == id && frame["type"] == "response")
+            .collect();
+        assert_eq!(replies.len(), 1, "{id}: {frames:?}");
+    }
+    let accepted = frames.iter().find(|frame| frame["id"] == "p1").unwrap();
+    assert_eq!(accepted["success"], true, "{accepted}");
+    let rejected = frames.iter().find(|frame| frame["id"] == "p2").unwrap();
+    assert_eq!(rejected["success"], false, "{rejected}");
+    assert!(rejected["error"].is_string(), "{rejected}");
+    fs::write(c.dir.join("finish-summary"), "").unwrap();
+    let note = c.until("method", "notify");
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("JUMP {\"cancelled\":false}"),
+        "{note}"
+    );
+    let state = c.cmd("get_state");
+    assert_eq!(state["data"]["isCompacting"], false, "{state}");
+    assert_eq!(state["data"]["isStreaming"], true, "{state}");
+    assert_eq!(state["data"]["messageCount"], 1, "{state}");
+    fs::write(c.dir.join("finish-prompt"), "").unwrap();
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    loop {
+        let state = c.cmd("get_state");
+        if state["data"]["isStreaming"] == false && state["data"]["isCompacting"] == false {
+            break;
+        }
+        assert!(Instant::now() < deadline, "navigation never settled: {state}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let after = entries(&mut c);
+    let at = after
+        .iter()
+        .position(|entry| entry["type"] == "branch_summary")
+        .expect("saved branch summary");
+    assert!(after[at]["parentId"].is_null(), "{}", after[at]);
+    assert!(
+        after[at + 1..]
+            .iter()
+            .any(|entry| entry["message"]["role"] == "assistant"),
+        "no reply attached after the summary"
+    );
+    let messages = c.cmd("get_messages")["data"]["messages"].clone();
+    assert_eq!(messages[0]["role"], "branchSummary", "{messages}");
+    assert!(
+        messages
+            .members()
+            .skip(1)
+            .all(|message| message["role"] == "assistant"),
+        "{messages}"
+    );
 }
 
 #[test]

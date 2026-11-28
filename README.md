@@ -1,6 +1,6 @@
 # Typo
 
-**Typo** is a fast, lightweight, standalone Rust coding-agent harness owned by `dennisonbertram` (MIT licensed).
+**Typo** is a fast, lightweight, standalone Rust coding-agent harness (MIT licensed).
 
 > **Origin & Attribution:** Typo started as an independent Rust port of [Pi 1.0.0](https://github.com/earendil-works/pi/tree/v1.0.0) by Mario Zechner and the Pi contributors — in our view, the best harness design in the TypeScript ecosystem. We used Pi's battle-tested session format, provider adapters, RPC protocol, and compatibility surface as the v1 foundation for a new Rust harness built for speed, portability, and massive concurrency. See [LICENSE](LICENSE) and upstream notices under `vendor/`, `assets/`, and `tests/reference/LICENSE`.
 

@@ -796,17 +796,6 @@ packages/coding-agent/test/resolve-config-value.test.ts:84 :: does not cache env
 packages/coding-agent/test/resolve-config-value.test.ts:95 :: uncached resolution executes a command on every call
 packages/coding-agent/test/resolve-config-value.test.ts:105 :: uses stdin when the configured Windows shell requires it
 packages/coding-agent/test/resource-loader-theme.test.ts:76 :: returns to automatic detection after an explicit setting is removed
-packages/coding-agent/test/resource-loader.test.ts:34 :: should initialize with empty results before reload
-packages/coding-agent/test/resource-loader.test.ts:87 :: should fail when an extension package manifest cannot be parsed
-packages/coding-agent/test/resource-loader.test.ts:459 :: should ignore context file candidates that are directories
-packages/coding-agent/test/resource-loader.test.ts:745 :: should keep package metadata for skills, prompts, and themes
-packages/coding-agent/test/resource-loader.test.ts:891 :: should apply skillsOverride
-packages/coding-agent/test/resource-loader.test.ts:915 :: should apply systemPromptOverride
-packages/coding-agent/test/resource-loader.test.ts:1041 :: should leave out replaceable extensions whose names another extension registers
-packages/coding-agent/test/resource-loader.test.ts:1091 :: should skip built-in extensions disabled in settings
-packages/coding-agent/test/resource-loader.test.ts:1113 :: should load built-in extensions after file extensions with and without trust resolution
-packages/coding-agent/test/resource-loader.test.ts:1133 :: should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>
-packages/coding-agent/test/resource-loader.test.ts:1154 :: should apply project built-in extension overrides after trust resolves
 packages/coding-agent/test/restore-sandbox-env.test.ts:12 :: does nothing when not running under bun
 packages/coding-agent/test/restore-sandbox-env.test.ts:28 :: does nothing when process.env already has entries
 packages/coding-agent/test/restore-sandbox-env.test.ts:46 :: restores environment from /proc/self/environ when bun env is empty

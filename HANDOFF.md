@@ -2,6 +2,14 @@
 
 The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mario Zechner and the Pi contributors. The reference is the upstream [Pi 1.0.0 tag](https://github.com/earendil-works/pi/tree/v1.0.0). Match observable behavior across the CLI, protocols, provider adapters, and JavaScript/TypeScript compatibility surface. Measure performance using the same inputs in release builds. Use upstream tests to guide the port and verify the Rust executable against the reference.
 
+## November 28 extension startup, Azure and llama.cpp
+
+**2,647 of 5,044 pinned source cases are verified, with 2,397 open.** The Azure Responses suite passed all 17 original Vitest cases and all 17 Rust comparisons. One case already had ledger credit. The wire comparison uses a loopback proxy with fixture credentials. It checks URL and query construction, default and custom headers, the deployment mapping, cache keys, tool schema and response storage. Its SDK fixture checks that a callback can mutate an event before normalization. All five supplemental wire probes also passed. [Azure suite evidence](tests/reference/upstream-suites/Se9c43f35c5.json)
+
+All 15 original llama.cpp classifier cases passed through both hosts on a local classifier server fixture. Additional comparisons cover cache separation, public helper signatures, label probabilities, confidence scores and question rendering. [Classifier evidence](tests/reference/upstream-suites/DF106.json)
+
+The external agent's explicit extension-path fix matched official Pi in all 77 startup and reload comparisons on `9f8fa49`. Missing explicit extensions stopped startup before the first provider request in print, JSON, RPC and interactive modes. Missing settings-sourced paths stayed silent. The deletion-and-reload checks matched in regular and fullscreen terminals. [Extension startup comparison](tests/reference/extension-missing.py)
+
 ## November 28 cancellation, terminal and clipboard verification
 
 At `baaa442` the ledger covers **2,611 of 5,044** pinned source cases. **2,433** remain open. The abort suite adds 39 ledger cases and exercises two additional conditional Codex registrations. All 41 passed against the official and Rust SDK hosts over local protocol fixtures. Immediate aborts made no model request. The 25 separately tracked Codex stream cases passed again on this revision. [Case ledger](docs/upstream-case-reconciliation.md) · [Abort comparison](tests/reference/abort-suite-loopback.py)
@@ -30,9 +38,9 @@ An independent dogfood comparison at `062fcf3` reported 273 identical outcomes i
 
 | Area | Reported behavior to reproduce and resolve |
 | --- | --- |
-| Explicit extension paths | Rust can proceed with a provider request when an explicitly named extension is missing. Pi exits with a startup error. Check settings paths separately and compare each CLI mode. |
+| Explicit extension paths | Fixed and verified in 77 startup and reload comparisons at `9f8fa49`. |
 | UTF-16 | Split surrogate pairs in streamed text, reasoning or tool arguments can fail the Rust turn. A history row with a lone surrogate can disappear on resume. Check both exported events and provider input. |
-| Tool arguments in history | Compare the assistant call replayed after a successful edit whose arguments needed normalization. |
+| Tool arguments in history | Built-in edit replay matches Pi on 12 cases. The distinct extension-defined preparer remains under investigation. |
 | Provider input | Fixed at `2cfaf52`. Ten comparisons with the official CLI agree on injected user content for compaction, branch summaries, custom messages, shell results and migrated history. |
 | CLI and session diagnostics | Compare unknown-model errors, restored-model warnings, invalid authentication and MCP configuration, and persisted thinking-level changes on resume. |
 

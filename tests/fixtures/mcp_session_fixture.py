@@ -10,10 +10,12 @@ MODE = os.environ.get("FIXTURE_MODE", "direct")
 RESOURCES = os.environ.get("FIXTURE_RESOURCES") == "1"
 INSTRUCTIONS = os.environ.get("FIXTURE_INSTRUCTIONS")
 INIT_DELAY = float(os.environ.get("FIXTURE_INIT_DELAY", "0"))
+INIT_GATE = os.environ.get("FIXTURE_INIT_GATE")
 NAME = os.environ.get("FIXTURE_NAME", "docs")
 CALLS = os.environ.get("FIXTURE_CALLS")
 EXTRA = os.environ.get("FIXTURE_EXTRA")
 PHASE = os.environ.get("FIXTURE_PHASE")
+READY = os.environ.get("FIXTURE_READY")
 DASH = os.environ.get("FIXTURE_DASH") == "1"
 
 TOOLS = [
@@ -60,8 +62,19 @@ for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")
     if method == "initialize":
+        if os.environ.get("FIXTURE_INIT_FAIL"):
+            sys.exit(3)
         if INIT_DELAY < 0:
             time.sleep(3600)
+        elif INIT_GATE:
+            while True:
+                try:
+                    with open(INIT_GATE) as gate:
+                        if gate.read().strip() != "hold":
+                            break
+                except FileNotFoundError:
+                    pass
+                time.sleep(0.01)
         elif INIT_DELAY:
             time.sleep(INIT_DELAY)
         result = {"protocolVersion": "2025-11-25",
@@ -75,6 +88,9 @@ for line in sys.stdin:
         if PHASE and os.path.exists(PHASE) and open(PHASE).read().strip() == "no-fail":
             tools = [tool for tool in TOOLS if tool["name"] != "fail"]
         send({"id": request["id"], "result": {"tools": tools}})
+        if READY:
+            with open(READY, "w") as ready:
+                ready.write("ready")
     elif method == "resources/list":
         send({"id": request["id"], "result": {"resources": [
             {"uri": "docs://intro", "name": "intro", "mimeType": "text/markdown", "_meta": {"x": 1}},

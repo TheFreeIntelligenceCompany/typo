@@ -1,4 +1,4 @@
-import {appendFileSync, writeFileSync} from "node:fs";
+import {appendFileSync, existsSync, writeFileSync} from "node:fs";
 import {setTimeout as sleep} from "node:timers/promises";
 export default function extension(pi) {
     const dump = (label) => {
@@ -26,6 +26,20 @@ export default function extension(pi) {
     pi.on("agent_end", async () => {
         dump("agent_end");
         ends++;
+        if (ends === 1 && process.env.MCP_WAIT_READY) {
+            const deadline = Date.now() + Number(process.env.MCP_WAIT_TIMEOUT ?? 15000);
+            while (!existsSync(process.env.MCP_WAIT_READY)) {
+                if (Date.now() >= deadline) break;
+                await sleep(10);
+            }
+        }
+        if (ends === 1 && process.env.MCP_WAIT_TOOL) {
+            const deadline = Date.now() + Number(process.env.MCP_WAIT_TIMEOUT ?? 15000);
+            while (!pi.getAllTools().some((tool) => tool.name === process.env.MCP_WAIT_TOOL)) {
+                if (Date.now() >= deadline) break;
+                await sleep(10);
+            }
+        }
         if (ends === 1 && process.env.MCP_TURN_DELAY) await sleep(Number(process.env.MCP_TURN_DELAY));
     });
 }

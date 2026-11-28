@@ -104,7 +104,8 @@ def scenario(name, exposure="direct", *, requests=((),), timeout=10, args=(), ex
              mcp_env=None, extensions=(OBSERVE,), phase=False, tool_exposure=None,
              description=None, instructions=None, resources=False, init_delay=None,
              server_name="docs", settings=None, prompts=("hello",), phase_steps=(),
-             configured=True, env_extra=None, turn_delay=None):
+             configured=True, env_extra=None, turn_delay=None, init_gate=False,
+             release_after_request=None, wait_ready=False):
     cfg = {"command": sys.executable, "args": [str(FIXTURE)]}
     env = {"FIXTURE_MODE": exposure}
     if resources:
@@ -126,7 +127,8 @@ def scenario(name, exposure="direct", *, requests=((),), timeout=10, args=(), ex
             "name": server_name, "settings": settings or {}, "nbt": settings is None,
             "prompts": list(prompts), "phase_steps": list(phase_steps),
             "configured": configured, "env_extra": env_extra or {},
-            "turn_delay": turn_delay}
+            "turn_delay": turn_delay, "init_gate": init_gate,
+            "release_after_request": release_after_request, "wait_ready": wait_ready}
 
 
 def run(binary, spec):
@@ -135,7 +137,9 @@ def run(binary, spec):
     agent = root / "agent"
     agent.mkdir()
     observe, phase, call_log = root / "observed.jsonl", root / "phase", root / "calls"
+    init_gate, ready = root / "init-gate", root / "ready"
     requests = []
+    gated_requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
@@ -144,6 +148,11 @@ def run(binary, spec):
                 return
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(request)
+            release_after = spec.get("release_after_request")
+            if init_gate.exists() and init_gate.read_text().strip() == "hold":
+                gated_requests.append(len(requests))
+            if release_after and len(requests) >= release_after:
+                init_gate.write_text("release")
             calls = spec["requests"][len(requests) - 1] if len(requests) <= len(spec["requests"]) else []
             if calls:
                 tool_calls = [{"index": i, "id": cid, "type": "function",
@@ -176,6 +185,10 @@ def run(binary, spec):
         (agent / "models.json").write_text(json.dumps(model))
         cfg = dict(spec["cfg"])
         cfg.setdefault("env", {})["FIXTURE_CALLS"] = str(call_log)
+        if spec["init_gate"]:
+            cfg["env"]["FIXTURE_INIT_GATE"] = str(init_gate)
+        if spec["wait_ready"]:
+            cfg["env"]["FIXTURE_READY"] = str(ready)
         if spec["phase"]:
             phase.write_text("full")
             cfg["env"]["FIXTURE_PHASE"] = str(phase)
@@ -190,6 +203,10 @@ def run(binary, spec):
             env.update(MCP_PHASE=str(phase), MCP_PHASE_STEPS=",".join(spec["phase_steps"]))
         if spec["turn_delay"] is not None:
             env["MCP_TURN_DELAY"] = str(spec["turn_delay"])
+        if spec["init_gate"]:
+            init_gate.write_text("hold")
+        if spec["wait_ready"]:
+            env["MCP_WAIT_READY"] = str(ready)
         env["MCP_FIXTURE_URL"] = f"http://127.0.0.1:{server.server_port}/unavailable"
         env.update(spec["env_extra"])
         argv = [binary, "--mode", "json", "--provider", "local", "--model", "test", "--no-session"]
@@ -243,7 +260,8 @@ def run(binary, spec):
         return {"results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
                 "systems": systems, "calls": calls, "observed": observed,
                 "stderr": stderr[-3000:], "assistant_at": assistant_at,
-                "exited": finished, "request_count": len(requests),
+                "events": events, "exited": finished, "request_count": len(requests),
+                "gated_requests": gated_requests,
                 "seconds": round(time.monotonic() - began, 3)}
     finally:
         server.shutdown()
@@ -270,6 +288,15 @@ def tool_names(observed, label="agent_end"):
 def section(system):
     start, end = system.find("<mcp_servers>"), system.find("</mcp_servers>")
     return system[start:end + len("</mcp_servers>")] if start >= 0 else ""
+
+
+def event_types(observed):
+    return [event.get("type") for event in observed["events"]]
+
+
+def notification_types(observed):
+    return [kind for kind in event_types(observed)
+            if kind.startswith(("session", "agent_", "turn_"))]
 
 
 PI = RUST = None
@@ -537,10 +564,31 @@ def other_codemode():
 
 @check("slow_never")
 def slow_never():
-    spec = scenario("slow-never", "codemode", init_delay=-1, timeout=3, settings={}, requests=((),))
+    # The provider releases initialize only after it sees the first wire
+    # request, so a request while the gate is held proves Pi did not wait.
+    spec = scenario("slow-never", "codemode", init_gate=True, release_after_request=1,
+                    timeout=12, settings={}, requests=((),))
     pi, rust = pair("slow_never", spec)
-    return ("divergent",
-            f"src/mcp/registry.rs::load is synchronous: Pi first assistant {pi['assistant_at']}s with [codemode]; Rust no request/declarations in 3s")
+    def matches(observed):
+        return (observed["exited"] and observed["request_count"] == 1
+                and observed["gated_requests"] == [1]
+                and observed["assistant_at"] is not None
+                and not any(name.startswith("mcp__docs") for name in observed["declared"][0])
+                and event_types(observed) == event_types(pi if observed is rust else rust))
+    broken = scenario("slow-never-fail", "codemode", init_gate=True, release_after_request=1,
+                      timeout=12, settings={}, requests=((),),
+                      mcp_env={"FIXTURE_INIT_FAIL": "1"})
+    broken_pi, broken_rust = pair("slow_never_failure", broken)
+    def broken_matches(observed):
+        return (observed["exited"] and observed["request_count"] == 1
+                and observed["gated_requests"] == [1]
+                and observed["assistant_at"] is not None
+                and event_types(observed) == event_types(broken_pi if observed is broken_rust else broken_rust))
+    ok = (matches(pi) and matches(rust)
+          and section(pi["systems"][0]) == section(rust["systems"][0])
+          and broken_matches(broken_pi) and broken_matches(broken_rust))
+    return ("verified" if ok else "divergent",
+            "src/mcp/registry.rs::load starts background handshakes; the first request is emitted while initialize is held, and a failing handshake does not block it")
 
 
 @check("slow_description")
@@ -556,12 +604,25 @@ def slow_description():
 
 @check("slow_section")
 def slow_section():
-    spec = scenario("slow-section", "codemode", init_delay=.8, instructions="Slow docs.\nMore.",
-                    settings={}, turn_delay=1.2, prompts=("one", "two"), requests=((), ()))
+    spec = scenario("slow-section", "codemode", init_gate=True, release_after_request=1,
+                    timeout=15, instructions="Slow docs.\nMore.", settings={},
+                    prompts=("one", "two"), requests=((), ()), wait_ready=True)
     pi, rust = pair("slow_section", spec)
-    first = section(rust["systems"][0])
-    return ("divergent",
-            f"src/mcp/registry.rs::load blocks before first prompt: Rust first section {first!r}; upstream first section must omit ': Slow docs.' and append it as a second system patch; Pi CLI appends none")
+    def matches(observed):
+        if len(observed["systems"]) < 2 or observed["gated_requests"] != [1]:
+            return False
+        first, second = section(observed["systems"][0]), section(observed["systems"][1])
+        return (observed["exited"]
+                and "- mcp__docs (codemode)" in first and "Slow docs." not in first
+                and "- mcp__docs (codemode): Slow docs." in second
+                and observed["declared"][0] == observed["declared"][1]
+                and notification_types(observed))
+    ok = (matches(pi) and matches(rust)
+          and section(pi["systems"][0]) == section(rust["systems"][0])
+          and section(pi["systems"][1]) == section(rust["systems"][1])
+          and notification_types(pi) == notification_types(rust))
+    return ("verified" if ok else "divergent",
+            "src/mcp/registry.rs::load lists the connecting server without a summary, then appends the server instructions on the prompt after its handshake completes")
 
 
 @check("slow_direct_section")
@@ -585,7 +646,8 @@ def slow_direct_only():
 
 @check("slow_script")
 def slow_script():
-    spec = scenario("slow-script", "codemode", init_delay=.03, settings={"defaultTools": ["codemode"]},
+    spec = scenario("slow-script", "codemode", init_gate=True, release_after_request=1,
+                    timeout=15, settings={"defaultTools": ["codemode"]},
                     requests=((("c", "codemode", {"code": 'return (await tools.mcp__docs__search({query:"q"})).structuredContent;'}),), ()))
     pi, rust = pair("slow_script", spec)
     ok = all(o["results"][0]["error"] is False and json.loads(last_text(o["results"][0])) == {"hits":["q guide","q faq"]} and o["calls"] == ['search:{"query":"q"}'] for o in (pi,rust))
@@ -595,8 +657,8 @@ def slow_script():
 
 @check("slow_alias")
 def slow_alias():
-    spec = scenario("slow-alias", "codemode", init_delay=.03, server_name="slow-docs",
-                    settings={"defaultTools": ["codemode"]},
+    spec = scenario("slow-alias", "codemode", init_gate=True, release_after_request=1,
+                    timeout=15, server_name="slow-docs", settings={"defaultTools": ["codemode"]},
                     requests=((("c", "codemode", {"code": 'await tools.mcp__slow_docs__search({query:"q"}); return (await describeNamespace("slow_docs")).name;'}),), ()))
     pi, rust = pair("slow_alias", spec)
     ok = all(o["results"][0]["error"] is False and last_text(o["results"][0]) == "mcp__slow_docs" and o["calls"] == ['search:{"query":"q"}'] for o in (pi,rust))
@@ -606,17 +668,28 @@ def slow_alias():
 
 @check("slow_no_script")
 def slow_no_script():
-    spec = scenario("slow-no-script", "codemode", init_delay=-1, timeout=3,
-                    settings={"defaultTools": ["codemode"]},
+    # Release only after the second wire request: a script that wrongly waits
+    # for the server never reaches it.
+    spec = scenario("slow-no-script", "codemode", init_gate=True, release_after_request=2,
+                    timeout=15, settings={"defaultTools": ["codemode"]},
+                    prompts=("one", "two"),
                     requests=((("c", "codemode", {"code": "return 1 + 1;"}),), ()))
     pi, rust = pair("slow_no_script", spec)
-    return ("divergent",
-            f"src/mcp/registry.rs::load blocks on initialize: Pi returns '2'; Rust has no request in 3s ({rust['request_count']} requests)")
+    def matches(observed):
+        return (observed["exited"] and observed["request_count"] >= 2
+                and observed["gated_requests"][:2] == [1, 2]
+                and observed["results"] and observed["results"][0]["error"] is False
+                and last_text(observed["results"][0]) == "2"
+                and observed["calls"] == [])
+    ok = matches(pi) and matches(rust) and event_types(pi) == event_types(rust)
+    return ("verified" if ok else "divergent",
+            "src/mcp/registry.rs::wait_for_script does not wait when the script names no server; the second request arrives while initialize is still held")
 
 
 @check("slow_toolsearch")
 def slow_toolsearch():
-    spec = scenario("slow-toolsearch", "deferred", init_delay=.03, settings={},
+    spec = scenario("slow-toolsearch", "deferred", init_gate=True, release_after_request=1,
+                    timeout=15, settings={},
                     requests=((("s", "tool_search", {"query": "search the docs", "limit": 1}),),
                               (("c", "mcp__docs__search", {"query": "late"}),), ()))
     pi, rust = pair("slow_toolsearch", spec)
@@ -636,10 +709,21 @@ def slow_direct_hold():
 
 @check("startup_wait")
 def startup_wait():
-    spec = scenario("startup-wait", "direct", init_delay=-1, timeout=12, settings={}, requests=((),))
+    spec = scenario("startup-wait", "direct", init_gate=True, release_after_request=1,
+                    timeout=20, settings={}, requests=((),))
     pi, rust = pair("startup_wait", spec)
-    return ("divergent",
-            f"no startupWaitMs surface in src/mcp/registry.rs; Pi default wait answers at {pi['assistant_at']}s with no tools, Rust has no request in 12s")
+    def matches(observed):
+        return (observed["exited"] and observed["request_count"] == 1
+                and observed["gated_requests"] == [1]
+                and observed["assistant_at"] is not None
+                and 9.5 <= observed["assistant_at"] <= 12.5
+                and not any(name.startswith("mcp__docs") for name in observed["declared"][0]))
+    ok = (matches(pi) and matches(rust)
+          and pi["declared"] == rust["declared"]
+          and section(pi["systems"][0]) == section(rust["systems"][0])
+          and event_types(pi) == event_types(rust))
+    return ("verified" if ok else "divergent",
+            "src/mcp/registry.rs::refresh waits only DEFAULT_STARTUP_WAIT_MS (10s) for direct servers; the first request then goes out with no direct tools while initialize is still held")
 
 
 @check("self_inactive")

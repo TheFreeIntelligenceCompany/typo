@@ -10,7 +10,9 @@ use pi_port::Args;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    time::Duration,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
 };
 
 struct Tool {
@@ -79,6 +81,26 @@ struct PendingSignIn {
     tokens: Option<[u8; 32]>,
 }
 
+struct PendingConnection {
+    id: u64,
+    server: list::Server,
+}
+
+struct CompletedConnection {
+    id: u64,
+    config_order: usize,
+    server: list::Server,
+    oauth: Option<super::oauth_store::Store>,
+    before: Option<[u8; 32]>,
+    result: Result<(Client, Value, Vec<Value>), (bool, String)>,
+}
+
+enum PendingWait<'a> {
+    Direct,
+    All,
+    Script(&'a str),
+}
+
 #[derive(Default)]
 struct Selection {
     explicit: Vec<String>,
@@ -102,6 +124,28 @@ fn needs_script(cfg: &Value) -> bool {
     !cfg.has_key("exposure") || uses(cfg, "codemode") || uses(cfg, "codemode-deferred")
 }
 
+/// The extension-level default; the CLI has no per-server override.
+const DEFAULT_STARTUP_WAIT_MS: u64 = 10_000;
+/// Long enough to keep cancellation responsive without a busy wait.
+const PENDING_POLL: Duration = Duration::from_millis(50);
+
+fn contains_identifier(source: &str, word: &str) -> bool {
+    let boundary = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+    source.match_indices(word).any(|(index, _)| {
+        source[..index].chars().next_back().is_none_or(boundary)
+            && source[index + word.len()..].chars().next().is_none_or(boundary)
+    })
+}
+
+/// Mirrors Pi's `scriptNeedsServer`: a script that searches or enumerates
+/// tools reaches every server, while a direct namespace reaches one.
+fn script_needs_server(source: &str, server: &str) -> bool {
+    ["searchTools", "describeNamespace", "describeTool", "ALL_TOOLS"]
+        .iter()
+        .any(|helper| contains_identifier(source, helper))
+        || source.contains(&format!("mcp__{}", server.replace('-', "_")))
+}
+
 #[derive(Default)]
 pub struct Registry {
     tool_info: Option<Value>,
@@ -114,6 +158,15 @@ pub struct Registry {
     pub codemode: bool,
     scripts_only: bool,
     connections: Vec<Connection>,
+    /// Handshakes still in flight. They never block the first prompt unless
+    /// the server has direct tools or a codemode script names it.
+    pending: Vec<PendingConnection>,
+    next_pending_id: u64,
+    connect_results: Option<mpsc::Receiver<CompletedConnection>>,
+    connect_sender: Option<mpsc::Sender<CompletedConnection>>,
+    connect_handles: Vec<thread::JoinHandle<()>>,
+    connect_cancel: Cancellation,
+    startup_waited: bool,
     /// Servers whose transport dropped, with their resources capability.
     /// Like Pi, the next call reconnects instead of failing forever.
     disconnected: HashMap<String, bool>,
@@ -127,6 +180,12 @@ pub struct Registry {
     /// MCP tool names in the order the servers declared them. `tools` is a map,
     /// but Pi keeps the catalog order for script discovery and `describeNamespace`.
     order: Vec<String>,
+}
+
+impl Drop for Registry {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
 }
 
 struct ServerStatus {
@@ -357,7 +416,7 @@ impl Registry {
             .retain(|entry| entry.server.name != name);
         self.activate_discovery(std::iter::once(&server), definitions, model_only);
         let mut errors = Vec::new();
-        self.connect_servers(vec![(order, server)], definitions, &mut errors, true);
+        self.connect_servers(vec![(order, server)], definitions, &mut errors, true, false);
         self.register_resources(definitions);
         Ok(errors.into_iter().next().map(|error| ("error", error)))
     }
@@ -496,7 +555,7 @@ impl Registry {
                 self.status_entries
                     .retain(|entry| entry.server.name != name);
                 let mut errors = Vec::new();
-                self.connect_servers(vec![(order, config)], definitions, &mut errors, true);
+                self.connect_servers(vec![(order, config)], definitions, &mut errors, true, false);
                 self.register_resources(definitions);
                 if let Some(error) = errors.first() {
                     Some(("error", error.clone()))
@@ -734,15 +793,13 @@ impl Registry {
         registrations: &Value,
         extensions_loaded: bool,
     ) -> Self {
-        let mut registry = Self {
-            cwd: resources.cwd.clone(),
-            providers: resources.providers(),
-            selection: Selection {
-                explicit: selected_names.to_vec(),
-                excluded: args.exclude_tools.clone(),
-                allowlist: args.tool_allowlist || args.no_tools,
-            },
-            ..Self::default()
+        let mut registry = Self::default();
+        registry.cwd = resources.cwd.clone();
+        registry.providers = resources.providers();
+        registry.selection = Selection {
+            explicit: selected_names.to_vec(),
+            excluded: args.exclude_tools.clone(),
+            allowlist: args.tool_allowlist || args.no_tools,
         };
         let extension = |name: &str| resources.builtin_extension_enabled(name);
         if extensions_loaded {
@@ -849,6 +906,7 @@ impl Registry {
             definitions,
             &mut errors,
             false,
+            true,
         );
         registry.register_resources(definitions);
         registry.section_changed = false;
@@ -864,6 +922,7 @@ impl Registry {
         definitions: &mut Value,
         errors: &mut Vec<String>,
         force_connect: bool,
+        background: bool,
     ) {
         self.status_entries
             .extend(servers.iter().map(|(order, server)| {
@@ -897,7 +956,16 @@ impl Registry {
                         || selected
                         || uses(&server.config, "direct"))
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if background {
+            for (config_order, server) in selected {
+                // Pi lists an indirect server as soon as it knows about it,
+                // then patches the summary when instructions arrive.
+                self.update_server_listing(&server, None);
+                self.spawn_connection(config_order, server);
+            }
+            return;
+        }
         let cwd = &self.cwd;
         let connections = super::map_servers(selected, |(config_order, server)| {
             let oauth = oauth_url(&server.config)
@@ -911,52 +979,266 @@ impl Registry {
             (config_order, server, oauth, before, connected)
         });
         for (config_order, server, oauth, before, connected) in connections {
-            let connected = connected.and_then(|(client, caps, tools)| {
-                let entries = self
-                    .entries(&server, &client.instructions, tools)
-                    .map_err(|e| (false, e.to_string()))?;
-                self.insert(entries, definitions);
-                Ok((
-                    client,
-                    caps.has_key("resources") && server.config["exposure"] != "hidden",
-                ))
+            self.complete_connection(
+                config_order,
+                server,
+                oauth,
+                before,
+                connected,
+                definitions,
+                errors,
+            );
+        }
+    }
+
+    fn connection_sender(&mut self) -> mpsc::Sender<CompletedConnection> {
+        if self.connect_sender.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            self.connect_sender = Some(sender);
+            self.connect_results = Some(receiver);
+        }
+        self.connect_sender
+            .as_ref()
+            .expect("MCP connection sender")
+            .clone()
+    }
+
+    fn spawn_connection(&mut self, config_order: usize, server: list::Server) {
+        let id = self.next_pending_id;
+        self.next_pending_id += 1;
+        let oauth = oauth_url(&server.config)
+            .and_then(|url| super::oauth_store::Store::new(&server.name, &url).ok());
+        let before = oauth
+            .as_ref()
+            .and_then(|store| store.token_fingerprint().ok().flatten());
+        let sender = self.connection_sender();
+        let cancel = self.connect_cancel.clone();
+        let providers = self.providers.clone();
+        let cwd = self.cwd.clone();
+        let pending_server = server.clone();
+        let worker_server = server;
+        let spawned = thread::Builder::new()
+            .name(format!("mcp-connect-{}", pending_server.name))
+            .spawn(move || {
+                let result = if cancel.aborted() {
+                    Err((false, "MCP request aborted".to_owned()))
+                } else {
+                    Client::connect_with_cancel(
+                        &worker_server.name,
+                        &worker_server.config,
+                        Some(&providers),
+                        &cwd,
+                        Some(&cancel),
+                    )
+                    .map_err(|error| (error.is::<super::http::AuthRequired>(), error.to_string()))
+                };
+                let _ = sender.send(CompletedConnection {
+                    id,
+                    config_order,
+                    server: worker_server,
+                    oauth,
+                    before,
+                    result,
+                });
             });
-            let instructions = connected
-                .as_ref()
-                .ok()
-                .map(|(client, _)| client.instructions.as_str());
-            self.update_server_listing(&server, instructions);
-            match connected {
-                Ok((client, resources)) => self.insert_connection(Connection {
+        match spawned {
+            Ok(handle) => {
+                self.pending.push(PendingConnection {
+                    id,
+                    server: pending_server,
+                });
+                self.connect_handles.push(handle);
+            }
+            Err(error) => {
+                let message = format!("MCP connection worker failed: {error}");
+                if let Some(status) = self
+                    .status_entries
+                    .iter_mut()
+                    .find(|status| status.server.name == pending_server.name)
+                {
+                    status.failure = Some(message.clone());
+                }
+                eprintln!("Warning: MCP: {message}");
+            }
+        }
+    }
+
+    fn complete_connection(
+        &mut self,
+        config_order: usize,
+        server: list::Server,
+        oauth: Option<super::oauth_store::Store>,
+        before: Option<[u8; 32]>,
+        connected: Result<(Client, Value, Vec<Value>), (bool, String)>,
+        definitions: &mut Value,
+        errors: &mut Vec<String>,
+    ) -> bool {
+        let connected = connected.and_then(|(client, caps, tools)| {
+            let entries = self
+                .entries(&server, &client.instructions, tools)
+                .map_err(|e| (false, e.to_string()))?;
+            self.insert(entries, definitions);
+            Ok((
+                client,
+                caps.has_key("resources") && server.config["exposure"] != "hidden",
+            ))
+        });
+        let instructions = connected
+            .as_ref()
+            .ok()
+            .map(|(client, _)| client.instructions.as_str());
+        self.update_server_listing(&server, instructions);
+        match connected {
+            Ok((client, resources)) => {
+                self.insert_connection(Connection {
                     config_order,
                     client,
                     server,
                     resources,
-                }),
-                Err((needs_auth, e)) => {
-                    if let Some(status) = self
-                        .status_entries
-                        .iter_mut()
-                        .find(|status| status.server.name == server.name)
-                    {
-                        status.failure = Some(if needs_auth {
-                            Self::sign_in_message(&server)
-                        } else {
-                            e.clone()
-                        });
-                    }
-                    errors.push(format!("{}: {e}", server.name));
-                    if needs_auth && let Some(store) = oauth {
-                        self.awaiting_sign_in.push(PendingSignIn {
-                            config_order,
-                            server,
-                            store,
-                            tokens: before,
-                        });
-                    }
+                });
+                self.register_resources(definitions);
+                self.catalog_changed |= self.tool_info.is_some();
+                true
+            }
+            Err((needs_auth, e)) => {
+                if let Some(status) = self
+                    .status_entries
+                    .iter_mut()
+                    .find(|status| status.server.name == server.name)
+                {
+                    status.failure = Some(if needs_auth {
+                        Self::sign_in_message(&server)
+                    } else {
+                        e.clone()
+                    });
+                }
+                errors.push(format!("{}: {e}", server.name));
+                if needs_auth && let Some(store) = oauth {
+                    self.awaiting_sign_in.push(PendingSignIn {
+                        config_order,
+                        server,
+                        store,
+                        tokens: before,
+                    });
+                }
+                false
+            }
+        }
+    }
+
+    fn finish_completed(
+        &mut self,
+        completed: CompletedConnection,
+        definitions: &Value,
+        next: &mut Option<Value>,
+    ) {
+        let Some(index) = self
+            .pending
+            .iter()
+            .position(|pending| pending.id == completed.id)
+        else {
+            return;
+        };
+        self.pending.remove(index);
+        if self.connect_cancel.aborted() {
+            return;
+        }
+        let mut working = next.take().unwrap_or_else(|| definitions.clone());
+        let mut errors = Vec::new();
+        self.complete_connection(
+            completed.config_order,
+            completed.server,
+            completed.oauth,
+            completed.before,
+            completed.result,
+            &mut working,
+            &mut errors,
+        );
+        *next = Some(working);
+        for error in errors {
+            eprintln!("Warning: MCP: {error}");
+        }
+    }
+
+    fn drain_completed(&mut self, definitions: &Value, next: &mut Option<Value>) {
+        loop {
+            let completed = match self.connect_results.as_ref().map(mpsc::Receiver::try_recv) {
+                Some(Ok(completed)) => completed,
+                Some(Err(mpsc::TryRecvError::Empty)) | None => return,
+                Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                    self.pending.clear();
+                    return;
+                }
+            };
+            self.finish_completed(completed, definitions, next);
+        }
+    }
+
+    fn wait_pending(
+        &mut self,
+        definitions: &Value,
+        next: &mut Option<Value>,
+        wait: PendingWait<'_>,
+        deadline: Option<Instant>,
+        cancel: &Cancellation,
+    ) {
+        let wanted = |pending: &PendingConnection| match &wait {
+            PendingWait::Direct => uses(&pending.server.config, "direct"),
+            PendingWait::All => true,
+            PendingWait::Script(code) => script_needs_server(code, &pending.server.name),
+        };
+        loop {
+            self.drain_completed(definitions, next);
+            if cancel.aborted() || !self.pending.iter().any(wanted) {
+                return;
+            }
+            let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+            if remaining.is_some_and(|remaining| remaining.is_zero()) {
+                return;
+            }
+            let interval = remaining.map_or(PENDING_POLL, |remaining| remaining.min(PENDING_POLL));
+            let Some(receiver) = &self.connect_results else {
+                self.pending.clear();
+                return;
+            };
+            match receiver.recv_timeout(interval) {
+                Ok(completed) => self.finish_completed(completed, definitions, next),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    self.pending.clear();
+                    return;
                 }
             }
         }
+    }
+
+    fn waited_definitions(
+        &mut self,
+        definitions: &Value,
+        wait: PendingWait<'_>,
+        deadline: Option<Instant>,
+        cancel: &Cancellation,
+    ) -> Option<Value> {
+        let mut next = None;
+        self.wait_pending(definitions, &mut next, wait, deadline, cancel);
+        self.catalog_changed |= self.tool_info.is_some() && next.is_some();
+        next.filter(|defs| defs != definitions)
+    }
+
+    /// Wait for the servers a codemode script reaches. Like Pi, this has no
+    /// timeout: an explicit script reference is a request for that server.
+    pub fn wait_for_script(
+        &mut self,
+        definitions: &Value,
+        source: &str,
+        cancel: &Cancellation,
+    ) -> Option<Value> {
+        self.waited_definitions(definitions, PendingWait::Script(source), None, cancel)
+    }
+
+    /// `tool_search` and the resource tools reach every server.
+    pub fn wait_for_all(&mut self, definitions: &Value, cancel: &Cancellation) -> Option<Value> {
+        self.waited_definitions(definitions, PendingWait::All, None, cancel)
     }
 
     fn update_server_listing(&mut self, server: &list::Server, instructions: Option<&str>) {
@@ -1046,7 +1328,7 @@ impl Registry {
         self.status_entries
             .retain(|status| !removed.contains(&status.server.name));
         let mut errors = Vec::new();
-        self.connect_servers(added, definitions, &mut errors, false);
+        self.connect_servers(added, definitions, &mut errors, false, true);
         for e in errors {
             eprintln!("Warning: MCP: {e}");
         }
@@ -1329,6 +1611,18 @@ impl Registry {
             self.sync_registered(&entries, &mut defs, model_only);
             defs
         });
+        self.drain_completed(definitions, &mut next);
+        if !self.startup_waited {
+            self.startup_waited = true;
+            self.wait_pending(
+                definitions,
+                &mut next,
+                PendingWait::Direct,
+                Some(Instant::now() + Duration::from_millis(DEFAULT_STARTUP_WAIT_MS)),
+                cancel,
+            );
+        }
+        self.drain_completed(definitions, &mut next);
         let mut disconnected = Vec::new();
         for i in 0..self.connections.len() {
             if cancel.aborted() {
@@ -1436,8 +1730,27 @@ impl Registry {
                     .unwrap_or(usize::MAX)
             });
         }
-        self.catalog_changed = self.tool_info.is_some() && next.is_some();
+        self.catalog_changed |= self.tool_info.is_some() && next.is_some();
         next.filter(|defs| defs != definitions)
+    }
+
+    pub fn is_resource_tool(&self, name: &str) -> bool {
+        self.tools
+            .get(name)
+            .is_some_and(|tool| matches!(tool.target, Target::Resource(_)))
+    }
+
+    /// Close pending handshakes and live connections. Pending workers observe
+    /// the cancellation and drop their child process; joining them here means
+    /// shutdown and reload never leave an orphaned MCP server behind.
+    pub fn shutdown(&mut self) {
+        self.connect_cancel.abort();
+        for handle in self.connect_handles.drain(..) {
+            let _ = handle.join();
+        }
+        self.pending.clear();
+        self.connections.clear();
+        self.awaiting_sign_in.clear();
     }
 
     pub fn append_servers_section(&mut self, sections: &mut Value) {
@@ -2079,15 +2392,13 @@ mod tests {
 
     #[test]
     fn enabling_codemode_only_preserves_discovery_and_model_only_tools() {
-        let mut registry = Registry {
-            extension_servers: Some(ExtensionServers {
-                auto_script: true,
-                auto_search: true,
-                only_mode: true,
-                ..Default::default()
-            }),
+        let mut registry = Registry::default();
+        registry.extension_servers = Some(ExtensionServers {
+            auto_script: true,
+            auto_search: true,
+            only_mode: true,
             ..Default::default()
-        };
+        });
         let server = list::Server::registered(&object! {
             name:"fixture", config:{command:"fixture", exposure:"codemode", toolExposure:{lookup:"deferred"}}
         }).unwrap();
@@ -2155,11 +2466,7 @@ mod tests {
             name:"life", config:{command:"python3",args:[script],env:env,timeout:5,exposure:"direct"}
         })
         .unwrap();
-        let mut registry = Registry {
-            cwd: state.to_path_buf(),
-            codemode: true,
-            ..Default::default()
-        };
+        let mut registry = test_registry(&state);
         registry.status_entries.push(ServerStatus {
             order: 0,
             exposure: "direct".into(),
@@ -2189,6 +2496,208 @@ mod tests {
         std::fs::read_to_string(state.join("inits"))
             .map(|text| text.lines().count())
             .unwrap_or(0)
+    }
+
+
+    fn background_server(
+        state: &std::path::Path,
+        name: &str,
+        exposure: &str,
+        gate: &std::path::Path,
+        extra_env: &[(&str, &str)],
+    ) -> list::Server {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mcp_lifecycle.py"
+        );
+        let mut env = object! {MCP_STATE:state.to_string_lossy().into_owned(),
+            MCP_GATE:gate.to_string_lossy().into_owned()};
+        for (key, value) in extra_env {
+            env[*key] = (*value).into();
+        }
+        list::Server::registered(&object! {
+            name:name,
+            config:{command:"python3",args:[script],timeout:5,exposure:exposure,env:env}
+        })
+        .unwrap()
+    }
+
+    fn release(gate: &std::path::Path) {
+        std::fs::write(gate, "release").unwrap();
+    }
+
+    fn test_registry(cwd: &std::path::Path) -> Registry {
+        let mut registry = Registry::default();
+        registry.cwd = cwd.to_path_buf();
+        registry.codemode = true;
+        registry
+    }
+
+    #[test]
+    fn background_codemode_waits_only_for_the_server_its_script_names() {
+        let state = lifecycle_state("background-script");
+        let docs_state = state.join("docs");
+        let other_state = state.join("other");
+        std::fs::create_dir_all(&docs_state).unwrap();
+        std::fs::create_dir_all(&other_state).unwrap();
+        let docs_gate = state.join("docs-gate");
+        let other_gate = state.join("other-gate");
+        std::fs::write(&docs_gate, "hold").unwrap();
+        std::fs::write(&other_gate, "hold").unwrap();
+        let docs = background_server(&docs_state, "docs", "codemode", &docs_gate, &[]);
+        let other = background_server(&other_state, "other", "codemode", &other_gate, &[]);
+        let mut registry = test_registry(&state);
+        let mut definitions = Value::new_array();
+        let mut errors = Vec::new();
+        registry.connect_servers(
+            vec![(0, docs), (1, other)],
+            &mut definitions,
+            &mut errors,
+            false,
+            true,
+        );
+        let cancel = Cancellation::default();
+        let began = Instant::now();
+        assert!(registry
+            .refresh(&definitions, &cancel, None, |_| false)
+            .is_none());
+        assert!(began.elapsed() < Duration::from_secs(2));
+        assert!(registry.pending.iter().any(|p| p.server.name == "other"));
+        release(&docs_gate);
+        registry.wait_for_script(
+            &definitions,
+            "await tools.mcp__docs__probe({label:'docs'})",
+            &cancel,
+        );
+        assert!(registry.tools.contains_key("mcp__docs__probe"));
+        assert!(!registry.tools.contains_key("mcp__other__probe"));
+        assert!(registry.pending.iter().any(|p| p.server.name == "other"));
+        #[cfg(unix)]
+        {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !std::fs::read_to_string(other_state.join("pid"))
+                .is_ok_and(|pid| !pid.trim().is_empty())
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let pid = std::fs::read_to_string(other_state.join("pid"))
+                .unwrap()
+                .trim()
+                .parse::<i32>()
+                .unwrap();
+            let pid = rustix::process::Pid::from_raw(pid).unwrap();
+            drop(registry);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while rustix::process::test_kill_process(pid).is_ok() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                rustix::process::test_kill_process(pid).is_err(),
+                "shutdown must cancel a held handshake and close its child"
+            );
+        }
+        #[cfg(not(unix))]
+        drop(registry);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+
+    #[test]
+    fn background_connection_failure_is_recorded_without_blocking_others() {
+        let state = lifecycle_state("background-failure");
+        let failed_state = state.join("failed");
+        let ready_state = state.join("ready");
+        std::fs::create_dir_all(&failed_state).unwrap();
+        std::fs::create_dir_all(&ready_state).unwrap();
+        let failed_gate = state.join("failed-gate");
+        let ready_gate = state.join("ready-gate");
+        std::fs::write(&failed_gate, "release").unwrap();
+        std::fs::write(&ready_gate, "hold").unwrap();
+        let failed = background_server(
+            &failed_state,
+            "failed",
+            "codemode",
+            &failed_gate,
+            &[("MCP_FAIL_INIT", "1")],
+        );
+        let ready = background_server(&ready_state, "ready", "codemode", &ready_gate, &[]);
+        let mut registry = test_registry(&state);
+        let mut definitions = Value::new_array();
+        let mut errors = Vec::new();
+        registry.connect_servers(
+            vec![(0, failed), (1, ready)],
+            &mut definitions,
+            &mut errors,
+            false,
+            true,
+        );
+        let cancel = Cancellation::default();
+        registry.refresh(&definitions, &cancel, None, |_| false);
+        registry.wait_for_script(&definitions, "mcp__failed", &cancel);
+        let failed_status = registry
+            .status_entries
+            .iter()
+            .find(|status| status.server.name == "failed")
+            .expect("failed server status");
+        assert!(failed_status.failure.is_some());
+        assert!(registry.pending.iter().any(|p| p.server.name == "ready"));
+        release(&ready_gate);
+        registry.wait_for_script(
+            &definitions,
+            "await tools.mcp__ready__probe({label:'ready'})",
+            &cancel,
+        );
+        assert!(registry.tools.contains_key("mcp__ready__probe"));
+        drop(registry);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn startup_waits_for_direct_but_not_codemode_servers() {
+        let state = lifecycle_state("background-mixed");
+        let direct_state = state.join("direct");
+        let script_state = state.join("script");
+        std::fs::create_dir_all(&direct_state).unwrap();
+        std::fs::create_dir_all(&script_state).unwrap();
+        let direct_gate = state.join("direct-gate");
+        let script_gate = state.join("script-gate");
+        std::fs::write(&direct_gate, "hold").unwrap();
+        std::fs::write(&script_gate, "hold").unwrap();
+        let direct = background_server(&direct_state, "direct", "direct", &direct_gate, &[]);
+        let script = background_server(&script_state, "script", "codemode", &script_gate, &[]);
+        let mut registry = test_registry(&state);
+        let mut definitions = Value::new_array();
+        let mut errors = Vec::new();
+        registry.connect_servers(
+            vec![(0, direct), (1, script)],
+            &mut definitions,
+            &mut errors,
+            false,
+            true,
+        );
+        release(&direct_gate);
+        let cancel = Cancellation::default();
+        let next = registry
+            .refresh(&definitions, &cancel, None, |_| false)
+            .expect("direct server tools are declared after startup wait");
+        let names: Vec<_> = next
+            .members()
+            .filter_map(|definition| definition["function"]["name"].as_str())
+            .collect();
+        assert!(names.contains(&"mcp__direct__probe"));
+        assert!(!names.iter().any(|name| name.starts_with("mcp__script")));
+        assert!(registry.pending.iter().any(|p| p.server.name == "script"));
+        assert!(!registry.tools.contains_key("mcp__script__probe"));
+        release(&script_gate);
+        registry.wait_for_script(
+            &definitions,
+            "await tools.mcp__script__probe({label:'script'})",
+            &cancel,
+        );
+        assert!(registry.tools.contains_key("mcp__script__probe"));
+        drop(registry);
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]

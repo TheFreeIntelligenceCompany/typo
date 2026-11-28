@@ -563,8 +563,24 @@ impl Client {
         session_credentials: Option<&crate::catalog::ProviderRegistrations>,
         cwd: &Path,
     ) -> Result<(Self, Value, Vec<Value>), Error> {
+        Self::connect_with_cancel(name, config, session_credentials, cwd, None)
+    }
+
+    /// Background startup uses the session cancellation so a quit, reload, or
+    /// shutdown closes a handshake that is still in flight instead of leaving
+    /// its child process behind.
+    pub(super) fn connect_with_cancel(
+        name: &str,
+        config: &Value,
+        session_credentials: Option<&crate::catalog::ProviderRegistrations>,
+        cwd: &Path,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<(Self, Value, Vec<Value>), Error> {
         for delay in [250, 1000] {
-            match Self::connect_once(name, config, session_credentials, cwd) {
+            if cancel.is_some_and(crate::provider::Cancellation::aborted) {
+                return Err("MCP request aborted".into());
+            }
+            match Self::connect_once(name, config, session_credentials, cwd, cancel) {
                 Err(e)
                     if e.downcast_ref::<super::http::HttpError>()
                         .is_some_and(|http| http.transient()) =>
@@ -574,7 +590,7 @@ impl Client {
                 outcome => return outcome,
             }
         }
-        Self::connect_once(name, config, session_credentials, cwd)
+        Self::connect_once(name, config, session_credentials, cwd, cancel)
     }
 
     fn connect_once(
@@ -582,6 +598,7 @@ impl Client {
         config: &Value,
         session_credentials: Option<&crate::catalog::ProviderRegistrations>,
         cwd: &Path,
+        cancel: Option<&crate::provider::Cancellation>,
     ) -> Result<(Self, Value, Vec<Value>), Error> {
         let transport = if config["url"].is_string() && config["type"] != "stdio" {
             Transport::Http(Box::new(Http::new(name, config, session_credentials)?))
@@ -606,9 +623,9 @@ impl Client {
             closed: false,
         };
         let setup = (|| -> Result<_, Error> {
-            let caps = client.initialize()?["capabilities"].clone();
+            let caps = client.initialize_with_cancel(cancel)?["capabilities"].clone();
             let tools = if caps.has_key("tools") {
-                client.pages("tools/list", "tools")?
+                client.pages_with_cancel("tools/list", "tools", cancel)?
             } else {
                 Vec::new()
             };
@@ -628,9 +645,16 @@ impl Client {
     }
 
     pub fn initialize(&mut self) -> Result<Value, Error> {
-        let result = self.request("initialize",object!{
+        self.initialize_with_cancel(None)
+    }
+
+    fn initialize_with_cancel(
+        &mut self,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<Value, Error> {
+        let result = self.request_with_cancel("initialize",object!{
             protocolVersion:"2025-11-25",capabilities:{roots:{}},clientInfo:{name:"pi-port",version:env!("CARGO_PKG_VERSION")}
-        })?;
+        }, cancel)?;
         if !result["protocolVersion"].is_string()
             || !result["capabilities"].is_object()
             || !result["serverInfo"]["name"].is_string()
@@ -663,6 +687,7 @@ impl Client {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
         self.request_with_cancel(method, params, None)
     }

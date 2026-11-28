@@ -963,6 +963,7 @@ impl Agent {
     pub fn session_event(&mut self, event: Value, sink: &Events) -> Result<(), Error> {
         if event["type"] == "session_shutdown" {
             self.cache_warmer.cancel("inactive");
+            self.mcp.shutdown();
         }
         if sink.mode() == "tui" {
             if event["type"] == "session_start" {
@@ -2599,6 +2600,10 @@ impl Agent {
                     continue;
                 }
                 if *kind == ParallelToolKind::Mcp {
+                    if self.mcp.is_resource_tool(name) {
+                        let next = self.mcp.wait_for_all(&self.definitions, &sink.cancel);
+                        self.apply_mcp_changes(next, sink)?;
+                    }
                     if sink.cancel.aborted() {
                         sender.send(ParallelExtensionMessage::Done(
                             index,
@@ -2621,6 +2626,11 @@ impl Agent {
                     continue;
                 }
                 if *kind == ParallelToolKind::CodeMode {
+                    let source = args["code"].as_str().unwrap_or_default();
+                    let next = self
+                        .mcp
+                        .wait_for_script(&self.definitions, source, &sink.cancel);
+                    self.apply_mcp_changes(next, sink)?;
                     let bindings = self.codemode_bindings();
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
@@ -3569,6 +3579,10 @@ impl Agent {
         if self.mcp.can_search(name) {
             return self.search_tools(arguments, sink);
         }
+        if self.mcp.is_resource_tool(name) {
+            let next = self.mcp.wait_for_all(&self.definitions, &sink.cancel);
+            self.apply_mcp_changes(next, sink)?;
+        }
         if self.mcp.contains(name) {
             return self.mcp.call(name, arguments.clone(), &sink.cancel, |partial| {
                 sink.emit(object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial})
@@ -3909,6 +3923,8 @@ impl Agent {
         Ok(())
     }
     fn search_tools(&mut self, arguments: Value, sink: &Events) -> Result<Value, Error> {
+        let next = self.mcp.wait_for_all(&self.definitions, &sink.cancel);
+        self.apply_mcp_changes(next, sink)?;
         let result = self.mcp.search(arguments)?;
         let loaded = &result["details"]["loaded"];
         if loaded.is_empty() {

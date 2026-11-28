@@ -14,9 +14,11 @@ import os
 from pathlib import Path
 import sys
 import socket
+import time
 
 state = Path(os.environ["MCP_STATE"])
 state.mkdir(parents=True, exist_ok=True)
+(state / "pid").write_text(str(os.getpid()))
 
 
 def send(message):
@@ -33,6 +35,15 @@ for line in sys.stdin:
     method = request.get("method")
     if method == "initialize":
         bump("inits")
+        gate = os.environ.get("MCP_GATE")
+        if gate:
+            while True:
+                try:
+                    if Path(gate).read_text().strip() != "hold":
+                        break
+                except FileNotFoundError:
+                    pass
+                time.sleep(0.01)
         if os.environ.get("MCP_WATCH_EXIT") and not (state / "lifetime-port").exists():
             lifetime = socket.socket()
             lifetime.bind(("127.0.0.1", 0))

@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "reference_expected_version": "1.0.0",
+  "host": {
+    "platform": "linux",
+    "machine": "x86_64"
+  },
+  "artifacts": {
+    "reference": {
+      "path": "/data/home/pi-r134/official/pi/pi",
+      "size_bytes": 106870912,
+      "sha256": "f090eebe28e30027a4b4eb66b0770af3ae26d6bdde220b1c71155a0dc0806fef",
+      "format": "ELF",
+      "arch": "x86_64",
+      "version": "1.0.0"
+    },
+    "candidate": {
+      "path": "/data/home/pi-r134/installed/pi-port-0.1.0-x86_64-unknown-linux-gnu/bin/pi-port",
+      "size_bytes": 35809360,
+      "sha256": "2dd8d17f0c0e705982ba9b2abb1881d0ebde503a50afd64538eea81f971ad6af",
+      "format": "ELF",
+      "arch": "x86_64",
+      "version": "0.1.0"
+    }
+  },
+  "cargo": {
+    "name": "pi-port",
+    "version": "0.1.0",
+    "license": "MIT",
+    "repository": "https://github.com/dennisonbertram/pi-port",
+    "homepage": "https://github.com/dennisonbertram/pi-port"
+  },
+  "provenance": {
+    "source_root": "/data/home/pi-r134/src",
+    "head": "4d651139e65f525374b7cd18d5f17dd6416f181a",
+    "working_tree_dirty": false,
+    "candidate_revision_input": "4d651139e65f525374b7cd18d5f17dd6416f181a",
+    "candidate_revision_resolved": "4d651139e65f525374b7cd18d5f17dd6416f181a"
+  },
+  "checks": [
+    {
+      "name": "reference exists",
+      "ok": true,
+      "detail": "/data/home/pi-r134/official/pi/pi"
+    },
+    {
+      "name": "candidate exists",
+      "ok": true,
+      "detail": "/data/home/pi-r134/installed/pi-port-0.1.0-x86_64-unknown-linux-gnu/bin/pi-port"
+    },
+    {
+      "name": "reference is Pi 1.0.0",
+      "ok": true,
+      "detail": "1.0.0"
+    },
+    {
+      "name": "candidate --version matches Cargo.toml",
+      "ok": true,
+      "detail": "binary 0.1.0 vs Cargo 0.1.0"
+    },
+    {
+      "name": "candidate is a native artifact for this host",
+      "ok": true,
+      "detail": "ELF x86_64 vs expected ELF x86_64"
+    },
+    {
+      "name": "project LICENSE is MIT/dennisonbertram",
+      "ok": true,
+      "detail": "LICENSE"
+    },
+    {
+      "name": "README.md credits Pi upstream",
+      "ok": true,
+      "detail": "README.md"
+    },
+    {
+      "name": "HANDOFF.md credits Pi upstream",
+      "ok": true,
+      "detail": "HANDOFF.md"
+    },
+    {
+      "name": "upstream license notices present",
+      "ok": true,
+      "detail": "all present"
+    },
+    {
+      "name": "GitHub platform workflow present",
+      "ok": true,
+      "detail": "/data/home/pi-r134/src/.github/workflows/platform-matrix.yml"
+    },
+    {
+      "name": "workflow: full Cargo test gate",
+      "ok": true,
+      "detail": "cargo test --locked --no-fail-fast"
+    },
+    {
+      "name": "workflow: release build gate",
+      "ok": true,
+      "detail": "cargo build --locked --release"
+    },
+    {
+      "name": "workflow: runner architecture check",
+      "ok": true,
+      "detail": "RUNNER_ARCH"
+    },
+    {
+      "name": "workflow: on-demand dispatch only",
+      "ok": true,
+      "detail": "workflow_dispatch"
+    },
+    {
+      "name": "harness parses: benchmarks/cli.py",
+      "ok": true,
+      "detail": "benchmarks/cli.py"
+    },
+    {
+      "name": "harness parses: benchmarks/extended.py",
+      "ok": true,
+      "detail": "benchmarks/extended.py"
+    },
+    {
+      "name": "harness parses: benchmarks/catalog.py",
+      "ok": true,
+      "detail": "benchmarks/catalog.py"
+    },
+    {
+      "name": "harness parses: benchmarks/release.py",
+      "ok": true,
+      "detail": "benchmarks/release.py"
+    }
+  ],
+  "warnings": [
+    "candidate --version 0.1.0 differs from Pi 1.0.0 (project versioning; confirm intended)"
+  ],
+  "failures": []
+}

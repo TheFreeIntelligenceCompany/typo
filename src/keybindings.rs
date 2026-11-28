@@ -744,10 +744,50 @@ impl Bindings {
             .copied()
     }
     pub fn resolve(&self, bytes: &[u8], fallback: Key) -> Key {
+        let ambiguous_legacy_alt = |action: &str| {
+            if !crate::keyboard_protocol::is_kitty_protocol_active() {
+                return false;
+            }
+            // `LEGACY_SEQUENCE_KEY_IDS` in pinned `parseKey` still maps these
+            // fixed sequences after a Kitty handshake.
+            let legacy_name = match bytes {
+                b"\x1bp" => Some("alt+up"),
+                b"\x1bn" => Some("alt+down"),
+                b"\x1bb" => Some("alt+left"),
+                b"\x1bf" => Some("alt+right"),
+                b"\x1b\x08" | b"\x1b\x7f" => Some("alt+backspace"),
+                _ => None,
+            };
+            let still_configured = legacy_name.is_some_and(|name| {
+                self.action_keys(action)
+                    .iter()
+                    .any(|key| key.eq_ignore_ascii_case(name))
+            });
+            !still_configured && is_ambiguous_legacy_alt(bytes)
+        };
         // Release events report a key to `matchesKey`-style probes but never
         // trigger a binding in the editor.
         if matches!(fallback, Key::Paste | Key::Resize | Key::Eof | Key::Release) {
             return fallback;
+        }
+        // Pinned `parseKey` renames a bare LF according to the negotiated
+        // protocol: `enter` before a Kitty handshake and `shift+enter` after.
+        // The editor still turns a lone LF into a newline in both states.
+        if bytes == b"\n" && fallback == Key::Ignore {
+            let name = if crate::keyboard_protocol::is_kitty_protocol_active() {
+                "shift+enter"
+            } else {
+                "enter"
+            };
+            return self
+                .actions
+                .iter()
+                .find(|(action, _)| {
+                    self.action_keys(action)
+                        .iter()
+                        .any(|key| key.eq_ignore_ascii_case(name))
+                })
+                .map_or(Key::Ignore, |(_, key)| *key);
         }
         let normalized = bytes
             .strip_prefix(b"\x1b[")
@@ -770,10 +810,18 @@ impl Bindings {
         if let Some(i) = default.filter(|i| !self.replaced.contains(i))
             && custom.is_none_or(|c| i < c)
         {
-            return fallback;
+            return if ambiguous_legacy_alt(self.actions[i].0) {
+                Key::Ignore
+            } else {
+                fallback
+            };
         }
         if let Some(i) = custom {
-            return self.actions[i].1;
+            return if ambiguous_legacy_alt(self.actions[i].0) {
+                Key::Ignore
+            } else {
+                self.actions[i].1
+            };
         }
         if default.is_some() {
             Key::Ignore
@@ -791,6 +839,18 @@ impl Bindings {
     pub(crate) fn action_slots(&self) -> &[(&'static str, Key)] {
         &self.actions
     }
+}
+
+/// On a Kitty-aware keyboard a raw `ESC <byte>` is ambiguous: the terminal
+/// sends the same bytes for Alt+key and for some Ctrl+Alt symbols. Pinned
+/// `parseKey` only lets fixed `LEGACY_SEQUENCE_KEY_IDS` through after a
+/// successful handshake, plus Ctrl+Alt+`[\\]^_` which encode without the Alt
+/// bit. This identifies the remaining ambiguous forms for configured bindings.
+fn is_ambiguous_legacy_alt(bytes: &[u8]) -> bool {
+    let &[0x1b, byte] = bytes else {
+        return false;
+    };
+    !(27..=31).contains(&byte)
 }
 
 /// Key names a single configured key can produce; exposed to the upstream case

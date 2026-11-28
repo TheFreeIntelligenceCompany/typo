@@ -7,27 +7,27 @@
  "generated_by": "tests/reference/upstream-suites/keys-suite.py",
  "adapter": "src/upstream_keys_cases.rs::upstream_keys_cases",
  "public_adapter": "tests/reference/tui-text-sdk.py",
- "pty_evidence": "tests/fixtures/key_decoding.py",
+ "pty_evidence": "tests/fixtures/key_decoding.py; tests/fixtures/kitty_negotiation.py",
  "platform_notes": [
   "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; no Windows Terminal or Windows ConPTY process was exercised.",
-  "Real-PTY decode evidence was collected on macOS arm64 only.",
-  "matchesKey, parseKey and decodeKittyPrintable are asserted through the published @earendil-works/pi-tui module on both hosts.  On the Rust host that public module is vendor/pi-tui/keys.mjs; the native Rust decoder is covered separately by the keybinding matrix and the PTY fixture.",
+  "Real-PTY decode and Kitty-negotiation evidence was collected on macOS arm64 only.",
+  "matchesKey, parseKey and decodeKittyPrintable are asserted through the published @earendil-works/pi-tui module on both hosts.  On the Rust host that public module is vendor/pi-tui/keys.mjs; the native Rust decoder is covered separately by the keybinding matrix and the PTY fixtures, including the real-terminal Kitty query and modifyOtherKeys fallback.",
   "The port has no single-return native parseKey.  The exact parseKey return is credited to the public helper; the native binding name is recorded as integration evidence, not as a substitute for that return value."
  ],
  "summary": {
   "cases": 60,
-  "verified": 55,
-  "divergent": 4,
+  "verified": 60,
+  "divergent": 0,
   "ts-only": 0,
-  "blocked": 1,
+  "blocked": 0,
   "assertions": 250,
   "public_helper_assertions": 245,
   "public_helper_passed": 245,
   "binding_assertions": 235,
-  "binding_passed": 212,
-  "binding_failed": 23,
+  "binding_passed": 235,
+  "binding_failed": 0,
   "matrix_rows": 58140,
-  "matrix_disagreements_kitty_inactive": 6,
+  "matrix_disagreements_kitty_inactive": 3,
   "binding_self_check_failures": 0,
   "release_guard_checked": 3,
   "release_guard_armed": 3,
@@ -39,8 +39,15 @@
   "public_verified": 236,
   "public_blocked": 4,
   "pty_decode_passed": true,
-  "pty_decode_verified_assertions": 3,
-  "pty_decode_blocked_assertions": 2
+  "pty_negotiation_passed": true,
+  "pty_decode_verified_assertions": 5,
+  "pty_decode_blocked_assertions": 0
+ },
+ "protocol_matrix": {
+  "inactive": 29070,
+  "active": 29070,
+  "inactive_disagreements": 3,
+  "active_disagreements": 21
  },
  "oracle": {
   "command": "node --test --test-reporter=spec test/keys.test.ts (isolated copy of the pinned tree)",
@@ -48,7 +55,7 @@
   "pass": 60,
   "fail": 0,
   "skipped": 0,
-  "duration_ms": 957.0
+  "duration_ms": 517.5
  },
  "rust_runs": {
   "base": {
@@ -56,7 +63,7 @@
    "wt_session": false,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 733.4,
+   "duration_ms": 331.1,
    "binary": "pinned test binary"
   },
   "wt": {
@@ -64,7 +71,7 @@
    "wt_session": true,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 235.4,
+   "duration_ms": 605.9,
    "binary": "pinned test binary"
   },
   "wt_ssh": {
@@ -72,16 +79,17 @@
    "wt_session": true,
    "ssh": true,
    "batches": 3,
-   "duration_ms": 170.0,
+   "duration_ms": 373.9,
    "binary": "pinned test binary"
   }
  },
  "timing_ms": {
-  "oracle": 957.0,
-  "export": 821.2,
-  "public": 8742.6,
-  "rust": 1138.9,
-  "pty": 2431.0
+  "oracle": 517.5,
+  "export": 244.3,
+  "public": 6774.4,
+  "rust": 1310.9,
+  "pty": 1377.8,
+  "pty_negotiation": 1536.0
  },
  "public_replay": {
   "evidence": "tests/reference/tui-text-sdk.py",
@@ -151,6 +159,41 @@
   ],
   "fragments_absent": true
  },
+ "pty_negotiation": {
+  "evidence": "tests/fixtures/kitty_negotiation.py",
+  "ok": true,
+  "query": "\u001b[>7u\u001b[?u\u001b[c",
+  "cases": {
+   "kitty": {
+    "mode": "kitty",
+    "query": "\u001b[>7u\u001b[?u\u001b[c",
+    "query_count": 1,
+    "reply": "\u001b[?7u",
+    "reply_fragmented": true,
+    "modify_other_keys_enabled": false,
+    "observed_prompt": "a\nb",
+    "cleanup": {
+     "kitty_disable": "\u001b[<u",
+     "modify_other_keys_disable": null
+    },
+    "termios_restored": true
+   },
+   "modify_other_keys": {
+    "mode": "modify",
+    "query": "\u001b[>7u\u001b[?u\u001b[c",
+    "query_count": 1,
+    "reply": "\u001b[?1;2c",
+    "reply_fragmented": false,
+    "modify_other_keys_enabled": true,
+    "observed_prompt": "a\nb",
+    "cleanup": {
+     "kitty_disable": "\u001b[<u",
+     "modify_other_keys_disable": "\u001b[>4;0m"
+    },
+    "termios_restored": true
+   }
+  }
+ },
  "matrix_findings_kitty_inactive": [
   {
    "env": "base",
@@ -161,12 +204,72 @@
    "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
   },
   {
+   "env": "wt",
+   "input": "\\x1b[57413u",
+   "name": "+",
+   "pi": false,
+   "port": true,
+   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
+  },
+  {
+   "env": "wt_ssh",
+   "input": "\\x1b[57413u",
+   "name": "+",
+   "pi": false,
+   "port": true,
+   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
+  }
+ ],
+ "matrix_findings_kitty_active": [
+  {
    "env": "base",
-   "input": "\\x0a",
-   "name": "enter",
-   "pi": true,
-   "port": false,
-   "note": "bare LF: the port decodes it as the editor Newline action and packages/tui/src/components/editor.ts:896 treats a lone \\n as a new line before the submit check at :908, so editor-level behaviour agrees; the pinned Pi's matchesKey('\\n', 'enter') helper still reports a match"
+   "input": "\\x1b[57413u",
+   "name": "+",
+   "pi": false,
+   "port": true,
+   "note": "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's matchesKey reports false for that sequence even though parseKey returns '+', because parseKeyId('+') splits the name on '+' and returns null for the empty key"
+  },
+  {
+   "env": "base",
+   "input": "\\x00",
+   "name": "ctrl+space",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "base",
+   "input": "\\x1b\\x1b",
+   "name": "ctrl+alt+[",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "base",
+   "input": "\\x1b\\x1c",
+   "name": "ctrl+alt+\\",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "base",
+   "input": "\\x1b\\x1d",
+   "name": "ctrl+alt+]",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "base",
+   "input": "\\x1b\\x1f",
+   "name": "ctrl+alt+_",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "base",
+   "input": "\\x1b\\x1f",
+   "name": "ctrl+alt+-",
+   "pi": false,
+   "port": true
   },
   {
    "env": "wt",
@@ -178,11 +281,45 @@
   },
   {
    "env": "wt",
-   "input": "\\x0a",
-   "name": "enter",
-   "pi": true,
-   "port": false,
-   "note": "bare LF: the port decodes it as the editor Newline action and packages/tui/src/components/editor.ts:896 treats a lone \\n as a new line before the submit check at :908, so editor-level behaviour agrees; the pinned Pi's matchesKey('\\n', 'enter') helper still reports a match"
+   "input": "\\x00",
+   "name": "ctrl+space",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt",
+   "input": "\\x1b\\x1b",
+   "name": "ctrl+alt+[",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt",
+   "input": "\\x1b\\x1c",
+   "name": "ctrl+alt+\\",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt",
+   "input": "\\x1b\\x1d",
+   "name": "ctrl+alt+]",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt",
+   "input": "\\x1b\\x1f",
+   "name": "ctrl+alt+_",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt",
+   "input": "\\x1b\\x1f",
+   "name": "ctrl+alt+-",
+   "pi": false,
+   "port": true
   },
   {
    "env": "wt_ssh",
@@ -194,11 +331,45 @@
   },
   {
    "env": "wt_ssh",
-   "input": "\\x0a",
-   "name": "enter",
-   "pi": true,
-   "port": false,
-   "note": "bare LF: the port decodes it as the editor Newline action and packages/tui/src/components/editor.ts:896 treats a lone \\n as a new line before the submit check at :908, so editor-level behaviour agrees; the pinned Pi's matchesKey('\\n', 'enter') helper still reports a match"
+   "input": "\\x00",
+   "name": "ctrl+space",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt_ssh",
+   "input": "\\x1b\\x1b",
+   "name": "ctrl+alt+[",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt_ssh",
+   "input": "\\x1b\\x1c",
+   "name": "ctrl+alt+\\",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt_ssh",
+   "input": "\\x1b\\x1d",
+   "name": "ctrl+alt+]",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt_ssh",
+   "input": "\\x1b\\x1f",
+   "name": "ctrl+alt+_",
+   "pi": false,
+   "port": true
+  },
+  {
+   "env": "wt_ssh",
+   "input": "\\x1b\\x1f",
+   "name": "ctrl+alt+-",
+   "pi": false,
+   "port": true
   }
  ],
  "binding_self_check_failures": [],
@@ -235,40 +406,9 @@
    "matchesKey assertions now require the exact public helper boolean on both hosts in addition to the native binding result.",
    "parseKey assertions were previously credited when a binding with the expected name fired.  They now assert the exact public parseKey return on both hosts; the binding is retained only as integration evidence.",
    "The parseKey-undefined assertion in 'should ignore Kitty CSI-u with unsupported modifiers' was previously credited because no matrix name fired.  It now asserts the public helper's exact undefined return.",
-   "Both undefined decodePrintableKey assertions remain blocked.  The PTY shows no draft text for them, which does not prove the internal helper returned undefined rather than another non-printable value."
+   "Both undefined decodePrintableKey assertions are now verified from the native test-only helper return, corroborated by the PTY showing no draft text.  The helper stays unexported, matching upstream."
   ],
-  "remaining": [
-   {
-    "line": 316,
-    "title": "should match legacy linefeed as enter",
-    "status": "divergent",
-    "reason": "public helper matches, but the native binding does not match; Pi kitty-inactive=match, Pi kitty-active=no match; public parseKey returns 'enter', but no native binding for that exact name fires (observed None); documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908"
-   },
-   {
-    "line": 322,
-    "title": "should treat linefeed as shift+enter when kitty active",
-    "status": "divergent",
-    "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation.; documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908"
-   },
-   {
-    "line": 418,
-    "title": "should parse legacy alt-prefixed sequences when kitty inactive",
-    "status": "divergent",
-    "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
-   },
-   {
-    "line": 531,
-    "title": "should decode printable xterm modifyOtherKeys sequences",
-    "status": "blocked",
-    "reason": "3 printable outcome(s) verified through the PTY; 2 expected-undefined helper return(s) blocked; the internal helper return is not observable: the PTY proves the sequence contributes no draft text, which cannot distinguish undefined from another non-printable return; shift+return is handled by the separate editor Newline path, not by decodePrintableKey"
-   },
-   {
-    "line": 594,
-    "title": "should parse special keys",
-    "status": "divergent",
-    "reason": "public parseKey returns 'enter', but no native binding for that exact name fires (observed None); documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908"
-   }
-  ]
+  "remaining": []
  },
  "argv": [
   "{python}",
@@ -2524,7 +2664,7 @@
     "Legacy key matching"
    ],
    "title": "should match legacy linefeed as enter",
-   "status": "divergent",
+   "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:316",
    "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy linefeed as enter",
    "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'enter' (2 assertion(s), 1 env context(s))",
@@ -2534,7 +2674,7 @@
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
    ],
-   "reason": "public helper matches, but the native binding does not match; Pi kitty-inactive=match, Pi kitty-active=no match; public parseKey returns 'enter', but no native binding for that exact name fires (observed None); documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908",
+   "reason": "every assertion matches the pinned upstream value",
    "assertions": [
     {
      "assertion": "matchesKey('\\\\x0a', 'enter')",
@@ -2542,15 +2682,14 @@
      "actual": true,
      "env": "base",
      "kitty_protocol": false,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": false,
+     "binding": true,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "public helper matches, but the native binding does not match; Pi kitty-inactive=match, Pi kitty-active=no match"
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x0a')",
@@ -2558,17 +2697,18 @@
      "actual": "enter",
      "env": "base",
      "kitty_protocol": false,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + native binding name 'enter'",
-     "binding": null,
+     "binding": "enter",
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
+      "native_binding": true
      },
      "expected_name": "enter",
-     "observed_names": [],
-     "reason": "public parseKey returns 'enter', but no native binding for that exact name fires (observed None)"
+     "observed_names": [
+      "enter"
+     ]
     }
    ]
   },
@@ -2579,7 +2719,7 @@
     "Legacy key matching"
    ],
    "title": "should treat linefeed as shift+enter when kitty active",
-   "status": "divergent",
+   "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:322",
    "evidence": "tests/reference/upstream-suites/keys-suite.py::should treat linefeed as shift+enter when kitty active",
    "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+enter' (3 assertion(s), 1 env context(s))",
@@ -2589,7 +2729,7 @@
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
    ],
-   "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation.; documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908",
+   "reason": "every assertion matches the pinned upstream value",
    "assertions": [
     {
      "assertion": "matchesKey('\\\\x0a', 'shift+enter')",
@@ -2597,15 +2737,14 @@
      "actual": true,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": false,
+     "binding": true,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x0a', 'enter')",
@@ -2628,17 +2767,18 @@
      "actual": "shift+enter",
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + native binding name 'shift+enter'",
-     "binding": null,
+     "binding": "shift+enter",
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
+      "native_binding": true
      },
      "expected_name": "shift+enter",
-     "observed_names": [],
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+     "observed_names": [
+      "shift+enter"
+     ]
     }
    ]
   },
@@ -3323,7 +3463,7 @@
     "Legacy key matching"
    ],
    "title": "should parse legacy alt-prefixed sequences when kitty inactive",
-   "status": "divergent",
+   "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:418",
    "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse legacy alt-prefixed sequences when kitty inactive",
    "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+,'; public parseKey + native binding name 'alt+.'; public parseKey + native binding name 'alt+1'; public parseKey + native binding name 'alt+a'; public parseKey + native binding name 'alt+backspace'; public parseKey + native binding name 'alt+left'; public parseKey + native binding name 'alt+right'; public parseKey + native binding name 'alt+space'; public parseKey + native binding name 'alt+y'; public parseKey + native binding name 'alt+z'; public parseKey + native binding name 'ctrl+alt+c'; public parseKey + no known native binding name (42 assertion(s), 1 env context(s))",
@@ -3333,7 +3473,7 @@
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
    ],
-   "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation.",
+   "reason": "every assertion matches the pinned upstream value",
    "assertions": [
     {
      "assertion": "matchesKey('\\\\x1b ', 'alt+space')",
@@ -3716,15 +3856,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1b ')",
@@ -3732,17 +3871,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+space"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x08', 'alt+backspace')",
@@ -3775,8 +3911,7 @@
      },
      "expected_name": "alt+backspace",
      "observed_names": [
-      "alt+backspace",
-      "ctrl+alt+h"
+      "alt+backspace"
      ]
     },
     {
@@ -3785,15 +3920,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x03')",
@@ -3801,17 +3935,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "ctrl+alt+c"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1bB', 'alt+left')",
@@ -3819,15 +3950,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1bB')",
@@ -3835,17 +3965,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+left"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1bF', 'alt+right')",
@@ -3853,15 +3980,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1bF')",
@@ -3869,17 +3995,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+right"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1ba', 'alt+a')",
@@ -3887,15 +4010,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1ba')",
@@ -3903,17 +4025,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+a"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1b1', 'alt+1')",
@@ -3921,15 +4040,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1b1')",
@@ -3937,17 +4055,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+1"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1b,', 'alt+,')",
@@ -3955,15 +4070,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1b,')",
@@ -3971,17 +4085,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+,"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1b.', 'alt+.')",
@@ -3989,15 +4100,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1b.')",
@@ -4005,17 +4115,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+."
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "matchesKey('\\\\x1by', 'alt+y')",
@@ -4023,15 +4130,14 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public matchesKey + native Bindings::resolve",
-     "binding": true,
+     "binding": false,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     },
     {
      "assertion": "parseKey('\\\\x1by')",
@@ -4039,17 +4145,14 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + no known native binding name",
-     "binding": [
-      "alt+y"
-     ],
+     "binding": null,
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
-     },
-     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
+      "native_binding": true
+     }
     }
    ]
   },
@@ -4769,15 +4872,19 @@
     "decodePrintableKey"
    ],
    "title": "should decode printable xterm modifyOtherKeys sequences",
-   "status": "blocked",
+   "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:531",
    "evidence": "tests/reference/upstream-suites/keys-suite.py::should decode printable xterm modifyOtherKeys sequences",
-   "checks": "real PTY prompt draft (production decoder) (5 assertion(s), 1 env context(s))",
+   "checks": "native decodePrintableKey + real PTY draft; real PTY prompt draft (production decoder) (5 assertion(s), 1 env context(s))",
    "evidence_paths": [
+    "src/keybindings.rs",
+    "src/keyboard_protocol.rs",
     "src/terminal.rs",
-    "tests/fixtures/key_decoding.py"
+    "src/upstream_keys_cases.rs",
+    "tests/fixtures/key_decoding.py",
+    "tests/fixtures/kitty_negotiation.py"
    ],
-   "reason": "3 printable outcome(s) verified through the PTY; 2 expected-undefined helper return(s) blocked; the internal helper return is not observable: the PTY proves the sequence contributes no draft text, which cannot distinguish undefined from another non-printable return; shift+return is handled by the separate editor Newline path, not by decodePrintableKey",
+   "reason": "shift+return is handled by the separate editor Newline path, not by decodePrintableKey",
    "assertions": [
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;2;69~')",
@@ -4788,6 +4895,7 @@
      "status": "verified",
      "check": "real PTY prompt draft (production decoder)",
      "checks": {
+      "native_helper": true,
       "real_pty": true
      },
      "observed_action": "Text('E')"
@@ -4801,6 +4909,7 @@
      "status": "verified",
      "check": "real PTY prompt draft (production decoder)",
      "checks": {
+      "native_helper": true,
       "real_pty": true
      },
      "observed_action": "Text('\u00c4')"
@@ -4814,6 +4923,7 @@
      "status": "verified",
      "check": "real PTY prompt draft (production decoder)",
      "checks": {
+      "native_helper": true,
       "real_pty": true
      },
      "observed_action": "Text(' ')"
@@ -4824,13 +4934,13 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": false,
-     "status": "blocked",
-     "check": "real PTY prompt draft (production decoder)",
+     "status": "verified",
+     "check": "native decodePrintableKey + real PTY draft",
      "checks": {
-      "real_pty": false
+      "native_helper": true,
+      "real_pty": true
      },
-     "observed_action": "Newline",
-     "reason": "the internal helper return is not observable: the PTY proves the sequence contributes no draft text, which cannot distinguish undefined from another non-printable return"
+     "observed_action": "Newline"
     },
     {
      "assertion": "decodePrintableKey('\\\\x1b[27;6;69~')",
@@ -4838,13 +4948,13 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": false,
-     "status": "blocked",
-     "check": "real PTY prompt draft (production decoder)",
+     "status": "verified",
+     "check": "native decodePrintableKey + real PTY draft",
      "checks": {
-      "real_pty": false
+      "native_helper": true,
+      "real_pty": true
      },
-     "observed_action": "ignored",
-     "reason": "the internal helper return is not observable: the PTY proves the sequence contributes no draft text, which cannot distinguish undefined from another non-printable return"
+     "observed_action": "ignored"
     }
    ]
   },
@@ -5165,7 +5275,7 @@
     "Legacy key parsing"
    ],
    "title": "should parse special keys",
-   "status": "divergent",
+   "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:594",
    "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse special keys",
    "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '1'; public parseKey + native binding name 'ctrl+space'; public parseKey + native binding name 'enter'; public parseKey + native binding name 'escape'; public parseKey + native binding name 'space'; public parseKey + native binding name 'tab' (8 assertion(s), 1 env context(s))",
@@ -5175,7 +5285,7 @@
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
    ],
-   "reason": "public parseKey returns 'enter', but no native binding for that exact name fires (observed None); documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908",
+   "reason": "every assertion matches the pinned upstream value",
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b')",
@@ -5241,17 +5351,18 @@
      "actual": "enter",
      "env": "base",
      "kitty_protocol": false,
-     "status": "divergent",
+     "status": "verified",
      "check": "public parseKey + native binding name 'enter'",
-     "binding": null,
+     "binding": "enter",
      "checks": {
       "public_helper": true,
       "upstream_pi": true,
-      "native_binding": false
+      "native_binding": true
      },
      "expected_name": "enter",
-     "observed_names": [],
-     "reason": "public parseKey returns 'enter', but no native binding for that exact name fires (observed None)"
+     "observed_names": [
+      "enter"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x00')",
@@ -5716,5 +5827,5 @@
    ]
   }
  ],
- "fingerprint": "56d8c09083c1fb868060fb3b689413f4018f012491548ae79fdf4be0d10e6fb4"
+ "fingerprint": "226b97e3dd4b89ace093acf8dbe89aa5d72f5ad6252ebebcdc7b39de6711402d"
 }

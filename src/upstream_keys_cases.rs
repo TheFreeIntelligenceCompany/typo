@@ -192,7 +192,9 @@ fn upstream_keys_cases() {
     write_config(&agent, &json::JsonValue::new_object()).expect("reset keybindings");
 
     let mut fires = BTreeMap::<String, Vec<String>>::new();
+    let mut fires_active = BTreeMap::<String, Vec<String>>::new();
     let mut self_check = json::JsonValue::new_array();
+    crate::keyboard_protocol::set_kitty_protocol_active(false);
     for group in &groups {
         let mut config = json::JsonValue::new_object();
         for (name, action) in group.iter().zip(&actions) {
@@ -202,6 +204,7 @@ fn upstream_keys_cases() {
         let bindings = Bindings::load(Mode::InlineEditor);
         for (offset, name) in group.iter().enumerate() {
             let target = action_keys[offset];
+            crate::keyboard_protocol::set_kitty_protocol_active(false);
             for encoding in &encodings[name] {
                 if bindings.resolve(encoding, Key::Ignore) != target {
                     let encoding: String = encoding
@@ -218,17 +221,33 @@ fn upstream_keys_cases() {
                     fires.entry(input.clone()).or_default().push(name.clone());
                 }
             }
+            crate::keyboard_protocol::set_kitty_protocol_active(true);
+            for input in &inputs {
+                if bindings.resolve(input.as_bytes(), Key::Ignore) == target {
+                    fires_active
+                        .entry(input.clone())
+                        .or_default()
+                        .push(name.clone());
+                }
+            }
         }
     }
+    crate::keyboard_protocol::set_kitty_protocol_active(false);
     write_config(&agent, &json::JsonValue::new_object()).expect("reset keybindings");
 
     let mut fires_json = json::JsonValue::new_object();
+    let mut fires_active_json = json::JsonValue::new_object();
     for input in &inputs {
         let mut list = json::JsonValue::new_array();
         for name in fires.get(input).into_iter().flatten() {
             list.push(name.as_str()).unwrap();
         }
         fires_json[input.as_str()] = list;
+        let mut list = json::JsonValue::new_array();
+        for name in fires_active.get(input).into_iter().flatten() {
+            list.push(name.as_str()).unwrap();
+        }
+        fires_active_json[input.as_str()] = list;
     }
     let (wt, ssh) = session_env();
     let mut batches_json = json::JsonValue::new_array();
@@ -243,12 +262,25 @@ fn upstream_keys_cases() {
     for name in &unsupported {
         unsupported_json.push(name.as_str()).unwrap();
     }
+    // Exact native `decodePrintableKey` returns for the exported matrix.
+    // Upstream keeps this helper internal, so it is compiled into this test
+    // binary rather than exposed as product API.
+    let mut decode_printable_json = json::JsonValue::new_object();
+    for input in &inputs {
+        decode_printable_json[input.as_str()] =
+            match crate::keyboard_protocol::decode_printable_key(input.as_bytes()) {
+                Some(text) => text.into(),
+                None => json::JsonValue::Null,
+            };
+    }
     let report = json::object! {
         env: env("PI_UPSTREAM_KEYS_ENV").unwrap_or_else(|| "base".into()),
         wt_session: wt,
         ssh: ssh,
         batches: batches_json,
         fires: fires_json,
+        fires_kitty_active: fires_active_json,
+        decode_printable: decode_printable_json,
         unsupported: unsupported_json,
         self_check: self_check,
         release_guard: release_guard,

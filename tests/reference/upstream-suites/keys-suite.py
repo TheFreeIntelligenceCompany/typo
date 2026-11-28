@@ -34,7 +34,9 @@ three ways:
              separately from the public JS compatibility helpers.
  5. PTY      drive the production terminal reader in a real PTY for the
              internal `decodePrintableKey` case (tests/fixtures/
-             key_decoding.py).  Printable contributions are verified.  Both
+             key_decoding.py), and for Kitty / modifyOtherKeys negotiation,
+             fragmented replies and shutdown cleanup
+             (tests/fixtures/kitty_negotiation.py).  Printable contributions are verified.  Both
              undefined-return assertions (shift+return and the ignored
              ctrl+shift+e sequence) stay blocked: the draft shows that no text
              is contributed, which cannot distinguish `undefined` from another
@@ -91,13 +93,19 @@ DEFAULT_PI = "/tmp/pi-v100-darwin-reference/pi/pi"
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 PTY_FIXTURE = REPO / "tests/fixtures/key_decoding.py"
+NEGOTIATION_FIXTURE = REPO / "tests/fixtures/kitty_negotiation.py"
 PUBLIC_PACKAGES = ("@earendil-works/pi-tui", "@mariozechner/pi-tui")
 PRIVATE_TITLE = "should decode printable xterm modifyOtherKeys sequences"
 
 # Files that carry the evidence named in the report.
 PUBLIC_EVIDENCE = ("tests/reference/tui-text-sdk.py", "vendor/pi-tui/keys.mjs")
 BINDING_EVIDENCE = ("src/upstream_keys_cases.rs", "src/keybindings.rs")
-PTY_EVIDENCE = ("tests/fixtures/key_decoding.py", "src/terminal.rs")
+PTY_EVIDENCE = (
+    "tests/fixtures/key_decoding.py",
+    "tests/fixtures/kitty_negotiation.py",
+    "src/terminal.rs",
+    "src/keyboard_protocol.rs",
+)
 
 # Environment contexts the suite itself switches between (withEnv/withEnvVars).
 ENVS = {
@@ -406,6 +414,28 @@ def pty_decode(binary: Path) -> dict:
         return data
 
 
+def pty_negotiation(binary: Path) -> dict:
+    """Run the real-terminal Kitty negotiation and cleanup evidence."""
+    with tempfile.TemporaryDirectory(prefix="pi-keys-negotiation-") as name:
+        results = Path(name) / "negotiation.json"
+        env = dict(os.environ)
+        env["PI_KITTY_NEGOTIATION_RESULTS"] = str(results)
+        result, elapsed = run(
+            [sys.executable, "-c", NEGOTIATION_FIXTURE.read_text(), str(binary)],
+            env=env,
+        )
+        data = json.loads(results.read_text()) if results.exists() else {}
+        data.update(
+            ok=result.returncode == 0 and bool(data),
+            exit=result.returncode,
+            duration_ms=elapsed,
+            evidence="tests/fixtures/kitty_negotiation.py (real PTY, production terminal)",
+            stdout=(result.stdout or "")[-2000:],
+            stderr=(result.stderr or "")[-4000:],
+        )
+        return data
+
+
 def build_cases(upstream: Path, oracle_cases, trace, lines) -> dict:
     """Join oracle verdicts, source lines and recorded expectations."""
     literal_lines = [line for line in lines if line["kind"] == "it"]
@@ -619,6 +649,7 @@ def evaluate(
     timings: dict,
     public: dict,
     pty: dict,
+    negotiation: dict,
     suite_sha256: str,
     keys_sha256: str,
 ) -> dict:
@@ -627,7 +658,13 @@ def evaluate(
         for row in fixture["matrix"]["rows"]
     }
     fires = {
-        key: {data: set(names) for data, names in run["fires"].items()}
+        key: {
+            False: {data: set(names) for data, names in run["fires"].items()},
+            True: {
+                data: set(names)
+                for data, names in run.get("fires_kitty_active", {}).items()
+            },
+        }
         for key, run in rust.items()
     }
     titles = [case["title"] for case in fixture["cases"]]
@@ -637,6 +674,7 @@ def evaluate(
     public_rust_alias = public_by_title(public, "Rust", "@mariozechner/pi-tui")
     public_pi_alias = public_by_title(public, "Pi", "@mariozechner/pi-tui")
     pty_values = pty_sequence_values(pty)
+    native_decode = rust["base"].get("decode_printable", {})
     pty_actions = {
         "\x1b[27;2;69~": "Text('E')",
         "\x1b[27;2;196~": "Text('\u00c4')",
@@ -688,7 +726,7 @@ def evaluate(
             if function == "matchesKey":
                 name = call["args"][1]
                 expected = call["result"]
-                actual = name in fires[key].get(data, set())
+                actual = name in fires[key][kitty].get(data, set())
                 binding_actual = actual
                 binding_pass = actual == expected
                 check = "public matchesKey + native Bindings::resolve"
@@ -698,7 +736,7 @@ def evaluate(
                 expected_name = (
                     call["result"] if call["defined"] else None
                 )
-                candidates = sorted(fires[key].get(data, set()))
+                candidates = sorted(fires[key][kitty].get(data, set()))
                 if expected_name is None:
                     expected = None
                     binding_actual = candidates or None
@@ -724,15 +762,23 @@ def evaluate(
                 if not pty.get("ok"):
                     forced_status = "blocked"
                     reason = "real PTY decode fixture did not complete"
+                elif expected is None and data in native_decode:
+                    actual = native_decode[data]
+                    check = "native decodePrintableKey + real PTY draft"
+                    if actual != expected:
+                        forced_status = "divergent"
+                        reason = (
+                            "native decodePrintableKey returned "
+                            f"{actual!r}, expected {expected!r}"
+                        )
+                    elif data == "\x1b[27;2;13~":
+                        shift_return_note_needed = True
                 elif expected is None:
                     forced_status = "blocked"
                     reason = (
-                        "the internal helper return is not observable: the PTY proves the "
-                        "sequence contributes no draft text, which cannot distinguish "
-                        "undefined from another non-printable return"
+                        "the internal helper return is not observable: no native "
+                        "decodePrintableKey probe was recorded"
                     )
-                    if data == "\x1b[27;2;13~":
-                        shift_return_note_needed = True
             else:
                 expected = expected_text(call["result"], call["defined"])
                 actual = None
@@ -807,7 +853,10 @@ def evaluate(
                 elif function == "parseKey" and expected is None:
                     reason = "public parseKey returns undefined and no known native binding fires"
                 elif function == "decodePrintableKey":
-                    reason = "PTY draft contribution matches the printable expectation"
+                    reason = (
+                        "native decodePrintableKey and PTY draft contribution match "
+                        "the pinned expectation"
+                    )
                 else:
                     reason = "public helper matches pinned Pi"
             if not reason and status == "divergent" and binding_pass is False:
@@ -847,10 +896,18 @@ def evaluate(
                 "check": check,
             }
             if function == "decodePrintableKey":
+                native_ok = data in native_decode and native_decode[data] == expected
+                pty_ok = bool(
+                    pty.get("ok")
+                    and (
+                        actual == expected
+                        if expected is not None
+                        else pty_values.get(data) is None
+                    )
+                )
                 row["checks"] = {
-                    "real_pty": bool(
-                        pty.get("ok") and expected is not None and actual == expected
-                    ),
+                    "native_helper": native_ok,
+                    "real_pty": pty_ok,
                 }
             elif binding_pass is not None:
                 row["binding"] = binding_actual
@@ -916,22 +973,20 @@ def evaluate(
         )
 
     findings = []
+    findings_active = []
     for row in fixture["matrix"]["rows"]:
-        if row["kitty"]:
-            continue
         key = row["env"]
-        actual = row["name"] in fires[key].get(row["data"], set())
+        actual = row["name"] in fires[key][row["kitty"]].get(row["data"], set())
         if actual != row["result"]:
-            findings.append(
-                {
-                    "env": key,
-                    "input": describe_bytes(row["data"]),
-                    "name": row["name"],
-                    "pi": row["result"],
-                    "port": actual,
-                    **({"note": MATRIX_NOTES[row["name"]]} if row["name"] in MATRIX_NOTES else {}),
-                }
-            )
+            entry = {
+                "env": key,
+                "input": describe_bytes(row["data"]),
+                "name": row["name"],
+                "pi": row["result"],
+                "port": actual,
+                **({"note": MATRIX_NOTES[row["name"]]} if row["name"] in MATRIX_NOTES else {}),
+            }
+            (findings_active if row["kitty"] else findings).append(entry)
 
     self_check = []
     release_guard = []
@@ -978,6 +1033,7 @@ def evaluate(
             for row in rows
         ),
         "pty_decode_passed": bool(pty.get("ok")),
+        "pty_negotiation_passed": bool(negotiation.get("ok")),
         "pty_decode_verified_assertions": sum(
             row["status"] == "verified"
             for case in cases
@@ -1024,20 +1080,27 @@ def evaluate(
         "generated_by": "tests/reference/upstream-suites/keys-suite.py",
         "adapter": "src/upstream_keys_cases.rs::upstream_keys_cases",
         "public_adapter": "tests/reference/tui-text-sdk.py",
-        "pty_evidence": "tests/fixtures/key_decoding.py",
+        "pty_evidence": "tests/fixtures/key_decoding.py; tests/fixtures/kitty_negotiation.py",
         "platform_notes": [
             "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; "
             "no Windows Terminal or Windows ConPTY process was exercised.",
-            "Real-PTY decode evidence was collected on macOS arm64 only.",
+            "Real-PTY decode and Kitty-negotiation evidence was collected on macOS arm64 only.",
             "matchesKey, parseKey and decodeKittyPrintable are asserted through the "
             "published @earendil-works/pi-tui module on both hosts.  On the Rust host "
             "that public module is vendor/pi-tui/keys.mjs; the native Rust decoder is "
-            "covered separately by the keybinding matrix and the PTY fixture.",
+            "covered separately by the keybinding matrix and the PTY fixtures, including the real-terminal Kitty query and modifyOtherKeys fallback.",
             "The port has no single-return native parseKey.  The exact parseKey return "
             "is credited to the public helper; the native binding name is recorded as "
             "integration evidence, not as a substitute for that return value.",
         ],
         "summary": summary,
+        "protocol_matrix": {
+            "inactive": len(fixture["matrix"]["rows"])
+            - sum(row["kitty"] for row in fixture["matrix"]["rows"]),
+            "active": sum(row["kitty"] for row in fixture["matrix"]["rows"]),
+            "inactive_disagreements": len(findings),
+            "active_disagreements": len(findings_active),
+        },
         "oracle": {
             "command": "node --test --test-reporter=spec test/keys.test.ts (isolated copy of the pinned tree)",
             "tests": oracle_summary["tests"],
@@ -1075,7 +1138,14 @@ def evaluate(
             "sequences": pty.get("sequences", []),
             "fragments_absent": pty.get("fragments_absent"),
         },
+        "pty_negotiation": {
+            "evidence": "tests/fixtures/kitty_negotiation.py",
+            "ok": bool(negotiation.get("ok")),
+            "query": negotiation.get("query"),
+            "cases": negotiation.get("cases"),
+        },
         "matrix_findings_kitty_inactive": findings,
+        "matrix_findings_kitty_active": findings_active,
         "binding_self_check_failures": self_check,
         "release_guard": release_guard,
         "review": {
@@ -1090,9 +1160,9 @@ def evaluate(
                 "The parseKey-undefined assertion in 'should ignore Kitty CSI-u with "
                 "unsupported modifiers' was previously credited because no matrix name "
                 "fired.  It now asserts the public helper's exact undefined return.",
-                "Both undefined decodePrintableKey assertions remain blocked.  The PTY "
-                "shows no draft text for them, which does not prove the internal helper "
-                "returned undefined rather than another non-printable value.",
+                "Both undefined decodePrintableKey assertions are now verified from the "
+                "native test-only helper return, corroborated by the PTY showing no "
+                "draft text.  The helper stays unexported, matching upstream.",
             ],
             "remaining": remaining,
         },
@@ -1148,6 +1218,7 @@ def fingerprint(report: dict) -> str:
         "summary": report["summary"],
         "public_replay": report["public_replay"],
         "pty_decode": report["pty_decode"],
+        "pty_negotiation": report["pty_negotiation"],
         "matrix_findings_kitty_inactive": report["matrix_findings_kitty_inactive"],
         "release_guard": report["release_guard"],
         "review": report["review"],
@@ -1243,7 +1314,14 @@ def compare_report(previous: dict, current: dict) -> list[str]:
                 old.get("assertions", []), new.get("assertions", [])
             )
         )
-    for field in ("summary", "public_replay", "pty_decode", "release_guard", "review"):
+    for field in (
+        "summary",
+        "public_replay",
+        "pty_decode",
+        "pty_negotiation",
+        "release_guard",
+        "review",
+    ):
         if previous.get(field) != current.get(field):
             problems.append(f"{field} changed")
     return problems
@@ -1344,9 +1422,12 @@ def main() -> int:
         timings["rust"] = sum(run["duration_ms"] for run in rust.values())
         pty = pty_decode(rust_bin)
         timings["pty"] = pty.get("duration_ms", 0)
+        negotiation = pty_negotiation(rust_bin)
+        timings["pty_negotiation"] = negotiation.get("duration_ms", 0)
         print(
             f"public replay: {sum(len(rows) for packages in public.values() for rows in packages.values())} case runs; "
-            f"pty decode: {'ok' if pty.get('ok') else 'failed'}",
+            f"pty decode: {'ok' if pty.get('ok') else 'failed'}; "
+            f"pty negotiation: {'ok' if negotiation.get('ok') else 'failed'}",
             flush=True,
         )
         report = evaluate(
@@ -1356,6 +1437,7 @@ def main() -> int:
             timings,
             public,
             pty,
+            negotiation,
             suite_sha256,
             keys_sha256,
         )

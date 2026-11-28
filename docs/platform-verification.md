@@ -1,5 +1,11 @@
 # Platform verification
 
+## Native GitHub runners at `5031a56`
+
+On November 28, the full Rust suite passed on Linux x86-64 (1,399 passed, 17 ignored), Linux arm64 (1,399 passed, 17 ignored), and macOS arm64 (1,379 passed, 16 ignored). All three native jobs built the release binary and verified the first-use search downloads and offline cache reuse. The Windows GNU cross-compile also passed. [Platform matrix](https://github.com/dennisonbertram/pi-port/actions/runs/46161918429)
+
+Native Windows x86-64 reported 818 passed, six failed, and 16 ignored across all test executables. The six failures covered footer path spelling and separators, the platform clipboard shortcut, the executable path in a release manifest, the directory handle used to age a test lock, and the Windows path decoded from a file URL. Both the platform and distribution workflows reproduced all six. Commit `08c9d2f` addresses these failures and adds drive-letter and UNC regressions. The Linux jobs on this revision also require the X11 and Wayland fixture dependencies so that missing displays cannot silently skip clipboard acceptance. [Original Windows job](https://github.com/dennisonbertram/pi-port/actions/runs/46161918429/job/141030903622) · [Follow-up matrix](https://github.com/dennisonbertram/pi-port/actions/runs/46162639502) · [Follow-up packages](https://github.com/dennisonbertram/pi-port/actions/runs/46162691931)
+
 Independent Rust port of Pi 1.0.0 (upstream credit: Mario Zechner and the Pi
 contributors; reference tag `v1.0.0`). This file owns item 4 of the parity
 plan: native platforms and migrations. It records what was actually run,

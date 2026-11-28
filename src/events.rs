@@ -177,6 +177,12 @@ impl Events {
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
     }
+    /// `/settings` can switch layouts while the prompt is idle. Events is
+    /// shared with the agent for the duration of a turn, so flipping the mode
+    /// here is safer than rebuilding the sink and replacing its cancel token.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen = fullscreen;
+    }
     pub fn already_rendered_error(&self, error: &str) -> bool {
         self.transcript
             .as_ref()

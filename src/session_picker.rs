@@ -470,7 +470,7 @@ pub fn select_thinking(
 pub(crate) struct SettingRow {
     pub label: &'static str,
     pub description: &'static str,
-    pub values: &'static [&'static str],
+    pub values: Vec<String>,
     pub current: String,
 }
 
@@ -529,9 +529,9 @@ pub fn settings_menu(
                     let next = row
                         .values
                         .iter()
-                        .position(|s| *s == row.current)
+                        .position(|value| value == &row.current)
                         .map_or(0, |n| (n + 1) % row.values.len());
-                    row.current = change(i, row.values[next])?;
+                    row.current = change(i, &row.values[next])?;
                 }
             }
             Key::Text(c) => {

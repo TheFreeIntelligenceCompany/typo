@@ -160,6 +160,11 @@ pub struct AgentSettings {
     pub hide_thinking: bool,
     pub output_pad: usize,
     pub show_images: bool,
+    pub image_width_cells: usize,
+    pub quiet_startup: String,
+    pub default_project_trust: String,
+    pub double_escape_action: String,
+    pub tree_filter_mode: String,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
     pub theme: Option<String>,
     pub theme_files: crate::export::ThemeFiles,
@@ -178,14 +183,38 @@ pub struct AgentSettings {
 }
 impl AgentSettings {
     fn load(resources: &resources::Resources, args: &Args) -> Result<Self, Error> {
+        let quiet_startup = if resources.setting("quietStartup").as_bool() == Some(true) {
+            "true".to_owned()
+        } else if resources.setting("quietStartup").as_str() == Some("header") {
+            "header".to_owned()
+        } else {
+            "false".to_owned()
+        };
+        let default_project_trust = match resources.user_settings["defaultProjectTrust"].as_str() {
+            Some(value @ ("always" | "never")) => value.to_owned(),
+            _ => "ask".to_owned(),
+        };
+        let double_escape_action = match resources.setting("doubleEscapeAction").as_str() {
+            Some(value @ ("fork" | "none")) => value.to_owned(),
+            _ => "tree".to_owned(),
+        };
+        let tree_filter_mode = match resources.setting("treeFilterMode").as_str() {
+            Some(value @ ("no-tools" | "user-only" | "labeled-only" | "all")) => value.to_owned(),
+            _ => "default".to_owned(),
+        };
+        let image_width_cells = resources.setting("terminal")["imageWidthCells"]
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map_or(60, |value| value.max(1.0).floor() as usize);
         Ok(Self {
             shell: crate::shell::Settings::load(resources),
             verbose: args.verbose,
-            show_startup_details: args.verbose
-                || !matches!(resources.setting("quietStartup").as_str(), Some("header"))
-                    && *resources.setting("quietStartup") != true,
-            show_startup_header: args.verbose
-                || resources.setting("quietStartup").as_bool() != Some(true),
+            show_startup_details: args.verbose || quiet_startup == "false",
+            show_startup_header: args.verbose || quiet_startup != "true",
+            quiet_startup,
+            default_project_trust,
+            double_escape_action,
+            tree_filter_mode,
             #[cfg(any(unix, windows))]
             external_editor: resources
                 .setting("externalEditor")
@@ -243,6 +272,7 @@ impl AgentSettings {
             hide_thinking: resources.setting("hideThinkingBlock") == true,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
+            image_width_cells,
             transcript_display: resources
                 .bootstrap_host
                 .as_ref()

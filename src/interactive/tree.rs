@@ -418,6 +418,7 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
         Some(agent.prompt_resources.trusted),
     )?;
     let settings = cfg.setting("branchSummary");
+    let filter_mode = agent.settings.tree_filter_mode.clone();
     let mut selected: Option<String> = None;
     loop {
         let session = agent.session.as_mut().ok_or("Missing session")?;
@@ -428,7 +429,7 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
         let Some(index) = select(
             session,
             selected.as_deref(),
-            cfg.setting("treeFilterMode").as_str().unwrap_or("default"),
+            &filter_mode,
         )?
         else {
             return Ok(());

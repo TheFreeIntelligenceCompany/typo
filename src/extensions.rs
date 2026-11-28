@@ -1639,6 +1639,12 @@ impl Commands {
     pub(crate) fn active_theme(&self) -> Option<String> {
         self.host.as_ref()?.active_theme.lock().unwrap().clone()
     }
+    /// A theme chosen from `/settings` replaces an extension-selected theme.
+    pub(crate) fn clear_active_theme(&self) {
+        if let Some(host) = &self.host {
+            *host.active_theme.lock().unwrap() = None;
+        }
+    }
     pub fn has_renderers(&self) -> bool {
         !self.renderers.is_empty()
     }

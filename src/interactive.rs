@@ -10,7 +10,7 @@ pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
 mod scoped_models;
 #[cfg(any(unix, windows))]
-mod settings;
+pub(crate) mod settings;
 mod share;
 mod startup;
 pub(crate) mod transcript;
@@ -899,7 +899,7 @@ fn command(
 }
 
 pub(crate) fn tool_display(agent: &Agent) -> Value {
-    json::object! {session:agent.session.as_ref().map(|s|s.header["id"].clone()),width:terminal_width(),expanded:agent.settings.transcript_display.lock().unwrap().expanded,theme:agent.settings.theme.as_deref(),showImages:agent.settings.show_images,cwd:agent.settings.shell.cwd.to_string_lossy().as_ref()}
+    json::object! {session:agent.session.as_ref().map(|s|s.header["id"].clone()),width:terminal_width(),expanded:agent.settings.transcript_display.lock().unwrap().expanded,theme:agent.settings.theme.as_deref(),showImages:agent.settings.show_images,imageWidthCells:agent.settings.image_width_cells,cwd:agent.settings.shell.cwd.to_string_lossy().as_ref()}
 }
 
 fn history_text(agent: &Agent) -> impl Iterator<Item = (bool, String)> {
@@ -1149,10 +1149,14 @@ pub fn run(
     #[cfg(windows)]
     let _console = crate::windows_console::VirtualTerminalOutput::enable();
     #[cfg(any(unix, windows))]
-    let fullscreen = args
+    let mut fullscreen = args
         .tui_mode
         .as_deref()
         .map_or(agent.settings.fullscreen, |m| m == "fullscreen");
+    #[cfg(any(unix, windows))]
+    {
+        agent.settings.fullscreen = fullscreen;
+    }
     #[cfg(not(any(unix, windows)))]
     let fullscreen = false;
     #[cfg(any(unix, windows))]
@@ -1314,27 +1318,16 @@ pub fn run(
                             | crate::terminal::EditorEvent::DoubleEscape => {
                                 let name = match event {
                                     crate::terminal::EditorEvent::SessionCommand(name) => {
-                                        Ok(Some(name))
+                                        Some(name)
                                     }
-                                    _ => crate::resources::Resources::load(
-                                        &agent.settings.shell.cwd,
-                                        Some(agent.prompt_resources.trusted),
-                                    )
-                                    .map(|resources| {
-                                        match resources.setting("doubleEscapeAction").as_str() {
-                                            Some("none") => None,
-                                            Some("fork") => Some("/fork"),
-                                            _ => Some("/tree"),
-                                        }
-                                    }),
+                                    _ => match agent.settings.double_escape_action.as_str() {
+                                        "none" => None,
+                                        "fork" => Some("/fork"),
+                                        _ => Some("/tree"),
+                                    },
                                 };
-                                let name = match name {
-                                    Ok(Some(name)) => name,
-                                    Ok(None) => return sink.take_editor_changes(),
-                                    Err(error) => {
-                                        eprintln!("{}", printable(&error.to_string()));
-                                        return sink.take_editor_changes();
-                                    }
+                                let Some(name) = name else {
+                                    return sink.take_editor_changes();
                                 };
                                 let previous_id =
                                     agent.session.as_ref().map(|s| s.header["id"].clone());
@@ -1523,8 +1516,29 @@ pub fn run(
                 match handled {
                     Ok(true) => {
                         #[cfg(any(unix, windows))]
-                        if fullscreen && line.trim() == "/settings" {
-                            editor.redraw_transcript(viewport_messages(&agent))?;
+                        if line.trim() == "/settings" {
+                            if agent.settings.fullscreen != fullscreen {
+                                fullscreen = agent.settings.fullscreen;
+                                sink.set_fullscreen(fullscreen);
+                                drop(editor);
+                                println!(
+                                    " TUI mode: {}",
+                                    if fullscreen { "fullscreen" } else { "regular" }
+                                );
+                                editor = crate::editor::Editor::open(if fullscreen {
+                                    crate::terminal::Mode::FullscreenEditor
+                                } else {
+                                    crate::terminal::Mode::InlineEditor
+                                })?;
+                                populate_history(&mut editor, &agent);
+                                if fullscreen {
+                                    editor.show_initial_transcript(viewport_messages(&agent))?;
+                                } else {
+                                    show_history(&agent);
+                                }
+                            } else if fullscreen {
+                                editor.redraw_transcript(viewport_messages(&agent))?;
+                            }
                         }
                         #[cfg(any(unix, windows))]
                         if line.trim() == "/reload" {

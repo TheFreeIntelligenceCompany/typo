@@ -299,6 +299,7 @@ pub(crate) fn run(
         agent.settings.fullscreen_scrollbar,
         markdown.scrollbar_styles(),
     );
+    editor.set_search_styles(markdown.search_styles());
     editor.set_padding_x(agent.settings.editor_padding_x);
     editor.markdown = Some(markdown);
     editor.commands = crate::editor_completion::Catalog::load(agent);

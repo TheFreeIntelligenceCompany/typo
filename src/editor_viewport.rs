@@ -1,5 +1,8 @@
 //! Scrollable transcript rows for the fullscreen editor.
 use crate::display_rows::{DisplayRow, display_rows};
+use crate::transcript_search::{
+    AltScreenSearchIndex, SearchMatch, SearchOverlay, render_search_overlay,
+};
 use crate::terminal_image::{
     delete_all_kitty_images, delete_all_kitty_placements, delete_kitty_image,
     get_kitty_image_metadata, get_kitty_image_placement, is_image_line,
@@ -43,6 +46,175 @@ pub struct ScrollbarStyles {
     pub track: String,
     pub thumb: String,
     pub indicator: String,
+}
+
+/// Theme hooks for transcript search, mirroring Pi's
+/// `searchMatchStyle`, `searchCurrentMatchStyle` and navigation button style.
+#[derive(Clone)]
+pub struct SearchStyles {
+    pub match_prefix: String,
+    pub match_suffix: String,
+    pub current_prefix: String,
+    pub current_suffix: String,
+    pub button_prefix: String,
+    pub button_suffix: String,
+    pub button_hover_prefix: String,
+    pub button_hover_suffix: String,
+}
+
+impl Default for SearchStyles {
+    fn default() -> Self {
+        Self {
+            match_prefix: "\x1b[4m".to_owned(),
+            match_suffix: "\x1b[24m".to_owned(),
+            current_prefix: "\x1b[1;7m".to_owned(),
+            current_suffix: "\x1b[22;27m".to_owned(),
+            button_prefix: String::new(),
+            button_suffix: String::new(),
+            button_hover_prefix: String::new(),
+            button_hover_suffix: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchSelectionMode {
+    Retain,
+    Query,
+    Next,
+    Previous,
+}
+
+struct SearchState {
+    open: bool,
+    query: String,
+    /// Byte offset into `query`, always on a grapheme boundary.
+    cursor: usize,
+    index: AltScreenSearchIndex,
+    matches: Vec<SearchMatch>,
+    selected: Option<usize>,
+    selected_key: Option<(usize, usize, usize, usize)>,
+    anchor_row: usize,
+    selection_mode: SearchSelectionMode,
+    overlay: SearchOverlay,
+    /// Zero-based `(row, column, height, width)` of the painted overlay.
+    bounds: Option<(usize, usize, usize, usize)>,
+    hovered: Option<bool>,
+    previous_label: String,
+    next_label: String,
+}
+
+impl Default for SearchState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            cursor: 0,
+            index: AltScreenSearchIndex::default(),
+            matches: Vec::new(),
+            selected: None,
+            selected_key: None,
+            anchor_row: 0,
+            selection_mode: SearchSelectionMode::Retain,
+            overlay: SearchOverlay::default(),
+            bounds: None,
+            hovered: None,
+            previous_label: "Shift+Enter".to_owned(),
+            next_label: "Enter".to_owned(),
+        }
+    }
+}
+
+impl SearchState {
+    fn reset(&mut self, anchor_row: usize) {
+        *self = Self {
+            open: true,
+            anchor_row,
+            selection_mode: SearchSelectionMode::Query,
+            ..Self::default()
+        };
+    }
+
+    fn move_left(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let before = &self.query[..self.cursor];
+        self.cursor -= before.graphemes(true).next_back().map_or(1, str::len);
+    }
+
+    fn move_right(&mut self) {
+        if self.cursor >= self.query.len() {
+            return;
+        }
+        self.cursor += self.query[self.cursor..]
+            .graphemes(true)
+            .next()
+            .map_or(1, str::len);
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let start = self.query[..self.cursor]
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(0, |(index, _)| index);
+        self.query.replace_range(start..self.cursor, "");
+        self.cursor = start;
+    }
+
+    fn delete_forward(&mut self) {
+        if self.cursor >= self.query.len() {
+            return;
+        }
+        let end = self.cursor
+            + self.query[self.cursor..]
+                .graphemes(true)
+                .next()
+                .map_or(1, str::len);
+        self.query.replace_range(self.cursor..end, "");
+    }
+
+    fn word_left(&mut self) {
+        let chars: Vec<(usize, char)> = self.query[..self.cursor].char_indices().collect();
+        let mut index = chars.len();
+        while index > 0 && chars[index - 1].1.is_whitespace() {
+            index -= 1;
+        }
+        while index > 0 && !chars[index - 1].1.is_whitespace() {
+            index -= 1;
+        }
+        self.cursor = chars.get(index).map_or(0, |(at, _)| *at);
+    }
+
+    fn word_right(&mut self) {
+        let tail = &self.query[self.cursor..];
+        let mut offset = 0;
+        let mut in_word = false;
+        for character in tail.chars() {
+            if character.is_whitespace() {
+                if in_word {
+                    break;
+                }
+            } else {
+                in_word = true;
+            }
+            offset += character.len_utf8();
+        }
+        self.cursor += offset;
+    }
+
+    fn erase_word(&mut self) {
+        let end = self.cursor;
+        self.word_left();
+        self.query.replace_range(self.cursor..end, "");
+    }
+
+    fn kill_end(&mut self) {
+        self.query.truncate(self.cursor);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -199,6 +371,11 @@ pub struct Viewport {
     fullscreen: bool,
     kitty: KittyCache,
     kitty_started: bool,
+    /// Pi's `followSuppressedAtEnd`: search can scroll to the newest row
+    /// without re-enabling follow mode.
+    follow_suppressed_at_end: bool,
+    search: SearchState,
+    search_styles: SearchStyles,
 }
 
 impl Viewport {
@@ -228,6 +405,9 @@ impl Viewport {
             fullscreen,
             kitty: KittyCache::default(),
             kitty_started: false,
+            follow_suppressed_at_end: false,
+            search: SearchState::default(),
+            search_styles: SearchStyles::default(),
         }
     }
 
@@ -263,6 +443,9 @@ impl Viewport {
         }
         self.selection = None;
         self.selection_press_active = false;
+        if self.top < bottom {
+            self.follow_suppressed_at_end = false;
+        }
         self.dirty = true;
     }
 
@@ -328,6 +511,219 @@ impl Viewport {
             self.top = self.rows.len().saturating_sub(self.height);
         }
         self.dirty = true;
+    }
+
+    pub fn set_search_styles(&mut self, styles: SearchStyles) {
+        self.search_styles = styles;
+        self.dirty = true;
+    }
+
+    pub fn set_search_labels(&mut self, previous: String, next: String) {
+        if self.search.previous_label == previous && self.search.next_label == next {
+            return;
+        }
+        self.search.previous_label = previous;
+        self.search.next_label = next;
+        self.dirty = true;
+    }
+
+    pub fn search_open(&self) -> bool {
+        self.search.open
+    }
+
+    pub fn search_overlay_bounds(&self) -> Option<(usize, usize, usize, usize)> {
+        self.search.open.then_some(self.search.bounds).flatten()
+    }
+
+    pub fn search_result(&self) -> (Option<usize>, usize) {
+        (self.search.selected, self.search.matches.len())
+    }
+
+    pub fn search_query(&self) -> &str {
+        &self.search.query
+    }
+
+    /// Search keys repaint even when the edit is a no-op (Delete at the end,
+    /// Left at the start), so the prompt frame cannot clear the overlay.
+    pub fn search_touch(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn open_search(&mut self) {
+        if !self.search.open {
+            self.search.reset(self.top);
+            self.dirty = true;
+        }
+    }
+
+    pub fn close_search(&mut self) {
+        if self.search.open {
+            let previous = std::mem::take(&mut self.search.previous_label);
+            let next = std::mem::take(&mut self.search.next_label);
+            self.search = SearchState {
+                previous_label: previous,
+                next_label: next,
+                ..SearchState::default()
+            };
+            self.dirty = true;
+        }
+    }
+
+    fn query_changed(&mut self) {
+        self.search.anchor_row = self
+            .search
+            .selected
+            .and_then(|index| self.search.matches.get(index))
+            .and_then(|search_match| search_match.segments.first())
+            .map_or(self.top, |segment| segment.row);
+        self.search.selection_mode = SearchSelectionMode::Query;
+        self.dirty = true;
+    }
+
+    pub fn search_insert(&mut self, text: &str) {
+        if !self.search.open {
+            return;
+        }
+        let text: String = text
+            .chars()
+            .filter(|character| !character.is_control() || *character == '\n' || *character == '\t')
+            .map(|character| if matches!(character, '\n' | '\t') { ' ' } else { character })
+            .collect();
+        if text.is_empty() {
+            return;
+        }
+        self.search.query.insert_str(self.search.cursor, &text);
+        self.search.cursor += text.len();
+        self.query_changed();
+    }
+
+    pub fn search_backspace(&mut self) {
+        if self.search.open && self.search.cursor > 0 {
+            self.search.backspace();
+            self.query_changed();
+        }
+    }
+
+    pub fn search_delete_forward(&mut self) {
+        if self.search.open && self.search.cursor < self.search.query.len() {
+            self.search.delete_forward();
+            self.query_changed();
+        }
+    }
+
+    pub fn search_move_left(&mut self) {
+        if self.search.open {
+            self.search.move_left();
+            self.dirty = true;
+        }
+    }
+
+    pub fn search_move_right(&mut self) {
+        if self.search.open {
+            self.search.move_right();
+            self.dirty = true;
+        }
+    }
+
+    pub fn search_word_left(&mut self) {
+        if self.search.open {
+            self.search.word_left();
+            self.dirty = true;
+        }
+    }
+
+    pub fn search_word_right(&mut self) {
+        if self.search.open {
+            self.search.word_right();
+            self.dirty = true;
+        }
+    }
+
+    pub fn search_home(&mut self) {
+        if self.search.open {
+            self.search.cursor = 0;
+            self.dirty = true;
+        }
+    }
+
+    pub fn search_end(&mut self) {
+        if self.search.open {
+            self.search.cursor = self.search.query.len();
+            self.dirty = true;
+        }
+    }
+
+    pub fn search_erase_word(&mut self) {
+        if self.search.open && self.search.cursor > 0 {
+            self.search.erase_word();
+            self.query_changed();
+        }
+    }
+
+    pub fn search_kill_end(&mut self) {
+        if self.search.open && self.search.cursor < self.search.query.len() {
+            self.search.kill_end();
+            self.query_changed();
+        }
+    }
+
+    pub fn search_clear(&mut self) {
+        if self.search.open && !self.search.query.is_empty() {
+            self.search.query.clear();
+            self.search.cursor = 0;
+            self.query_changed();
+        }
+    }
+
+    pub fn search_navigate(&mut self, forward: bool) {
+        if self.search.open && !self.search.query.trim().is_empty() {
+            self.search.selection_mode = if forward {
+                SearchSelectionMode::Next
+            } else {
+                SearchSelectionMode::Previous
+            };
+            self.dirty = true;
+        }
+    }
+
+    /// Handle a pointer event while search is open. Returns whether search
+    /// consumed it; wheel reports always fall through to transcript scrolling.
+    pub fn search_pointer(&mut self, x: usize, y: usize, button: u8, release: bool) -> bool {
+        if !self.search.open {
+            return false;
+        }
+        if button & 64 != 0 {
+            return false;
+        }
+        let Some((row, column, height, width)) = self.search.bounds else {
+            return false;
+        };
+        let inside = x >= column && x < column + width && y >= row && y < row + height;
+        if !inside {
+            if self.search.hovered.take().is_some() {
+                self.dirty = true;
+            }
+            return false;
+        }
+        let direction = self
+            .search
+            .overlay
+            .navigation_direction(y - row, x - column);
+        if self.search.hovered != direction {
+            self.search.hovered = direction;
+            self.dirty = true;
+        }
+        if direction.is_none() || release || button & 3 != 0 {
+            return true;
+        }
+        self.search_navigate(direction == Some(true));
+        true
+    }
+
+    /// Scroll the transcript a page at a time while search keeps focus.
+    pub fn search_page(&mut self, forward: bool) {
+        let page = self.height.saturating_sub(4).max(1) as i64;
+        self.scroll_lines(if forward { page } else { -page });
     }
 
     pub fn set_scrollbar(&mut self, scrollbar: Scrollbar) {
@@ -409,7 +805,29 @@ impl Viewport {
             self.top = next;
             self.mark_scrollbar_activity();
         }
+        self.follow_suppressed_at_end = false;
         self.follow = next == bottom;
+        self.dirty = true;
+    }
+
+    fn scroll_to(&mut self, target: usize, disable_follow: bool) {
+        let bottom = self.rows.len().saturating_sub(self.height);
+        let next = target.min(bottom);
+        let suppressed = disable_follow && next == bottom;
+        let following = !suppressed && self.follow && next == bottom;
+        if next == self.top
+            && following == self.follow
+            && suppressed == self.follow_suppressed_at_end
+        {
+            return;
+        }
+        let moved = next != self.top;
+        self.top = next;
+        self.follow = following;
+        self.follow_suppressed_at_end = suppressed;
+        if moved {
+            self.mark_scrollbar_activity();
+        }
         self.dirty = true;
     }
 
@@ -540,6 +958,215 @@ impl Viewport {
         }
     }
 
+    /// Run upstream `refreshSearch`: resolve the selected match, reveal it if
+    /// the query or a navigation key moved the selection, and refresh the
+    /// result label. Returns whether the transcript scrolled.
+    fn refresh_search(&mut self) -> bool {
+        if !self.search.open {
+            return false;
+        }
+        if self.search.query.trim().is_empty() {
+            self.search.matches.clear();
+            self.search.selected = None;
+            self.search.selected_key = None;
+            self.search.selection_mode = SearchSelectionMode::Retain;
+            return false;
+        }
+        let lines: Vec<String> = self
+            .rows
+            .iter()
+            .map(|row| row.content.text(&self.messages[row.message].1).to_owned())
+            .collect();
+        let should_reveal = self.search.selection_mode != SearchSelectionMode::Retain;
+        let target = {
+            let search = &mut self.search;
+            let result = search.index.search(&lines, &search.query);
+            search.matches = result.matches.clone();
+            if !result.changed && search.selection_mode == SearchSelectionMode::Retain {
+                return false;
+            }
+            let exact = if result.changed {
+                search.selected_key.and_then(|key| {
+                    search.matches.iter().position(|search_match| search_match.key() == Some(key))
+                })
+            } else {
+                search.selected
+            };
+            let count = search.matches.len();
+            search.selected = if count == 0 {
+                None
+            } else {
+                Some(match search.selection_mode {
+                    SearchSelectionMode::Query => {
+                        let mut low = 0;
+                        let mut high = count;
+                        while low < high {
+                            let middle = low + (high - low) / 2;
+                            let row = search.matches[middle]
+                                .segments
+                                .first()
+                                .map_or(0, |segment| segment.row);
+                            if row < search.anchor_row {
+                                low = middle + 1;
+                            } else {
+                                high = middle;
+                            }
+                        }
+                        if low < count { low } else { 0 }
+                    }
+                    SearchSelectionMode::Next => {
+                        let base = exact.unwrap_or_else(|| {
+                            search.selected.map_or(0, |index| index.min(count - 1))
+                        });
+                        (base + 1) % count
+                    }
+                    SearchSelectionMode::Previous => {
+                        let base = exact.unwrap_or_else(|| {
+                            search.selected.map_or(count, |index| index.min(count - 1))
+                        });
+                        (base + count - 1) % count
+                    }
+                    SearchSelectionMode::Retain => exact.unwrap_or_else(|| {
+                        search.selected.map_or(0, |index| index.min(count - 1))
+                    }),
+                })
+            };
+            search.selected_key = search
+                .selected
+                .and_then(|index| search.matches.get(index))
+                .and_then(SearchMatch::key);
+            search.selection_mode = SearchSelectionMode::Retain;
+            if !should_reveal || self.height == 0 {
+                None
+            } else {
+                search.selected.and_then(|index| {
+                    let selected = search.matches.get(index)?;
+                    let first = selected.segments.first()?;
+                    let last = selected.segments.last()?;
+                    let before = self.top;
+                    let visible_bottom = before + self.height - 1;
+                    (first.row < before || last.row > visible_bottom)
+                        .then(|| first.row.saturating_sub(self.height / 3))
+                })
+            }
+        };
+        if let Some(target) = target {
+            self.scroll_to(target, true);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn layout_search_overlay(&mut self, width: usize, height: usize) {
+        if !self.search.open || width < 3 || height <= 1 {
+            self.search.bounds = None;
+            return;
+        }
+        let overlay_width = (width * 40 / 100).max(32).min(width - 2);
+        if overlay_width < 3 {
+            self.search.bounds = None;
+            return;
+        }
+        let column = 1 + (width - 2 - overlay_width);
+        let row = 1;
+        let visible_height = height.saturating_sub(row).min(3);
+        let selected = self.search.selected;
+        let count = self.search.matches.len();
+        self.search.overlay = render_search_overlay(
+            overlay_width,
+            &self.search.query,
+            self.search.cursor,
+            selected,
+            count,
+            &self.search.previous_label,
+            &self.search.next_label,
+            self.search.hovered,
+            &self.search_styles.button_prefix,
+            &self.search_styles.button_suffix,
+            &self.search_styles.button_hover_prefix,
+            &self.search_styles.button_hover_suffix,
+        );
+        self.search.bounds = Some((row, column, visible_height, overlay_width));
+    }
+
+    fn search_ranges(&self, height: usize, layout_width: usize) -> HashMap<usize, Vec<(usize, usize, bool)>> {
+        let mut ranges: HashMap<usize, Vec<(usize, usize, bool)>> = HashMap::new();
+        if !self.search.open || self.search.selected.is_none() {
+            return ranges;
+        }
+        let selected = self.search.selected;
+        for (index, search_match) in self.search.matches.iter().enumerate() {
+            let current = selected == Some(index);
+            for segment in &search_match.segments {
+                if segment.row < self.top || segment.row >= self.top + height {
+                    continue;
+                }
+                let start = segment.start_col.min(layout_width);
+                let end = segment.end_col.min(layout_width);
+                if end > start {
+                    ranges.entry(segment.row).or_default().push((start, end, current));
+                }
+            }
+        }
+        ranges
+    }
+
+    fn paint_search(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
+        let Some((row, column, visible_height, _)) = self.search.bounds else {
+            return Ok(());
+        };
+        for (offset, line) in self
+            .search
+            .overlay
+            .lines
+            .iter()
+            .take(visible_height)
+            .enumerate()
+        {
+            write!(
+                out,
+                "\x1b[{};{}H{}",
+                row + offset + 1,
+                column + 1,
+                crate::width::normalize_terminal_text(line)
+            )?;
+        }
+        let _ = (width, height);
+        Ok(())
+    }
+
+    /// Hardware-cursor cell inside the search input, if the overlay is visible.
+    pub fn search_cursor(&self) -> Option<(usize, usize)> {
+        let (row, column, height, width) = self.search.bounds?;
+        if height < 2 {
+            return None;
+        }
+        let inner_width = width.saturating_sub(2);
+        let result = if self.search.query.is_empty() {
+            String::new()
+        } else if self.search.matches.is_empty() {
+            "No matches".to_owned()
+        } else {
+            format!(
+                "{}/{}",
+                self.search.selected.map_or(0, |index| index + 1),
+                self.search.matches.len()
+            )
+        };
+        let result_width = if result.is_empty() {
+            0
+        } else {
+            crate::width::visible_width(&result)
+                .min(inner_width.saturating_sub(3))
+                .saturating_add(2)
+        };
+        let input_width = inner_width.saturating_sub(result_width);
+        let before = &self.search.query[..self.search.cursor.min(self.search.query.len())];
+        let cursor = 1 + crate::width::visible_width(before);
+        Some((row + 1, column + 1 + cursor.min(input_width.saturating_sub(1))))
+    }
+
     pub fn show_initial(
         mut self,
         width: usize,
@@ -589,6 +1216,14 @@ impl Viewport {
         } else {
             self.top.min(bottom)
         };
+        if self.top < bottom {
+            self.follow_suppressed_at_end = false;
+        }
+        if self.follow && self.top == bottom && !self.follow_suppressed_at_end {
+            self.follow = true;
+        } else if self.top != bottom {
+            self.follow = false;
+        }
         let page = height.saturating_sub(4).max(1);
         let half = (height / 2).max(1);
         let mut top_changed = false;
@@ -618,6 +1253,7 @@ impl Viewport {
                     .unwrap_or(self.top),
             }
             .min(bottom);
+            self.follow_suppressed_at_end = false;
             top_changed = self.top != previous;
             if top_changed {
                 self.mark_scrollbar_activity();
@@ -626,10 +1262,25 @@ impl Viewport {
         if movement.is_some() && !top_changed && !self.dirty {
             return Ok(false);
         }
-        self.follow = self.top == bottom;
+        if movement.is_some() {
+            self.follow = self.top == bottom;
+        }
+
+        self.refresh_search();
+        let bottom = self.rows.len().saturating_sub(height);
+        if self.top < bottom {
+            self.follow_suppressed_at_end = false;
+        }
+        if self.follow && self.top == bottom && !self.follow_suppressed_at_end {
+            self.follow = true;
+        } else if self.top != bottom {
+            self.follow = false;
+        }
+        self.layout_search_overlay(width, height);
 
         let selection = self.selection.and_then(Selection::bounds);
-        let mut screen = self.visible_screen(height, selection, layout_width);
+        let search = self.search_ranges(height, layout_width);
+        let mut screen = self.visible_screen(height, selection, layout_width, &search);
 
         let kitty = self.fullscreen
             && crate::terminal_image::get_capabilities().images
@@ -666,6 +1317,7 @@ impl Viewport {
         if self.scrollbar_visible() {
             self.paint_scrollbar(width, height, out)?;
         }
+        self.paint_search(width, height, out)?;
         self.paint_flashes(width, out)?;
         self.dirty = false;
         write!(out, "\x1b[{};1H", height + 1)?;
@@ -678,6 +1330,7 @@ impl Viewport {
         height: usize,
         selection: Option<(usize, usize, usize, usize)>,
         layout_width: usize,
+        search: &HashMap<usize, Vec<(usize, usize, bool)>>,
     ) -> Vec<String> {
         let mut screen: Vec<String> = self
             .rows
@@ -687,12 +1340,14 @@ impl Viewport {
             .enumerate()
             .map(|(index, row)| {
                 let content_row = self.top + index;
-                highlight_selection(
-                    row.content.text(&self.messages[row.message].1),
-                    content_row,
-                    selection,
+                let text = row.content.text(&self.messages[row.message].1);
+                let text = highlight_search(
+                    text,
+                    search.get(&content_row),
                     layout_width,
-                )
+                    &self.search_styles,
+                );
+                highlight_selection(&text, content_row, selection, layout_width)
             })
             .collect();
 
@@ -996,13 +1651,22 @@ fn slice_cells(text: &str, start: usize, end: usize) -> String {
         return String::new();
     }
     let mut out = String::new();
+    let mut pending = String::new();
     let mut column = 0;
     let mut index = 0;
     while index < text.len() {
         if text.as_bytes()[index] == 0x1b {
             let length = control_len(&text[index..]).max(1);
-            if column >= start {
-                out.push_str(&text[index..index + length]);
+            let sequence = &text[index..index + length];
+            if column >= start && column < end {
+                out.push_str(&pending);
+                pending.clear();
+                out.push_str(sequence);
+            } else if column < start {
+                // `sliceByColumn` carries styling from before the requested
+                // range to the first visible cell, so a suffix keeps its
+                // foreground/background after a highlighted match.
+                pending.push_str(sequence);
             }
             index += length;
             continue;
@@ -1018,6 +1682,10 @@ fn slice_cells(text: &str, start: usize, end: usize) -> String {
             column < end && column + width > start
         };
         if selected {
+            if !pending.is_empty() {
+                out.push_str(&pending);
+                pending.clear();
+            }
             out.push_str(grapheme);
         }
         column += width;
@@ -1054,6 +1722,76 @@ fn highlight(text: &str) -> String {
     }
     out.push_str("\x1b[27m");
     out
+}
+
+/// Apply Pi's search match style to plain runs while leaving terminal
+/// sequences in place, like `applySearchTextHighlight`.
+fn paint_search_runs(text: &str, prefix: &str, suffix: &str) -> String {
+    let mut output = String::new();
+    let mut plain_start = 0;
+    let mut index = 0;
+    while index < text.len() {
+        if text.as_bytes()[index] == 0x1b {
+            let length = control_len(&text[index..]).max(1);
+            if index > plain_start {
+                output.push_str(prefix);
+                output.push_str(&text[plain_start..index]);
+                output.push_str(suffix);
+            }
+            output.push_str(&text[index..index + length]);
+            index += length;
+            plain_start = index;
+            continue;
+        }
+        index += text[index..].chars().next().map_or(1, char::len_utf8);
+    }
+    if plain_start < text.len() {
+        output.push_str(prefix);
+        output.push_str(&text[plain_start..]);
+        output.push_str(suffix);
+    }
+    output
+}
+
+/// Upstream `applySearchHighlights`: ranges are applied right-to-left so the
+/// earlier columns stay valid, clipped to the transcript's content width.
+fn highlight_search(
+    text: &str,
+    ranges: Option<&Vec<(usize, usize, bool)>>,
+    max_column: usize,
+    styles: &SearchStyles,
+) -> String {
+    let Some(ranges) = ranges else {
+        return text.to_owned();
+    };
+    let mut line = text.to_owned();
+    let line_width = crate::width::visible_width(&line);
+    let mut ranges: Vec<_> = ranges
+        .iter()
+        .map(|&(start, end, current)| (start.min(line_width), end.min(line_width), current))
+        .filter(|(start, end, _)| end > start)
+        .collect();
+    ranges.sort_by(|left, right| right.0.cmp(&left.0));
+    for (start, end, current) in ranges {
+        let end = end.min(max_column);
+        let start = start.min(end);
+        if end <= start {
+            continue;
+        }
+        let before = slice_cells(&line, 0, start);
+        let highlighted = slice_cells(&line, start, end);
+        let after = slice_cells(&line, end, usize::MAX);
+        let (prefix, suffix) = if current {
+            (&styles.current_prefix, &styles.current_suffix)
+        } else {
+            (&styles.match_prefix, &styles.match_suffix)
+        };
+        line = format!(
+            "{before}{}{after}",
+            paint_search_runs(&highlighted, prefix, suffix)
+        );
+    }
+    line
 }
 
 /// The row text with the selected cells painted in reverse video.
@@ -1350,7 +2088,7 @@ mod tests {
                 .unwrap();
 
         viewport.top = 0;
-        let bottom = viewport.visible_screen(2, None, 20);
+        let bottom = viewport.visible_screen(2, None, 20, &HashMap::new());
         let bottom_controls = crate::terminal_image::get_kitty_image_placement(&bottom[0])
             .expect("bottom crop placement")
             .sequence;
@@ -1358,7 +2096,7 @@ mod tests {
         assert!(bottom_controls.contains("y=0"), "{bottom_controls:?}");
 
         viewport.top = 1;
-        let top = viewport.visible_screen(2, None, 20);
+        let top = viewport.visible_screen(2, None, 20, &HashMap::new());
         let top_controls = crate::terminal_image::get_kitty_image_placement(&top[0])
             .expect("top crop placement")
             .sequence;
@@ -1419,4 +2157,91 @@ mod tests {
         assert!(!viewport.follow);
         assert!(viewport.scrollbar_visible());
     }
+    fn search_messages() -> Vec<(bool, String)> {
+        (0..30)
+            .map(|index| {
+                let text = if index == 2 || index == 25 {
+                    format!("needle row {index}")
+                } else {
+                    format!("line-{index:02}")
+                };
+                (false, text)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn search_highlights_reveals_and_paints_overlay() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(search_messages(), Scrollbar::Hidden)
+            .show_initial(70, 10, &mut output)
+            .unwrap();
+        viewport.open_search();
+        viewport.search_insert("needle");
+        assert_eq!(viewport.search_query(), "needle");
+        output.clear();
+        viewport.draw(70, 10, None, &mut output).unwrap();
+        let text = String::from_utf8_lossy(&output).to_string();
+        assert!(text.contains("\x1b[1;7mneedle"), "{text:?}");
+        assert_eq!(viewport.search_result(), (Some(1), 2));
+        assert_eq!(viewport.search_overlay_bounds(), Some((1, 37, 3, 32)));
+        assert!(text.contains("\x1b[2;38H"));
+        assert!(text.contains("\x1b[4;38H"));
+        assert!(text.contains("Shift+Enter"));
+
+        viewport.search_navigate(false);
+        output.clear();
+        viewport.draw(70, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.search_result(), (Some(0), 2));
+        assert_eq!(viewport.top, 0);
+
+        viewport.search_navigate(true);
+        output.clear();
+        viewport.draw(70, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.search_result(), (Some(1), 2));
+        assert_eq!(viewport.top, 20);
+        assert!(!viewport.follow);
+        assert!(viewport.follow_suppressed_at_end);
+        let text = String::from_utf8_lossy(&output).to_string();
+        assert!(text.contains("Jump to latest"));
+        assert!(text.contains("\x1b[1;7mneedle"));
+    }
+
+    #[test]
+    fn search_pointer_only_navigates_on_buttons() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(search_messages(), Scrollbar::Hidden)
+            .show_initial(70, 10, &mut output)
+            .unwrap();
+        viewport.open_search();
+        viewport.search_insert("needle");
+        viewport.draw(70, 10, None, &mut output).unwrap();
+        let (row, column, _, _) = viewport.search_overlay_bounds().unwrap();
+        let bottom = row + 2;
+        let (start, end) = viewport.search.overlay.next_button.unwrap();
+        let next = column + start;
+        let middle = column + (start + end) / 2;
+
+        assert!(viewport.search_pointer(middle, bottom, 0, false));
+        assert_eq!(viewport.search.hovered, Some(true));
+        viewport.draw(70, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.search_result().0, Some(0));
+        assert!(!viewport.search_pointer(middle, bottom, 64, false));
+        assert_eq!(viewport.search_result().0, Some(0));
+
+        // Box drawing and blank parts of the border never navigate.
+        assert!(viewport.search_pointer(column, bottom, 0, false));
+        assert_eq!(viewport.search_result().0, Some(0));
+        assert!(viewport.search_pointer(middle, bottom, 0, true));
+        assert_eq!(viewport.search_result().0, Some(0));
+
+        let (start, _) = viewport.search.overlay.previous_button.unwrap();
+        let previous = column + start;
+        assert!(viewport.search_pointer(previous, bottom, 0, false));
+        viewport.draw(70, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.search_result().0, Some(1));
+        assert_eq!(next, column + viewport.search.overlay.next_button.unwrap().0);
+        assert!(previous < next);
+    }
+
 }

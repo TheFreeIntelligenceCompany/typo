@@ -1290,6 +1290,7 @@ pub fn run(
         agent.settings.fullscreen_scrollbar,
         theme_markdown.scrollbar_styles(),
     );
+    editor.set_search_styles(theme_markdown.search_styles());
     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
     editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
     editor.set_wheel_scroll_lines(agent.settings.fullscreen_wheel_scroll_lines);
@@ -1419,6 +1420,7 @@ pub fn run(
                         agent.settings.fullscreen_scrollbar,
                         markdown.scrollbar_styles(),
                     );
+                    editor.set_search_styles(markdown.search_styles());
                     editor.set_padding_x(agent.settings.editor_padding_x);
                     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
                     editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);

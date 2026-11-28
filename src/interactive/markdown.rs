@@ -150,6 +150,37 @@ impl Markdown {
             indicator: format!("{}{}", foreground("text"), background("selectedBg")),
         }
     }
+    pub(crate) fn search_styles(&self) -> crate::editor_viewport::SearchStyles {
+        if !self.styled {
+            return crate::editor_viewport::SearchStyles::default();
+        }
+        let foreground = |key: &str| {
+            self.colors
+                .get(key)
+                .or_else(|| self.colors.get("text"))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let background = |key: &str| {
+            self.colors
+                .get(key)
+                .or_else(|| self.colors.get("selectedBg"))
+                .map(|style| style.replacen("38;2;", "48;2;", 1))
+                .unwrap_or_default()
+        };
+        let fg = foreground("searchMatchText");
+        let bg = background("searchMatchBg");
+        crate::editor_viewport::SearchStyles {
+            match_prefix: format!("\x1b[4m{bg}{fg}"),
+            match_suffix: "\x1b[39m\x1b[49m\x1b[24m".to_owned(),
+            current_prefix: format!("\x1b[1m\x1b[7m{bg}{fg}"),
+            current_suffix: "\x1b[39m\x1b[49m\x1b[27m\x1b[22m".to_owned(),
+            button_prefix: String::new(),
+            button_suffix: String::new(),
+            button_hover_prefix: "\x1b[4m".to_owned(),
+            button_hover_suffix: "\x1b[24m".to_owned(),
+        }
+    }
     fn style(&self, color: &str, attribute: &str) -> String {
         if !self.styled {
             return String::new();

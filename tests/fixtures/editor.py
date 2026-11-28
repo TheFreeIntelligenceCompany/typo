@@ -408,7 +408,7 @@ sys.exit(int(text == "retain"))
             assert body["messages"][-1]["content"][0]["text"] == "Xleft\nrigh!t"
             bindings.write_text(json.dumps({"cursorLineStart": ["alt+z", "f6", "ctrl+home"], "tui.editor.undo": [], "app.model.select": "f2", "tui.editor.historyPrevious": "ctrl+p", "newSession": "f5", "app.message.followUp": "f7"}))
             os.write(master, b"/reload\r")
-            until(b"Reloaded settings")
+            until(b"Reloaded keybindings")
             os.write(master, b"remapdraft\x0c\x1b[12~")
             until(b"set default")
             os.write(master, b"\x03")
@@ -465,7 +465,7 @@ sys.exit(int(text == "retain"))
                 updated["app.exit"] = "ctrl+-"
                 bindings.write_text(json.dumps(updated))
                 os.write(master, b"/reload\r")
-                until(b"Reloaded settings")
+                until(b"Reloaded keybindings")
                 os.write(master, b"\x1f")
             remaining = bytearray(until(b"To resume this session:"))
             if not fullscreen and flag:

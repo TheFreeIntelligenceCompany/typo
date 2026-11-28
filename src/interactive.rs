@@ -396,9 +396,7 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
     Ok(())
 }
 
-/// What `/reload` reports. Upstream also reloads keybindings and themes, which
-/// this CLI reports under settings.
-const RELOADED: &str = "Reloaded settings, tools, skills, prompts, and context files";
+const RELOADED: &str = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
 
 fn command(
     line: &str,
@@ -626,7 +624,7 @@ fn command(
             // Fullscreen prints the notice into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
-                println!("{RELOADED}");
+                println!(" {RELOADED}");
             }
         }
         "/compact" => {

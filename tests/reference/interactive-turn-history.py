@@ -116,11 +116,9 @@ def run(binary, url, mode, resumed, scenario=None):
             assert not wrong, f"expected once, found {wrong}:\n" + "\n".join(l for l in lines if l)
 
         def expect_reload_notice():
-            # The exact wording differs between implementations, so match the
-            # notice by its opening word and require it exactly once.
-            lines = [line.strip() for line in screen().splitlines()]
-            notices = [line for line in lines if line.startswith("Reloaded ")]
-            assert len(notices) == 1, f"expected one reload notice, found {notices}:\n" + screen()
+            lines = [line.rstrip() for line in screen().splitlines()]
+            notice = " Reloaded keybindings, extensions, skills, prompts, themes, and context files"
+            assert lines.count(notice) == 1, f"expected one complete reload notice:\n{screen()}"
 
         subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "100", "-y", "20" if scenario in ("page-up", "page-up-streaming", "error") else "60",
                         "-c", str(project), command], check=True)

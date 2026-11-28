@@ -569,7 +569,7 @@ impl Editor {
             .markdown
             .as_ref()
             .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text));
-        viewport.append(&format!("\n{line}"));
+        viewport.append(&format!("\n {line}\n"));
         self.viewport_pending = true;
     }
 

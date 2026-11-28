@@ -240,7 +240,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 os.write(master,b"\x03")
                 if custom:
                     os.write(master,b"/reload\r")
-                    until(b"Reloaded settings, tools, skills, prompts, and context files")
+                    until(b"Reloaded keybindings, extensions, skills, prompts, themes, and context files")
                     until(b"\x1b[7m \x1b[0m")
                     assert (root/"expanded-after-reload").read_text()=="true"
             os.write(master,b"/quit\r")

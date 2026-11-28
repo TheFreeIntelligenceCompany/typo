@@ -6,6 +6,28 @@ plan: native platforms and migrations. It records what was actually run,
 where, and whether the run was native or emulated. Historical results from
 `HANDOFF.md` are labelled as such and are not re-claimed as fresh evidence.
 
+## Native Linux x86-64 verification at `2ec1970`
+
+On November 28, the complete default Rust suite passed **1,157 tests** and ignored 12 on an Instabox Ubuntu 24.04.5 x86-64 VM. The run used Rust 1.99.0, Node 24.11.1, ripgrep 14.1.0 and fd 10.4.2. Run `cargo test --locked --no-fail-fast -- --test-threads=3` from this revision. At the preceding revision, the SSH session exposed two PTY test fixtures that expected a local 10 ms Escape timeout. The updated fixtures exercise that local timing independently of the host's SSH environment. The CLI still uses Pi's 100 ms SSH default.
+
+The release build was packaged, extracted, compared byte-for-byte with the built executable and checked with `benchmarks/verify_release.py --strict`. The archive includes the Pi and port licenses, notice, documentation and examples. The installed executable reported version `0.1.0`. Its SHA-256 was `229a89d9dddd7b2009c369625ed2cb78ba719a780297bbd9e8f6fb703ae20be3`. The coordinator verified the full revision through the GitHub API from the authenticated host. The isolated benchmark machine had no access to the private GitHub repository.
+
+| Linux x86-64 workload | Official Pi median | Rust median | Official peak RSS median | Rust peak RSS median |
+|---|---:|---:|---:|---:|
+| Version | 320.83 ms | 1.74 ms | 130.10 MiB | 5.84 MiB |
+| HTML export | 321.27 ms | 5.97 ms | 137.48 MiB | 11.10 MiB |
+| RPC startup and state | 379.23 ms | 6.33 ms | 134.46 MiB | 14.31 MiB |
+| Resume and read 20,000 messages | 435.61 ms | 124.49 ms | 175.21 MiB | 99.54 MiB |
+| Loopback read-tool turn | 400.94 ms | 16.34 ms | 141.02 MiB | 12.88 MiB |
+
+The benchmark alternates executable order and uses 11 timing samples for each small workload and five for each heavy workload. Peak RSS is measured separately. The release gate found no correctness failures in these workloads. The loopback tool turn measures harness overhead with a local provider. [Raw samples, revision and binary hashes](../benchmarks/results/linux-x86_64-2ec1970.json)
+
+The extracted `2ec1970` package passed the 87 registry cases and 33 plan-mode cases against the official executable, plus the live-editor and managed-search gates. Its archive SHA-256 was `4c198afdb2fba6673a6908576389fdec55ae4e6187ffe49a150b20978b66f79d`.
+
+At `7bfe479`, official Pi 1.0.0 and the Rust release executable both passed all three managed-search phases on this VM. Both installed ripgrep 16.0.0 and fd 10.5.2 and reused them offline. Both also passed the live-editor comparison in regular and fullscreen modes. The complete default Rust suite at that revision passed on macOS arm64 (1,156 tests) and Linux arm64 (1,157), each with 12 ignored. The Windows x86-64 executable cross-built at `2ec1970`. Native Windows verification on the integrated revision remains open.
+
+## Historical platform inventory
+
 Base for this run: `ce40c7680b04102d40ee7406d6f05d185101a961`.
 
 ## Host and tool inventory (this run)

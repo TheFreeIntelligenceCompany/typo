@@ -6,6 +6,13 @@ use std::{env, fs, path::Path, process::Command};
 
 pub(super) fn run(force: bool) -> Result<(), Error> {
     let executable = env::current_exe()?.canonicalize()?;
+    if let Some(managed) = super::managed_update::detect(&executable)? {
+        return super::managed_update::run(managed, force);
+    }
+    run_cargo(executable, force)
+}
+
+fn run_cargo(executable: std::path::PathBuf, force: bool) -> Result<(), Error> {
     let name = env!("CARGO_PKG_NAME");
     let current = env!("CARGO_PKG_VERSION");
     let unavailable = || {

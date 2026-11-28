@@ -1,5 +1,6 @@
 //! Pi package discovery and lifecycle for user, project and transient scopes.
 mod cli;
+mod managed_update;
 mod self_update;
 mod source;
 mod transport;

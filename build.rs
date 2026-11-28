@@ -119,6 +119,10 @@ fn pack_extension_modules(out: &Path, builtin_catalog_data: &Path) {
 }
 
 fn main() {
+    println!(
+        "cargo:rustc-env=PI_PORT_TARGET={}",
+        env::var("TARGET").expect("Cargo target")
+    );
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     let builtin_catalog_data = pack_builtin_catalog(&out);
     pack_extension_modules(&out, &builtin_catalog_data);

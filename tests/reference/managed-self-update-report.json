@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 1,
+  "suite": "packages/coding-agent/test/package-command-paths.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "rust": {
+    "path": "{rust}",
+    "version": "0.1.0",
+    "sha256": "aa876b2339842a8553847225717ffb1411bb7e7a33ad35d11427ff154a94598b"
+  },
+  "target": "aarch64-apple-darwin",
+  "official": {
+    "upstream": "{upstream}",
+    "head": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+    "suite": "packages/coding-agent/test/package-command-paths.test.ts",
+    "copySeconds": 13.771,
+    "seconds": 16.846,
+    "exitCode": 1,
+    "total": 33,
+    "cases": [
+      {
+        "title": "updates installer-managed Pi through a staged immutable release",
+        "status": "passed",
+        "durationMs": 674.3759579999987
+      },
+      {
+        "title": "rejects a concurrent managed update",
+        "status": "passed",
+        "durationMs": 10.577959000000192
+      },
+      {
+        "title": "rejects forced managed reinstalls",
+        "status": "passed",
+        "durationMs": 3.6619159999991098
+      },
+      {
+        "title": "keeps the managed release active when its update fails",
+        "status": "passed",
+        "durationMs": 329.1854999999996
+      },
+      {
+        "title": "keeps npm self-updates non-managed when the managed environment is inherited",
+        "status": "passed",
+        "durationMs": 135.81045899999845
+      }
+    ],
+    "note": "The pinned TypeScript source is exercised with Vitest's in-process fetch mocks. The standalone executable does not expose those hooks.",
+    "executable": {
+      "path": "{pi}",
+      "version": "1.0.0",
+      "sha256": "64abe2cd05b1ebab085934ce8bd31c49e26ac4e2aa658739d8f5100235ebe0a8"
+    }
+  },
+  "rustCases": [
+    {
+      "title": "Rust: staged immutable release (incl. stale lock recovery)",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "managed update exits successfully",
+          "ok": true
+        },
+        {
+          "check": "current-version is atomically advanced",
+          "ok": true
+        },
+        {
+          "check": "target release contains the Rust executable",
+          "ok": true
+        },
+        {
+          "check": "activated Rust executable reports the target version",
+          "ok": true
+        },
+        {
+          "check": "previous release remains immutable and active",
+          "ok": true
+        },
+        {
+          "check": "previous release executable is unchanged",
+          "ok": true
+        },
+        {
+          "check": "staging is empty after success",
+          "ok": true
+        },
+        {
+          "check": "update lock is released",
+          "ok": true
+        },
+        {
+          "check": "success message matches the update pair",
+          "ok": true
+        },
+        {
+          "check": "successful update has no error output",
+          "ok": true
+        },
+        {
+          "check": "release manifest was fetched from the loopback server",
+          "ok": true
+        },
+        {
+          "check": "Rust-owned target archive was fetched from the loopback server",
+          "ok": true
+        },
+        {
+          "check": "PAX long-path payload survives extraction",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 0,
+      "stdout": "Updated pi-port from 0.1.0 to 9.9.9\n",
+      "stderr": "",
+      "seconds": 1.744,
+      "requests": [
+        "/latest-version",
+        "/releases/9.9.9/manifest.json",
+        "/releases/9.9.9/pi-port-9.9.9-aarch64-apple-darwin.tar.gz"
+      ]
+    },
+    {
+      "title": "Rust: rejects a concurrent managed update",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "concurrent update fails",
+          "ok": true
+        },
+        {
+          "check": "concurrent update leaves current-version unchanged",
+          "ok": true
+        },
+        {
+          "check": "concurrent update creates no target release",
+          "ok": true
+        },
+        {
+          "check": "concurrent error matches the pinned assertion",
+          "ok": true
+        },
+        {
+          "check": "concurrent update downloads no archive",
+          "ok": true
+        },
+        {
+          "check": "concurrent update downloads no manifest",
+          "ok": true
+        },
+        {
+          "check": "concurrent update never reports success",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Another managed Pi update is already running.\n",
+      "seconds": 0.727,
+      "requests": [
+        "/latest-version"
+      ]
+    },
+    {
+      "title": "Rust: rejects forced managed reinstalls before fetch",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "forced managed update fails",
+          "ok": true
+        },
+        {
+          "check": "forced error matches the pinned assertion",
+          "ok": true
+        },
+        {
+          "check": "forced update leaves current-version unchanged",
+          "ok": true
+        },
+        {
+          "check": "forced update creates no release",
+          "ok": true
+        },
+        {
+          "check": "forced update performs no version or artifact request",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self",
+        "--force"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Managed pi installations do not support --force; rerun the installer to repair this installation.\n",
+      "seconds": 1.059,
+      "requests": []
+    },
+    {
+      "title": "Rust: keeps the active release when extraction fails",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "failed extraction exits unsuccessfully",
+          "ok": true
+        },
+        {
+          "check": "extraction error is reported",
+          "ok": true
+        },
+        {
+          "check": "failed extraction keeps the previous current-version",
+          "ok": true
+        },
+        {
+          "check": "failed extraction leaves no target release",
+          "ok": true
+        },
+        {
+          "check": "failed extraction removes the staging directory",
+          "ok": true
+        },
+        {
+          "check": "failed extraction never reports success",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Could not extract managed release archive {work}/managed/staging/update-93528-1795872349462601000-0/pi-port-9.9.12-aarch64-apple-darwin.tar.gz: tar: Error opening archive: Unrecognized archive format\n",
+      "seconds": 1.153,
+      "requests": [
+        "/latest-version",
+        "/releases/9.9.12/manifest.json",
+        "/releases/9.9.12/pi-port-9.9.12-aarch64-apple-darwin.tar.gz"
+      ]
+    },
+    {
+      "title": "Rust: verifies the downloaded executable before activation",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "failed executable check exits unsuccessfully",
+          "ok": true
+        },
+        {
+          "check": "executable check reports the version mismatch",
+          "ok": true
+        },
+        {
+          "check": "failed executable check keeps the previous current-version",
+          "ok": true
+        },
+        {
+          "check": "failed executable check leaves no target release",
+          "ok": true
+        },
+        {
+          "check": "failed executable check removes the staging directory",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Managed pi-port smoke test returned version 9.9.8; expected 9.9.13.\n",
+      "seconds": 1.851,
+      "requests": [
+        "/latest-version",
+        "/releases/9.9.13/manifest.json",
+        "/releases/9.9.13/pi-port-9.9.13-aarch64-apple-darwin.tar.gz"
+      ]
+    },
+    {
+      "title": "Rust: fails closed on an invalid managed marker",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "invalid marker is rejected",
+          "ok": true
+        },
+        {
+          "check": "invalid marker error names the marker",
+          "ok": true
+        },
+        {
+          "check": "invalid marker performs no network request",
+          "ok": true
+        },
+        {
+          "check": "invalid marker leaves current-version unchanged",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Invalid managed install marker at {work}/managed/managed-install.json: expected schemaVersion 1\n",
+      "seconds": 0.746,
+      "requests": []
+    },
+    {
+      "title": "Rust: Windows-style .zip artifact extraction",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "zip artifact update exits successfully",
+          "ok": true
+        },
+        {
+          "check": "zip artifact advances current-version",
+          "ok": true
+        },
+        {
+          "check": "zip artifact installs bin/pi-port",
+          "ok": true
+        },
+        {
+          "check": "zip artifact is fetched from the loopback server",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 0,
+      "stdout": "Updated pi-port from 0.1.0 to 9.9.15\n",
+      "stderr": "",
+      "seconds": 1.144,
+      "requests": [
+        "/latest-version",
+        "/releases/9.9.15/manifest.json",
+        "/releases/9.9.15/pi-port-9.9.15-aarch64-apple-darwin.zip"
+      ]
+    },
+    {
+      "title": "Rust: inherited managed root does not capture another installation",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "outside executable is not managed",
+          "ok": true
+        },
+        {
+          "check": "outside executable falls back to the Cargo self-update path",
+          "ok": true
+        },
+        {
+          "check": "outside executable performs no managed fetch",
+          "ok": true
+        },
+        {
+          "check": "outside executable leaves managed state unchanged",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/outside/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "error: pi-port cannot self-update this installation.\nUpdate it using its original installer.\n\nLocation of pi-port executable: {work}/outside/bin/pi-port\n",
+      "seconds": 0.749,
+      "requests": []
+    },
+    {
+      "title": "Rust: package directory outside releases is not managed",
+      "status": "passed",
+      "checks": [
+        {
+          "check": "outside package directory is not managed",
+          "ok": true
+        },
+        {
+          "check": "outside package directory falls back to the Cargo path",
+          "ok": true
+        },
+        {
+          "check": "outside package directory performs no managed fetch",
+          "ok": true
+        },
+        {
+          "check": "outside package directory leaves managed state unchanged",
+          "ok": true
+        }
+      ],
+      "argv": [
+        "{work}/managed/releases/0.1.0/bin/pi-port",
+        "update",
+        "--self"
+      ],
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "error: pi-port cannot self-update this installation.\nUpdate it using its original installer.\n\nLocation of pi-port executable: {work}/managed/releases/0.1.0/bin/pi-port\n",
+      "seconds": 1.052,
+      "requests": []
+    }
+  ],
+  "notes": [],
+  "seconds": 43.231,
+  "summary": {
+    "rustCases": 9,
+    "rustPassed": 9,
+    "officialManagedCases": 5,
+    "officialManagedPassed": 5
+  }
+}

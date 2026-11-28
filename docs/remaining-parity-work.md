@@ -105,3 +105,19 @@ the synchronous compaction ordering failure. Debian's fd 8.6.0 rejected the
 `--no-require-git` option used by both implementations, causing two search
 failures. The fourth failure used the older header expectation in the viewport
 fixture. The native Linux gate is still open.
+
+On macOS arm64 at `c31a129`, both CLIs abbreviate a 1,001-character paste
+entered during a held provider response. When the response finishes, official
+Pi keeps the paste marker and its ID. Rust expands that draft into literal
+text and reuses the ID on the next paste. Both executables still sent the
+original two payloads after delete and undo in this scenario. The same marker
+difference affects regular and fullscreen modes. The paired executable check
+is [turn-paste-handoff.py](../tests/reference/turn-paste-handoff.py).
+
+The native Linux arm64 suite at `177c8d9` passed both search cases with fd
+10.4.2 and passed synchronous compaction in that run. Its multi-paste editor
+fixture failed during undo. The npm package test passed in isolation once npm
+was placed on PATH. GitHub Actions declined to start the
+[platform matrix](https://github.com/dennisonbertram/pi-port/actions/runs/46113439599)
+and [Windows console checks](https://github.com/dennisonbertram/pi-port/actions/runs/46113442301)
+at `c31a129` because the repository Actions budget prevented runner allocation.

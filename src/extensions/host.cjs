@@ -1461,6 +1461,7 @@ export default exports_value;
                 createAllTools, createAllToolDefinitions, createToolForName,
                 createLocalBashOperations, createLocalPowerShellOperations,
                 wrapToolDefinition, wrapToolDefinitions, createToolDefinitionFromAgentTool,
+                SettingsManager,
             }=coreApi;
             export const createTool=(name,cwd,options)=>coreApi.createToolForName(name,cwd,options);
             export const getMarkdownTheme=()=>({

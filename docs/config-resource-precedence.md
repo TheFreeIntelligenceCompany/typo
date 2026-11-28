@@ -119,10 +119,8 @@ Official Pi reports a JSON `SyntaxError` for the last case; Rust returns
 - Self-update / install-method detection in upstream `config.test.ts`
   (`detectInstallMethod`, npm/pnpm/yarn/bun prefixes) is a distribution
   concern owned by the distribution assignment, not B15.
-- TypeScript-only `SettingsManager` class API (in-memory storage,
-  `set*`/`get*` methods) has no Rust class counterpart; the table above
-  maps only its observable file/CLI effects.
-- Package and extension theme `sourceInfo` cannot be exposed through
-  `theme_files`; skills and prompts retain it. The SDK's
-  `skillsOverride`/`systemPromptOverride` callbacks and its pre-reload getters
-  are likewise constructor-only surfaces with no production CLI equivalent.
+- Extensions can import `SettingsManager` from `@earendil-works/pi-coding-agent`.
+  Its in-memory and file-backed settings are exercised by Pi's original settings
+  manager suite through the public extension host.
+- Package and extension theme source metadata, loader override callbacks, and
+  pre-reload loader getters still need verification through the public SDK.

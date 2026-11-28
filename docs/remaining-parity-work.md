@@ -339,3 +339,6 @@ The terminal comparison checks visible tabs, Thai and Lao AM characters, and tab
 
 
 The local mock-provider dogfood suite passed 81 of 82 checks at `bbe205e` with the pinned upstream session fixtures and an isolated tmux socket. With `NO_COLOR=1`, dark and light produced identical captured output in the Rust theme test. Official Pi passed the same case. A rerun on `37e7bc1` also reproduced the difference.
+
+
+The [named-theme comparison](../tests/reference/named-theme-parity.py) reproduced this difference on the submitted user message itself. At `fb6403b`, Rust and official Pi produced the same foreground RGB values under `NO_COLOR=1`: (222, 224, 225) for dark and (59, 63, 65) for light.

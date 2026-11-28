@@ -348,64 +348,419 @@ export class CancellableLoader extends Loader {
     dispose() { this.stop(); }
 }
 
+// The Input component below is the pinned packages/tui/src/components/input.ts.
+// Width and column helpers come from vendor/pi-tui/text.mjs; key decoding comes
+// from vendor/pi-tui/keys.mjs.  KillRing, UndoStack and word navigation are
+// ported here so the extension bundle does not need another module.
+// text.mjs already declares the shared grapheme/word segmenters.
+const PUNCTUATION_REGEX = /[(){}[\]<>.,;:'"!?+\-=*/\\|&%^$#@~`]/;
+const isWhitespaceChar = char => /\s/.test(char);
+
+function findWordBackward(text, cursor) {
+    if (cursor <= 0) return 0;
+    const segments = [...wordSegmenter.segment(text.slice(0, cursor))];
+    let newCursor = cursor;
+    while (segments.length > 0 && isWhitespaceChar(segments[segments.length - 1]?.segment || "")) {
+        newCursor -= segments.pop()?.segment.length || 0;
+    }
+    if (segments.length === 0) return newCursor;
+    const last = segments[segments.length - 1];
+    if (last.isWordLike) {
+        const segment = last.segment;
+        const matches = [...segment.matchAll(new RegExp(PUNCTUATION_REGEX, "g"))];
+        if (matches.length <= 0) newCursor -= segment.length;
+        else {
+            const lastMatch = matches[matches.length - 1];
+            newCursor -= segment.length - (lastMatch.index + lastMatch[0].length);
+        }
+    } else {
+        while (segments.length > 0 && !segments[segments.length - 1]?.isWordLike
+            && !isWhitespaceChar(segments[segments.length - 1]?.segment || "")) {
+            newCursor -= segments.pop()?.segment.length || 0;
+        }
+    }
+    return newCursor;
+}
+
+function findWordForward(text, cursor) {
+    if (cursor >= text.length) return text.length;
+    const segments = wordSegmenter.segment(text.slice(cursor));
+    const iterator = segments[Symbol.iterator]();
+    let next = iterator.next();
+    let newCursor = cursor;
+    while (!next.done && isWhitespaceChar(next.value.segment)) {
+        newCursor += next.value.segment.length;
+        next = iterator.next();
+    }
+    if (next.done) return newCursor;
+    if (next.value.isWordLike) {
+        newCursor += PUNCTUATION_REGEX.exec(next.value.segment)?.index ?? next.value.segment.length;
+    } else {
+        while (!next.done && !next.value.isWordLike && !isWhitespaceChar(next.value.segment)) {
+            newCursor += next.value.segment.length;
+            next = iterator.next();
+        }
+    }
+    return newCursor;
+}
+
+class KillRing {
+    constructor() { this.ring = []; }
+    push(text, opts) {
+        if (!text) return;
+        if (opts.accumulate && this.ring.length > 0) {
+            const last = this.ring.pop();
+            this.ring.push(opts.prepend ? text + last : last + text);
+        } else this.ring.push(text);
+    }
+    peek() { return this.ring.length > 0 ? this.ring[this.ring.length - 1] : undefined; }
+    rotate() {
+        if (this.ring.length > 1) {
+            const last = this.ring.pop();
+            this.ring.unshift(last);
+        }
+    }
+    get length() { return this.ring.length; }
+}
+
+class UndoStack {
+    constructor() { this.stack = []; }
+    push(state) { this.stack.push(structuredClone(state)); }
+    pop() { return this.stack.pop(); }
+    get length() { return this.stack.length; }
+}
+
+// The host installs one shared keybinding manager for every component.
+const fallbackKeys = {
+    "tui.select.cancel": ["escape", "ctrl+c"],
+    "tui.editor.undo": "ctrl+-",
+    "tui.input.submit": "enter",
+    "tui.editor.deleteCharBackward": "backspace",
+    "tui.editor.deleteCharForward": ["delete", "ctrl+d"],
+    "tui.editor.deleteWordBackward": ["ctrl+w", "alt+backspace"],
+    "tui.editor.deleteWordForward": ["alt+d", "alt+delete"],
+    "tui.editor.deleteToLineStart": "ctrl+u",
+    "tui.editor.deleteToLineEnd": "ctrl+k",
+    "tui.editor.yank": "ctrl+y",
+    "tui.editor.yankPop": "alt+y",
+    "tui.editor.cursorLeft": ["left", "ctrl+b"],
+    "tui.editor.cursorRight": ["right", "ctrl+f"],
+    "tui.editor.cursorLineStart": ["home", "ctrl+home", "ctrl+a"],
+    "tui.editor.cursorLineEnd": ["end", "ctrl+end", "ctrl+e"],
+    "tui.editor.cursorWordLeft": ["alt+left", "ctrl+left", "alt+b"],
+    "tui.editor.cursorWordRight": ["alt+right", "ctrl+right", "alt+f"],
+};
+const fallbackKeybindings = {
+    user: {},
+    getKeys(action) {
+        const value = this.user[action] ?? fallbackKeys[action] ?? [];
+        return Array.isArray(value) ? [...value] : [value];
+    },
+    setUserBindings(value) { this.user = {...value}; },
+    getUserBindings() { return {...this.user}; },
+    getResolvedBindings() { return {...fallbackKeys, ...this.user}; },
+    getConflicts() { return []; },
+    matches(data, action) { return this.getKeys(action).some(key => matchesKey(data, key)); },
+};
+export function getKeybindings() {
+    return globalThis[Symbol.for("pi-port.select-keybindings")] ?? fallbackKeybindings;
+}
+export function setKeybindings(manager) {
+    globalThis[Symbol.for("pi-port.select-keybindings")] = manager;
+}
+
 export class Input {
     constructor(options = {}) {
         this.prompt = options.prompt ?? "> ";
         this.placeholder = options.placeholder ?? "";
-        this.placeholderStyle = options.placeholderStyle ?? ((text) => text);
+        this.placeholderStyle = options.placeholderStyle ?? (text => text);
         this.value = options.initialValue ?? "";
         this.cursor = this.value.length;
-        this.focused = false;
+        this.renderedStartColumn = 0;
         this.onSubmit = options.onSubmit;
         this.onEscape = options.onEscape;
-        this.onChange = options.onChange;
-        this.onPaste = options.onPaste;
+        this.focused = false;
+        this.pasteBuffer = "";
+        this.isInPaste = false;
+        this.killRing = new KillRing();
+        this.lastAction = null;
+        this.undoStack = new UndoStack();
     }
     getValue() { return this.value; }
-    setValue(value) { this.value = value; this.cursor = Math.min(this.cursor, value.length); this.onChange?.(value); }
+    setValue(value) { this.value = value; this.cursor = Math.min(this.cursor, value.length); }
     setFocused(focused) { this.focused = focused; }
     invalidate() {}
+
     handleInput(data) {
-        if (matchesKey(data, "tui.input.submit") || data === "\r") {
-            this.onSubmit?.(this.value);
-            return true;
+        if (data.includes("\x1b[200~")) {
+            this.isInPaste = true;
+            this.pasteBuffer = "";
+            data = data.replace("\x1b[200~", "");
         }
-        if (matchesKey(data, "escape") || data === "\x1b") {
-            if (this.onEscape) { this.onEscape(); return true; }
-        }
-        if (data === "\x7f" || data === "\b") {
-            if (this.cursor > 0) {
-                this.value = this.value.slice(0, this.cursor - 1) + this.value.slice(this.cursor);
-                this.cursor--;
-                this.onChange?.(this.value);
+        if (this.isInPaste) {
+            this.pasteBuffer += data;
+            const endIndex = this.pasteBuffer.indexOf("\x1b[201~");
+            if (endIndex !== -1) {
+                const pasteContent = this.pasteBuffer.substring(0, endIndex);
+                this.handlePaste(pasteContent);
+                this.isInPaste = false;
+                const remaining = this.pasteBuffer.substring(endIndex + 6);
+                this.pasteBuffer = "";
+                if (remaining) this.handleInput(remaining);
             }
-            return true;
+            return;
         }
-        if (data === "\x1b[D") { this.cursor = Math.max(0, this.cursor - 1); return true; }
-        if (data === "\x1b[C") { this.cursor = Math.min(this.value.length, this.cursor + 1); return true; }
-        if (data === "\x1b[H" || data === "\x01") { this.cursor = 0; return true; }
-        if (data === "\x1b[F" || data === "\x05") { this.cursor = this.value.length; return true; }
-        const text = data.replace(/^\x1b\[200~/, "").replace(/\x1b\[201~$/, "").replace(/\x1b\[[0-9;]*[A-Za-z~]/g, "");
-        if (text && !text.includes("\x1b")) {
-            this.value = this.value.slice(0, this.cursor) + text + this.value.slice(this.cursor);
-            this.cursor += text.length;
-            this.onChange?.(this.value);
-            return true;
+
+        const kb = getKeybindings();
+        if (kb.matches(data, "tui.select.cancel")) {
+            if (this.onEscape) this.onEscape();
+            return;
         }
-        return false;
+        if (kb.matches(data, "tui.editor.undo")) { this.undo(); return; }
+        if (kb.matches(data, "tui.input.submit") || data === "\n") {
+            if (this.onSubmit) this.onSubmit(this.value);
+            return;
+        }
+        if (kb.matches(data, "tui.editor.deleteCharBackward")) { this.handleBackspace(); return; }
+        if (kb.matches(data, "tui.editor.deleteCharForward")) { this.handleForwardDelete(); return; }
+        if (kb.matches(data, "tui.editor.deleteWordBackward")) { this.deleteWordBackwards(); return; }
+        if (kb.matches(data, "tui.editor.deleteWordForward")) { this.deleteWordForward(); return; }
+        if (kb.matches(data, "tui.editor.deleteToLineStart")) { this.deleteToLineStart(); return; }
+        if (kb.matches(data, "tui.editor.deleteToLineEnd")) { this.deleteToLineEnd(); return; }
+        if (kb.matches(data, "tui.editor.yank")) { this.yank(); return; }
+        if (kb.matches(data, "tui.editor.yankPop")) { this.yankPop(); return; }
+        if (kb.matches(data, "tui.editor.cursorLeft")) {
+            this.lastAction = null;
+            if (this.cursor > 0) {
+                const graphemes = [...graphemeSegmenter.segment(this.value.slice(0, this.cursor))];
+                const lastGrapheme = graphemes[graphemes.length - 1];
+                this.cursor -= lastGrapheme ? lastGrapheme.segment.length : 1;
+            }
+            return;
+        }
+        if (kb.matches(data, "tui.editor.cursorRight")) {
+            this.lastAction = null;
+            if (this.cursor < this.value.length) {
+                const graphemes = [...graphemeSegmenter.segment(this.value.slice(this.cursor))];
+                const firstGrapheme = graphemes[0];
+                this.cursor += firstGrapheme ? firstGrapheme.segment.length : 1;
+            }
+            return;
+        }
+        if (kb.matches(data, "tui.editor.cursorLineStart")) { this.lastAction = null; this.cursor = 0; return; }
+        if (kb.matches(data, "tui.editor.cursorLineEnd")) { this.lastAction = null; this.cursor = this.value.length; return; }
+        if (kb.matches(data, "tui.editor.cursorWordLeft")) { this.moveWordBackwards(); return; }
+        if (kb.matches(data, "tui.editor.cursorWordRight")) { this.moveWordForwards(); return; }
+
+        // Kitty CSI-u printable character (e.g. \x1b[97u for 'a').
+        const kittyPrintable = decodeKittyPrintable(data);
+        if (kittyPrintable !== undefined) { this.insertCharacter(kittyPrintable); return; }
+
+        const hasControlChars = [...data].some(ch => {
+            const code = ch.charCodeAt(0);
+            return code < 32 || code === 0x7f || (code >= 0x80 && code <= 0x9f);
+        });
+        if (!hasControlChars) this.insertCharacter(data);
     }
-    render(width) {
-        const prompt = this.prompt;
-        if (!this.value && this.placeholder && !this.focused) {
-            return [truncateToWidth(prompt + this.placeholderStyle(this.placeholder), width, "")];
+
+    handleMouse(event) {
+        if (event.type !== "press" || event.button !== "left" || event.y !== 0) return undefined;
+        const visibleColumn = Math.max(0, event.x - 2);
+        const targetColumn = this.renderedStartColumn + visibleColumn;
+        let currentColumn = 0;
+        this.cursor = this.value.length;
+        for (const grapheme of graphemeSegmenter.segment(this.value)) {
+            const nextColumn = currentColumn + visibleWidth(grapheme.segment);
+            if (targetColumn < nextColumn) { this.cursor = grapheme.index; break; }
+            currentColumn = nextColumn;
         }
-        const available = Math.max(1, width - visibleWidth(prompt));
-        const visible = this.value.length > available ? this.value.slice(-available) : this.value;
-        const cursor = Math.max(0, this.cursor - (this.value.length - visible.length));
-        const before = visible.slice(0, cursor);
-        const after = visible.slice(cursor);
-        const marker = this.focused ? `${before}${CURSOR_MARKER}${after}` : visible;
-        return [truncateToWidth(prompt + marker, width, "")];
+        this.lastAction = null;
+        return {handled: true, focus: true};
+    }
+
+    insertCharacter(char) {
+        if (isWhitespaceChar(char) || this.lastAction !== "type-word") this.pushUndo();
+        this.lastAction = "type-word";
+        this.value = this.value.slice(0, this.cursor) + char + this.value.slice(this.cursor);
+        this.cursor += char.length;
+    }
+
+    handleBackspace() {
+        this.lastAction = null;
+        if (this.cursor > 0) {
+            this.pushUndo();
+            const graphemes = [...graphemeSegmenter.segment(this.value.slice(0, this.cursor))];
+            const lastGrapheme = graphemes[graphemes.length - 1];
+            const length = lastGrapheme ? lastGrapheme.segment.length : 1;
+            this.value = this.value.slice(0, this.cursor - length) + this.value.slice(this.cursor);
+            this.cursor -= length;
+        }
+    }
+
+    handleForwardDelete() {
+        this.lastAction = null;
+        if (this.cursor < this.value.length) {
+            this.pushUndo();
+            const graphemes = [...graphemeSegmenter.segment(this.value.slice(this.cursor))];
+            const firstGrapheme = graphemes[0];
+            const length = firstGrapheme ? firstGrapheme.segment.length : 1;
+            this.value = this.value.slice(0, this.cursor) + this.value.slice(this.cursor + length);
+        }
+    }
+
+    deleteToLineStart() {
+        if (this.cursor === 0) return;
+        this.pushUndo();
+        const deletedText = this.value.slice(0, this.cursor);
+        this.killRing.push(deletedText, {prepend: true, accumulate: this.lastAction === "kill"});
+        this.lastAction = "kill";
+        this.value = this.value.slice(this.cursor);
+        this.cursor = 0;
+    }
+
+    deleteToLineEnd() {
+        if (this.cursor >= this.value.length) return;
+        this.pushUndo();
+        const deletedText = this.value.slice(this.cursor);
+        this.killRing.push(deletedText, {prepend: false, accumulate: this.lastAction === "kill"});
+        this.lastAction = "kill";
+        this.value = this.value.slice(0, this.cursor);
+    }
+
+    deleteWordBackwards() {
+        if (this.cursor === 0) return;
+        const wasKill = this.lastAction === "kill";
+        this.pushUndo();
+        const oldCursor = this.cursor;
+        this.moveWordBackwards();
+        const deleteFrom = this.cursor;
+        this.cursor = oldCursor;
+        const deletedText = this.value.slice(deleteFrom, this.cursor);
+        this.killRing.push(deletedText, {prepend: true, accumulate: wasKill});
+        this.lastAction = "kill";
+        this.value = this.value.slice(0, deleteFrom) + this.value.slice(this.cursor);
+        this.cursor = deleteFrom;
+    }
+
+    deleteWordForward() {
+        if (this.cursor >= this.value.length) return;
+        const wasKill = this.lastAction === "kill";
+        this.pushUndo();
+        const oldCursor = this.cursor;
+        this.moveWordForwards();
+        const deleteTo = this.cursor;
+        this.cursor = oldCursor;
+        const deletedText = this.value.slice(this.cursor, deleteTo);
+        this.killRing.push(deletedText, {prepend: false, accumulate: wasKill});
+        this.lastAction = "kill";
+        this.value = this.value.slice(0, this.cursor) + this.value.slice(deleteTo);
+    }
+
+    yank() {
+        const text = this.killRing.peek();
+        if (!text) return;
+        this.pushUndo();
+        this.value = this.value.slice(0, this.cursor) + text + this.value.slice(this.cursor);
+        this.cursor += text.length;
+        this.lastAction = "yank";
+    }
+
+    yankPop() {
+        if (this.lastAction !== "yank" || this.killRing.length <= 1) return;
+        this.pushUndo();
+        const prevText = this.killRing.peek() || "";
+        this.value = this.value.slice(0, this.cursor - prevText.length) + this.value.slice(this.cursor);
+        this.cursor -= prevText.length;
+        this.killRing.rotate();
+        const text = this.killRing.peek() || "";
+        this.value = this.value.slice(0, this.cursor) + text + this.value.slice(this.cursor);
+        this.cursor += text.length;
+        this.lastAction = "yank";
+    }
+
+    pushUndo() { this.undoStack.push({value: this.value, cursor: this.cursor}); }
+
+    undo() {
+        const snapshot = this.undoStack.pop();
+        if (!snapshot) return;
+        this.value = snapshot.value;
+        this.cursor = snapshot.cursor;
+        this.lastAction = null;
+    }
+
+    moveWordBackwards() {
+        if (this.cursor === 0) return;
+        this.lastAction = null;
+        this.cursor = findWordBackward(this.value, this.cursor);
+    }
+
+    moveWordForwards() {
+        if (this.cursor >= this.value.length) return;
+        this.lastAction = null;
+        this.cursor = findWordForward(this.value, this.cursor);
+    }
+
+    handlePaste(pastedText) {
+        this.lastAction = null;
+        this.pushUndo();
+        const cleanText = pastedText.replace(/\r\n/g, "").replace(/\r/g, "").replace(/\n/g, "").replace(/\t/g, "    ");
+        this.value = this.value.slice(0, this.cursor) + cleanText + this.value.slice(this.cursor);
+        this.cursor += cleanText.length;
+    }
+
+    render(width) {
+        const availableWidth = width - visibleWidth(this.prompt);
+        if (availableWidth <= 0) return [truncateToWidth(this.prompt, width, "")];
+
+        if (this.value.length === 0 && this.placeholder) {
+            const placeholder = truncateToWidth(this.placeholder, availableWidth, "");
+            const graphemes = [...graphemeSegmenter.segment(placeholder)];
+            const atCursor = graphemes[0]?.segment ?? " ";
+            const afterCursor = placeholder.slice(atCursor.length);
+            const marker = this.focused ? CURSOR_MARKER : "";
+            const cursorChar = `\x1b[7m${this.placeholderStyle(atCursor)}\x1b[27m`;
+            const textWithCursor = marker + cursorChar + this.placeholderStyle(afterCursor);
+            const padding = " ".repeat(Math.max(0, availableWidth - visibleWidth(textWithCursor)));
+            return [this.prompt + textWithCursor + padding];
+        }
+
+        let visibleText = "";
+        let cursorDisplay = this.cursor;
+        this.renderedStartColumn = 0;
+        const totalWidth = visibleWidth(this.value);
+
+        if (totalWidth < availableWidth) {
+            visibleText = this.value;
+        } else {
+            const scrollWidth = this.cursor === this.value.length ? availableWidth - 1 : availableWidth;
+            const cursorCol = visibleWidth(this.value.slice(0, this.cursor));
+            if (scrollWidth > 0) {
+                const halfWidth = Math.floor(scrollWidth / 2);
+                let startCol = 0;
+                if (cursorCol < halfWidth) startCol = 0;
+                else if (cursorCol > totalWidth - halfWidth) startCol = Math.max(0, totalWidth - scrollWidth);
+                else startCol = Math.max(0, cursorCol - halfWidth);
+                this.renderedStartColumn = startCol;
+                visibleText = sliceByColumn(this.value, startCol, scrollWidth, true);
+                const beforeCursor = sliceByColumn(this.value, startCol, Math.max(0, cursorCol - startCol), true);
+                cursorDisplay = beforeCursor.length;
+            } else {
+                visibleText = "";
+                cursorDisplay = 0;
+            }
+        }
+
+        const graphemes = [...graphemeSegmenter.segment(visibleText.slice(cursorDisplay))];
+        const cursorGrapheme = graphemes[0];
+        const beforeCursor = visibleText.slice(0, cursorDisplay);
+        const atCursor = cursorGrapheme?.segment ?? " ";
+        const afterCursor = visibleText.slice(cursorDisplay + atCursor.length);
+        const marker = this.focused ? CURSOR_MARKER : "";
+        const cursorChar = `\x1b[7m${atCursor}\x1b[27m`;
+        const textWithCursor = beforeCursor + marker + cursorChar + afterCursor;
+        const visualLength = visibleWidth(textWithCursor);
+        const padding = " ".repeat(Math.max(0, availableWidth - visualLength));
+        return [this.prompt + textWithCursor + padding];
     }
 }
 

@@ -382,6 +382,14 @@ def run_render(exe, mode, width, padding):
                 raise AssertionError(
                     f"{exe} mode={mode} width={width} padding={padding}: "
                     f"cursor-end borders differ: {lines[top - 1:top + 2]!r}")
+            if width == 80 and padding == 0:
+                rows = [f"draft row {i:02}" for i in range(1, 11)]
+                mark = len(output)
+                os.write(master, ("\x1b[200~" + "\n".join(rows) + "\x1b[201~").encode())
+                wait_for(lambda: rows[-1].encode() in output[mark:], "multiline draft")
+                settle()
+                visible = [line.strip() for line in snapshot() if line.strip() in rows]
+                assert visible == rows[-7:], (exe, mode, visible)
             return effective
         finally:
             if proc.poll() is None:

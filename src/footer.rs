@@ -87,9 +87,7 @@ fn resolve(path: &Path) -> PathBuf {
             Component::RootDir => result.push(Component::RootDir.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
-                if !result.pop() {
-                    result.push("..");
-                }
+                result.pop();
             }
             Component::Normal(part) => result.push(part),
         }
@@ -100,18 +98,32 @@ fn resolve(path: &Path) -> PathBuf {
 /// Pi's `formatCwdForFooter`: only paths inside the home directory are
 /// abbreviated, so a sibling such as `/home/user2` keeps its absolute form.
 pub(crate) fn format_cwd(cwd: &Path, home: Option<&Path>) -> String {
-    let cwd = resolve(cwd);
-    let Some(home) = home.map(resolve) else {
+    let Some(home) = home.filter(|path| !path.as_os_str().is_empty()) else {
         return cwd.to_string_lossy().into_owned();
     };
-    if cwd == home {
-        return "~".into();
+    let resolved = resolve(cwd);
+    let mut parts = resolved.components();
+    for home_part in resolve(home).components() {
+        let Some(part) = parts.next() else {
+            return cwd.to_string_lossy().into_owned();
+        };
+        let same = part == home_part
+            || (cfg!(windows)
+                && part
+                    .as_os_str()
+                    .to_str()
+                    .zip(home_part.as_os_str().to_str())
+                    .is_some_and(|(a, b)| a.to_lowercase() == b.to_lowercase()));
+        if !same {
+            return cwd.to_string_lossy().into_owned();
+        }
     }
-    if cwd.starts_with(&home) {
-        let relative = cwd.strip_prefix(&home).expect("checked prefix");
-        return format!("~{}{}", std::path::MAIN_SEPARATOR, relative.display());
+    let relative = parts.as_path();
+    if relative.as_os_str().is_empty() {
+        "~".into()
+    } else {
+        format!("~{}{}", std::path::MAIN_SEPARATOR, relative.display())
     }
-    cwd.to_string_lossy().into_owned()
 }
 
 fn find_git_paths(cwd: &Path) -> Option<GitPaths> {
@@ -790,7 +802,36 @@ mod tests {
                 Path::new("/home/user/project"),
                 Some(Path::new("/home/user"))
             ),
-            "~/project"
+            format!("~{}project", std::path::MAIN_SEPARATOR)
+        );
+    }
+
+    #[test]
+    fn preserves_cwd_spelling_when_no_abbreviation_applies() {
+        let path = Path::new("/elsewhere/../outside");
+        assert_eq!(format_cwd(path, None), "/elsewhere/../outside");
+        assert_eq!(
+            format_cwd(path, Some(Path::new("/home/person"))),
+            "/elsewhere/../outside"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn abbreviates_windows_home_case_insensitively() {
+        assert_eq!(
+            format_cwd(
+                Path::new(r"C:\Users\ME\Project"),
+                Some(Path::new(r"c:\users\me"))
+            ),
+            r"~\Project"
+        );
+        assert_eq!(
+            format_cwd(
+                Path::new(r"\\Host\Share\Me\Project"),
+                Some(Path::new(r"\\host\share\me"))
+            ),
+            r"~\Project"
         );
     }
 
@@ -829,7 +870,10 @@ mod tests {
     #[test]
     fn renders_pwd_stats_and_model_like_pi() {
         let lines = plain(&sample(), 100);
-        assert_eq!(lines[0], "~/project (main) • Demo");
+        assert_eq!(
+            lines[0],
+            format!("~{}project (main) • Demo", std::path::MAIN_SEPARATOR)
+        );
         let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto)";
         assert_eq!(
             lines[1],

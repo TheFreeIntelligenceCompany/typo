@@ -559,12 +559,12 @@ fn lost_lock(path: &Path) -> Error {
 }
 
 #[cfg(unix)]
-fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
+pub(crate) fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
     fs::File::open(path)
 }
 
 #[cfg(windows)]
-fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
+pub(crate) fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     // FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, with FILE_FLAG_BACKUP_SEMANTICS
     // so a directory can be opened. The share mode is left at Rust's default,
@@ -579,7 +579,7 @@ fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
+pub(crate) fn open_lock_dir(path: &Path) -> std::io::Result<fs::File> {
     fs::File::open(path)
 }
 

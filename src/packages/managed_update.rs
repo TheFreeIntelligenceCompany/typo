@@ -413,7 +413,7 @@ fn parse_manifest(
             )
             .into());
         }
-        return parse_artifact(artifact, version, Some(target), release_base);
+        return parse_artifact(artifact, version, target, release_base);
     }
 
     if let Some(found) = manifest["target"].as_str()
@@ -423,13 +423,13 @@ fn parse_manifest(
             format!("Managed release manifest is for target {found}, expected {target}").into(),
         );
     }
-    parse_artifact(manifest, version, None, release_base)
+    parse_artifact(manifest, version, target, release_base)
 }
 
 fn parse_artifact(
     artifact: &JsonValue,
     version: &str,
-    target: Option<&str>,
+    target: &str,
     release_base: &str,
 ) -> Result<Artifact, Error> {
     if let Some(found) = artifact["version"].as_str()
@@ -439,8 +439,7 @@ fn parse_artifact(
             format!("Managed release artifact is for version {found}, expected {version}").into(),
         );
     }
-    if let Some(target) = target
-        && let Some(found) = artifact["target"].as_str()
+    if let Some(found) = artifact["target"].as_str()
         && found != target
     {
         return Err(
@@ -462,7 +461,7 @@ fn parse_artifact(
         return Err("Managed release manifest has an invalid sha256".into());
     }
 
-    let default_binary = expected_binary();
+    let default_binary = expected_binary(target);
     let binary = artifact["binary"]
         .as_str()
         .map(str::trim)
@@ -538,8 +537,8 @@ fn resolve_archive_url(release_base: &str, archive: &str) -> Result<String, Erro
     Ok(base.join(archive)?.to_string())
 }
 
-fn expected_binary() -> &'static str {
-    if cfg!(windows) {
+fn expected_binary(target: &str) -> &'static str {
+    if target.split('-').any(|component| component == "windows") {
         "bin/pi-port.exe"
     } else {
         "bin/pi-port"
@@ -675,7 +674,7 @@ fn verify_release(release: &Path, version: &str) -> Result<(), Error> {
         )
         .into());
     }
-    let binary = release.join(expected_binary());
+    let binary = release.join(expected_binary(env!("PI_PORT_TARGET")));
     let binary_metadata = match fs::symlink_metadata(&binary) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -974,9 +973,9 @@ mod tests {
         let lock = root.join("update.lock");
         fs::create_dir(&lock).unwrap();
         let stale = SystemTime::now() - Duration::from_secs(20);
-        fs::File::open(&lock)
+        crate::resources::open_lock_dir(&lock)
             .unwrap()
-            .set_times(fs::FileTimes::new().set_modified(stale))
+            .set_modified(stale)
             .unwrap();
         let guard = crate::resources::lock_managed_update(&root).unwrap();
         assert!(lock.is_dir());

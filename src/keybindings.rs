@@ -1161,8 +1161,13 @@ mod extension_shortcut_tests {
     #[test]
     fn extension_shortcuts_allow_non_reserved_builtin() {
         let mut keys = bindings(json::JsonValue::Null);
-        keys.set_shortcuts(&[shortcut("ctrl+v")]);
-        assert!(registered(&keys, "ctrl+v"));
+        let key = if use_windows_keybindings() {
+            "alt+v"
+        } else {
+            "ctrl+v"
+        };
+        keys.set_shortcuts(&[shortcut(key)]);
+        assert!(registered(&keys, key));
         assert!(warned(
             &keys,
             "built-in shortcut for app.clipboard.pasteImage"

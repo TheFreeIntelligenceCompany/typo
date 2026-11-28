@@ -808,9 +808,10 @@ fn load_extension_resources_returned_as_file_urls() {
     );
     assert!(skills.diagnostics().is_empty());
     let command = command(skills.commands.iter(), "skill:file-url-skill").unwrap();
+    let expected = url.to_file_path().unwrap().join("SKILL.md");
     assert_eq!(
         command["sourceInfo"]["path"].as_str(),
-        Some(skill.to_string_lossy().as_ref())
+        Some(expected.to_string_lossy().as_ref())
     );
     assert_eq!(command["sourceInfo"]["source"], "extension:file-url");
 }

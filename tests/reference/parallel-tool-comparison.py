@@ -624,7 +624,10 @@ export default pi => pi.registerTool({
       const pending = ctx.executeTool("bash", {"command": "sleep 0.1; printf nested"});
       update({content: [{type: "text", text: id}]});
       const nested = await pending;
-      if (nested?.isError) throw new Error("nested call failed");
+      if (nested?.isError !== false || nested.toolCall?.name !== "bash" ||
+          nested.result?.content?.[0]?.text !== "nested") {
+        throw new Error("Unexpected nested bash outcome: " + JSON.stringify(nested));
+      }
       return {content: [{type: "text", text: id}], details: {}};
     }
     update({content: [{type: "text", text: id}]});
@@ -770,6 +773,10 @@ export default pi => { %s pi.registerTool({
                              if event["type"] in ("tool_execution_start", "tool_execution_end")]
             results = [event["message"]["toolCallId"] for event in events
                        if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
+            if scenario in ("trio-nested", "trio-async-nested"):
+                parent = next(event["message"] for event in events if event["type"] == "message_end"
+                              and event["message"].get("role") == "toolResult" and event["message"].get("toolCallId") == "ext")
+                assert not parent["isError"] and parent["content"][0]["text"] == "ext", parent
             if scenario == "mcp-search-parallel":
                 tool_names = [[entry["function"]["name"] for entry in request["tools"]]
                               for request in requests]
@@ -881,7 +888,7 @@ if __name__ == "__main__":
             updates = result[2]
             boundary = next((i for i, (call_id, _) in enumerate(updates) if call_id == probe), None)
             if boundary is not None:
-                result[2] = updates[:boundary + 1] + sorted(updates[boundary + 1:], key=repr)
+                result[2] = updates[:boundary + 1] + sorted(updates[boundary + 1:], key=lambda update: update[0])
         return tuple(result)
 
     scenarios = sys.argv[3:] or (

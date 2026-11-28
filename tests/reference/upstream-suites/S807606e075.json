@@ -18,7 +18,7 @@
       "title": "streams SSE responses and forwards raw provider events",
       "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_sse_events_and_text",
-      "reason": "Asserts the emitted text, provider stream events and request identity headers against a loopback SSE response. The User-Agent check adapts the upstream `pi (...)` product string to this binary's `pi-port/...` identity."
+      "reason": "Checks emitted text, raw events and request identity headers. The direct CLI comparison also checks the User-Agent value against official Pi on captured requests."
     },
     {
       "line": 231,
@@ -114,30 +114,30 @@
     {
       "line": 1283,
       "title": "forwards auto transport and raw provider events from streamSimple",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_streams_auto_websocket_events_and_end_turn",
-      "reason": "Exercises auto transport over loopback WebSocket: no HTTP request, expected connection/request headers, endTurn=false and the full ordered raw event sequence. Upstream-only debug counters are not exposed in Rust; transport behavior is asserted directly."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 1414,
       "title": "scopes cached websockets to the authenticated account",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_scopes_cached_websockets_by_account",
-      "reason": "Asserts one cached connection per account, three requests with distinct bearer tokens, and no HTTP fallback."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 1514,
       "title": "closes one-shot websockets when cacheRetention is none",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_closes_one_shot_websockets_when_cache_is_disabled",
-      "reason": "Asserts two one-shot connections close, no HTTP requests, and no prompt_cache_key or cached continuation."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 1608,
       "title": "falls back to SSE when websocket connect does not open before the connect timeout",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_connect_times_out",
-      "reason": "Deterministic connect timeout triggers exactly one HTTP fallback request. Upstream debug failure counters are not exposed in Rust."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 1695,
@@ -149,9 +149,9 @@
     {
       "line": 1753,
       "title": "falls back to SSE when a websocket is idle before the first event",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_falls_back_to_sse_when_websocket_is_idle_before_first_event",
-      "reason": "Idle-before-first-event triggers the SSE fallback and expected text. Upstream debug counters are not exposed in Rust."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 1855,
@@ -163,16 +163,16 @@
     {
       "line": 1940,
       "title": "opens a fresh cached websocket before the backend connection age limit",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit",
-      "reason": "A cached continuation before the 55-minute age limit opens a fresh socket as expected. Upstream debug counters are not exposed in Rust."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 2044,
       "title": "sends only response input deltas in websocket-cached mode",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_sends_only_input_deltas_on_cached_websocket_continuations",
-      "reason": "Asserts one socket, previous_response_id on the continuation, and exactly the appended user delta in the second payload."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 2547,
@@ -242,16 +242,16 @@
     {
       "line": 2216,
       "title": "recovers a missing cached websocket continuation via websocket",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_recovers_from_previous_response_not_found_on_websocket",
-      "reason": "previous_response_not_found on the cached socket triggers a full retry on a new socket; the retried completion text is Recovered and no HTTP request occurs."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 2216,
       "title": "recovers a missing cached websocket continuation via sse",
-      "status": "verified",
+      "status": "blocked",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_recovers_a_missing_continuation_with_a_full_retry_then_sse",
-      "reason": "previous_response_not_found triggers a full retry that falls back to exactly one SSE request and succeeds."
+      "reason": "The Rust loopback test covers the wire behavior. The additional getOpenAICodexWebSocketDebugStats assertion on the public provider subpath still lacks a Rust SDK comparison."
     },
     {
       "line": 2433,
@@ -290,7 +290,7 @@
     }
   ],
   "upstream_only": {
-    "websocketDebugStats": "The TypeScript suite inspects resetOpenAICodexWebSocketDebugStats counters (requests, connectionsCreated, connectionsReused, websocketFailures, sseFallbacks, websocketFallbackActive, lastWebSocketError, and context counters). The Rust provider keeps no equivalent debug-stat surface; these tests assert observable loopback behavior (connection/request counts, headers, payloads, and fallback state) instead."
+    "websocketDebugStats": "The published @earendil-works/pi-ai/api/openai-codex-responses subpath exposes debug counters. The Rust provider tests check the corresponding wire behavior. Rows with additional public counter assertions remain open."
   },
   "supplemental_cases": [
     {

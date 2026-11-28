@@ -59,7 +59,7 @@ pub(super) fn apply_headers(
     set("Authorization", &format!("Bearer {token}"));
     set("chatgpt-account-id", &account);
     set("originator", "pi");
-    set("User-Agent", concat!("pi-port/", env!("CARGO_PKG_VERSION")));
+    set("User-Agent", crate::connection::user_agent());
     set("OpenAI-Beta", "responses=experimental");
     set("accept", "text/event-stream");
     set("content-type", "application/json");

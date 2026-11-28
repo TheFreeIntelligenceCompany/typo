@@ -552,13 +552,7 @@ fn upstream_codex_streams_sse_events_and_text() {
         Some("responses=experimental")
     );
     assert_eq!(request.header("originator"), Some("pi"));
-    assert!(
-        request
-            .header("user-agent")
-            .is_some_and(|value| value.starts_with("pi-port/")),
-        "{:?}",
-        request.header("user-agent")
-    );
+    assert_eq!(request.header("user-agent"), Some(crate::connection::user_agent()));
     assert_eq!(request.header("accept"), Some("text/event-stream"));
     assert!(request.header("x-api-key").is_none());
     let captured = captured.lock().unwrap().clone();

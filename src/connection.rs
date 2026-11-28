@@ -11,6 +11,37 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn user_agent() -> &'static str {
+    static AGENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        let platform = match std::env::consts::OS {
+            "macos" => "darwin",
+            "windows" => "win32",
+            other => other,
+        };
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "x86" => "ia32",
+            "aarch64" => "arm64",
+            other => other,
+        };
+        #[cfg(unix)]
+        let release = rustix::system::uname().release().to_string_lossy().into_owned();
+        #[cfg(windows)]
+        let release = std::env::var_os("SystemRoot")
+            .and_then(|dir| std::process::Command::new(std::path::PathBuf::from(dir).join("System32/cmd.exe"))
+                .args(["/d", "/c", "ver"]).output().ok())
+            .and_then(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .split(|c: char| !c.is_ascii_digit() && c != '.')
+                    .find(|part| part.split('.').count() >= 3)
+                    .map(|part| part.split('.').take(3).collect::<Vec<_>>().join("."))
+            })
+            .unwrap_or_default();
+        format!("pi ({platform} {release}; {arch})")
+    })
+}
+
 fn command_value(script: &str, timeout: Duration) -> Result<String, Error> {
     #[cfg(unix)]
     let command = {
@@ -1147,7 +1178,7 @@ impl Connection {
         }
         if self.descriptor["api"] == "mistral-conversations" {
             headers.push("Accept: text/event-stream".into());
-            headers.push(format!("User-Agent: {}", crate::mistral::user_agent()));
+            headers.push(format!("User-Agent: {}", user_agent()));
             if let Some(id) = session.filter(|s| !s.is_empty()) {
                 headers.push(format!("x-affinity: {id}"));
             }

@@ -1115,6 +1115,12 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
         let key = KittyKey::parse_modify_other_keys(sequence)?;
         (key.code, None, key.modifiers)
     };
+    if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
+        && modifiers == 5
+        && matches!(code, 68 | 100)
+    {
+        return Some(Key::Edit(EditKey::App(EditorEvent::Debug)));
+    }
     if !mode.is_selector() && modifiers == 1 && code == 9 {
         return Some(Key::Edit(EditKey::App(EditorEvent::CycleThinking)));
     }
@@ -1232,6 +1238,7 @@ impl Drop for Terminal {
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum EditorEvent {
+    Debug,
     CacheWarmed,
     Shortcut(usize),
     CopyMessage,

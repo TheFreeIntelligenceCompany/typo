@@ -152,6 +152,17 @@ impl Viewport {
         self.dirty = true;
     }
 
+    pub fn scrolled_rows(&self) -> Option<Vec<String>> {
+        (!self.follow).then(|| {
+            self.rows
+                .iter()
+                .skip(self.top)
+                .take(self.height)
+                .map(|row| row.content.text(&self.messages[row.message].1).to_owned())
+                .collect()
+        })
+    }
+
     pub fn scrollbar_visible(&self) -> bool {
         match self.scrollbar {
             Scrollbar::Always => self.height > 0,

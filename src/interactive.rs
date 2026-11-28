@@ -1000,6 +1000,76 @@ fn viewport_messages(agent: &Agent) -> Vec<(bool, String)> {
         .collect()
 }
 
+#[cfg(any(unix, windows))]
+fn write_debug_log(
+    editor: &crate::editor::Editor,
+    agent: &Agent,
+    fullscreen: bool,
+    before: &str,
+    after: &str,
+) -> Result<(), Error> {
+    let (width, height) = editor.dimensions();
+    let editor_rows = editor.debug_rows(before, after)?;
+    let mut rows = if let Some(scrolled) = editor.scrolled_transcript() {
+        scrolled
+    } else {
+        let mut sections = viewport_messages(agent);
+        if !fullscreen && agent.settings.show_startup_header {
+            sections.insert(0, (false, builtin_header(agent)));
+        }
+        let mut rows = Vec::new();
+        for (_, section) in sections {
+            rows.extend(
+                crate::display_rows::display_rows(&section, width.max(1))
+                    .into_iter()
+                    .map(|row| row.text(&section).to_owned()),
+            );
+        }
+        if fullscreen {
+            let hidden = rows
+                .len()
+                .saturating_sub(height.saturating_sub(editor_rows.len()));
+            rows.drain(..hidden);
+        }
+        rows
+    };
+    rows.extend(editor_rows);
+    let messages = agent
+        .session
+        .as_ref()
+        .map(Session::projected_messages)
+        .transpose()?
+        .unwrap_or_default();
+    let dir = crate::resources::agent_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("pi-debug.log");
+    let mut out = io::BufWriter::new(std::fs::File::create(&path)?);
+    writeln!(
+        out,
+        "Debug output at {}",
+        crate::session::timestamp(crate::session::millis())
+    )?;
+    writeln!(out, "Terminal: {width}x{height}")?;
+    writeln!(out, "Total lines: {}\n", rows.len())?;
+    writeln!(out, "=== All rendered lines with visible widths ===")?;
+    for (index, row) in rows.into_iter().enumerate() {
+        write!(out, "[{index}] (w={}) ", crate::width::visible_width(&row))?;
+        Value::from(row).write(&mut out)?;
+        writeln!(out)?;
+    }
+    writeln!(out, "\n=== Agent messages (JSONL) ===")?;
+    for message in messages {
+        message.write(&mut out)?;
+        writeln!(out)?;
+    }
+    out.flush()?;
+    println!(
+        "✓ Debug log written\n{}",
+        printable(&path.display().to_string())
+    );
+    Ok(())
+}
+
 fn show_document(agent: &Agent) {
     if let Some(header) = agent.extension_commands().terminal_header() {
         for line in header {
@@ -1219,8 +1289,18 @@ pub fn run(
                     || sink.shutdown_requested() || crate::terminal::process_signal() != 0,
                     agent.cache_warmer.monitor(),
                     |editor, event, before, after| {
+                        if event == crate::terminal::EditorEvent::Debug
+                            && let Err(error) =
+                                write_debug_log(editor, &agent, fullscreen, &before, &after)
+                        {
+                            eprintln!(
+                                "Could not write debug log: {}",
+                                printable(&error.to_string())
+                            );
+                        }
                         sink.set_editor_cursor(before, after);
                         match event {
+                            crate::terminal::EditorEvent::Debug => {}
                             crate::terminal::EditorEvent::Shortcut(index) => {
                                 if let Err(error) = agent.extension_shortcut(index, &sink) {
                                     eprintln!("{}", printable(&error.to_string()));
@@ -1406,6 +1486,16 @@ pub fn run(
                 };
                 let line = line.trim_end_matches(['\r', '\n']);
                 if line.trim().is_empty() {
+                    continue;
+                }
+                #[cfg(any(unix, windows))]
+                if line.trim() == "/debug" {
+                    if let Err(error) = write_debug_log(&editor, &agent, fullscreen, "", "") {
+                        eprintln!(
+                            "Could not write debug log: {}",
+                            printable(&error.to_string())
+                        );
+                    }
                     continue;
                 }
                 #[cfg(any(unix, windows))]

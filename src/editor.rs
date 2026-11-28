@@ -385,6 +385,38 @@ impl Editor {
         crate::editor_layout::metrics(self.term.width, self.padding_x).2
     }
 
+    pub fn scrolled_transcript(&self) -> Option<Vec<String>> {
+        self.viewport.as_ref()?.scrolled_rows()
+    }
+
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.term.width, self.term.height)
+    }
+
+    pub fn debug_rows(&self, before: &str, after: &str) -> Result<Vec<String>, Error> {
+        let text = format!("{before}{after}");
+        let layout = crate::editor_layout::Layout::new(
+            &text,
+            before.len(),
+            self.layout_width(),
+            &Pastes::default(),
+        );
+        let mut output = Vec::new();
+        layout.draw_contents(
+            &text,
+            before.len(),
+            self.term.width,
+            self.term.height,
+            &self.widgets,
+            self.padding_x,
+            &mut output,
+        )?;
+        Ok(String::from_utf8(output)?
+            .split("\r\n")
+            .map(str::to_owned)
+            .collect())
+    }
+
     pub fn model_cycle_label(&self) -> &str {
         self.term.key_label(
             Key::Edit(EditKey::App(EditorEvent::CycleModel(
@@ -831,7 +863,7 @@ impl Editor {
                     movement = Some(scroll);
                 }
                 Key::Edit(EditKey::App(event)) => {
-                    if event != EditorEvent::RefreshHeader {
+                    if !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug) {
                         self.viewport = None;
                     }
                     frame.clear(&mut self.term.output)?;

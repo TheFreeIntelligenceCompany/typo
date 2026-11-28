@@ -275,6 +275,33 @@ impl Layout {
         frame: &mut Frame,
         out: &mut impl Write,
     ) -> io::Result<()> {
+        frame.clear(out)?;
+        let (next, col) =
+            self.draw_contents(text, cursor, width, height, widgets, padding_x, out)?;
+        *frame = next;
+        let up = frame.rows.saturating_sub(frame.cursor_row + 1);
+        if up > 0 {
+            write!(out, "\x1b[{up}A")?;
+        }
+        if let Some(col) = col {
+            write!(out, "\r")?;
+            if col > 0 {
+                write!(out, "\x1b[{col}C")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn draw_contents(
+        &self,
+        text: &str,
+        cursor: usize,
+        width: usize,
+        height: usize,
+        widgets: &Widgets,
+        padding_x: usize,
+        out: &mut impl Write,
+    ) -> io::Result<(Frame, Option<usize>)> {
         let (above, below) = widgets.visible(height);
         let suggestions = &widgets.suggestions[..widgets
             .suggestions
@@ -285,7 +312,6 @@ impl Layout {
                 .saturating_sub(1 + above.len() + below.len() + suggestions.len())
                 .max(1);
             let custom = &custom[..custom.len().min(budget)];
-            frame.clear(out)?;
             for line in above {
                 write!(out, "{line}\r\n")?;
             }
@@ -301,19 +327,13 @@ impl Layout {
             let last_row = custom.len().saturating_sub(1);
             let cursor = widgets.editor_cursor.filter(|(row, _)| *row <= last_row);
             let cursor_row = cursor.map_or(last_row, |(row, _)| row);
-            let down = below.len() + suggestions.len() + last_row - cursor_row;
-            if down > 0 {
-                write!(out, "\x1b[{down}A")?;
-            }
-            if let Some((_, col)) = cursor {
-                write!(out, "\r")?;
-                if col > 0 {
-                    write!(out, "\x1b[{col}C")?;
-                }
-            }
-            frame.rows = above.len() + custom.len().max(1) + below.len() + suggestions.len();
-            frame.cursor_row = above.len() + cursor_row;
-            return Ok(());
+            return Ok((
+                Frame {
+                    rows: above.len() + custom.len().max(1) + below.len() + suggestions.len(),
+                    cursor_row: above.len() + cursor_row,
+                },
+                cursor.map(|(_, col)| col),
+            ));
         }
         // Reserve the two border rows plus one spare row for the terminal.
         let count = height
@@ -326,7 +346,6 @@ impl Layout {
             .min(self.rows.len() - count);
         let local = self.cursor_row - first;
         let (padding, content_width, _) = metrics(width, padding_x);
-        frame.clear(out)?;
         for line in above {
             write!(out, "{line}\r\n")?;
         }
@@ -403,19 +422,15 @@ impl Layout {
         for line in below {
             write!(out, "\r\n{line}")?;
         }
-        let up = count - local + below.len() + suggestions.len();
-        if up > 0 {
-            write!(out, "\x1b[{up}A")?;
-        }
         let col =
             padding + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);
-        write!(out, "\r")?;
-        if col > 0 {
-            write!(out, "\x1b[{col}C")?;
-        }
-        frame.cursor_row = 1 + local + above.len();
-        frame.rows = 2 + count + above.len() + below.len() + suggestions.len();
-        Ok(())
+        Ok((
+            Frame {
+                cursor_row: 1 + local + above.len(),
+                rows: 2 + count + above.len() + below.len() + suggestions.len(),
+            },
+            Some(col),
+        ))
     }
 }
 

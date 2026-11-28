@@ -731,14 +731,6 @@ packages/coding-agent/test/package-manager-ssh.test.ts:66 :: should parse shorth
 packages/coding-agent/test/package-manager-ssh.test.ts:75 :: should treat git@host:path as local without git: prefix
 packages/coding-agent/test/package-manager-ssh.test.ts:80 :: should treat host/path shorthand as local without git: prefix
 packages/coding-agent/test/package-manager-ssh.test.ts:87 :: should normalize protocol and shorthand-prefixed URLs to same identity
-packages/coding-agent/test/package-manager.test.ts:701 :: should emit progress events
-packages/coding-agent/test/package-manager.test.ts:1146 :: should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes
-packages/coding-agent/test/package-manager.test.ts:1318 :: should emit progress events on install attempt
-packages/coding-agent/test/package-manager.test.ts:2482 :: should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages
-packages/coding-agent/test/package-manager.test.ts:2714 :: should report updates for installed unpinned npm packages
-packages/coding-agent/test/package-manager.test.ts:2733 :: should not report npm updates when the installed version is newer than the registry version
-packages/coding-agent/test/package-manager.test.ts:2745 :: should skip pinned packages when checking for updates
-packages/coding-agent/test/package-manager.test.ts:2798 :: should wait for close before resolving captured stdout
 packages/coding-agent/test/path-utils.test.ts:9 :: should expand ~ to home directory
 packages/coding-agent/test/path-utils.test.ts:14 :: should expand ~/path to home directory
 packages/coding-agent/test/path-utils.test.ts:19 :: should keep tilde-prefixed filenames literal
@@ -805,55 +797,16 @@ packages/coding-agent/test/resolve-config-value.test.ts:95 :: uncached resolutio
 packages/coding-agent/test/resolve-config-value.test.ts:105 :: uses stdin when the configured Windows shell requires it
 packages/coding-agent/test/resource-loader-theme.test.ts:76 :: returns to automatic detection after an explicit setting is removed
 packages/coding-agent/test/resource-loader.test.ts:34 :: should initialize with empty results before reload
-packages/coding-agent/test/resource-loader.test.ts:43 :: should not treat a project manifest as the owner of a project extension
-packages/coding-agent/test/resource-loader.test.ts:59 :: should warn about host dependencies in an extension package manifest
 packages/coding-agent/test/resource-loader.test.ts:87 :: should fail when an extension package manifest cannot be parsed
-packages/coding-agent/test/resource-loader.test.ts:103 :: should discover skills from agentDir
-packages/coding-agent/test/resource-loader.test.ts:122 :: should ignore extra markdown files in auto-discovered skill dirs
-packages/coding-agent/test/resource-loader.test.ts:143 :: should discover prompts from agentDir
-packages/coding-agent/test/resource-loader.test.ts:162 :: should report invalid prompt frontmatter while loading valid siblings
-packages/coding-agent/test/resource-loader.test.ts:183 :: should prefer project resources over user on name collisions
-packages/coding-agent/test/resource-loader.test.ts:243 :: should load symlinked user and project extensions once
-packages/coding-agent/test/resource-loader.test.ts:273 :: should load user extensions before trust and reuse them after trust resolves
-packages/coding-agent/test/resource-loader.test.ts:320 :: should keep both extensions loaded when command names collide
-packages/coding-agent/test/resource-loader.test.ts:386 :: should honor overrides for auto-discovered resources
-packages/coding-agent/test/resource-loader.test.ts:430 :: should discover AGENTS.md context files
-packages/coding-agent/test/resource-loader.test.ts:440 :: should prefer AGENTS.override.md within each directory while preserving ancestor layering
 packages/coding-agent/test/resource-loader.test.ts:459 :: should ignore context file candidates that are directories
-packages/coding-agent/test/resource-loader.test.ts:477 :: should skip context file discovery when noContextFiles is true
-packages/coding-agent/test/resource-loader.test.ts:489 :: should discover SYSTEM.md from cwd/.pi
-packages/coding-agent/test/resource-loader.test.ts:500 :: should skip project resources that require trust when project is not trusted
-packages/coding-agent/test/resource-loader.test.ts:546 :: should discover APPEND_SYSTEM.md
-packages/coding-agent/test/resource-loader.test.ts:559 :: exposes discovered project SYSTEM.md as the system prompt source
-packages/coding-agent/test/resource-loader.test.ts:572 :: exposes discovered global SYSTEM.md as the system prompt source
-packages/coding-agent/test/resource-loader.test.ts:583 :: does not expose literal system prompt text as a source
-packages/coding-agent/test/resource-loader.test.ts:591 :: exposes file-backed system prompt options as a source
-packages/coding-agent/test/resource-loader.test.ts:602 :: exposes discovered APPEND_SYSTEM.md as an append system prompt source
-packages/coding-agent/test/resource-loader.test.ts:615 :: does not expose literal append system prompt text as a source
-packages/coding-agent/test/resource-loader.test.ts:623 :: only exposes file-backed append system prompt options as sources
-packages/coding-agent/test/resource-loader.test.ts:640 :: should load skills and prompts with extension metadata
-packages/coding-agent/test/resource-loader.test.ts:705 :: should load extension resources returned as file URLs
 packages/coding-agent/test/resource-loader.test.ts:745 :: should keep package metadata for skills, prompts, and themes
-packages/coding-agent/test/resource-loader.test.ts:846 :: should skip skill discovery when noSkills is true
-packages/coding-agent/test/resource-loader.test.ts:865 :: should still load additional skill paths when noSkills is true
 packages/coding-agent/test/resource-loader.test.ts:891 :: should apply skillsOverride
 packages/coding-agent/test/resource-loader.test.ts:915 :: should apply systemPromptOverride
-packages/coding-agent/test/resource-loader.test.ts:928 :: should detect tool conflicts between extensions
-packages/coding-agent/test/resource-loader.test.ts:972 :: should prefer explicit CLI extensions over discovered extensions when commands and tools conflict
 packages/coding-agent/test/resource-loader.test.ts:1041 :: should leave out replaceable extensions whose names another extension registers
 packages/coding-agent/test/resource-loader.test.ts:1091 :: should skip built-in extensions disabled in settings
 packages/coding-agent/test/resource-loader.test.ts:1113 :: should load built-in extensions after file extensions with and without trust resolution
 packages/coding-agent/test/resource-loader.test.ts:1133 :: should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>
 packages/coding-agent/test/resource-loader.test.ts:1154 :: should apply project built-in extension overrides after trust resolves
-packages/coding-agent/test/resource-loader.test.ts:1215 :: should skip the main repo's duplicate when the worktree root has its own context
-packages/coding-agent/test/resource-loader.test.ts:1225 :: should still inherit the main repo's context when the worktree root has none
-packages/coding-agent/test/resource-loader.test.ts:1234 :: should only skip the same filename, not a differently named context file
-packages/coding-agent/test/resource-loader.test.ts:1247 :: should NOT skip the container's context in a bare layout (proj/.bare + proj/main)
-packages/coding-agent/test/resource-loader.test.ts:1270 :: should keep loading ancestors above the main repo
-packages/coding-agent/test/resource-loader.test.ts:1282 :: should NOT skip anything for a sibling worktree (main repo is not an ancestor)
-packages/coding-agent/test/resource-loader.test.ts:1300 :: should NOT skip the superproject's context from inside a submodule
-packages/coding-agent/test/resource-loader.test.ts:1319 :: should keep climbing past an ordinary repo root
-packages/coding-agent/test/resource-loader.test.ts:1335 :: should climb normally when the gitdir: target does not exist
 packages/coding-agent/test/restore-sandbox-env.test.ts:12 :: does nothing when not running under bun
 packages/coding-agent/test/restore-sandbox-env.test.ts:28 :: does nothing when process.env already has entries
 packages/coding-agent/test/restore-sandbox-env.test.ts:46 :: restores environment from /proc/self/environ when bun env is empty

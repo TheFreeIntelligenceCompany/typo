@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1273 normalized keys
+- Rust tests indexed: 1320 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1545,7 +1545,7 @@ Cases in `packages/coding-agent/test/package-manager-ssh.test.ts`:
 - L80 `should treat host/path shorthand as local without git: prefix` → **UNVERIFIED** —
 - L87 `should normalize protocol and shorthand-prefixed URLs to same identity` → **UNVERIFIED** —
 
-| `package-manager.test.ts` | 127 | PARTIAL | 119/0/0/0/8 |
+| `package-manager.test.ts` | 127 | PARTIAL | 127/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/package-manager.test.ts`:
 
@@ -1575,7 +1575,7 @@ Cases in `packages/coding-agent/test/package-manager.test.ts`:
 - L640 `should keep pi manifest entries with leading tilde package-relative` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
 - L674 `should handle directories with auto-discovery layout` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
 - L686 `should stop recursing when a package skill directory contains SKILL.md` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
-- L701 `should emit progress events` → **UNVERIFIED** —
+- L701 `should emit progress events` → **REVIEWED** tests/reference/package-manager-sdk.py::progressLocal
 - L717 `should preserve argv entries containing spaces` → **REVIEWED** tests/reference/package-manager-cli.py::space_install/space_calls ... install through an executable and managed root containing spaces preserves each argv entry and completes the install
 - L733 `should use npmCommand argv for npm installs` → **REVIEWED** tests/reference/package-manager-cli.py::npm_install/argv_calls ... npm install reaches the wrapped command as mise exec node@20 -- npm install @scope/pkg --prefix <agent>/npm --legacy-peer-deps
 - L764 `should pass legacy peer deps when uninstalling npm packages` → **REVIEWED** tests/reference/package-manager-cli.py::npm_remove/argv_calls ... npm uninstall receives --legacy-peer-deps and both CLIs persist identical settings
@@ -1592,12 +1592,12 @@ Cases in `packages/coding-agent/test/package-manager.test.ts`:
 - L1035 `should repair missing git package dependencies when the checkout is already current` → **REVIEWED** tests/reference/package-manager-cli.py::repair_update ... a current checkout with missing node_modules is repaired by npm install without a clean, preserving untracked files
 - L1063 `should repair deleted git package dependencies when cleaning fails` → **REVIEWED** tests/reference/package-manager-cli.py::cleanfail_update ... git clean fails inside the checkout, the command reports the failure, and the dependency repair still runs
 - L1096 `should disable peer installation through wrapped pnpm when updating git dependencies` → **REVIEWED** tests/reference/package-manager-cli.py::update_git_dep_pnpm ... a wrapped mise/pnpm update runs pnpm install --prod with all three peer/build safety flags from the checkout
-- L1146 `should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes` → **UNVERIFIED** —
+- L1146 `should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes` → **REVIEWED** tests/reference/package-manager-sdk.py::npmRootCache
 - L1185 `should install user npm packages into the pi-managed npm root` → **REVIEWED** tests/reference/package-manager-cli.py::npm_lifecycle/npm_lifecycle_settings ... install npm:example creates <agent>/npm/node_modules/example and list reports that managed path; subsequent lifecycle outputs and settings match
 - L1232 `should load legacy pnpm global package paths from pnpm list output` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_list/legacy_rpc ... pnpm list -g --depth 0 --json supplies the legacy global path, list reports it, and RPC loads the legacy extension
 - L1275 `should resolve wrapped pnpm global package paths from pnpm list output` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_wrapped ... the wrapped mise/pnpm command resolves the same legacy global path from pnpm list output
 - L1301 `should ignore malformed legacy pnpm global package lists` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_malformed/legacy_malformed_calls ... a malformed pnpm list yields a package without a path and no fallback pnpm root -g call
-- L1318 `should emit progress events on install attempt` → **UNVERIFIED** —
+- L1318 `should emit progress events on install attempt` → **REVIEWED** tests/reference/package-manager-sdk.py::installProgress
 - L1333 `should recognize github URLs without git: prefix` → **REVIEWED** tests/reference/package-manager-cli.py::github_no_prefix ... https://github.com/example/repo@v1 (rewritten to a local bare repository) is parsed as Git, cloned, and persisted
 - L1347 `should parse package source types from docs examples` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
 - L1370 `should never parse dot-relative paths as git` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
@@ -1661,7 +1661,7 @@ Cases in `packages/coding-agent/test/package-manager.test.ts`:
 - L2404 `should skip project npm update when installed version matches latest` → **REVIEWED** tests/reference/package-manager-cli.py::project_skip_update ... a project npm:example@^1.0.0 install at 1.3.1 invokes npm view but makes no install call when the registry version matches
 - L2425 `should skip npm updates when the installed version is newer than the registry version` → **REVIEWED** tests/reference/package-manager-cli.py::skip_update/skip_calls ... an installed 2.0.0 package newer than the registry 1.0.0 is not installed again; npm view is still called through the configured argv
 - L2444 `should migrate legacy user npm installs into the managed npm root during update` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_migrate ... update resolves the legacy pnpm install, runs pnpm install legacy-pkg@latest --prefix <agent>/npm, and leaves the managed package at 2.0.0
-- L2482 `should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages` → **UNVERIFIED** —
+- L2482 `should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages` → **REVIEWED** tests/reference/package-manager-sdk.py::batchUpdate
 - L2603 `should suggest npm source prefixes for update lookups` → **REVIEWED** tests/reference/package-manager-cli.py::suggest_npm ... update example exits 1 with the official No matching package + Did you mean npm:example? message
 - L2611 `should suggest git source prefixes for update lookups` → **REVIEWED** tests/reference/package-manager-cli.py::suggest_git ... update github.com/example/repo exits 1 with the official Did you mean git:github.com/example/repo? message
 - L2619 `should skip installing missing package sources when offline` → **REVIEWED** tests/reference/package-manager-cli.py::offline_resolve/offline_calls ... PI_OFFLINE=1 with missing npm and Git sources starts normally, loads no package resources, and makes no npm/pnpm calls
@@ -1670,12 +1670,12 @@ Cases in `packages/coding-agent/test/package-manager.test.ts`:
 - L2676 `should not run npm view during resolve for installed unpinned packages` → **REVIEWED** tests/reference/package-manager-cli.py::resolve_no_view ... RPC resolution of an installed unpinned npm package loads its extension without any npm view call
 - L2691 `should reinstall pinned npm packages when installed version does not match` → **REVIEWED** tests/reference/package-manager-cli.py::pinned_install_reinstall ... a stale 0.9.0 npm install with source npm:ex@1.0.0 is reinstalled by an explicit install and list reloads 1.0.0
 - L2705 `should not check package updates when offline` → **REVIEWED** tests/reference/package-manager-cli.py::offline_update/offline_calls ... PI_OFFLINE=1 update --extensions succeeds with Updated packages and makes no npm view or install calls
-- L2714 `should report updates for installed unpinned npm packages` → **UNVERIFIED** —
-- L2733 `should not report npm updates when the installed version is newer than the registry version` → **UNVERIFIED** —
-- L2745 `should skip pinned packages when checking for updates` → **UNVERIFIED** —
+- L2714 `should report updates for installed unpinned npm packages` → **REVIEWED** tests/reference/package-manager-sdk.py::availableUpdates
+- L2733 `should not report npm updates when the installed version is newer than the registry version` → **REVIEWED** tests/reference/package-manager-sdk.py::newerOnly
+- L2745 `should skip pinned packages when checking for updates` → **REVIEWED** tests/reference/package-manager-sdk.py::pinnedOnly
 - L2764 `should use npm view to fetch latest version` → **REVIEWED** tests/reference/package-manager-cli.py::skip_update/skip_calls ... update obtains the registry version through npm view <name> version --json before deciding the installed package is current
 - L2777 `should use npmCommand argv for npm update checks` → **REVIEWED** tests/reference/package-manager-cli.py::skip_calls ... update checks use the configured npmCommand argv verbatim, including the wrapper executable path and npm view arguments
-- L2798 `should wait for close before resolving captured stdout` → **UNVERIFIED** —
+- L2798 `should wait for close before resolving captured stdout` → **REVIEWED** tests/reference/package-manager-sdk.py::outputClosure
 
 | `path-utils.test.ts` | 13 | PARTIAL | 0/0/0/0/13 |
 | `paths.test.ts` | 21 | PARTIAL | 0/0/0/0/21 |
@@ -1886,7 +1886,61 @@ Cases in `packages/coding-agent/test/resource-loader-theme.test.ts`:
 
 - L76 `returns to automatic detection after an explicit setting is removed` → **UNVERIFIED** —
 
-| `resource-loader.test.ts` | 50 | PARTIAL | 0/0/0/0/50 |
+| `resource-loader.test.ts` | 50 | PARTIAL | 39/0/0/0/11 |
+
+Cases in `packages/coding-agent/test/resource-loader.test.ts`:
+
+- L34 `should initialize with empty results before reload` → **UNVERIFIED** —
+- L43 `should not treat a project manifest as the owner of a project extension` → **REVIEWED** src/resource_loader_cases.rs::project_manifest_is_not_the_extension_package_owner
+- L59 `should warn about host dependencies in an extension package manifest` → **REVIEWED** src/resource_loader_cases.rs::warn_about_host_dependencies_in_extension_package_manifest
+- L87 `should fail when an extension package manifest cannot be parsed` → **UNVERIFIED** —
+- L103 `should discover skills from agentDir` → **REVIEWED** src/resource_loader_cases.rs::discover_skills_from_agent_dir
+- L122 `should ignore extra markdown files in auto-discovered skill dirs` → **REVIEWED** src/resource_loader_cases.rs::ignore_extra_markdown_files_in_auto_discovered_skill_dirs
+- L143 `should discover prompts from agentDir` → **REVIEWED** src/resource_loader_cases.rs::discover_prompts_from_agent_dir
+- L162 `should report invalid prompt frontmatter while loading valid siblings` → **REVIEWED** src/resource_loader_cases.rs::report_invalid_prompt_frontmatter_while_loading_valid_siblings
+- L183 `should prefer project resources over user on name collisions` → **REVIEWED** src/resource_loader_cases.rs::prefer_project_resources_over_user_on_name_collisions
+- L243 `should load symlinked user and project extensions once` → **REVIEWED** src/resource_loader_cases.rs::load_symlinked_user_and_project_extensions_once
+- L273 `should load user extensions before trust and reuse them after trust resolves` → **REVIEWED** src/resource_loader_cases.rs::load_user_extensions_before_trust_and_reuse_them_after_trust_resolves
+- L320 `should keep both extensions loaded when command names collide` → **REVIEWED** src/resource_loader_cases.rs::keep_both_extensions_loaded_when_command_names_collide
+- L386 `should honor overrides for auto-discovered resources` → **REVIEWED** src/resource_loader_cases.rs::honor_overrides_for_auto_discovered_resources
+- L430 `should discover AGENTS.md context files` → **REVIEWED** src/resource_loader_cases.rs::discover_agents_md_context_files
+- L440 `should prefer AGENTS.override.md within each directory while preserving ancestor layering` → **REVIEWED** src/resource_loader_cases.rs::prefer_agents_override_md_within_each_directory
+- L459 `should ignore context file candidates that are directories` → **UNVERIFIED** —
+- L477 `should skip context file discovery when noContextFiles is true` → **REVIEWED** src/resource_loader_cases.rs::skip_context_file_discovery_when_no_context_files_is_true
+- L489 `should discover SYSTEM.md from cwd/.pi` → **REVIEWED** src/resource_loader_cases.rs::discover_system_md_from_cwd_pi
+- L500 `should skip project resources that require trust when project is not trusted` → **REVIEWED** src/resource_loader_cases.rs::skip_project_resources_that_require_trust_when_not_trusted
+- L546 `should discover APPEND_SYSTEM.md` → **REVIEWED** src/resource_loader_cases.rs::discover_append_system_md
+- L559 `exposes discovered project SYSTEM.md as the system prompt source` → **REVIEWED** src/resource_loader_cases.rs::exposes_discovered_project_system_md_as_source
+- L572 `exposes discovered global SYSTEM.md as the system prompt source` → **REVIEWED** src/resource_loader_cases.rs::exposes_discovered_global_system_md_as_source
+- L583 `does not expose literal system prompt text as a source` → **REVIEWED** src/resource_loader_cases.rs::does_not_expose_literal_system_prompt_as_source
+- L591 `exposes file-backed system prompt options as a source` → **REVIEWED** src/resource_loader_cases.rs::exposes_file_backed_system_prompt_options_as_source
+- L602 `exposes discovered APPEND_SYSTEM.md as an append system prompt source` → **REVIEWED** src/resource_loader_cases.rs::exposes_discovered_append_system_md_as_source
+- L615 `does not expose literal append system prompt text as a source` → **REVIEWED** src/resource_loader_cases.rs::does_not_expose_literal_append_system_prompt_as_source
+- L623 `only exposes file-backed append system prompt options as sources` → **REVIEWED** src/resource_loader_cases.rs::only_exposes_file_backed_append_system_prompt_options_as_sources
+- L640 `should load skills and prompts with extension metadata` → **REVIEWED** src/resource_loader_cases.rs::load_skills_and_prompts_with_extension_metadata
+- L705 `should load extension resources returned as file URLs` → **REVIEWED** src/resource_loader_cases.rs::load_extension_resources_returned_as_file_urls
+- L745 `should keep package metadata for skills, prompts, and themes` → **UNVERIFIED** —
+- L846 `should skip skill discovery when noSkills is true` → **REVIEWED** src/resource_loader_cases.rs::skip_skill_discovery_when_no_skills_is_true
+- L865 `should still load additional skill paths when noSkills is true` → **REVIEWED** src/resource_loader_cases.rs::still_load_additional_skill_paths_when_no_skills_is_true
+- L891 `should apply skillsOverride` → **UNVERIFIED** —
+- L915 `should apply systemPromptOverride` → **UNVERIFIED** —
+- L928 `should detect tool conflicts between extensions` → **REVIEWED** src/resource_loader_cases.rs::detect_tool_conflicts_between_extensions
+- L972 `should prefer explicit CLI extensions over discovered extensions when commands and tools conflict` → **REVIEWED** src/resource_loader_cases.rs::prefer_explicit_cli_extensions_over_discovered_extensions
+- L1041 `should leave out replaceable extensions whose names another extension registers` → **UNVERIFIED** —
+- L1091 `should skip built-in extensions disabled in settings` → **UNVERIFIED** —
+- L1113 `should load built-in extensions after file extensions with and without trust resolution` → **UNVERIFIED** —
+- L1133 `should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>` → **UNVERIFIED** —
+- L1154 `should apply project built-in extension overrides after trust resolves` → **UNVERIFIED** —
+- L1215 `should skip the main repo's duplicate when the worktree root has its own context` → **REVIEWED** src/resource_loader_cases.rs::skip_main_repo_duplicate_when_worktree_root_has_own_context
+- L1225 `should still inherit the main repo's context when the worktree root has none` → **REVIEWED** src/resource_loader_cases.rs::still_inherit_main_repo_context_when_worktree_root_has_none
+- L1234 `should only skip the same filename, not a differently named context file` → **REVIEWED** src/resource_loader_cases.rs::only_skip_same_filename_not_differently_named_context_file
+- L1247 `should NOT skip the container's context in a bare layout (proj/.bare + proj/main)` → **REVIEWED** src/resource_loader_cases.rs::not_skip_container_context_in_bare_layout
+- L1270 `should keep loading ancestors above the main repo` → **REVIEWED** src/resource_loader_cases.rs::keep_loading_ancestors_above_main_repo
+- L1282 `should NOT skip anything for a sibling worktree (main repo is not an ancestor)` → **REVIEWED** src/resource_loader_cases.rs::not_skip_anything_for_sibling_worktree
+- L1300 `should NOT skip the superproject's context from inside a submodule` → **REVIEWED** src/resource_loader_cases.rs::not_skip_superproject_context_from_inside_submodule
+- L1319 `should keep climbing past an ordinary repo root` → **REVIEWED** src/resource_loader_cases.rs::keep_climbing_past_ordinary_repo_root
+- L1335 `should climb normally when the gitdir: target does not exist` → **REVIEWED** src/resource_loader_cases.rs::climb_normally_when_gitdir_target_missing
+
 | `restore-sandbox-env.test.ts` | 3 | UNRESOLVED | 0/0/0/0/3 |
 
 Cases in `packages/coding-agent/test/restore-sandbox-env.test.ts`:
@@ -6176,10 +6230,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2071
+- REVIEWED: 2118
 - RUST: 2
 - DIFF: 204
 - TS-ONLY: 29
-- UNVERIFIED: 2738
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2973 entries)
+- UNVERIFIED: 2691
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2926 entries)
 

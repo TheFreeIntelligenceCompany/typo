@@ -410,7 +410,7 @@
       "title": "should emit progress events",
       "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:701",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario progressLocal verified that a local-only install emitted zero progress events and resolved one extension path; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::progressLocal",
       "rust_backed_calls": 2,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "progressLocal"
@@ -598,7 +598,7 @@
       "title": "should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes",
       "source": "packages/coding-agent/test/package-manager.test.ts:1146",
       "status": "verified",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario npmRootCache verified that npm root lookup used the first npmCommand argv and changed from node@20 to node@22 after setNpmCommand; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::npmRootCache",
       "rust_backed_calls": 8,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "npmRootCache"
@@ -652,7 +652,7 @@
       "title": "should emit progress events on install attempt",
       "status": "verified",
       "source": "packages/coding-agent/test/package-manager.test.ts:1318",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario installProgress verified that a failing npm install emitted start/error progress and surfaced the command failure; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::installProgress",
       "rust_backed_calls": 3,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "installProgress"
@@ -1488,7 +1488,7 @@
       "title": "should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages",
       "source": "packages/coding-agent/test/package-manager.test.ts:2482",
       "status": "verified",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario batchUpdate verified that two npm scope batches and four parallel git updates ran while pinned/current npm packages were skipped; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::batchUpdate",
       "rust_backed_calls": 21,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "batchUpdate"
@@ -1586,7 +1586,7 @@
       "title": "should report updates for installed unpinned npm packages",
       "source": "packages/coding-agent/test/package-manager.test.ts:2714",
       "status": "verified",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario availableUpdates verified that checkForAvailableUpdates reported only installed unpinned npm packages with registry updates; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::availableUpdates",
       "rust_backed_calls": 3,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "availableUpdates"
@@ -1596,7 +1596,7 @@
       "title": "should not report npm updates when the installed version is newer than the registry version",
       "source": "packages/coding-agent/test/package-manager.test.ts:2733",
       "status": "verified",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario newerOnly verified that an installed version newer than the registry version was not reported as an update; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::newerOnly",
       "rust_backed_calls": 3,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "newerOnly"
@@ -1606,7 +1606,7 @@
       "title": "should skip pinned packages when checking for updates",
       "source": "packages/coding-agent/test/package-manager.test.ts:2745",
       "status": "verified",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario pinnedOnly verified that pinned npm sources were skipped by checkForAvailableUpdates; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::pinnedOnly",
       "rust_backed_calls": 6,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "pinnedOnly"
@@ -1638,7 +1638,7 @@
       "title": "should wait for close before resolving captured stdout",
       "source": "packages/coding-agent/test/package-manager.test.ts:2798",
       "status": "verified",
-      "evidence": "tests/reference/package-manager-sdk.py imports DefaultPackageManager from @earendil-works/pi-coding-agent in both binaries; scenario outputClosure verified that captured output resolved only after the child stream closed, preserving grandchild output; 21/21 differential assertions passed",
+      "evidence": "tests/reference/package-manager-sdk.py::outputClosure",
       "rust_backed_calls": 0,
       "reason": "Verified through the public extension SDK in the official Pi binary and the Rust pi-port binary with the same local npm/git fixture.",
       "sdk_scenario": "outputClosure"

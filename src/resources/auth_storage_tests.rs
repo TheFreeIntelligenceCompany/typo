@@ -557,6 +557,17 @@ fn synchronous_writer_times_out_like_pi_and_leaves_the_holder_alone() {
 }
 
 #[test]
+fn synchronous_lock_does_not_spawn_a_heartbeat() {
+    let dir = temp_dir("sync-lock");
+    let guard = lock_json_with_timing(&dir, "auth.json", "cancelled", SYNC_LOCK, || false).unwrap();
+    assert!(guard.heartbeat.is_none());
+    guard.ensure_owned().unwrap();
+    drop(guard);
+    assert!(!dir.join("auth.json.lock").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn held_lock_stays_empty_and_heartbeat_refreshes_its_mtime() {
     let dir = temp_dir("heartbeat");
     let lock = lock_path(&auth_path(&dir));
@@ -566,7 +577,7 @@ fn held_lock_stays_empty_and_heartbeat_refreshes_its_mtime() {
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
 
-    let guard = JsonLock::acquire(lock.clone(), ASYNC_STALE).unwrap();
+    let guard = JsonLock::acquire(lock.clone(), ASYNC_LOCK).unwrap();
     assert_eq!(fs::read_dir(&lock).unwrap().count(), 0);
     assert!(guard.held.heartbeat());
 
@@ -590,7 +601,7 @@ fn drop_does_not_remove_a_replacement_lock() {
     let dir = temp_dir("drop-replacement");
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
-    let guard = JsonLock::acquire(lock.clone(), ASYNC_STALE).unwrap();
+    let guard = JsonLock::acquire(lock.clone(), ASYNC_LOCK).unwrap();
 
     fs::remove_dir(&lock).unwrap();
     fs::create_dir(&lock).unwrap();
@@ -670,7 +681,7 @@ fn legacy_reclaim_preserves_a_replacement_file() {
     let dir = temp_dir("legacy-lock-replaced");
     let lock = dir.join("auth.json.lock");
     fs::write(&lock, b"legacy").unwrap();
-    let old = fs::File::open(&lock).unwrap();
+    let old = fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
     old.try_lock().unwrap();
     let observed = snapshot_of(&old).unwrap();
     fs::rename(&lock, dir.join("old")).unwrap();

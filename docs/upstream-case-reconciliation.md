@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1231 normalized keys
+- Rust tests indexed: 1277 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1574,7 +1574,61 @@ Cases in `packages/coding-agent/test/resource-loader-theme.test.ts`:
 
 - L76 `returns to automatic detection after an explicit setting is removed` → **UNVERIFIED** —
 
-| `resource-loader.test.ts` | 50 | PARTIAL | 0/0/0/0/50 |
+| `resource-loader.test.ts` | 50 | PARTIAL | 45/0/0/0/5 |
+
+Cases in `packages/coding-agent/test/resource-loader.test.ts`:
+
+- L34 `should initialize with empty results before reload` → **UNVERIFIED** —
+- L43 `should not treat a project manifest as the owner of a project extension` → **REVIEWED** src/resource_loader_cases.rs::project_manifest_is_not_the_extension_package_owner
+- L59 `should warn about host dependencies in an extension package manifest` → **REVIEWED** src/resource_loader_cases.rs::warn_about_host_dependencies_in_extension_package_manifest
+- L87 `should fail when an extension package manifest cannot be parsed` → **REVIEWED** src/resource_loader_cases.rs::invalid_extension_package_manifest_fails_resource_loading
+- L103 `should discover skills from agentDir` → **REVIEWED** src/resource_loader_cases.rs::discover_skills_from_agent_dir
+- L122 `should ignore extra markdown files in auto-discovered skill dirs` → **REVIEWED** src/resource_loader_cases.rs::ignore_extra_markdown_files_in_auto_discovered_skill_dirs
+- L143 `should discover prompts from agentDir` → **REVIEWED** src/resource_loader_cases.rs::discover_prompts_from_agent_dir
+- L162 `should report invalid prompt frontmatter while loading valid siblings` → **REVIEWED** src/resource_loader_cases.rs::report_invalid_prompt_frontmatter_while_loading_valid_siblings
+- L183 `should prefer project resources over user on name collisions` → **REVIEWED** src/resource_loader_cases.rs::prefer_project_resources_over_user_on_name_collisions
+- L243 `should load symlinked user and project extensions once` → **REVIEWED** src/resource_loader_cases.rs::load_symlinked_user_and_project_extensions_once
+- L273 `should load user extensions before trust and reuse them after trust resolves` → **REVIEWED** src/resource_loader_cases.rs::load_user_extensions_before_trust_and_reuse_them_after_trust_resolves
+- L320 `should keep both extensions loaded when command names collide` → **REVIEWED** src/resource_loader_cases.rs::keep_both_extensions_loaded_when_command_names_collide
+- L386 `should honor overrides for auto-discovered resources` → **REVIEWED** src/resource_loader_cases.rs::honor_overrides_for_auto_discovered_resources
+- L430 `should discover AGENTS.md context files` → **REVIEWED** src/resource_loader_cases.rs::discover_agents_md_context_files
+- L440 `should prefer AGENTS.override.md within each directory while preserving ancestor layering` → **REVIEWED** src/resource_loader_cases.rs::prefer_agents_override_md_within_each_directory
+- L459 `should ignore context file candidates that are directories` → **REVIEWED** src/resource_loader_cases.rs::ignore_context_file_candidates_that_are_directories
+- L477 `should skip context file discovery when noContextFiles is true` → **REVIEWED** src/resource_loader_cases.rs::skip_context_file_discovery_when_no_context_files_is_true
+- L489 `should discover SYSTEM.md from cwd/.pi` → **REVIEWED** src/resource_loader_cases.rs::discover_system_md_from_cwd_pi
+- L500 `should skip project resources that require trust when project is not trusted` → **REVIEWED** src/resource_loader_cases.rs::skip_project_resources_that_require_trust_when_not_trusted
+- L546 `should discover APPEND_SYSTEM.md` → **REVIEWED** src/resource_loader_cases.rs::discover_append_system_md
+- L559 `exposes discovered project SYSTEM.md as the system prompt source` → **REVIEWED** src/resource_loader_cases.rs::exposes_discovered_project_system_md_as_source
+- L572 `exposes discovered global SYSTEM.md as the system prompt source` → **REVIEWED** src/resource_loader_cases.rs::exposes_discovered_global_system_md_as_source
+- L583 `does not expose literal system prompt text as a source` → **REVIEWED** src/resource_loader_cases.rs::does_not_expose_literal_system_prompt_as_source
+- L591 `exposes file-backed system prompt options as a source` → **REVIEWED** src/resource_loader_cases.rs::exposes_file_backed_system_prompt_options_as_source
+- L602 `exposes discovered APPEND_SYSTEM.md as an append system prompt source` → **REVIEWED** src/resource_loader_cases.rs::exposes_discovered_append_system_md_as_source
+- L615 `does not expose literal append system prompt text as a source` → **REVIEWED** src/resource_loader_cases.rs::does_not_expose_literal_append_system_prompt_as_source
+- L623 `only exposes file-backed append system prompt options as sources` → **REVIEWED** src/resource_loader_cases.rs::only_exposes_file_backed_append_system_prompt_options_as_sources
+- L640 `should load skills and prompts with extension metadata` → **REVIEWED** src/resource_loader_cases.rs::load_skills_and_prompts_with_extension_metadata
+- L705 `should load extension resources returned as file URLs` → **REVIEWED** src/resource_loader_cases.rs::load_extension_resources_returned_as_file_urls
+- L745 `should keep package metadata for skills, prompts, and themes` → **UNVERIFIED** —
+- L846 `should skip skill discovery when noSkills is true` → **REVIEWED** src/resource_loader_cases.rs::skip_skill_discovery_when_no_skills_is_true
+- L865 `should still load additional skill paths when noSkills is true` → **REVIEWED** src/resource_loader_cases.rs::still_load_additional_skill_paths_when_no_skills_is_true
+- L891 `should apply skillsOverride` → **UNVERIFIED** —
+- L915 `should apply systemPromptOverride` → **UNVERIFIED** —
+- L928 `should detect tool conflicts between extensions` → **REVIEWED** src/resource_loader_cases.rs::detect_tool_conflicts_between_extensions
+- L972 `should prefer explicit CLI extensions over discovered extensions when commands and tools conflict` → **REVIEWED** src/resource_loader_cases.rs::prefer_explicit_cli_extensions_over_discovered_extensions
+- L1041 `should leave out replaceable extensions whose names another extension registers` → **REVIEWED** src/resource_loader_cases.rs::third_party_mcp_command_replaces_builtin_mcp
+- L1091 `should skip built-in extensions disabled in settings` → **REVIEWED** src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection
+- L1113 `should load built-in extensions after file extensions with and without trust resolution` → **UNVERIFIED** —
+- L1133 `should disable built-in extensions with noExtensions unless loaded with -e builtin:<name>` → **REVIEWED** src/resource_loader_cases.rs::unknown_explicit_builtin_extension_is_reported
+- L1154 `should apply project built-in extension overrides after trust resolves` → **REVIEWED** src/resource_loader_cases.rs::builtin_extension_settings_follow_scope_and_explicit_selection
+- L1215 `should skip the main repo's duplicate when the worktree root has its own context` → **REVIEWED** src/resource_loader_cases.rs::skip_main_repo_duplicate_when_worktree_root_has_own_context
+- L1225 `should still inherit the main repo's context when the worktree root has none` → **REVIEWED** src/resource_loader_cases.rs::still_inherit_main_repo_context_when_worktree_root_has_none
+- L1234 `should only skip the same filename, not a differently named context file` → **REVIEWED** src/resource_loader_cases.rs::only_skip_same_filename_not_differently_named_context_file
+- L1247 `should NOT skip the container's context in a bare layout (proj/.bare + proj/main)` → **REVIEWED** src/resource_loader_cases.rs::not_skip_container_context_in_bare_layout
+- L1270 `should keep loading ancestors above the main repo` → **REVIEWED** src/resource_loader_cases.rs::keep_loading_ancestors_above_main_repo
+- L1282 `should NOT skip anything for a sibling worktree (main repo is not an ancestor)` → **REVIEWED** src/resource_loader_cases.rs::not_skip_anything_for_sibling_worktree
+- L1300 `should NOT skip the superproject's context from inside a submodule` → **REVIEWED** src/resource_loader_cases.rs::not_skip_superproject_context_from_inside_submodule
+- L1319 `should keep climbing past an ordinary repo root` → **REVIEWED** src/resource_loader_cases.rs::keep_climbing_past_ordinary_repo_root
+- L1335 `should climb normally when the gitdir: target does not exist` → **REVIEWED** src/resource_loader_cases.rs::climb_normally_when_gitdir_target_missing
+
 | `restore-sandbox-env.test.ts` | 3 | UNRESOLVED | 0/0/0/0/3 |
 
 Cases in `packages/coding-agent/test/restore-sandbox-env.test.ts`:
@@ -5760,10 +5814,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1614
+- REVIEWED: 1659
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3188
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3430 entries)
+- UNVERIFIED: 3143
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3385 entries)
 

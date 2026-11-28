@@ -1,0 +1,25 @@
+{
+  "suite": "packages/ai/test/compat-env.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "compat-env"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite compat-env",
+  "cases": [
+    {
+      "line": 46,
+      "title": "dispatches unknown providers through the legacy API registry",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

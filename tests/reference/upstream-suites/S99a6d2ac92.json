@@ -1,0 +1,61 @@
+{
+  "suite": "packages/ai/test/env-api-keys.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "env-api-keys"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite env-api-keys",
+  "cases": [
+    {
+      "line": 57,
+      "title": "does not treat generic GitHub tokens as GitHub Copilot credentials",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 66,
+      "title": "resolves GitHub Copilot credentials from COPILOT_GITHUB_TOKEN",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 75,
+      "title": "resolves ZAI China Coding Plan credentials from ZAI_CODING_CN_API_KEY",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 82,
+      "title": "reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 91,
+      "title": "does not return ANTHROPIC_AUTH_TOKEN as an API key",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 100,
+      "title": "preserves ANTHROPIC_OAUTH_TOKEN as an API key",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 109,
+      "title": "falls back to ANTHROPIC_API_KEY for API key lookup",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "suite": "packages/ai/test/together-models.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "together-models"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite together-models",
+  "cases": [
+    {
+      "line": 16,
+      "title": "registers the default Kimi K3 model via OpenAI-compatible Chat Completions API",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 45,
+      "title": "models Together reasoning controls from the Together API surface",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 80,
+      "title": "resolves TOGETHER_API_KEY from the environment",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

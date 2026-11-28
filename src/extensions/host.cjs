@@ -773,7 +773,10 @@ export default exports_value;
         export * from ${JSON.stringify(transcriptUrl)};
         ${request.modelUtils}
         export const {createModels, createProvider, ModelsError, InMemoryCredentialStore, InMemoryModelsStore,
-            EventStream, AssistantMessageEventStream, createAssistantMessageEventStream, lazyApi, lazyStream}
+            EventStream, AssistantMessageEventStream, createAssistantMessageEventStream, lazyApi, lazyStream,
+            findEnvKeys, getEnvApiKey, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV,
+            ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_ORGANIZATION_ID_ENV, ANTHROPIC_SERVICE_ACCOUNT_ID_ENV,
+            ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, ANTHROPIC_WORKSPACE_ID_ENV}
             = globalThis[Symbol.for("pi-port.builtin-catalog")];
         export function StringEnum(values, options) {
             return Type.Unsafe({type:"string", enum:values,
@@ -785,6 +788,7 @@ export default exports_value;
         // Built-in API factories delegate to the Rust provider stream through the
         // host bridge; registered extension providers run in JavaScript directly.
         const apiProviderRegistry = new Map();
+        const builtinApiProviderInstances = new Map();
         function wrapStream(api, stream) {
             return (model, context, options) => {
                 if (model.api !== api) throw new Error("Mismatched api: " + model.api + " expected " + api);
@@ -858,7 +862,11 @@ export default exports_value;
             ["pi-messages",piMessagesApi()]
         ];
         export function registerBuiltInApiProviders() {
-            for (const [api,streams] of BUILTIN_APIS) if (!getApiProvider(api)) registerApiProvider(streams);
+            for (const [api, streams] of BUILTIN_APIS) {
+                if (getApiProvider(api)) continue;
+                registerApiProvider(streams);
+                builtinApiProviderInstances.set(api, getApiProvider(api));
+            }
         }
         registerBuiltInApiProviders();
         const anthropicStreams = anthropicMessagesApi();
@@ -885,11 +893,27 @@ export default exports_value;
         export const streamSimpleOpenAICompletions = openAICompletionsStreams.streamSimple;
         export const streamOpenAIResponses = openAIResponsesStreams.stream;
         export const streamSimpleOpenAIResponses = openAIResponsesStreams.streamSimple;
+        let compatModels;
+        function compatStream(method, model, context, options) {
+            const provider = resolveApiProvider(model.api);
+            const transcript = normalizeContext(context);
+            const hasKey = typeof options?.apiKey === "string" && options.apiKey.trim().length > 0;
+            if (model.provider.startsWith("cloudflare-") && provider === builtinApiProviderInstances.get(model.api)
+                    && !hasKey && typeof options?.headers?.["cf-aig-authorization"] !== "string") {
+                const catalog = globalThis[Symbol.for("pi-port.builtin-catalog")];
+                if (catalog.builtinModelsOfType("chat", model.provider).some(item => item.api === model.api)) {
+                    compatModels ??= catalog.builtinModels();
+                    return compatModels[method](model, transcript, options);
+                }
+            }
+            const key = hasKey ? undefined : getEnvApiKey(model.provider, options?.env);
+            return provider[method](model, transcript, key && key !== "<authenticated>" ? {...options, apiKey:key} : options);
+        }
         export function stream(model, context, options) {
-            return resolveApiProvider(model.api).stream(model, normalizeContext(context), options);
+            return compatStream("stream", model, context, options);
         }
         export function streamSimple(model, context, options) {
-            return resolveApiProvider(model.api).streamSimple(model, normalizeContext(context), options);
+            return compatStream("streamSimple", model, context, options);
         }
         export async function complete(model, context, options) {
             return stream(model, context, options).result();
@@ -1009,10 +1033,10 @@ export default exports_value;
         ["@mariozechner/pi-coding-agent", `
             export * from "@earendil-works/pi-coding-agent";
         `],
-        ["@earendil-works/pi-ai", piAi],
+        ["@earendil-works/pi-ai", `export * from "@earendil-works/pi-ai/compat";`],
         ["@earendil-works/pi-ai/compat", piAi],
-        ["@mariozechner/pi-ai", piAi],
-        ["@mariozechner/pi-ai/compat", piAi],
+        ["@mariozechner/pi-ai", `export * from "@earendil-works/pi-ai/compat";`],
+        ["@mariozechner/pi-ai/compat", `export * from "@earendil-works/pi-ai/compat";`],
         ["@earendil-works/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@mariozechner/pi-ai/oauth", "// OAuth declarations are type-only in Pi 1.0.0."],
         ["@earendil-works/pi-ai/providers/all", providersAll],

@@ -2,10 +2,12 @@
 """Run pinned Pi AI suites against the public SDK of both extension hosts."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
 import subprocess
+import tempfile
 
 from reconcile_upstream_cases import extract_cases, PI_REVISION
 
@@ -14,6 +16,9 @@ SUITES = {
     "models-runtime": "S0083a13919",
     "anthropic-adaptive-thinking-models": "S2dbf17b8c5",
     "anthropic-temperature-compat": "S931f92bea0",
+    "env-api-keys": "S99a6d2ac92",
+    "compat-env": "S2467507f83",
+    "together-models": "S3406ba6b67",
     "event-stream": "S5e2ef690a9",
     "system-message-replay": "S1db1fbf501",
     "text": "S978d807f9b",
@@ -24,7 +29,7 @@ ROOT = "@earendil-works/pi-ai"
 MODULES = {
     "auth/credential-store": ROOT, "models": ROOT, "models-store": ROOT, "index": ROOT,
     "utils/event-stream": ROOT, "utils/text": ROOT, "utils/transcript": ROOT, "utils/validation": ROOT,
-    "compat": ROOT + "/compat", "providers/all": ROOT + "/providers/all",
+    "env-api-keys": ROOT + "/compat", "compat": ROOT + "/compat", "providers/all": ROOT + "/providers/all",
 }
 # The standalone Pi executable and its Node/Vitest source disagree on this case.
 VALIDATION_LIMIT = "still validates when Function constructor is unavailable"
@@ -72,8 +77,21 @@ for (const name of ["createModels", "createProvider", "ModelsError", "InMemoryCr
 REGISTER = """
 import {appendFileSync, writeFileSync} from "node:fs";
 const cases = [];
-const describe = (_name, callback) => callback();
-const it = (title, body) => cases.push([title, body, title]);
+const scopes = [[]];
+const afterEach = callback => scopes.at(-1).push(callback);
+const describe = (_name, callback) => {
+    scopes.push([]);
+    try { callback(); } finally { scopes.pop(); }
+};
+const it = (title, body) => {
+    const enclosing = [...scopes].reverse();
+    cases.push([title, async () => {
+        try { await body(); }
+        finally {
+            for (const scope of enclosing) for (const cleanup of [...scope].reverse()) await cleanup();
+        }
+    }, title]);
+};
 const test = it;
 """
 
@@ -96,7 +114,8 @@ def main():
     subprocess.run(["git", "-C", upstream, "diff", "--exit-code", "HEAD", "--", suite], check=True)
     inventory = extract_cases(source)
     titles = [title for title, _ in inventory]
-    oracle = sdk["oracle"](upstream, source)
+    with tempfile.TemporaryDirectory(prefix="pi-sdk-vitest-") as home:
+        oracle = sdk["oracle"](upstream, source, env={"PATH": os.environ["PATH"], "HOME": home})
     if not titles or [row["title"] for row in oracle] != titles or any(row["status"] != "passed" for row in oracle):
         raise SystemExit("Unmodified Vitest results differ from the literal source inventory")
 
@@ -109,7 +128,7 @@ def main():
     if not match or original.count('from "vitest"') != 1:
         raise SystemExit(f"Unexpected Vitest imports in {suite}")
     names = set(match[1].split(", "))
-    if "expect" not in names or names - {"describe", "it", "test", "expect", "vi"}:
+    if "expect" not in names or names - {"afterEach", "describe", "it", "test", "expect", "vi"}:
         raise SystemExit(f"Unsupported Vitest declarations in {suite}: {names}")
     matchers = ", ".join(sorted(names & {"expect", "vi"}))
     original = vitest.sub('import {' + matchers + '} from ' + json.dumps(matcher) + ';', original)

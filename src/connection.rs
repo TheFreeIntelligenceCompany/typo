@@ -251,6 +251,7 @@ fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {
 enum KeySource {
     Literal,
     BearerHeader,
+    HeaderOnly,
     ProviderConfig,
 }
 
@@ -415,10 +416,25 @@ pub(crate) fn anthropic_bearer(stored: &Value) -> Option<String> {
         .filter(|token| !token.is_empty())
 }
 
+fn sdk_auth_header(api: &str, headers: &Value) -> bool {
+    if !matches!(
+        api,
+        "anthropic-messages" | "openai-completions" | "openai-responses"
+    ) {
+        return false;
+    }
+    headers.entries().any(|(name, value)| {
+        value.as_str().is_some_and(|v| !v.trim().is_empty())
+            && (name.eq_ignore_ascii_case("authorization")
+                || name.eq_ignore_ascii_case("cf-aig-authorization")
+                || (api == "anthropic-messages" && name.eq_ignore_ascii_case("x-api-key")))
+    })
+}
+
 impl KeySource {
     fn resolve(self, key: &str, _credential_env: &Value) -> Result<String, Error> {
         match self {
-            Self::Literal | Self::BearerHeader => Ok(key.to_owned()),
+            Self::Literal | Self::BearerHeader | Self::HeaderOnly => Ok(key.to_owned()),
             Self::ProviderConfig => resolve_value(key, &Value::Null, false),
         }
     }
@@ -610,6 +626,15 @@ impl Connection {
             .or_else(|| extensions.api_key(provider));
         let (key_spec, key_source) = if api == "pi-virtual" {
             (String::new(), KeySource::Literal)
+        } else if key.is_none()
+            && sdk_options.is_some_and(|options| sdk_auth_header(api, &options["headers"]))
+        {
+            if api == "anthropic-messages" {
+                (String::new(), KeySource::HeaderOnly)
+            } else {
+                // The OpenAI SDK requires a client key even when the request owns the headers.
+                ("unused".into(), KeySource::Literal)
+            }
         } else {
             key_spec(provider, key, descriptor, stored)?
         };
@@ -661,7 +686,7 @@ impl Connection {
                 "cloudflare-workers-ai-system-one" if catalog_entry.is_some() => "/run".to_owned(),
                 "mistral-conversations" => "/v1/chat/completions".to_owned(),
                 "openai-completions" => "/chat/completions".to_owned(),
-                "anthropic-messages" => "/v1/messages".to_owned(),
+                "anthropic-messages" => "/v1/messages?beta=true".to_owned(),
                 "google-generative-ai" => crate::google::endpoint(model),
                 _ => return Err(format!("Unsupported provider API {api}").into()),
             };
@@ -842,6 +867,7 @@ impl Connection {
     pub fn preflight(&self) -> Result<(), Error> {
         if !self.native
             && self.key.is_empty()
+            && !matches!(self.key_source, KeySource::HeaderOnly)
             && self.descriptor["api"] != "pi-virtual"
             && self.descriptor["api"] != "llama-cpp-classify"
             && self.oauth.is_none()
@@ -987,8 +1013,11 @@ impl Connection {
     }
 
     pub(crate) fn apply_operation_options(&mut self, options: &Value) -> Result<(), Error> {
-        let allows_header_removal =
-            self.descriptor["api"] == "mistral-conversations" && self.stream_host.is_none();
+        let allows_header_removal = self.stream_host.is_none()
+            && matches!(
+                self.descriptor["api"].as_str(),
+                Some("mistral-conversations" | "anthropic-messages" | "openai-completions" | "openai-responses")
+            );
         for (_, value) in options["headers"].entries() {
             if !(value.is_string() || (allows_header_removal && value.is_null())) {
                 return Err("Expected string header".into());
@@ -1038,7 +1067,7 @@ impl Connection {
                 h.push(format!("Authorization: Bearer {key}"));
             }
             h
-        } else if matches!(self.key_source, KeySource::BearerHeader)
+        } else if matches!(self.key_source, KeySource::BearerHeader | KeySource::HeaderOnly)
             || self.descriptor["api"] == "llama-cpp-classify" && key.is_empty()
         {
             Vec::new()

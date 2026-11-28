@@ -3347,11 +3347,11 @@ Cases in `packages/ai/test/cloudflare-workers-ai-system-one.test.ts`:
 - L90 `reports runs that did not complete` → **UNVERIFIED** —
 - L101 `reports Cloudflare envelope errors` → **UNVERIFIED** —
 
-| `compat-env.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
+| `compat-env.test.ts` | 1 | PARTIAL | 1/0/0/0/0 |
 
 Cases in `packages/ai/test/compat-env.test.ts`:
 
-- L46 `dispatches unknown providers through the legacy API registry` → **UNVERIFIED** —
+- L46 `dispatches unknown providers through the legacy API registry` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `constrained-sampling.test.ts` | 7 | RUST | 0/0/7/0/0 |
 
@@ -3487,17 +3487,17 @@ Cases in `packages/ai/test/empty.test.ts`:
 - L670 `should handle whitespace-only content` → **REVIEWED** tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages
 - L674 `should handle empty assistant message in conversation` → **REVIEWED** tests/reference/empty-message-suite.py::Amazon Bedrock Provider Empty Messages
 
-| `env-api-keys.test.ts` | 7 | PARTIAL | 0/0/0/0/7 |
+| `env-api-keys.test.ts` | 7 | PARTIAL | 7/0/0/0/0 |
 
 Cases in `packages/ai/test/env-api-keys.test.ts`:
 
-- L57 `does not treat generic GitHub tokens as GitHub Copilot credentials` → **UNVERIFIED** —
-- L66 `resolves GitHub Copilot credentials from COPILOT_GITHUB_TOKEN` → **UNVERIFIED** —
-- L75 `resolves ZAI China Coding Plan credentials from ZAI_CODING_CN_API_KEY` → **UNVERIFIED** —
-- L82 `reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup` → **UNVERIFIED** —
-- L91 `does not return ANTHROPIC_AUTH_TOKEN as an API key` → **UNVERIFIED** —
-- L100 `preserves ANTHROPIC_OAUTH_TOKEN as an API key` → **UNVERIFIED** —
-- L109 `falls back to ANTHROPIC_API_KEY for API key lookup` → **UNVERIFIED** —
+- L57 `does not treat generic GitHub tokens as GitHub Copilot credentials` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L66 `resolves GitHub Copilot credentials from COPILOT_GITHUB_TOKEN` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L75 `resolves ZAI China Coding Plan credentials from ZAI_CODING_CN_API_KEY` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L82 `reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L91 `does not return ANTHROPIC_AUTH_TOKEN as an API key` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L100 `preserves ANTHROPIC_OAUTH_TOKEN as an API key` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L109 `falls back to ANTHROPIC_API_KEY for API key lookup` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `error-body.test.ts` | 16 | RUST | 0/0/0/0/16 |
 | `event-stream.test.ts` | 5 | RUST | 5/0/0/0/0 |
@@ -4602,13 +4602,13 @@ Cases in `packages/ai/test/text.test.ts`:
 - L20 `passes string content through` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 - L24 `extracts text from tool-result content` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
-| `together-models.test.ts` | 3 | PARTIAL | 0/0/0/0/3 |
+| `together-models.test.ts` | 3 | PARTIAL | 3/0/0/0/0 |
 
 Cases in `packages/ai/test/together-models.test.ts`:
 
-- L16 `registers the default Kimi K3 model via OpenAI-compatible Chat Completions API` → **UNVERIFIED** —
-- L45 `models Together reasoning controls from the Together API surface` → **UNVERIFIED** —
-- L80 `resolves TOGETHER_API_KEY from the environment` → **UNVERIFIED** —
+- L16 `registers the default Kimi K3 model via OpenAI-compatible Chat Completions API` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L45 `models Together reasoning controls from the Together API surface` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L80 `resolves TOGETHER_API_KEY from the environment` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `tokens.test.ts` | 27 | PARTIAL | 23/0/0/0/4 |
 
@@ -5468,10 +5468,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1302
+- REVIEWED: 1313
 - RUST: 1
 - DIFF: 227
 - TS-ONLY: 37
-- UNVERIFIED: 3477
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3742 entries)
+- UNVERIFIED: 3466
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3731 entries)
 

@@ -2387,7 +2387,6 @@ packages/ai/test/cloudflare-workers-ai-system-one.test.ts:59 :: exposes Jev only
 packages/ai/test/cloudflare-workers-ai-system-one.test.ts:66 :: runs Jev through the account-scoped /ai/run endpoint
 packages/ai/test/cloudflare-workers-ai-system-one.test.ts:90 :: reports runs that did not complete
 packages/ai/test/cloudflare-workers-ai-system-one.test.ts:101 :: reports Cloudflare envelope errors
-packages/ai/test/compat-env.test.ts:46 :: dispatches unknown providers through the legacy API registry
 packages/ai/test/constrained-sampling.test.ts:90 :: converts supported constraints and falls back when unsupported
 packages/ai/test/constrained-sampling.test.ts:129 :: derives strict provider schemas without changing tool definitions
 packages/ai/test/constrained-sampling.test.ts:156 :: falls back or rejects schemas that cannot be safely converted
@@ -2429,13 +2428,6 @@ packages/ai/test/context-overflow.test.ts:587 :: meta-llama/llama-4-scout via Op
 packages/ai/test/context-overflow.test.ts:675 :: gpt-oss:20b - should detect overflow via isContextOverflow (ollama silently truncates)
 packages/ai/test/context-overflow.test.ts:708 :: should detect overflow via isContextOverflow
 packages/ai/test/context-overflow.test.ts:749 :: should detect overflow via isContextOverflow
-packages/ai/test/env-api-keys.test.ts:57 :: does not treat generic GitHub tokens as GitHub Copilot credentials
-packages/ai/test/env-api-keys.test.ts:66 :: resolves GitHub Copilot credentials from COPILOT_GITHUB_TOKEN
-packages/ai/test/env-api-keys.test.ts:75 :: resolves ZAI China Coding Plan credentials from ZAI_CODING_CN_API_KEY
-packages/ai/test/env-api-keys.test.ts:82 :: reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup
-packages/ai/test/env-api-keys.test.ts:91 :: does not return ANTHROPIC_AUTH_TOKEN as an API key
-packages/ai/test/env-api-keys.test.ts:100 :: preserves ANTHROPIC_OAUTH_TOKEN as an API key
-packages/ai/test/env-api-keys.test.ts:109 :: falls back to ANTHROPIC_API_KEY for API key lookup
 packages/ai/test/error-body.test.ts:12 :: extracts status and body from a Mistral-shaped error
 packages/ai/test/error-body.test.ts:25 :: reads the parsed body off an openai APIError when the message is opaque
 packages/ai/test/error-body.test.ts:40 :: preserves the message when @google/genai already folds the body into it
@@ -3006,9 +2998,6 @@ packages/ai/test/stream.test.ts:1737 :: should handle multi-turn with thinking a
 packages/ai/test/telemetry-options.test.ts:69 :: is inherited by every request option surface and simple-stream conversion
 packages/ai/test/telemetry-options.test.ts:75 :: survives provider and Models stream/deferred dispatch
 packages/ai/test/telemetry-options.test.ts:122 :: survives direct and Models image dispatch
-packages/ai/test/together-models.test.ts:16 :: registers the default Kimi K3 model via OpenAI-compatible Chat Completions API
-packages/ai/test/together-models.test.ts:45 :: models Together reasoning controls from the Together API surface
-packages/ai/test/together-models.test.ts:80 :: resolves TOGETHER_API_KEY from the environment
 packages/ai/test/tokens.test.ts:260 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:270 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:280 :: should include token stats when aborted mid-stream

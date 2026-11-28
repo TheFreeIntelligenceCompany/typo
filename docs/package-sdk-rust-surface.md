@@ -219,8 +219,11 @@ export { InMemoryCredentialStore } from "./src/auth/credential-store.ts";
 export { InMemoryModelsStore } from "./src/models-store.ts";
 export { EventStream, AssistantMessageEventStream, createAssistantMessageEventStream } from "./src/utils/event-stream.ts";
 export { lazyApi, lazyStream } from "./src/api/lazy.ts";
+export * from "./src/env-api-keys.ts";
 EOF
 ```
+
+The [SDK credential comparison](../tests/reference/sdk-env-dispatch.py) checks environment lookup, explicit per-request keys, header-only auth, Cloudflare gateway routing, and registration through both the root and compat aliases. All fixture credentials are synthetic. The source suites for environment keys, Together model metadata and compat fallback run through the same two extension hosts.
 
 ## Verification
 

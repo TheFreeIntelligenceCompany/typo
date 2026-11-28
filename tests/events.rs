@@ -2037,7 +2037,7 @@ DATA
     assert!(
         fs::read_to_string(f.0.join("argv"))
             .unwrap()
-            .contains("https://api.anthropic.com/v1/messages")
+            .contains("https://api.anthropic.com/v1/messages?beta=true")
     );
     let data = config
         .lines()
@@ -2977,7 +2977,7 @@ fn provider_tool_schemas_follow_builtin_and_provider_strict_preferences() {
         r#"#!/bin/sh
 cat > request
 case "$*" in
-    */v1/messages)
+    */v1/messages\?beta=true)
         printf '%s\n' \
             'event: message_start' 'data: {"type":"message_start","message":{"type":"message","role":"assistant"}}' '' \
             'event: content_block_start' 'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}' '' \
@@ -5007,7 +5007,7 @@ for url do :; done
 echo "$url" > endpoint
 case "$url" in
   */chat/completions) printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]}' ;;
-  */v1/messages)
+  */v1/messages\?beta=true)
       printf '%s\n' \
           'event: message_start' 'data: {"type":"message_start","message":{"type":"message","role":"assistant"}}' '' \
           'event: content_block_start' 'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}' '' \
@@ -5152,7 +5152,7 @@ for url do :; done
 echo "$url" > endpoint
 case "$url" in
   */chat/completions) printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}' ;;
-  */v1/messages)
+  */v1/messages\?beta=true)
       printf '%s\n' \
           'event: message_start' 'data: {"type":"message_start","message":{"type":"message","role":"assistant"}}' '' \
           'event: content_block_start' 'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}' '' \

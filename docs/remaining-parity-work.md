@@ -82,6 +82,11 @@ The per-model thinking change at `72e5237` passed the full macOS arm64 Cargo sui
 
 ### Model streams and Anthropic SDK requests
 
-The [extension SDK comparison](../tests/reference/models-runtime-parity.py) executes the pinned source assertions under Vitest and in both shipped extension hosts. It covers model factories, event delivery, transcript replay, text extraction, catalog metadata, validation, and Anthropic temperature options. All six Anthropic temperature cases pass with synthetic credentials. Omitting reasoning from an Anthropic `streamSimple` call disables thinking and preserves an explicit zero temperature on Opus 4.6 and Sonnet 4.6. Raw provider options and credentialed Anthropic inference still need direct comparisons.
+The [extension SDK comparison](../tests/reference/models-runtime-parity.py) executes the pinned source assertions under Vitest and in both shipped extension hosts. It covers model factories, event delivery, transcript replay, text extraction, catalog metadata, validation, and Anthropic temperature options. All six Anthropic temperature cases pass with synthetic credentials. Omitting reasoning from an Anthropic `streamSimple` call disables thinking and preserves an explicit zero temperature on Opus 4.6 and Sonnet 4.6. A further 20-call comparison on Opus 4.6 matched Pi on all ten simple SDK and registry calls. All ten raw calls differed. The raw API defaults to omitting thinking in Pi and sends medium effort in Rust. It also needs the explicit provider options for display, budget and effort. Direct credentialed Anthropic inference remains open.
 
 One validation case remains open. With JavaScript's global `Function` constructor replaced, the pinned Vitest suite and the Rust extension validate and coerce the argument. The official standalone macOS executable throws while constructing the TypeBox validator. The other eight validation cases pass in both executables.
+
+
+The live Morph dogfood suite passed 24/24 on macOS arm64 at `e6b340f` with a dedicated tmux socket. A simultaneous run on the shared socket missed five terminal cases. All 1,058 Rust tests passed on this revision, with seven ignored.
+
+OpenAI-compatible chat still bypasses an extension's custom `fetch` and `onResponse` callbacks. In a loopback comparison the official extension received the text from its custom fetch and saw the response callback. Rust contacted the local HTTP server and returned its different text. Image and classifier callback comparisons exercise separate code paths.

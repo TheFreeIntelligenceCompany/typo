@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1255 normalized keys
+- Rust tests indexed: 1273 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3831,14 +3831,14 @@ Cases in `packages/ai/test/cloudflare-stream.test.ts`:
 - L23 `materializes the model endpoint before dispatch` → **UNVERIFIED** —
 - L49 `keeps placeholders when the provider env does not resolve them` → **UNVERIFIED** —
 
-| `cloudflare-workers-ai-system-one.test.ts` | 4 | RUST | 0/0/0/0/4 |
+| `cloudflare-workers-ai-system-one.test.ts` | 4 | RUST | 4/0/0/0/0 |
 
 Cases in `packages/ai/test/cloudflare-workers-ai-system-one.test.ts`:
 
-- L59 `exposes Jev only through classifier catalog accessors` → **UNVERIFIED** —
-- L66 `runs Jev through the account-scoped /ai/run endpoint` → **UNVERIFIED** —
-- L90 `reports runs that did not complete` → **UNVERIFIED** —
-- L101 `reports Cloudflare envelope errors` → **UNVERIFIED** —
+- L59 `exposes Jev only through classifier catalog accessors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L66 `runs Jev through the account-scoped /ai/run endpoint` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L90 `reports runs that did not complete` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L101 `reports Cloudflare envelope errors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `compat-env.test.ts` | 1 | PARTIAL | 1/0/0/0/0 |
 
@@ -5310,19 +5310,19 @@ Cases in `packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.t
 - L136 `adds synthetic tool results for trailing orphaned tool calls` → **UNVERIFIED** —
 - L162 `adds synthetic results only for trailing tool calls that are still missing results` → **UNVERIFIED** —
 
-| `typesafe-system-one.test.ts` | 9 | TS-ONLY / N-A | 0/0/0/9/0 |
+| `typesafe-system-one.test.ts` | 9 | TS-ONLY / N-A | 8/0/0/1/0 |
 
 Cases in `packages/ai/test/typesafe-system-one.test.ts`:
 
-- L50 `maps public bool questions and answers to TypeSafe noul values` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L83 `posts OpenRouter System One requests to its TypeSafe-compatible endpoint` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
+- L50 `maps public bool questions and answers to TypeSafe noul values` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L83 `posts OpenRouter System One requests to its TypeSafe-compatible endpoint` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 - L111 `rejects models for other classifier APIs` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L123 `merges headers case-insensitively and supports null suppression` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L150 `preserves prototype-sensitive question IDs in answers` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L170 `reports request timeouts separately from caller cancellation` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L188 `creates a fresh timeout for every retry attempt` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L210 `returns malformed responses as classifier errors` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
-- L223 `ignores malformed usage` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
+- L123 `merges headers case-insensitively and supports null suppression` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L150 `preserves prototype-sensitive question IDs in answers` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L170 `reports request timeouts separately from caller cancellation` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L188 `creates a fresh timeout for every retry attempt` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L210 `returns malformed responses as classifier errors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L223 `ignores malformed usage` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `unicode-surrogate.test.ts` | 78 | DIFF | 78/0/0/0/0 |
 
@@ -5953,11 +5953,11 @@ Cases in `packages/tui/test/tab-width.test.ts`:
 - L61 `keeps tabs inside terminal control sequences byte-identical` → **UNVERIFIED** —
 - L73 `keeps tab-containing overlays on one physical terminal row` → **UNVERIFIED** —
 
-| `terminal-colors.test.ts` | 5 | PARTIAL | 0/0/0/0/5 |
+| `terminal-colors.test.ts` | 5 | PARTIAL | 0/1/0/0/4 |
 
 Cases in `packages/tui/test/terminal-colors.test.ts`:
 
-- L95 `parses color scheme reports` → **UNVERIFIED** —
+- L95 `parses color scheme reports` → **RUST** src/terminal_palette.rs::parses_color_scheme_reports
 - L107 `parses OSC 10, 11, and 4 replies` → **UNVERIFIED** —
 - L137 `queries all colors in one write and consumes the replies` → **UNVERIFIED** —
 - L161 `resolves on DA1 with the replies that arrived, in query order` → **UNVERIFIED** —
@@ -6176,10 +6176,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2054
-- RUST: 1
+- REVIEWED: 2066
+- RUST: 2
 - DIFF: 204
-- TS-ONLY: 37
-- UNVERIFIED: 2748
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2990 entries)
+- TS-ONLY: 29
+- UNVERIFIED: 2743
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2978 entries)
 

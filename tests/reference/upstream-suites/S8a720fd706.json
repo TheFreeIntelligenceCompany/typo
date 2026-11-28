@@ -1,0 +1,73 @@
+{
+  "suite": "packages/ai/test/typesafe-system-one.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "typesafe-system-one"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite typesafe-system-one",
+  "cases": [
+    {
+      "line": 50,
+      "title": "maps public bool questions and answers to TypeSafe noul values",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 83,
+      "title": "posts OpenRouter System One requests to its TypeSafe-compatible endpoint",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 111,
+      "title": "rejects models for other classifier APIs",
+      "status": "blocked",
+      "reason": "Both standalone extension hosts reject this API at public provider dispatch. The upstream assertion targets the raw adapter error, which the standalone provider does not expose."
+    },
+    {
+      "line": 123,
+      "title": "merges headers case-insensitively and supports null suppression",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 150,
+      "title": "preserves prototype-sensitive question IDs in answers",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 170,
+      "title": "reports request timeouts separately from caller cancellation",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 188,
+      "title": "creates a fresh timeout for every retry attempt",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 210,
+      "title": "returns malformed responses as classifier errors",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 223,
+      "title": "ignores malformed usage",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

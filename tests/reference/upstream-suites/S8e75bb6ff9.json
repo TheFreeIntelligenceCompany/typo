@@ -1,0 +1,43 @@
+{
+  "suite": "packages/ai/test/cloudflare-workers-ai-system-one.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "cloudflare-workers-ai-system-one"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite cloudflare-workers-ai-system-one",
+  "cases": [
+    {
+      "line": 59,
+      "title": "exposes Jev only through classifier catalog accessors",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 66,
+      "title": "runs Jev through the account-scoped /ai/run endpoint",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 90,
+      "title": "reports runs that did not complete",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 101,
+      "title": "reports Cloudflare envelope errors",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

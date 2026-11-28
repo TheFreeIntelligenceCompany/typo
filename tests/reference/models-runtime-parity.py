@@ -13,6 +13,8 @@ from reconcile_upstream_cases import extract_cases, PI_REVISION
 
 HERE = Path(__file__).resolve().parent
 SUITES = {
+    "cloudflare-workers-ai-system-one": "S8e75bb6ff9",
+    "typesafe-system-one": "S8a720fd706",
     "fetch-option": "S38fe27a393",
     "sampling-options": "S79d734f442",
     "classifier-models": "S66c9026129",
@@ -269,6 +271,12 @@ def main():
             if count != 1:
                 raise SystemExit(f"Missing streamSimple import for {api}")
         original = original.replace('from "../src/api/openrouter-images.ts"', f'from "{ROOT}/compat"')
+    original = original.replace('import { classify } from "../src/api/typesafe-system-one.ts";',
+                                'import { builtinProviders } from "@earendil-works/pi-ai/providers/all";\n'
+                                'const { classify } = builtinProviders().find(provider => provider.id === "typesafe");')
+    original = original.replace('import { cloudflareWorkersAIProvider } from "../src/providers/cloudflare-workers-ai.ts";',
+                                'import { builtinProviders } from "@earendil-works/pi-ai/providers/all";\n'
+                                'const cloudflareWorkersAIProvider = () => builtinProviders().find(p => p.id === "cloudflare-workers-ai");')
     original = re.sub(r'from "\.\./src/([\w/-]+)\.ts"', public_module, original)
     identity = STREAM_IDENTITY if args.suite == "models-runtime" else ""
     supplement = MISTRAL_PAYLOAD_MUTATION if args.suite == "mistral-http-transport" else ""
@@ -277,7 +285,7 @@ def main():
     if args.suite == "openai-responses-chatgpt-sign-in":
         supplement = OPENAI_HEADER_PAYLOAD
     extension = REGISTER + identity + original + supplement + sdk["EXECUTE"]
-    if args.suite == "mistral-http-transport":
+    if args.suite in {"mistral-http-transport", "typesafe-system-one"}:
         # Node and Bun may exit with an unresolved top-level await when the SDK
         # unrefs its request timeout. Vitest keeps the event loop alive for it.
         extension = ("const suiteKeepAlive = setInterval(() => {}, 1000);\n" + extension
@@ -299,6 +307,11 @@ def main():
             if (len(failed) != 1 or failed[0][0] != "applies the request timeout while waiting for an SSE chunk"
                     or "expected 'The operation timed out.' to match /timeout/i" not in failed[0][1]):
                 raise SystemExit(f"Recheck the pinned standalone Mistral timeout discrepancy: {failed}")
+        elif args.suite == "typesafe-system-one":
+            if (len(failed) != 1 or failed[0][0] != "rejects models for other classifier APIs"
+                    or "Provider typesafe has no classifier" not in failed[0][1]
+                    or "Unsupported classifier API:" not in failed[0][1]):
+                raise SystemExit(f"{label} unexpected classifier results: {failed}")
         elif failed:
             raise SystemExit(f"{label} assertion failures: {failed}")
         print(f"{label}: {sum(row['passed'] for row in rows)} passed, {len(failed)} failed, {len(skipped)} skipped", flush=True)
@@ -316,6 +329,9 @@ def main():
         elif args.suite == "mistral-http-transport" and title == "applies the request timeout while waiting for an SSE chunk":
             case.update(status="divergent", reason="The original assertion passes in pinned Vitest and Rust. "
                         "The pinned standalone Pi aborts the stream but its Bun timeout message is 'The operation timed out.'.")
+        elif args.suite == "typesafe-system-one" and title == "rejects models for other classifier APIs":
+            case.update(status="blocked", reason="Both standalone extension hosts reject this API at public provider dispatch. "
+                        "The upstream assertion targets the raw adapter error, which the standalone provider does not expose.")
         elif (args.suite, title) in PENDING:
             case.update(status="blocked", reason=PENDING[(args.suite, title)])
         else:

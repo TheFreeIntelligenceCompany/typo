@@ -3738,65 +3738,6 @@ packages/tui/test/select-list.test.ts:70 :: uses the configured maximum primary 
 packages/tui/test/select-list.test.ts:90 :: allows overriding primary truncation while preserving description alignment
 packages/tui/test/settings-list.test.ts:23 :: includes spaces in an active search instead of changing the selected setting
 packages/tui/test/settings-list.test.ts:43 :: keeps Space as a change shortcut before a search query is entered
-packages/tui/test/stdin-buffer.test.ts:38 :: should pass through regular characters immediately
-packages/tui/test/stdin-buffer.test.ts:43 :: should pass through multiple regular characters
-packages/tui/test/stdin-buffer.test.ts:48 :: should handle unicode characters
-packages/tui/test/stdin-buffer.test.ts:55 :: should pass through complete mouse SGR sequences
-packages/tui/test/stdin-buffer.test.ts:61 :: should pass through complete arrow key sequences
-packages/tui/test/stdin-buffer.test.ts:67 :: should pass through complete function key sequences
-packages/tui/test/stdin-buffer.test.ts:73 :: should pass through meta key sequences
-packages/tui/test/stdin-buffer.test.ts:79 :: should pass through SS3 sequences
-packages/tui/test/stdin-buffer.test.ts:87 :: should buffer incomplete mouse SGR sequence
-packages/tui/test/stdin-buffer.test.ts:101 :: should buffer incomplete CSI sequence
-packages/tui/test/stdin-buffer.test.ts:112 :: should buffer split across many chunks
-packages/tui/test/stdin-buffer.test.ts:128 :: should flush incomplete sequence after timeout
-packages/tui/test/stdin-buffer.test.ts:138 :: should flush a lone ESC as Escape when CR arrives after the timeout
-packages/tui/test/stdin-buffer.test.ts:151 :: should merge ESC + CR split across chunks within a larger timeout
-packages/tui/test/stdin-buffer.test.ts:166 :: does not apply the sequence timeout to a lone ESC
-packages/tui/test/stdin-buffer.test.ts:181 :: keeps fragmented mouse sequences buffered across delayed chunks by default
-packages/tui/test/stdin-buffer.test.ts:196 :: should handle characters followed by escape sequence
-packages/tui/test/stdin-buffer.test.ts:201 :: should handle escape sequence followed by characters
-packages/tui/test/stdin-buffer.test.ts:206 :: should handle multiple complete sequences
-packages/tui/test/stdin-buffer.test.ts:211 :: should handle partial sequence with preceding characters
-packages/tui/test/stdin-buffer.test.ts:222 :: should handle Kitty CSI u press events
-packages/tui/test/stdin-buffer.test.ts:228 :: should handle Kitty CSI u release events
-packages/tui/test/stdin-buffer.test.ts:234 :: should handle batched Kitty press and release
-packages/tui/test/stdin-buffer.test.ts:240 :: should handle multiple batched Kitty events
-packages/tui/test/stdin-buffer.test.ts:246 :: should handle Kitty arrow keys with event type
-packages/tui/test/stdin-buffer.test.ts:252 :: should handle Kitty functional keys with event type
-packages/tui/test/stdin-buffer.test.ts:258 :: should split ESC+ESC+CSI into standalone ESC and the CSI sequence (WezTerm Escape key regression)
-packages/tui/test/stdin-buffer.test.ts:267 :: should split ESC+ESC+CSI with no modifier (no num_lock)
-packages/tui/test/stdin-buffer.test.ts:272 :: should still emit ESC+ESC as a single sequence when not followed by a new escape
-packages/tui/test/stdin-buffer.test.ts:278 :: should handle plain characters mixed with Kitty sequences
-packages/tui/test/stdin-buffer.test.ts:284 :: should drop raw duplicate character after matching Kitty printable sequence
-packages/tui/test/stdin-buffer.test.ts:289 :: should drop raw duplicate character after matching Kitty printable sequence across chunks
-packages/tui/test/stdin-buffer.test.ts:295 :: should keep non-matching plain character after Kitty printable sequence
-packages/tui/test/stdin-buffer.test.ts:300 :: should keep raw character after modified Kitty printable sequence
-packages/tui/test/stdin-buffer.test.ts:305 :: should handle rapid typing simulation with Kitty protocol
-packages/tui/test/stdin-buffer.test.ts:313 :: should handle mouse press event
-packages/tui/test/stdin-buffer.test.ts:318 :: should handle mouse release event
-packages/tui/test/stdin-buffer.test.ts:323 :: should handle mouse move event
-packages/tui/test/stdin-buffer.test.ts:328 :: should handle split mouse events
-packages/tui/test/stdin-buffer.test.ts:336 :: should handle multiple mouse events
-packages/tui/test/stdin-buffer.test.ts:341 :: should handle old-style mouse sequence (ESC[M + 3 bytes)
-packages/tui/test/stdin-buffer.test.ts:346 :: should buffer incomplete old-style mouse sequence
-packages/tui/test/stdin-buffer.test.ts:359 :: should handle empty input
-packages/tui/test/stdin-buffer.test.ts:365 :: should handle lone escape character with timeout
-packages/tui/test/stdin-buffer.test.ts:374 :: flushes a lone escape promptly with the longer default sequence timeout
-packages/tui/test/stdin-buffer.test.ts:385 :: should handle lone escape character with explicit flush
-packages/tui/test/stdin-buffer.test.ts:393 :: should handle buffer input
-packages/tui/test/stdin-buffer.test.ts:398 :: should handle very long sequences
-packages/tui/test/stdin-buffer.test.ts:406 :: should flush incomplete sequences
-packages/tui/test/stdin-buffer.test.ts:413 :: should return empty array if nothing to flush
-packages/tui/test/stdin-buffer.test.ts:418 :: should emit flushed data via timeout
-packages/tui/test/stdin-buffer.test.ts:430 :: should clear buffered content without emitting
-packages/tui/test/stdin-buffer.test.ts:459 :: should emit paste event for complete bracketed paste
-packages/tui/test/stdin-buffer.test.ts:470 :: should handle paste arriving in chunks
-packages/tui/test/stdin-buffer.test.ts:482 :: should handle paste with input before and after
-packages/tui/test/stdin-buffer.test.ts:491 :: should handle paste with newlines
-packages/tui/test/stdin-buffer.test.ts:498 :: should handle paste with unicode
-packages/tui/test/stdin-buffer.test.ts:507 :: should clear buffer on destroy
-packages/tui/test/stdin-buffer.test.ts:515 :: should clear pending timeouts on destroy
 packages/tui/test/tab-width.test.ts:38 :: keeps slice helper widths consistent with visible width
 packages/tui/test/tab-width.test.ts:47 :: keeps overlay segment widths consistent with visible width
 packages/tui/test/tab-width.test.ts:61 :: keeps tabs inside terminal control sequences byte-identical

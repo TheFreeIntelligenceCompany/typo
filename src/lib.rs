@@ -125,6 +125,41 @@ pub fn normalize_session_name(name: &str) -> Option<&str> {
 pub fn ecmascript_whitespace(c: char) -> bool {
     c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
 }
+/// Parse a JavaScript numeric string, including prefixed binary, octal and hex literals.
+pub fn js_number_text(text: &str) -> f64 {
+    let text = text.trim_matches(ecmascript_whitespace);
+    if text.is_empty() {
+        return 0.0;
+    }
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0b", 2),
+        ("0B", 2),
+        ("0o", 8),
+        ("0O", 8),
+    ] {
+        if let Some(digits) = text.strip_prefix(prefix) {
+            return u64::from_str_radix(digits, radix).map_or(f64::NAN, |value| value as f64);
+        }
+    }
+    // Rust accepts "inf" and "-inf" while JavaScript only recognizes the
+    // exact spellings "Infinity" and "-Infinity".
+    if text == "Infinity" || text == "+Infinity" {
+        return f64::INFINITY;
+    }
+    if text == "-Infinity" {
+        return f64::NEG_INFINITY;
+    }
+    if text
+        .chars()
+        .any(|c| c.is_ascii_alphabetic() && c != 'e' && c != 'E')
+    {
+        return f64::NAN;
+    }
+    text.parse().unwrap_or(f64::NAN)
+}
+
 /// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     let mut it = args.into_iter().peekable();

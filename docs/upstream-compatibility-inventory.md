@@ -896,7 +896,7 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `render-churn-bench.ts` (non-test) | — | TS-ONLY / N-A | Performance benchmark script, not a correctness suite. |
 | `select-list.test.ts` | 5 | PARTIAL | [tests/sessions.rs::list_models_matches_reordered_tokens_and_swapped_numeric_suffixes](../tests/sessions.rs) |
 | `settings-list.test.ts` | 2 | PARTIAL | [tests/sessions.rs::list_models_matches_reordered_tokens_and_swapped_numeric_suffixes](../tests/sessions.rs) |
-| `stdin-buffer.test.ts` | 59 | PARTIAL | [tests/rpc.rs::extension_shutdown_flushes_command_or_turn_and_runs_quit_hook_with_stdin_open](../tests/rpc.rs) + TUI exercised via PTY/editor Rust suites: [tests/terminal.rs](../tests/terminal.rs), [src/editor.rs](../src/editor.rs), [src/editor_layout.rs](../src/editor_layout.rs); upstream TUI suite also run as oracle (see Representative runs) |
+| `stdin-buffer.test.ts` | 59 | DIFF | Replayed all 59 original input sequences and timer operations through the production Rust stdin buffer. The paired terminal check also exercises split paste, split UTF-8, extension listener order, resize, typeahead and EOF. [Suite results](../tests/reference/upstream-suites/S5031f6ece9.json) |
 | `tab-width.test.ts` | 4 | PARTIAL | TUI exercised via PTY/editor Rust suites: [tests/terminal.rs](../tests/terminal.rs), [src/editor.rs](../src/editor.rs), [src/editor_layout.rs](../src/editor_layout.rs); upstream TUI suite also run as oracle (see Representative runs) |
 | `terminal-colors.test.ts` | 5 | PARTIAL | [tests/terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) |
 | `terminal-image.test.ts` | 73 | PARTIAL | [tests/terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) |

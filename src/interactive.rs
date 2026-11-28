@@ -1401,7 +1401,7 @@ pub fn run(
                     (read != 0).then_some(line)
                 };
                 let Some(line) = edited else {
-                    println!();
+                    let _ = writeln!(io::stdout());
                     break;
                 };
                 let line = line.trim_end_matches(['\r', '\n']);
@@ -1488,7 +1488,11 @@ pub fn run(
     {
         let path = session.path.to_string_lossy();
         let quoted = path.replace('\'', "'\\''");
-        println!(
+        // stdin can reach EOF (or the terminal can disappear) before this
+        // final line; a dead stdout must not turn an ordinary quit into a
+        // panic. The editor's own output already reports live write errors.
+        let _ = writeln!(
+            io::stdout(),
             "To resume this session: pi-port --session '{}'",
             printable(&quoted)
         );

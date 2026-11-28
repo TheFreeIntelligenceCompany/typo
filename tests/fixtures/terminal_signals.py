@@ -39,6 +39,28 @@ def read_available(master, pending, timeout=0.2):
         pending.extend(chunk)
 
 
+def send_paste(master, data, pending):
+    # Darwin PTYs have bounded buffers in both directions. An emulator
+    # continues reading repaints while it delivers a long clipboard write.
+    deadline = time.monotonic() + 10
+    remaining = memoryview(data)
+    os.set_blocking(master, False)
+    try:
+        while remaining:
+            timeout = deadline - time.monotonic()
+            assert timeout > 0, "terminal did not accept paste"
+            readable, writable, _ = select.select([master], [master], [], timeout)
+            if readable:
+                pending.extend(os.read(master, 65536))
+            if writable:
+                try:
+                    remaining = remaining[os.write(master, remaining):]
+                except BlockingIOError:
+                    pass
+    finally:
+        os.set_blocking(master, True)
+
+
 def wait_idle(master, pending, proc, timeout=30):
     deadline = time.monotonic() + timeout
     last, stable = -1, 0
@@ -150,7 +172,7 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(0.3)
         assert sleep_pids(token) == []
         pasted = "original " * 200
-        os.write(master, b"\x1b[200~" + pasted.encode() + b"\x1b[201~")
+        send_paste(master, b"\x1b[200~" + pasted.encode() + b"\x1b[201~", pending)
         wait_idle(master, pending, proc, timeout=10)
         assert b"[paste #" in pending, bytes(pending[-1000:])
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 10, 30, 0, 0))

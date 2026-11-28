@@ -150,39 +150,6 @@ pub(crate) fn js_string(value: &Value) -> String {
     }
 }
 
-fn js_number_text(text: &str) -> f64 {
-    let text = text.trim_matches(pi_port::ecmascript_whitespace);
-    if text.is_empty() {
-        return 0.0;
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ] {
-        if let Some(digits) = text.strip_prefix(prefix) {
-            return u64::from_str_radix(digits, radix).map_or(f64::NAN, |value| value as f64);
-        }
-    }
-    // Rust accepts "inf" and "-inf" while JavaScript only recognizes the
-    // exact spellings "Infinity" and "-Infinity".
-    if text == "Infinity" || text == "+Infinity" {
-        return f64::INFINITY;
-    }
-    if text == "-Infinity" {
-        return f64::NEG_INFINITY;
-    }
-    if text
-        .chars()
-        .any(|c| c.is_ascii_alphabetic() && c != 'e' && c != 'E')
-    {
-        return f64::NAN;
-    }
-    text.parse().unwrap_or(f64::NAN)
-}
 
 pub(crate) fn js_truthy(value: &Value) -> bool {
     match value {
@@ -262,13 +229,13 @@ pub(crate) fn js_number(value: &Value) -> f64 {
     if value.is_object() {
         f64::NAN
     } else if value.is_array() {
-        js_number_text(&js_string(value))
+        pi_port::js_number_text(&js_string(value))
     } else if value.is_null() || value == false {
         0.0
     } else if value == true {
         1.0
     } else if let Some(text) = value.as_str() {
-        js_number_text(text)
+        pi_port::js_number_text(text)
     } else {
         value.as_f64().unwrap_or(f64::NAN)
     }

@@ -307,6 +307,8 @@ mod session_picker {
     }
 }
 mod display_rows;
+#[cfg_attr(not(test), allow(dead_code))]
+mod stdin_buffer;
 mod width;
 mod wrap;
 #[cfg(any(unix, windows))]
@@ -322,6 +324,8 @@ mod keybinding_config;
 mod keybindings;
 #[cfg(test)]
 mod model_resolver_cases;
+#[cfg(all(test, any(unix, windows)))]
+mod stdin_buffer_cases;
 mod legacy_auth;
 mod shell;
 mod skills;

@@ -3171,7 +3171,15 @@ async function handle(request) {
         } else if (request.op === "report_extensions") {
             send({result:{extensions:reportExtensions,errors:reportExtensionErrors}});
         } else if (request.op === "terminal_input") {
-            send({result:handleTerminalInput(request.data)});
+            const data = request.data;
+            // Pi splits ordinary keyboard input by UTF-16 code unit. Keep
+            // bracketed paste atomic and reconstruct a scalar after the hooks.
+            const index = data.startsWith("\x1b") ? 1 : 0;
+            const split = data.length === index + 2 && data.codePointAt(index) > 0xffff;
+            const result = split
+                ? handleTerminalInput(data.slice(0, index + 1)) + handleTerminalInput(data.slice(index + 1))
+                : handleTerminalInput(data);
+            send({result:result.toWellFormed()});
         } else if (request.op === "clear_widgets") {
             terminalInputListeners.clear();
             inputListenerCount();

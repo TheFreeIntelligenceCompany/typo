@@ -1,0 +1,728 @@
+{
+  "suite": "packages/tui/test/stdin-buffer.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "python3 tests/reference/upstream-suites/stdin-buffer-suite.py --upstream <built-pinned-checkout> --repo . --pi <official-pi> --rust-tests <pi-port-test-binary> --output target/upstream-suites/S5031f6ece9.json",
+  "seconds": 119.094,
+  "argv": [
+    "{python}",
+    "tests/reference/upstream-suites/stdin-buffer-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--repo",
+    ".",
+    "--pi",
+    "{pi}",
+    "--rust-tests",
+    "{rust_tests}",
+    "--rust-bin",
+    "{rust}",
+    "--pty",
+    "--output",
+    "target/upstream-suites/S5031f6ece9.json"
+  ],
+  "oracle": {
+    "command": "node --test --test-reporter=tap packages/tui/test/stdin-buffer.test.ts",
+    "seconds": 0.415,
+    "tests": 59,
+    "pass": 59,
+    "fail": 0,
+    "skipped": 0
+  },
+  "recording_seconds": 0.341,
+  "rust_seconds": 1.404,
+  "supporting_oracle": {
+    "command": "node --test --test-reporter=tap --test-name-pattern=resolveEscapeTimeoutMs packages/tui/test/terminal.test.ts",
+    "seconds": 0.328,
+    "tests": 4,
+    "pass": 4,
+    "fail": 0,
+    "skipped": 0
+  },
+  "rust_unit": {
+    "command": "<pi-port-test-binary> stdin_buffer::tests::escape_timeout_matches_pi_environment_resolution --exact --nocapture",
+    "seconds": 0.008,
+    "tests": 1,
+    "pass": 1,
+    "fail": 0
+  },
+  "pty": {
+    "ran": true,
+    "command": "python3 tests/reference/stdin-reassembly.py <official-pi> <pi-port-binary>",
+    "seconds": 55.716,
+    "mismatches": [],
+    "exit": 0
+  },
+  "regressions": {
+    "ran": true,
+    "scripts": {
+      "terminal-signals.py": {
+        "command": "python3 tests/reference/terminal-signals.py <official-pi> <pi-port-binary>",
+        "seconds": 27.805,
+        "exit": 0,
+        "status": "pass",
+        "tail": "terminal signal observables match",
+        "rendered_wrap_failed": false
+      },
+      "tui-editor-parity.py": {
+        "command": "python3 tests/reference/tui-editor-parity.py <official-pi> <pi-port-binary>",
+        "seconds": 33.036,
+        "exit": 0,
+        "status": "pass",
+        "tail": "ALL TUI EDITOR PARITY CASES MATCH",
+        "rendered_wrap_failed": false
+      }
+    }
+  },
+  "supporting_cases": [
+    {
+      "suite": "packages/tui/test/terminal.test.ts",
+      "line": 12,
+      "title": "uses PI_TUI_ESC_TIMEOUT when configured",
+      "status": "verified",
+      "evidence": "src/stdin_buffer.rs::tests::escape_timeout_matches_pi_environment_resolution",
+      "check": "upstream terminal.test.ts passed; Rust resolves the same PI_TUI_ESC_TIMEOUT/SSH/default values and feeds them to the production terminal reader"
+    },
+    {
+      "suite": "packages/tui/test/terminal.test.ts",
+      "line": 17,
+      "title": "ignores invalid PI_TUI_ESC_TIMEOUT values",
+      "status": "verified",
+      "evidence": "src/stdin_buffer.rs::tests::escape_timeout_matches_pi_environment_resolution",
+      "check": "upstream terminal.test.ts passed; Rust resolves the same PI_TUI_ESC_TIMEOUT/SSH/default values and feeds them to the production terminal reader"
+    },
+    {
+      "suite": "packages/tui/test/terminal.test.ts",
+      "line": 24,
+      "title": "defaults to 100ms over SSH",
+      "status": "verified",
+      "evidence": "src/stdin_buffer.rs::tests::escape_timeout_matches_pi_environment_resolution",
+      "check": "upstream terminal.test.ts passed; Rust resolves the same PI_TUI_ESC_TIMEOUT/SSH/default values and feeds them to the production terminal reader"
+    },
+    {
+      "suite": "packages/tui/test/terminal.test.ts",
+      "line": 29,
+      "title": "defaults to 10ms otherwise",
+      "status": "verified",
+      "evidence": "src/stdin_buffer.rs::tests::escape_timeout_matches_pi_environment_resolution",
+      "check": "upstream terminal.test.ts passed; Rust resolves the same PI_TUI_ESC_TIMEOUT/SSH/default values and feeds them to the production terminal reader"
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: lone-escape",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::lone-escape",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"abcx\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: slow-alt",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::slow-alt",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"abc\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: esc-kitty-release",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::esc-kitty-release",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"b\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: kitty-duplicate",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::kitty-duplicate",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"\\u00e0b\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: paste-chunks",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::paste-chunks",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"hello world\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: utf8-split",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::utf8-split",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"\\u4e16\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: resize-idle",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::resize-idle",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"abc\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: typeahead",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::typeahead",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"abc\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: transform-order",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::transform-order",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"XYZ\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: utf16-listeners",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::utf16-listeners",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=\"AHLB\""
+    },
+    {
+      "suite": "tests/reference/stdin-reassembly.py",
+      "title": "paired PTY: eof",
+      "status": "verified",
+      "evidence": "tests/reference/stdin-reassembly.py::eof",
+      "check": "official Pi and pi-port, launched in isolated PTYs, agree on the captured input text or record the same EOF exit; expected=true"
+    }
+  ],
+  "cases": [
+    {
+      "line": 38,
+      "title": "should pass through regular characters immediately",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.001067
+    },
+    {
+      "line": 43,
+      "title": "should pass through multiple regular characters",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 9.6e-05
+    },
+    {
+      "line": 48,
+      "title": "should handle unicode characters",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 8.3e-05
+    },
+    {
+      "line": 55,
+      "title": "should pass through complete mouse SGR sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000107
+    },
+    {
+      "line": 61,
+      "title": "should pass through complete arrow key sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.3e-05
+    },
+    {
+      "line": 67,
+      "title": "should pass through complete function key sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.3e-05
+    },
+    {
+      "line": 73,
+      "title": "should pass through meta key sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.1e-05
+    },
+    {
+      "line": 79,
+      "title": "should pass through SS3 sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.6e-05
+    },
+    {
+      "line": 87,
+      "title": "should buffer incomplete mouse SGR sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000419
+    },
+    {
+      "line": 101,
+      "title": "should buffer incomplete CSI sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 4.4e-05
+    },
+    {
+      "line": 112,
+      "title": "should buffer split across many chunks",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000116
+    },
+    {
+      "line": 128,
+      "title": "should flush incomplete sequence after timeout",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.016887
+    },
+    {
+      "line": 138,
+      "title": "should flush a lone ESC as Escape when CR arrives after the timeout",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.023015
+    },
+    {
+      "line": 151,
+      "title": "should merge ESC + CR split across chunks within a larger timeout",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.021007
+    },
+    {
+      "line": 166,
+      "title": "does not apply the sequence timeout to a lone ESC",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.023506
+    },
+    {
+      "line": 181,
+      "title": "keeps fragmented mouse sequences buffered across delayed chunks by default",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.021593
+    },
+    {
+      "line": 196,
+      "title": "should handle characters followed by escape sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 3.2e-05
+    },
+    {
+      "line": 201,
+      "title": "should handle escape sequence followed by characters",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000243
+    },
+    {
+      "line": 206,
+      "title": "should handle multiple complete sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 4.6e-05
+    },
+    {
+      "line": 211,
+      "title": "should handle partial sequence with preceding characters",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 4.6e-05
+    },
+    {
+      "line": 222,
+      "title": "should handle Kitty CSI u press events",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.2e-05
+    },
+    {
+      "line": 228,
+      "title": "should handle Kitty CSI u release events",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.6e-05
+    },
+    {
+      "line": 234,
+      "title": "should handle batched Kitty press and release",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.6e-05
+    },
+    {
+      "line": 240,
+      "title": "should handle multiple batched Kitty events",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.7e-05
+    },
+    {
+      "line": 246,
+      "title": "should handle Kitty arrow keys with event type",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.5e-05
+    },
+    {
+      "line": 252,
+      "title": "should handle Kitty functional keys with event type",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.4e-05
+    },
+    {
+      "line": 258,
+      "title": "should split ESC+ESC+CSI into standalone ESC and the CSI sequence (WezTerm Escape key regression)",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.4e-05
+    },
+    {
+      "line": 267,
+      "title": "should split ESC+ESC+CSI with no modifier (no num_lock)",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.5e-05
+    },
+    {
+      "line": 272,
+      "title": "should still emit ESC+ESC as a single sequence when not followed by a new escape",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.2e-05
+    },
+    {
+      "line": 278,
+      "title": "should handle plain characters mixed with Kitty sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.5e-05
+    },
+    {
+      "line": 284,
+      "title": "should drop raw duplicate character after matching Kitty printable sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.3e-05
+    },
+    {
+      "line": 289,
+      "title": "should drop raw duplicate character after matching Kitty printable sequence across chunks",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.3e-05
+    },
+    {
+      "line": 295,
+      "title": "should keep non-matching plain character after Kitty printable sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.4e-05
+    },
+    {
+      "line": 300,
+      "title": "should keep raw character after modified Kitty printable sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.6e-05
+    },
+    {
+      "line": 305,
+      "title": "should handle rapid typing simulation with Kitty protocol",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.1e-05
+    },
+    {
+      "line": 313,
+      "title": "should handle mouse press event",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.9e-05
+    },
+    {
+      "line": 318,
+      "title": "should handle mouse release event",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000124
+    },
+    {
+      "line": 323,
+      "title": "should handle mouse move event",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.4e-05
+    },
+    {
+      "line": 328,
+      "title": "should handle split mouse events",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 3.8e-05
+    },
+    {
+      "line": 336,
+      "title": "should handle multiple mouse events",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.3e-05
+    },
+    {
+      "line": 341,
+      "title": "should handle old-style mouse sequence (ESC[M + 3 bytes)",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.5e-05
+    },
+    {
+      "line": 346,
+      "title": "should buffer incomplete old-style mouse sequence",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 3e-05
+    },
+    {
+      "line": 359,
+      "title": "should handle empty input",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.3e-05
+    },
+    {
+      "line": 365,
+      "title": "should handle lone escape character with timeout",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.016066
+    },
+    {
+      "line": 374,
+      "title": "flushes a lone escape promptly with the longer default sequence timeout",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.022161
+    },
+    {
+      "line": 385,
+      "title": "should handle lone escape character with explicit flush",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000172
+    },
+    {
+      "line": 393,
+      "title": "should handle buffer input",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.000598
+    },
+    {
+      "line": 398,
+      "title": "should handle very long sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 6.5e-05
+    },
+    {
+      "line": 406,
+      "title": "should flush incomplete sequences",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 4.1e-05
+    },
+    {
+      "line": 413,
+      "title": "should return empty array if nothing to flush",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.7e-05
+    },
+    {
+      "line": 418,
+      "title": "should emit flushed data via timeout",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.015769
+    },
+    {
+      "line": 430,
+      "title": "should clear buffered content without emitting",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 8.8e-05
+    },
+    {
+      "line": 459,
+      "title": "should emit paste event for complete bracketed paste",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 9.3e-05
+    },
+    {
+      "line": 470,
+      "title": "should handle paste arriving in chunks",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 3.5e-05
+    },
+    {
+      "line": 482,
+      "title": "should handle paste with input before and after",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 3.4e-05
+    },
+    {
+      "line": 491,
+      "title": "should handle paste with newlines",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.7e-05
+    },
+    {
+      "line": 498,
+      "title": "should handle paste with unicode",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 1.9e-05
+    },
+    {
+      "line": 507,
+      "title": "should clear buffer on destroy",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 2.4e-05
+    },
+    {
+      "line": 515,
+      "title": "should clear pending timeouts on destroy",
+      "status": "verified",
+      "evidence": "src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter",
+      "check": "oracle suite passed; recorded operations, timer flushes and emitted events replayed through src/stdin_buffer.rs, the reassembler used by the production Terminal stdin reader (paired live-path cases are in supporting_cases)",
+      "reachability": "production Terminal stdin reader (src/terminal.rs)",
+      "seconds": 0.016335
+    }
+  ],
+  "generated_cases": [],
+  "summary": {
+    "total": 59,
+    "verified": 59,
+    "divergent": 0,
+    "blocked": 0,
+    "ts_only": 0
+  }
+}

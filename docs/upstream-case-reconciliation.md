@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1068 normalized keys
+- Rust tests indexed: 1088 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -5052,7 +5052,70 @@ Cases in `packages/tui/test/settings-list.test.ts`:
 - L23 `includes spaces in an active search instead of changing the selected setting` → **UNVERIFIED** —
 - L43 `keeps Space as a change shortcut before a search query is entered` → **UNVERIFIED** —
 
-| `stdin-buffer.test.ts` | 59 | PARTIAL | 0/0/0/0/59 |
+| `stdin-buffer.test.ts` | 59 | DIFF | 59/0/0/0/0 |
+
+Cases in `packages/tui/test/stdin-buffer.test.ts`:
+
+- L38 `should pass through regular characters immediately` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L43 `should pass through multiple regular characters` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L48 `should handle unicode characters` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L55 `should pass through complete mouse SGR sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L61 `should pass through complete arrow key sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L67 `should pass through complete function key sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L73 `should pass through meta key sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L79 `should pass through SS3 sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L87 `should buffer incomplete mouse SGR sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L101 `should buffer incomplete CSI sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L112 `should buffer split across many chunks` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L128 `should flush incomplete sequence after timeout` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L138 `should flush a lone ESC as Escape when CR arrives after the timeout` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L151 `should merge ESC + CR split across chunks within a larger timeout` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L166 `does not apply the sequence timeout to a lone ESC` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L181 `keeps fragmented mouse sequences buffered across delayed chunks by default` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L196 `should handle characters followed by escape sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L201 `should handle escape sequence followed by characters` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L206 `should handle multiple complete sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L211 `should handle partial sequence with preceding characters` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L222 `should handle Kitty CSI u press events` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L228 `should handle Kitty CSI u release events` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L234 `should handle batched Kitty press and release` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L240 `should handle multiple batched Kitty events` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L246 `should handle Kitty arrow keys with event type` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L252 `should handle Kitty functional keys with event type` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L258 `should split ESC+ESC+CSI into standalone ESC and the CSI sequence (WezTerm Escape key regression)` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L267 `should split ESC+ESC+CSI with no modifier (no num_lock)` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L272 `should still emit ESC+ESC as a single sequence when not followed by a new escape` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L278 `should handle plain characters mixed with Kitty sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L284 `should drop raw duplicate character after matching Kitty printable sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L289 `should drop raw duplicate character after matching Kitty printable sequence across chunks` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L295 `should keep non-matching plain character after Kitty printable sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L300 `should keep raw character after modified Kitty printable sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L305 `should handle rapid typing simulation with Kitty protocol` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L313 `should handle mouse press event` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L318 `should handle mouse release event` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L323 `should handle mouse move event` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L328 `should handle split mouse events` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L336 `should handle multiple mouse events` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L341 `should handle old-style mouse sequence (ESC[M + 3 bytes)` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L346 `should buffer incomplete old-style mouse sequence` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L359 `should handle empty input` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L365 `should handle lone escape character with timeout` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L374 `flushes a lone escape promptly with the longer default sequence timeout` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L385 `should handle lone escape character with explicit flush` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L393 `should handle buffer input` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L398 `should handle very long sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L406 `should flush incomplete sequences` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L413 `should return empty array if nothing to flush` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L418 `should emit flushed data via timeout` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L430 `should clear buffered content without emitting` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L459 `should emit paste event for complete bracketed paste` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L470 `should handle paste arriving in chunks` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L482 `should handle paste with input before and after` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L491 `should handle paste with newlines` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L498 `should handle paste with unicode` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L507 `should clear buffer on destroy` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+- L515 `should clear pending timeouts on destroy` → **REVIEWED** src/stdin_buffer_cases.rs::stdin_buffer_cases::upstream_suite_adapter
+
 | `tab-width.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
 Cases in `packages/tui/test/tab-width.test.ts`:
@@ -5188,10 +5251,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1014
+- REVIEWED: 1073
 - RUST: 1
 - DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3721
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4030 entries)
+- UNVERIFIED: 3662
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3971 entries)
 

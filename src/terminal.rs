@@ -1,9 +1,14 @@
 //! Terminal handling shared by the conversation editor and its selectors.
 use crate::Error;
+use crate::stdin_buffer::{
+    Event as InputEvent, Options as InputOptions, StdinBuffer, resolve_escape_timeout_ms,
+};
 use std::{
     cell::RefCell,
     collections::VecDeque,
     io::{self, IsTerminal, Read, Write},
+    time::{Duration, Instant},
+    sync::{Arc, LazyLock, Mutex},
 };
 #[cfg(unix)]
 use std::{
@@ -87,9 +92,6 @@ pub(crate) fn set_input_host(host: Option<std::sync::Arc<crate::extensions::Host
 }
 
 thread_local! {
-    // A paste read may also receive following keys destined for a nested selector.
-    static HANDLED_TYPEAHEAD: RefCell<VecDeque<u8>> = const { RefCell::new(VecDeque::new()) };
-    static TYPEAHEAD: RefCell<VecDeque<u8>> = const { RefCell::new(VecDeque::new()) };
     static MODES: RefCell<Vec<Mode>> = const { RefCell::new(Vec::new()) };
     static ORIGINAL_INPUT: RefCell<Option<InputMode>> = const { RefCell::new(None) };
 }
@@ -124,14 +126,134 @@ impl Mode {
     }
 }
 
+// The editor, nested selectors and shell-input monitor all consume one physical
+// console. A single transport read can contain keys for successive owners.
+static CONSOLE_INPUT: LazyLock<Arc<Mutex<TerminalInput>>> =
+    LazyLock::new(|| Arc::new(Mutex::new(TerminalInput::new())));
+
+struct TerminalInput {
+    /// Complete input units decoded from [`Self::stdin`].
+    decoded: VecDeque<InputEvent>,
+    /// The same reassembler `ProcessTerminal` uses for every stdin chunk.
+    stdin: StdinBuffer,
+    /// Extension-transformed and replayed input. It precedes transport data,
+    /// so it gets its own reassembler rather than sharing a chunk boundary.
+    priority_stdin: StdinBuffer,
+    /// Already processed by terminal input listeners; dispatch before raw events.
+    handled: VecDeque<InputEvent>,
+    /// Bytes of a split UTF-8 code point waiting for the rest of the chunk.
+    utf8_pending: Vec<u8>,
+    eof: bool,
+}
+
+impl TerminalInput {
+    fn new() -> Self {
+        Self {
+            decoded: VecDeque::new(),
+            stdin: Terminal::input_buffer(),
+            priority_stdin: Terminal::input_buffer(),
+            handled: VecDeque::new(),
+            utf8_pending: Vec::new(),
+            eof: false,
+        }
+    }
+    /// Decode UTF-8 incrementally so a code point split across reads is not
+    /// replaced per chunk. Upstream sets `stdin.setEncoding("utf8")`, whose
+    /// decoder holds an incomplete trailing sequence until the next chunk.
+    fn take_decoded_utf8(&mut self) -> String {
+        let mut text = String::new();
+        let mut consumed = 0;
+        while consumed < self.utf8_pending.len() {
+            let bytes = &self.utf8_pending[consumed..];
+            match std::str::from_utf8(bytes) {
+                Ok(valid) => {
+                    text.push_str(valid);
+                    consumed = self.utf8_pending.len();
+                }
+                Err(error) => {
+                    let valid = error.valid_up_to();
+                    if valid > 0 {
+                        text.push_str(
+                            std::str::from_utf8(&bytes[..valid]).expect("checked valid prefix"),
+                        );
+                        consumed += valid;
+                    }
+                    if error.error_len().is_none() {
+                        break;
+                    }
+                    text.push('\u{fffd}');
+                    consumed += error.error_len().unwrap();
+                }
+            }
+        }
+        self.utf8_pending.drain(..consumed);
+        text
+    }
+    fn feed_input(&mut self, data: &[u8], now_micros: u64) {
+        self.utf8_pending.extend_from_slice(data);
+        let text = self.take_decoded_utf8();
+        if text.is_empty() {
+            return;
+        }
+        let events = self.stdin.process_str(&text, now_micros);
+        self.decoded.extend(events);
+    }
+    /// Handle replacement text before the next physical key from the same read.
+    fn feed_priority(&mut self, data: &[u8], now_micros: u64) {
+        if data.is_empty() {
+            return;
+        }
+        let text = String::from_utf8_lossy(data);
+        let events = self.priority_stdin.process_str(&text, now_micros);
+        self.handled.extend(events);
+    }
+
+    fn next(&mut self, now: u64) -> Option<NextInput> {
+        if self.priority_stdin.deadline().is_some_and(|due| due <= now) {
+            self.handled.extend(self.priority_stdin.flush_pending());
+        }
+        if let Some(event) = self.handled.pop_front() {
+            return Some(NextInput::Handled(event));
+        }
+        if self.stdin.deadline().is_some_and(|due| due <= now) || self.eof {
+            self.decoded.extend(self.stdin.flush_pending());
+        }
+        if let Some(event) = self.decoded.pop_front() {
+            return Some(NextInput::Raw(event));
+        }
+        self.eof.then_some(NextInput::Eof)
+    }
+
+    fn deadline(&self) -> Option<u64> {
+        self.stdin
+            .deadline()
+            .into_iter()
+            .chain(self.priority_stdin.deadline())
+            .min()
+    }
+
+    fn accept(&mut self, data: &[u8], now: u64) {
+        if data.is_empty() {
+            self.eof = true;
+            if !self.utf8_pending.is_empty() {
+                self.utf8_pending.clear();
+                self.decoded.extend(self.stdin.process_str("\u{fffd}", now));
+            }
+        } else {
+            self.feed_input(data, now);
+        }
+    }
+}
+
 pub(crate) struct Terminal {
     bindings: crate::keybindings::Bindings,
     pub menu_visible: bool,
     pub menu_action: Option<Key>,
     key_bytes: Option<Vec<u8>>,
     pub(crate) editor_input: Option<Vec<u8>>,
-    transformed: VecDeque<u8>,
-    reading_transformed: bool,
+    input: Arc<Mutex<TerminalInput>>,
+    /// Content of the last [`InputEvent::Paste`], handed to `paste_bytes`.
+    pending_paste: Option<Vec<u8>>,
     mode: Mode,
     entered: bool,
     #[cfg(unix)]
@@ -159,7 +281,15 @@ pub(crate) struct Terminal {
 pub(crate) struct BashInput {
     terminal: Terminal,
     pending: Vec<u8>,
-    paste: bool,
+}
+
+/// One result of waiting for transport input.
+enum NextInput {
+    Raw(InputEvent),
+    Handled(InputEvent),
+    Resize,
+    Idle,
+    Eof,
 }
 #[cfg(any(unix, windows))]
 impl BashInput {
@@ -181,7 +311,6 @@ impl BashInput {
         Ok(Some(Self {
             terminal,
             pending: Vec::new(),
-            paste: false,
         }))
     }
     pub fn poll(&mut self, cancel: &crate::provider::Cancellation) -> Result<(), Error> {
@@ -191,29 +320,24 @@ impl BashInput {
             let key = self.terminal.poll_key()?;
             let bytes = self.terminal.key_bytes.take().unwrap();
             let Some(key) = key else { break };
-            if key == Key::Eof
-                || (!self.paste && self.terminal.bindings.resolve(&bytes, key) == Key::Cancel)
-            {
+            if key == Key::Eof || self.terminal.bindings.resolve(&bytes, key) == Key::Cancel {
                 cancel.abort();
                 break;
             }
             self.pending.extend_from_slice(&bytes);
             if key == Key::Paste {
-                self.paste = true;
-            } else if self.paste && self.pending.ends_with(b"\x1b[201~") {
-                self.paste = false;
+                // The reassembler emits a paste atomically, so the content is
+                // not part of the raw key bytes read above. Rebuild the exact
+                // bracketed sequence the outer editor expects.
+                self.pending
+                    .extend_from_slice(&self.terminal.paste_bytes()?);
+                self.pending.extend_from_slice(b"\x1b[201~");
             }
         }
         Ok(())
     }
     pub fn replay(&mut self) {
-        self.pending.extend(self.terminal.transformed.drain(..));
-        HANDLED_TYPEAHEAD.with_borrow_mut(|queue| {
-            for byte in self.pending.drain(..).rev() {
-                queue.push_front(byte);
-            }
-        });
-        self.paste = false;
+        self.terminal.replay_component_input(std::mem::take(&mut self.pending));
     }
 }
 #[cfg(any(unix, windows))]
@@ -222,29 +346,6 @@ impl Drop for BashInput {
         self.replay();
     }
 }
-impl Read for Terminal {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = if self.reading_transformed {
-            self.transformed.read(buf)?
-        } else {
-            let count = TYPEAHEAD.with_borrow_mut(|pending| pending.read(buf))?;
-            if count == 0 {
-                #[cfg(unix)]
-                let count = self.file.read(buf)?;
-                #[cfg(windows)]
-                let count = crate::windows_console::read_input(buf)?;
-                count
-            } else {
-                count
-            }
-        };
-        if let Some(bytes) = &mut self.key_bytes {
-            bytes.extend_from_slice(&buf[..n]);
-        }
-        Ok(n)
-    }
-}
-
 impl Terminal {
     #[cfg(unix)]
     fn dimensions(file: &File) -> Option<(usize, usize)> {
@@ -256,23 +357,6 @@ impl Terminal {
         return Self::dimensions(&self.file);
         #[cfg(windows)]
         return self.output.dimensions();
-    }
-    fn timed_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
-        if self.reading_transformed {
-            return if self.transformed.is_empty() {
-                Ok(None)
-            } else {
-                self.read(buf).map(Some)
-            };
-        }
-        if !TYPEAHEAD.with_borrow(VecDeque::is_empty) {
-            return self.read(buf).map(Some);
-        }
-        if self.wait_input(std::time::Duration::from_millis(100))? {
-            self.read(buf).map(Some)
-        } else {
-            Ok(None)
-        }
     }
     #[cfg(unix)]
     fn wait_input(&mut self, timeout: std::time::Duration) -> io::Result<bool> {
@@ -374,6 +458,12 @@ impl Terminal {
         terminal.enter()?;
         Ok(terminal)
     }
+    fn input_buffer() -> StdinBuffer {
+        StdinBuffer::new(InputOptions {
+            timeout: None,
+            escape_timeout: Some(resolve_escape_timeout_ms(|name| std::env::var(name).ok())),
+        })
+    }
     #[cfg(windows)]
     fn console_reader(stderr: bool, mode: Mode) -> Self {
         let output = crate::windows_console::Output::new(stderr);
@@ -386,8 +476,8 @@ impl Terminal {
             menu_action: None,
             key_bytes: None,
             editor_input: None,
-            transformed: VecDeque::new(),
-            reading_transformed: false,
+            input: CONSOLE_INPUT.clone(),
+            pending_paste: None,
             mode,
             entered: false,
             output,
@@ -409,8 +499,8 @@ impl Terminal {
             menu_action: None,
             key_bytes: None,
             editor_input: None,
-            transformed: VecDeque::new(),
-            reading_transformed: false,
+            input: CONSOLE_INPUT.clone(),
+            pending_paste: None,
             readiness,
             events: Vec::with_capacity(1),
             mode,
@@ -534,61 +624,69 @@ impl Terminal {
         Ok(result)
     }
     pub fn key(&mut self) -> Result<Key, Error> {
-        self.menu_action = None;
-        if self.transformed.is_empty() {
-            HANDLED_TYPEAHEAD.with_borrow_mut(|queue| self.transformed.append(queue));
-        }
-        self.reading_transformed = !self.transformed.is_empty();
-        if !self.reading_transformed {
-            let host = INPUT_HOST
-                .lock()
-                .unwrap()
-                .upgrade()
-                .filter(|h| h.has_input_listeners());
-            if let Some(host) = host {
-                let recording = self.key_bytes.replace(Vec::new());
-                let key = self.read_key();
-                let mut raw = self.key_bytes.take().unwrap();
-                let key = key?;
-                if raw.is_empty() {
-                    self.key_bytes = recording;
-                    return Ok(key);
-                }
-                if key == Key::Paste {
-                    raw.extend(self.paste_bytes()?);
-                    raw.extend_from_slice(b"\x1b[201~");
-                }
-                self.key_bytes = recording;
-                let input = String::from_utf8_lossy(&raw);
-                let data = host.terminal_input(&input)?;
-                if data.is_empty() {
-                    return Ok(Key::Ignore);
-                }
-                self.transformed.extend(data.bytes());
-                self.reading_transformed = true;
+        loop {
+            if let Some(key) = self.read_input(None)? {
+                return Ok(key);
             }
         }
-        if self.key_bytes.is_some()
-            || (!self.bindings.active() && !self.menu_visible && self.editor_input.is_none())
-        {
-            return self.read_key();
+    }
+    fn read_input(&mut self, deadline: Option<Instant>) -> Result<Option<Key>, Error> {
+        self.menu_action = None;
+        loop {
+            let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+            let event = match self.next_input_unit(remaining)? {
+                NextInput::Resize => return Ok(Some(Key::Resize)),
+                NextInput::Idle => return Ok(None),
+                NextInput::Eof => return Ok(Some(Key::Eof)),
+                NextInput::Handled(event) => event,
+                NextInput::Raw(event) => {
+                    let host = INPUT_HOST
+                        .lock()
+                        .unwrap()
+                        .upgrade()
+                        .filter(|h| h.has_input_listeners());
+                    if let Some(host) = host {
+                        let raw = match &event {
+                            InputEvent::Data(data) => std::borrow::Cow::Borrowed(data.as_str()),
+                            InputEvent::Paste(data) => format!("\x1b[200~{data}\x1b[201~").into(),
+                        };
+                        let data = host.terminal_input(&raw)?;
+                        if data.is_empty() {
+                            return Ok(Some(Key::Ignore));
+                        }
+                        if data != raw {
+                            self.input
+                                .lock()
+                                .unwrap()
+                                .feed_priority(data.as_bytes(), Self::now_micros());
+                            continue;
+                        }
+                    }
+                    event
+                }
+            };
+            if self.key_bytes.is_some()
+                || (!self.bindings.active() && !self.menu_visible && self.editor_input.is_none())
+            {
+                return Ok(Some(self.decode_input_event(event)));
+            }
+            self.key_bytes = Some(Vec::new());
+            let key = self.decode_input_event(event);
+            let bytes = self.key_bytes.take().unwrap();
+            let key = self.bindings.resolve(&bytes, key);
+            if let Some(raw) = &mut self.editor_input {
+                raw.extend_from_slice(&bytes);
+            }
+            if self.menu_visible
+                && !matches!(
+                    key,
+                    Key::Interrupt | Key::Edit(EditKey::App(EditorEvent::Shortcut(_)))
+                )
+            {
+                self.menu_action = self.bindings.menu_action(&bytes);
+            }
+            return Ok(Some(key));
         }
-        self.key_bytes = Some(Vec::new());
-        let key = self.read_key();
-        let bytes = self.key_bytes.take().unwrap();
-        let key = self.bindings.resolve(&bytes, key?);
-        if let Some(raw) = &mut self.editor_input {
-            raw.extend_from_slice(&bytes);
-        }
-        if self.menu_visible
-            && !matches!(
-                key,
-                Key::Interrupt | Key::Edit(EditKey::App(EditorEvent::Shortcut(_)))
-            )
-        {
-            self.menu_action = self.bindings.menu_action(&bytes);
-        }
-        Ok(key)
     }
     pub(crate) fn component_input(&mut self) -> Result<Option<(Key, Vec<u8>)>, Error> {
         self.key_bytes = Some(Vec::new());
@@ -600,34 +698,23 @@ impl Terminal {
         }
         Ok(key.map(|key| (key, raw)))
     }
-    pub(crate) fn replay_component_input(&mut self, mut bytes: Vec<u8>) {
-        bytes.extend(self.transformed.drain(..));
-        HANDLED_TYPEAHEAD.with_borrow_mut(|queue| {
-            for byte in bytes.into_iter().rev() {
-                queue.push_front(byte);
-            }
-        });
+    pub(crate) fn replay_component_input(&mut self, bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut buffer = Self::input_buffer();
+        let mut events = buffer.process_str(&String::from_utf8_lossy(&bytes), Self::now_micros());
+        events.extend(buffer.flush_pending());
+        let mut input = self.input.lock().unwrap();
+        for event in events.into_iter().rev() {
+            input.handled.push_front(event);
+        }
     }
     pub fn poll_key(&mut self) -> Result<Option<Key>, Error> {
         self.wait_key(std::time::Duration::ZERO)
     }
     pub fn wait_key(&mut self, timeout: std::time::Duration) -> Result<Option<Key>, Error> {
-        if self.transformed.is_empty()
-            && HANDLED_TYPEAHEAD.with_borrow(VecDeque::is_empty)
-            && TYPEAHEAD.with_borrow(VecDeque::is_empty)
-        {
-            if let Some((w, h)) = self.current_dimensions()
-                && (w, h) != (self.width, self.height)
-            {
-                self.width = w;
-                self.height = h;
-                return Ok(Some(Key::Resize));
-            }
-            if !self.wait_input(timeout)? {
-                return Ok(None);
-            }
-        }
-        self.key().map(Some)
+        self.read_input(Some(Instant::now() + timeout))
     }
     pub fn key_label<'a>(&'a self, key: Key, fallback: &'a str) -> &'a str {
         self.bindings.label(key, fallback)
@@ -675,84 +762,104 @@ impl Terminal {
     pub fn reload_bindings(&mut self) {
         self.bindings = crate::keybindings::Bindings::load(self.mode);
     }
-    fn read_key(&mut self) -> Result<Key, Error> {
-        let mut byte = [0];
+    fn now_micros() -> u64 {
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        START.elapsed().as_micros() as u64
+    }
+    fn read_transport(&mut self, now_micros: u64) -> io::Result<()> {
+        let mut chunk = [0; 8192];
+        #[cfg(unix)]
+        let count = self.file.read(&mut chunk)?;
+        #[cfg(windows)]
+        let count = crate::windows_console::read_input(&mut chunk)?;
+        self.input
+            .lock()
+            .unwrap()
+            .accept(&chunk[..count], now_micros);
+        Ok(())
+    }
+    /// Wait for the next decoded event, the next due reassembly flush, or the
+    /// caller's timeout. A timeout of `None` waits until input or EOF.
+    fn next_input_unit(&mut self, timeout: Option<Duration>) -> Result<NextInput, Error> {
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
         loop {
             if process_signal() != 0 {
-                return Ok(Key::Eof);
+                return Ok(NextInput::Eof);
             }
             if let Some((width, height)) = self.current_dimensions()
                 && (width, height) != (self.width, self.height)
             {
                 (self.width, self.height) = (width, height);
-                return Ok(Key::Resize);
+                return Ok(NextInput::Resize);
             }
-            match self.timed_read(&mut byte)? {
-                Some(0) => return Ok(Key::Eof),
-                Some(_) => break,
-                None => continue,
+            let now = Self::now_micros();
+            let due = {
+                let mut input = self.input.lock().unwrap();
+                if let Some(event) = input.next(now) {
+                    return Ok(event);
+                }
+                input.deadline()
+            };
+            let mut wait = Duration::from_millis(100);
+            let mut expired = false;
+            if let Some(deadline) = deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    expired = true;
+                }
+                wait = wait.min(remaining);
+            }
+            if let Some(at) = due {
+                wait = wait.min(Duration::from_micros(at.saturating_sub(Self::now_micros())));
+            }
+            // A zero timeout is still one non-blocking read, so `poll_key` can
+            // consume already-available bytes before reporting no input.
+            if self.wait_input(wait)? {
+                self.read_transport(Self::now_micros())?;
+            } else if expired {
+                return Ok(NextInput::Idle);
             }
         }
-        Ok(match byte[0] {
-            27 => self.escape_key()?,
-            8 if is_windows_terminal_session() => {
-                if self.mode == Mode::SessionSelector {
-                    Key::DeleteSessionIfQueryEmpty
-                } else {
-                    Key::Ignore
-                }
+    }
+    fn record_bytes(&mut self, bytes: &[u8]) {
+        if let Some(recording) = &mut self.key_bytes {
+            recording.extend_from_slice(bytes);
+        }
+    }
+    fn decode_input_event(&mut self, event: InputEvent) -> Key {
+        match event {
+            InputEvent::Paste(content) => {
+                self.record_bytes(b"\x1b[200~");
+                self.pending_paste = Some(content.into_bytes());
+                Key::Paste
             }
-            b if b < 32 || b == 127 => control_key(b, self.mode),
-            b => {
-                let count = match b {
-                    0..=127 => 1,
-                    194..=223 => 2,
-                    224..=239 => 3,
-                    240..=244 => 4,
-                    _ => return Ok(Key::Ignore),
+            InputEvent::Data(data) => {
+                let bytes = data.as_bytes();
+                self.record_bytes(bytes);
+                let Some(&first) = bytes.first() else {
+                    return Key::Ignore;
                 };
-                let mut bytes = [0; 4];
-                bytes[0] = b;
-                self.read_exact(&mut bytes[1..count])?;
-                std::str::from_utf8(&bytes[..count])
-                    .ok()
-                    .and_then(|s| s.chars().next())
-                    .map(Key::Text)
-                    .unwrap_or(Key::Ignore)
+                if first == 27 {
+                    return decode_escape_sequence(bytes, self.mode);
+                }
+                if first == 8 && is_windows_terminal_session() {
+                    return if self.mode == Mode::SessionSelector {
+                        Key::DeleteSessionIfQueryEmpty
+                    } else {
+                        Key::Ignore
+                    };
+                }
+                if first < 32 || first == 127 {
+                    return control_key(first, self.mode);
+                }
+                data.chars().next().map(Key::Text).unwrap_or(Key::Ignore)
             }
-        })
+        }
     }
     pub(crate) fn paste_bytes(&mut self) -> Result<Vec<u8>, Error> {
-        let mut bytes = Vec::new();
-        const END: &[u8] = b"\x1b[201~";
-        let mut chunk = [0; 8192];
-        loop {
-            let count = self.read(&mut chunk)?;
-            if count == 0 {
-                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
-            }
-            let start = bytes.len().saturating_sub(END.len() - 1);
-            bytes.extend_from_slice(&chunk[..count]);
-            if let Some(offset) = bytes[start..]
-                .windows(END.len())
-                .position(|part| part == END)
-            {
-                let end = start + offset;
-                let replay = |pending: &mut VecDeque<u8>| {
-                    for &byte in bytes[end + END.len()..].iter().rev() {
-                        pending.push_front(byte);
-                    }
-                };
-                if self.reading_transformed {
-                    replay(&mut self.transformed)
-                } else {
-                    TYPEAHEAD.with_borrow_mut(replay)
-                }
-                bytes.truncate(end);
-                break;
-            }
-        }
-        Ok(bytes)
+        self.pending_paste
+            .take()
+            .ok_or_else(|| "Missing bracketed paste content".into())
     }
     pub fn paste(&mut self) -> Result<String, Error> {
         Ok(Self::normalize_paste(&self.paste_bytes()?))
@@ -778,89 +885,77 @@ impl Terminal {
             .filter(|c| *c == '\n' || *c >= ' ')
             .collect()
     }
+}
 
-    fn escape_key(&mut self) -> Result<Key, Error> {
-        let mut byte = [0];
-        if self.timed_read(&mut byte)? != Some(1) {
-            return Ok(Key::Cancel);
+/// Decode the byte after ESC when it is not a CSI/SS3/OSC/DCS/APC introducer.
+fn decode_meta_key(byte: u8, mode: Mode) -> Key {
+    match byte {
+        29 => Key::Edit(EditKey::JumpBackward),
+        b'b' => Key::Edit(EditKey::WordLeft),
+        b'f' => Key::Edit(EditKey::WordRight),
+        b'd' => Key::Edit(EditKey::KillWordForward),
+        b'y' => Key::Edit(EditKey::YankPop),
+        8 | 127 => Key::WordErase,
+        13 if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::FollowUp)
         }
-        Ok(match byte[0] {
-            29 => Key::Edit(EditKey::JumpBackward),
-            b'b' => Key::Edit(EditKey::WordLeft),
-            b'f' => Key::Edit(EditKey::WordRight),
-            b'd' => Key::Edit(EditKey::KillWordForward),
-            b'y' => Key::Edit(EditKey::YankPop),
-            8 | 127 => Key::WordErase,
-            13 if matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
-                Key::Edit(EditKey::FollowUp)
-            }
-            10 | 13 => Key::Edit(EditKey::Newline),
-            kind @ (b']' | b'P' | b'_') => {
-                let mut escape = false;
-                while self.timed_read(&mut byte)? == Some(1) {
-                    if (escape && byte[0] == b'\\') || (kind == b']' && byte[0] == 7) {
-                        break;
-                    }
-                    escape = byte[0] == 27;
-                }
-                Key::Ignore
-            }
-            b'[' | b'O' => {
-                let csi = byte[0] == b'[';
-                let mut sequence = Vec::new();
-                while sequence.len() < 4096 && self.timed_read(&mut byte)? == Some(1) {
-                    sequence.push(byte[0]);
-                    if (0x40..=0x7e).contains(&byte[0]) {
-                        break;
-                    }
-                }
-                let sequence = match (csi, sequence.as_slice()) {
-                    (false, b"d") => b"1;5D",
-                    (false, b"c") => b"1;5C",
-                    (_, sequence) => sequence,
-                };
-                match sequence {
-                    [
-                        ..,
-                        b':',
-                        b'3',
-                        b'u' | b'~' | b'A' | b'B' | b'C' | b'D' | b'H' | b'F',
-                    ] if csi => Key::Release,
-                    b"M" if csi => {
-                        for _ in 0..3 {
-                            if self.timed_read(&mut byte)? != Some(1) {
-                                break;
-                            }
-                        }
-                        Key::Ignore
-                    }
-                    b"M" => Key::Enter,
-                    b"Z" if !self.mode.is_selector() => {
-                        Key::Edit(EditKey::App(EditorEvent::CycleThinking))
-                    }
-                    b"1;3A" if self.mode == Mode::ScopedModels => Key::ModelReorder(true),
-                    b"1;3B" if self.mode == Mode::ScopedModels => Key::ModelReorder(false),
-                    b"A" => Key::Up,
-                    b"B" => Key::Down,
-                    b"C" => Key::Right,
-                    b"D" => Key::Left,
-                    b"1;3D" | b"1;5D" if self.mode == Mode::TreeSelector => Key::TreeFold(true),
-                    b"1;3C" | b"1;5C" if self.mode == Mode::TreeSelector => Key::TreeFold(false),
-                    b"1;3D" | b"1;5D" => Key::Edit(EditKey::WordLeft),
-                    b"1;3C" | b"1;5C" => Key::Edit(EditKey::WordRight),
-                    b"H" | b"7~" | b"1~" | b"1;5H" | b"7^" => Key::Home,
-                    b"F" | b"8~" | b"4~" | b"1;5F" | b"8^" => Key::End,
-                    b"3~" | b"3;2~" => Key::Edit(EditKey::DeleteForward),
-                    b"3;3~" => Key::Edit(EditKey::KillWordForward),
-                    b"13;2~" | b"13;2u" | b"27;2;13~" | b"106;5u" => Key::Edit(EditKey::Newline),
-                    b"200~" => Key::Paste,
-                    b"5~" | b"5;5~" | b"5^" => Key::PageUp,
-                    b"6~" | b"6;5~" | b"6^" => Key::PageDown,
-                    _ => encoded_key(&sequence, self.mode).unwrap_or(Key::Ignore),
-                }
-            }
-            _ => Key::Ignore,
-        })
+        10 | 13 => Key::Edit(EditKey::Newline),
+        _ => Key::Ignore,
+    }
+}
+
+/// Decode a sequence that begins with ESC, using the same table as the live
+/// reader. `bytes` is the complete (or timed-out partial) sequence.
+pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
+    let Some(&kind) = bytes.get(1) else {
+        return Key::Cancel;
+    };
+    if !matches!(kind, b'[' | b'O' | b']' | b'P' | b'_') {
+        return decode_meta_key(kind, mode);
+    }
+    if matches!(kind, b']' | b'P' | b'_') {
+        return Key::Ignore;
+    }
+    let csi = kind == b'[';
+    let mut sequence = bytes.get(2..).unwrap_or_default();
+    // `scan_escape` consumes the three payload bytes of old-style mouse
+    // (`ESC [ M` + 3 bytes); the decoder's `M` arm only needs the marker.
+    if csi && sequence.first() == Some(&b'M') {
+        sequence = &sequence[..1];
+    }
+    let sequence = match (csi, sequence) {
+        (false, b"d") => b"1;5D",
+        (false, b"c") => b"1;5C",
+        (_, sequence) => sequence,
+    };
+    match sequence {
+        [
+            ..,
+            b':',
+            b'3',
+            b'u' | b'~' | b'A' | b'B' | b'C' | b'D' | b'H' | b'F',
+        ] if csi => Key::Release,
+        b"M" if csi => Key::Ignore,
+        b"M" => Key::Enter,
+        b"Z" if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::CycleThinking)),
+        b"1;3A" if mode == Mode::ScopedModels => Key::ModelReorder(true),
+        b"1;3B" if mode == Mode::ScopedModels => Key::ModelReorder(false),
+        b"A" => Key::Up,
+        b"B" => Key::Down,
+        b"C" => Key::Right,
+        b"D" => Key::Left,
+        b"1;3D" | b"1;5D" if mode == Mode::TreeSelector => Key::TreeFold(true),
+        b"1;3C" | b"1;5C" if mode == Mode::TreeSelector => Key::TreeFold(false),
+        b"1;3D" | b"1;5D" => Key::Edit(EditKey::WordLeft),
+        b"1;3C" | b"1;5C" => Key::Edit(EditKey::WordRight),
+        b"H" | b"7~" | b"1~" | b"1;5H" | b"7^" => Key::Home,
+        b"F" | b"8~" | b"4~" | b"1;5F" | b"8^" => Key::End,
+        b"3~" | b"3;2~" => Key::Edit(EditKey::DeleteForward),
+        b"3;3~" => Key::Edit(EditKey::KillWordForward),
+        b"13;2~" | b"13;2u" | b"27;2;13~" | b"106;5u" => Key::Edit(EditKey::Newline),
+        b"5~" | b"5;5~" | b"5^" => Key::PageUp,
+        b"6~" | b"6;5~" | b"6^" => Key::PageDown,
+        _ => encoded_key(sequence, mode).unwrap_or(Key::Ignore),
     }
 }
 pub(crate) fn is_windows_terminal_session() -> bool {
@@ -1133,9 +1228,6 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.leave();
-        if MODES.with_borrow(Vec::is_empty) {
-            TYPEAHEAD.with_borrow_mut(VecDeque::clear);
-        }
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -1215,4 +1307,193 @@ pub(crate) enum Key {
     Text(char),
     Release,
     Ignore,
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::{Winsize, tcsetwinsize};
+
+    /// Build a terminal reader over a real PTY slave, the same constructor used
+    /// for interactive stdin. The master end stands in for the terminal
+    /// emulator, so every case exercises transport -> UTF-8 decode ->
+    /// `StdinBuffer` -> key decoding instead of calling the buffer directly.
+    fn pty_terminal() -> (Terminal, File) {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open pty");
+        grantpt(&master).expect("grant pty");
+        unlockpt(&master).expect("unlock pty");
+        let name = ptsname(&master, Vec::new()).expect("pty name");
+        let slave = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str().expect("utf-8 pty name"))
+            .expect("open pty slave");
+        tcsetwinsize(
+            &slave,
+            Winsize {
+                ws_row: 24,
+                ws_col: 80,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .expect("pty size");
+        let restore = rustix::termios::tcgetattr(&slave).expect("slave termios");
+        let output = OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .expect("null output");
+        let mut term = Terminal::reader(slave, output, Mode::InlineEditor, restore);
+        term.enter().expect("raw mode");
+        term.input = Arc::new(Mutex::new(TerminalInput::new()));
+        (term, File::from(master))
+    }
+
+    fn send(master: &mut File, bytes: &[u8]) {
+        master.write_all(bytes).expect("write pty");
+        master.flush().expect("flush pty");
+    }
+
+    fn next_key(term: &mut Terminal, timeout: Duration) -> (Option<Key>, Vec<u8>) {
+        term.key_bytes = Some(Vec::new());
+        let key = term.wait_key(timeout).expect("wait key");
+        (key, term.key_bytes.take().expect("key bytes"))
+    }
+
+    #[test]
+    fn lone_escape_times_out_before_a_later_printable() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Cancel));
+        assert_eq!(bytes, b"\x1b");
+        // More than the default 10ms escape timeout but less than the old
+        // unconditional 100ms wait: this must be ordinary text, not Alt+x.
+        send(&mut master, b"x");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('x')));
+        assert_eq!(bytes, b"x");
+    }
+
+    #[test]
+    fn poll_key_reads_available_bytes_without_a_timeout_wait() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"x");
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            term.key_bytes = Some(Vec::new());
+            let key = term.poll_key().expect("poll key");
+            let bytes = term.key_bytes.take().expect("key bytes");
+            if let Some(key) = key {
+                assert!(key == Key::Text('x'));
+                assert_eq!(bytes, b"x");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "poll never saw input");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn coalesced_escape_and_printable_is_alt_not_separate_keys() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1bx");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Ignore));
+        assert_eq!(bytes, b"\x1bx");
+    }
+
+    #[test]
+    fn coalesced_escape_and_kitty_release_starts_with_escape() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b\x1b[27;1:3u");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Cancel));
+        assert_eq!(bytes, b"\x1b");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Release));
+        assert_eq!(bytes, b"\x1b[27;1:3u");
+    }
+
+    #[test]
+    fn kitty_printable_suppresses_the_duplicate_raw_character() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, "\x1b[224uà".as_bytes());
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('à')));
+        assert_eq!(bytes, "\x1b[224u".as_bytes());
+        let (key, _) = next_key(&mut term, Duration::from_millis(150));
+        assert!(key.is_none());
+        send(&mut master, b"b");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('b')));
+        assert_eq!(bytes, b"b");
+    }
+
+    #[test]
+    fn multi_chunk_paste_arrives_as_one_event_with_its_content() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[200~hel");
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        send(&mut master, b"lo");
+        send(&mut master, b"\x1b[20");
+        send(&mut master, b"1~");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(100));
+        assert!(key == Some(Key::Paste));
+        assert_eq!(bytes, b"\x1b[200~");
+        assert_eq!(term.paste_bytes().expect("paste content"), b"hello");
+        send(&mut master, b"x");
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('x')));
+        assert_eq!(bytes, b"x");
+    }
+
+    #[test]
+    fn split_utf8_code_point_is_not_replaced_at_chunk_boundaries() {
+        let (mut term, mut master) = pty_terminal();
+        let bytes = "\u{4e16}".as_bytes();
+        send(&mut master, &bytes[..2]);
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        send(&mut master, &bytes[2..]);
+        send(&mut master, b"!");
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('\u{4e16}')));
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('!')));
+    }
+
+    #[test]
+    fn typeahead_and_extension_bytes_use_the_same_reassembler() {
+        let (mut term, master) = pty_terminal();
+        term.input.lock().unwrap().feed_input(b"\x1b",Terminal::now_micros());
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Cancel));
+
+        term.input.lock().unwrap().feed_priority(b"\x1b[<35",Terminal::now_micros());
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        term.input.lock().unwrap().feed_priority(b";20;5m",Terminal::now_micros());
+        let (_, bytes) = next_key(&mut term, Duration::from_millis(100));
+        assert_eq!(bytes, b"\x1b[<35;20;5m");
+        drop(master);
+    }
+
+    #[test]
+    fn idle_timeout_returns_none_and_eof_flushes_the_buffer() {
+        let (mut term, mut master) = pty_terminal();
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        send(&mut master, b"\x1b[<35");
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        drop(master);
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(200));
+        assert!(key == Some(Key::Ignore));
+        assert_eq!(bytes, b"\x1b[<35");
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Eof));
+    }
 }

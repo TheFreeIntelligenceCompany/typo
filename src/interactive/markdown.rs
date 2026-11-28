@@ -1237,41 +1237,33 @@ mod tests {
             output_pad: 0,
             ..Default::default()
         };
-        assert_eq!(
-            markdown.render(
+        let cases = [
+            (
                 r"Inline $\mathbb{C}^3 \to \mathbb{C}^3$ and $x^2$.",
-                80,
-                "assistant",
-                false,
+                "Inline ℂ³ → ℂ³ and x².",
             ),
-            "Inline ℂ³ → ℂ³ and x²."
-        );
-        assert_eq!(
-            markdown.render(
+            (
                 "$$\nx=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$",
-                80,
-                "assistant",
-                false,
+                "    -b±√(b²-4ac)\nx = ────────────\n         2a",
             ),
-            "    -b±√(b²-4ac)\nx = ────────────\n         2a"
-        );
-        assert_eq!(
-            markdown.render(
+            (
                 "$$\n\\sum_{n=1}^{\\infty}\\frac{1}{n^2}=\\frac{\\pi^2}{6}\n$$",
-                80,
-                "assistant",
-                false,
+                " ∞   1    π²\n ∑   ── = ──\nn=1  n²   6",
             ),
-            " ∞   1    π²\n ∑   ── = ──\nn=1  n²   6"
-        );
-        assert_eq!(
-            markdown.render(
+            (
                 "$$\n\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}\n$$",
-                80,
-                "assistant",
-                false,
+                "     2\n∞  -x      √π\n∫ e   dx = ──\n0          2",
             ),
-            "∞              √π\n∫ e^(-x²) dx = ──\n0              2"
+        ];
+        let mut snapshots = Vec::new();
+        for (source, expected) in cases {
+            let rendered = markdown.render(source, 80, "assistant", false);
+            assert_eq!(rendered, expected);
+            snapshots.push(rendered);
+        }
+        println!(
+            "Markdown snapshots: {}",
+            serde_json::to_string(&snapshots).unwrap()
         );
     }
 

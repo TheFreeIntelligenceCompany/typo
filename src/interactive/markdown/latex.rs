@@ -20,6 +20,10 @@ enum Node {
         lower: Option<String>,
         upper: Option<String>,
     },
+    Script {
+        lower: Option<String>,
+        upper: Option<String>,
+    },
     Matrix {
         lines: Vec<String>,
         baseline: usize,
@@ -33,48 +37,262 @@ struct Layout {
     baseline: usize,
 }
 
+// Symbol and command tables follow Pi 1.0.0 packages/tui/src/latex.ts (MIT).
 fn symbol(command: &str) -> Option<&'static str> {
     Some(match command {
-        "pi" => "π",
-        "pm" => "±",
-        "times" => "×",
-        "cdot" => "·",
-        "in" => "∈",
-        "approx" => "≈",
-        "to" | "rightarrow" => "→",
-        "leftarrow" => "←",
-        "Rightarrow" => "⇒",
-        "infty" => "∞",
-        "int" => "∫",
-        "sum" => "∑",
-        "ldots" => "…",
-        "cdots" => "⋯",
         "alpha" => "α",
         "beta" => "β",
         "gamma" => "γ",
         "delta" => "δ",
+        "epsilon" => "ϵ",
+        "varepsilon" => "ε",
+        "zeta" => "ζ",
+        "eta" => "η",
         "theta" => "θ",
+        "vartheta" => "ϑ",
+        "iota" => "ι",
+        "kappa" => "κ",
+        "varkappa" => "ϰ",
         "lambda" => "λ",
         "mu" => "μ",
+        "nu" => "ν",
+        "xi" => "ξ",
+        "pi" => "π",
+        "varpi" => "ϖ",
+        "rho" => "ρ",
+        "varrho" => "ϱ",
         "sigma" => "σ",
-        "phi" => "φ",
+        "varsigma" => "ς",
+        "tau" => "τ",
+        "upsilon" => "υ",
+        "phi" => "ϕ",
+        "varphi" => "φ",
+        "chi" => "χ",
+        "psi" => "ψ",
         "omega" => "ω",
-        "partial" => "∂",
-        "nabla" => "∇",
-        "le" | "leq" => "≤",
-        "ge" | "geq" => "≥",
-        "ne" | "neq" => "≠",
-        "equiv" => "≡",
-        "propto" => "∝",
+        "Gamma" => "Γ",
+        "Delta" => "Δ",
+        "Theta" => "Θ",
+        "Lambda" => "Λ",
+        "Xi" => "Ξ",
+        "Pi" => "Π",
+        "Sigma" => "Σ",
+        "Upsilon" => "Υ",
+        "Phi" => "Φ",
+        "Psi" => "Ψ",
+        "Omega" => "Ω",
+        "pm" => "±",
+        "mp" => "∓",
+        "times" => "×",
+        "div" => "÷",
+        "cdot" => "·",
+        "ast" => "∗",
+        "star" => "⋆",
+        "circ" => "∘",
+        "bullet" => "•",
+        "oplus" => "⊕",
+        "ominus" => "⊖",
+        "otimes" => "⊗",
+        "oslash" => "⊘",
+        "odot" => "⊙",
+        "bigcirc" => "○",
+        "dagger" => "†",
+        "ddagger" => "‡",
+        "amalg" => "⨿",
+        "uplus" => "⊎",
+        "sqcap" => "⊓",
+        "sqcup" => "⊔",
+        "bowtie" | "Join" => "⋈",
+        "ltimes" => "⋉",
+        "rtimes" => "⋊",
+        "leftouterjoin" => "⟕",
+        "rightouterjoin" => "⟖",
+        "fullouterjoin" => "⟗",
+        "triangleleft" => "◁",
+        "triangleright" => "▷",
+        "wr" => "≀",
+        "cap" => "∩",
+        "cup" => "∪",
+        "bigcap" => "⋂",
+        "bigcup" => "⋃",
+        "bigwedge" => "⋀",
+        "bigvee" => "⋁",
+        "bigsqcup" => "⨆",
+        "biguplus" => "⨄",
+        "bigoplus" => "⨁",
+        "bigotimes" => "⨂",
+        "bigodot" => "⨀",
+        "setminus" => "∖",
+        "in" => "∈",
+        "notin" => "∉",
+        "ni" => "∋",
         "subset" => "⊂",
         "supset" => "⊃",
-        "cup" => "∪",
-        "cap" => "∩",
+        "subseteq" => "⊆",
+        "supseteq" => "⊇",
+        "sqsubset" => "⊏",
+        "sqsupset" => "⊐",
+        "sqsubseteq" => "⊑",
+        "sqsupseteq" => "⊒",
+        "prec" => "≺",
+        "preceq" => "≼",
+        "succ" => "≻",
+        "succeq" => "≽",
+        "ll" => "≪",
+        "gg" => "≫",
+        "le" | "leq" | "leqslant" => "≤",
+        "ge" | "geq" | "geqslant" => "≥",
+        "ne" | "neq" => "≠",
+        "equiv" => "≡",
+        "approx" => "≈",
+        "sim" => "∼",
+        "simeq" => "≃",
+        "cong" => "≅",
+        "asymp" => "≍",
+        "doteq" => "≐",
+        "propto" => "∝",
+        "parallel" => "∥",
+        "perp" | "bot" => "⊥",
+        "mid" => "∣",
+        "vdash" => "⊢",
+        "dashv" => "⊣",
+        "models" => "⊨",
+        "Vdash" => "⊩",
+        "Vvdash" => "⊪",
+        "nvdash" => "⊬",
+        "nvDash" => "⊭",
         "forall" => "∀",
         "exists" => "∃",
-        "emptyset" => "∅",
+        "nexists" => "∄",
+        "neg" => "¬",
+        "land" | "wedge" => "∧",
+        "lor" | "vee" => "∨",
+        "to" | "rightarrow" | "longrightarrow" => "→",
+        "leftarrow" | "longleftarrow" | "gets" => "←",
+        "leftrightarrow" | "longleftrightarrow" => "↔",
+        "hookleftarrow" => "↩",
+        "hookrightarrow" => "↪",
+        "twoheadleftarrow" => "↞",
+        "twoheadrightarrow" => "↠",
+        "leftharpoonup" => "↼",
+        "leftharpoondown" => "↽",
+        "rightharpoonup" => "⇀",
+        "rightharpoondown" => "⇁",
+        "rightleftharpoons" => "⇌",
+        "leftrightharpoons" => "⇋",
+        "nearrow" => "↗",
+        "searrow" => "↘",
+        "swarrow" => "↙",
+        "nwarrow" => "↖",
+        "rightsquigarrow" | "leadsto" => "⇝",
+        "Rightarrow" | "Longrightarrow" | "implies" => "⇒",
+        "Leftarrow" | "Longleftarrow" => "⇐",
+        "Leftrightarrow" | "Longleftrightarrow" | "iff" => "⇔",
+        "mapsto" | "longmapsto" => "↦",
+        "uparrow" => "↑",
+        "downarrow" => "↓",
+        "partial" => "∂",
+        "nabla" => "∇",
+        "int" => "∫",
+        "iint" => "∬",
+        "iiint" => "∭",
+        "oint" => "∮",
+        "sum" => "∑",
+        "prod" => "∏",
+        "coprod" => "∐",
+        "infty" => "∞",
+        "emptyset" | "varnothing" => "∅",
+        "angle" => "∠",
+        "therefore" => "∴",
+        "because" => "∵",
+        "aleph" => "ℵ",
+        "beth" => "ℶ",
+        "gimel" => "ℷ",
+        "daleth" => "ℸ",
+        "top" => "⊤",
+        "triangle" => "△",
+        "square" => "□",
+        "lozenge" => "◊",
+        "checkmark" => "✓",
+        "complement" => "∁",
+        "wp" => "℘",
         "prime" => "′",
-        "degree" => "°",
+        "ldots" | "dots" => "…",
+        "cdots" => "⋯",
+        "vdots" => "⋮",
+        "ddots" => "⋱",
+        "ell" => "ℓ",
+        "hbar" => "ℏ",
+        "Im" => "ℑ",
+        "Re" => "ℜ",
+        "langle" => "⟨",
+        "rangle" => "⟩",
+        "vert" | "lvert" | "rvert" => "|",
+        "Vert" | "lVert" | "rVert" => "‖",
+        "lbrace" => "{",
+        "rbrace" => "}",
+        "backslash" => "\\",
+        "lfloor" => "⌊",
+        "rfloor" => "⌋",
+        "lceil" => "⌈",
+        "rceil" => "⌉",
+        "colon" => ":",
+        _ => return None,
+    })
+}
+
+fn negated(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "<" => "≮",
+        ">" => "≯",
+        "=" => "≠",
+        "∈" => "∉",
+        "∋" => "∌",
+        "∣" => "∤",
+        "∥" => "∦",
+        "∼" => "≁",
+        "≃" => "≄",
+        "≅" => "≇",
+        "≈" => "≉",
+        "≡" => "≢",
+        "≤" => "≰",
+        "≥" => "≱",
+        "≺" => "⊀",
+        "≻" => "⊁",
+        "⊂" => "⊄",
+        "⊃" => "⊅",
+        "⊆" => "⊈",
+        "⊇" => "⊉",
+        "⊢" => "⊬",
+        "⊨" => "⊭",
+        "↔" => "↮",
+        "←" => "↚",
+        "→" => "↛",
+        "⇒" => "⇏",
+        "⇐" => "⇍",
+        "⇔" => "⇎",
+        "≼" => "⋠",
+        "≽" => "⋡",
+        _ => return None,
+    })
+}
+
+fn accent(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "acute" => "́",
+        "bar" | "overline" => "̅",
+        "breve" => "̆",
+        "check" => "̌",
+        "ddot" => "̈",
+        "dot" => "̇",
+        "grave" => "̀",
+        "hat" | "widehat" => "̂",
+        "mathring" => "̊",
+        "overleftarrow" => "⃖",
+        "overleftrightarrow" => "⃡",
+        "overrightarrow" | "vec" => "⃗",
+        "tilde" | "widetilde" => "̃",
+        "underline" => "̲",
         _ => return None,
     })
 }
@@ -82,21 +300,94 @@ fn symbol(command: &str) -> Option<&'static str> {
 fn is_relation(command: &str) -> bool {
     matches!(
         command,
-        "in" | "approx"
-            | "to"
-            | "rightarrow"
-            | "leftarrow"
+        "Leftarrow"
+            | "Leftrightarrow"
+            | "Longleftarrow"
+            | "Longleftrightarrow"
+            | "Longrightarrow"
             | "Rightarrow"
-            | "le"
-            | "leq"
+            | "Join"
+            | "Vdash"
+            | "Vvdash"
+            | "approx"
+            | "asymp"
+            | "bowtie"
+            | "cong"
+            | "dashv"
+            | "fullouterjoin"
+            | "doteq"
+            | "downarrow"
+            | "equiv"
             | "ge"
             | "geq"
+            | "geqslant"
+            | "gets"
+            | "gg"
+            | "hookleftarrow"
+            | "hookrightarrow"
+            | "iff"
+            | "implies"
+            | "in"
+            | "leadsto"
+            | "le"
+            | "leftarrow"
+            | "leftharpoondown"
+            | "leftharpoonup"
+            | "leftrightarrow"
+            | "leftrightharpoons"
+            | "leftouterjoin"
+            | "leq"
+            | "leqslant"
+            | "ll"
+            | "longleftarrow"
+            | "longleftrightarrow"
+            | "longmapsto"
+            | "longrightarrow"
+            | "ltimes"
+            | "mapsto"
+            | "mid"
+            | "models"
             | "ne"
+            | "nearrow"
             | "neq"
-            | "equiv"
+            | "ni"
+            | "notin"
+            | "nvdash"
+            | "nvDash"
+            | "nwarrow"
+            | "parallel"
+            | "perp"
+            | "prec"
+            | "preceq"
             | "propto"
+            | "rightharpoondown"
+            | "rightharpoonup"
+            | "rightleftharpoons"
+            | "rightouterjoin"
+            | "rightarrow"
+            | "rightsquigarrow"
+            | "rtimes"
+            | "searrow"
+            | "sim"
+            | "simeq"
+            | "sqsubset"
+            | "sqsubseteq"
+            | "sqsupset"
+            | "sqsupseteq"
             | "subset"
+            | "subseteq"
+            | "succ"
+            | "succeq"
             | "supset"
+            | "supseteq"
+            | "swarrow"
+            | "to"
+            | "triangleleft"
+            | "triangleright"
+            | "twoheadleftarrow"
+            | "twoheadrightarrow"
+            | "uparrow"
+            | "vdash"
     )
 }
 
@@ -364,9 +655,13 @@ fn subscript(c: char) -> Option<char> {
 
 fn normalize_script(value: &str) -> String {
     let mut out = String::new();
-    for c in value.trim().chars() {
-        if c.is_whitespace() {
-            continue;
+    let mut chars = value.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '=' | '+' | '-') {
+            out.truncate(out.trim_end().len());
+            while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                chars.next();
+            }
         }
         out.push(c);
     }
@@ -420,8 +715,30 @@ fn format_fraction(numerator: &str, denominator: &str) -> String {
 }
 
 fn normalize_output(value: &str) -> String {
+    let mut spaced = String::new();
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{f0004}' => {
+                if spaced.chars().next_back().is_some_and(|c| {
+                    c.is_alphanumeric() || matches!(c, ')' | ']' | '}' | MARKER_END)
+                }) {
+                    spaced.push(' ');
+                }
+            }
+            '\u{f0005}' => {
+                if chars
+                    .peek()
+                    .is_some_and(|&c| c.is_alphanumeric() || matches!(c, '√' | MARKER_START))
+                {
+                    spaced.push(' ');
+                }
+            }
+            _ => spaced.push(c),
+        }
+    }
     let mut lines = Vec::new();
-    for line in value.split('\n') {
+    for line in spaced.split('\n') {
         let mut collapsed = String::new();
         let mut space = false;
         for c in line.chars() {
@@ -544,6 +861,31 @@ fn node_layout(node: &Node, nodes: &[Node]) -> Layout {
                 baseline: usize::from(upper.is_some()),
             }
         }
+        Node::Script { lower, upper } => {
+            let upper = upper.as_deref().map(|value| render_layout(value, nodes));
+            let lower = lower.as_deref().map(|value| render_layout(value, nodes));
+            let width = upper
+                .iter()
+                .chain(&lower)
+                .map(|part| part.width)
+                .max()
+                .unwrap_or(0);
+            let mut lines = upper.map(|layout| layout.lines).unwrap_or_default();
+            let baseline = lines.len();
+            lines.push(String::new());
+            if let Some(lower) = lower {
+                lines.extend(lower.lines);
+            }
+            let lines = lines
+                .into_iter()
+                .map(|line| pad_line(&line, width, false))
+                .collect();
+            Layout {
+                lines,
+                baseline,
+                width,
+            }
+        }
         Node::Matrix { lines, baseline } => {
             let width = lines
                 .iter()
@@ -658,6 +1000,7 @@ struct Parser<'a> {
     display: bool,
     supported: bool,
     stack_fractions: bool,
+    script_depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -669,6 +1012,7 @@ impl<'a> Parser<'a> {
             display,
             supported: true,
             stack_fractions: true,
+            script_depth: 0,
         }
     }
 
@@ -721,7 +1065,13 @@ impl<'a> Parser<'a> {
                 self.bump();
                 result = result.trim_end().to_owned();
                 let script = self.parse_scripts(character);
-                result.push_str(&script);
+                if result.ends_with(OPERATOR_END) {
+                    result.truncate(result.len() - OPERATOR_END.len());
+                    result.push_str(&script);
+                    result.push_str(OPERATOR_END);
+                } else {
+                    result.push_str(&script);
+                }
                 continue;
             }
             if character.is_whitespace() {
@@ -749,7 +1099,11 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if character == '.'
-                && let Some(Node::Matrix { lines, .. }) = self.nodes.last_mut()
+                && let Some((_, digits)) = result
+                    .strip_suffix(MARKER_END)
+                    .and_then(|s| s.rsplit_once(MARKER_START))
+                && let Ok(index) = digits.parse::<usize>()
+                && let Some(Node::Matrix { lines, .. }) = self.nodes.get_mut(index)
             {
                 if let Some(line) = lines.last_mut() {
                     line.push('.');
@@ -771,7 +1125,9 @@ impl<'a> Parser<'a> {
         let mut sup = None;
         let mut order = Vec::new();
         let mut parse = |this: &mut Self, marker: char| {
+            this.script_depth += 1;
             let value = this.parse_required_argument(false);
+            this.script_depth -= 1;
             if marker == '_' {
                 sub = Some(value);
             } else {
@@ -794,6 +1150,30 @@ impl<'a> Parser<'a> {
         {
             self.position = next + marker.len_utf8();
             parse(self, marker);
+        }
+        let layout_allowed = sub.iter().chain(&sup).all(|v| {
+            !v.contains('/')
+                && (v.contains(MARKER_START)
+                    || v.chars().count() <= 1
+                    || v.chars()
+                        .any(|c| c.is_ascii_uppercase() || matches!(c, '*' | '∗')))
+        });
+        if self.display
+            && layout_allowed
+            && (self.script_depth > 0
+                || sub
+                    .as_ref()
+                    .is_some_and(|v| unicode_script(v, false).is_none())
+                || sup
+                    .as_ref()
+                    .is_some_and(|v| unicode_script(v, true).is_none()))
+        {
+            let index = self.nodes.len();
+            self.nodes.push(Node::Script {
+                lower: sub.as_deref().map(normalize_output),
+                upper: sup.as_deref().map(normalize_output),
+            });
+            return format!("{MARKER_START}{index}{MARKER_END}");
         }
         order
             .into_iter()
@@ -854,6 +1234,19 @@ impl<'a> Parser<'a> {
         if command == "|" {
             return "‖".to_owned();
         }
+        if command == "not" {
+            let argument = self.parse_required_argument(false);
+            let value = argument.trim();
+            if let Some(symbol) = negated(value) {
+                return format!(" {symbol} ");
+            }
+            let mut chars = value.chars();
+            if let Some(first) = chars.next() {
+                return format!(" {first}\u{338}{} ", chars.as_str());
+            }
+            self.supported = false;
+            return String::new();
+        }
         if is_limit_operator(&command) {
             return self.parse_operator(&command, "bracket", true, true);
         }
@@ -868,7 +1261,7 @@ impl<'a> Parser<'a> {
             };
         }
         if is_named_operator(&command) {
-            return format!(" {command} ");
+            return format!("\u{f0004}{command}{OPERATOR_END}");
         }
         if matches!(command.as_str(), "left" | "middle" | "right") {
             if self.peek() == Some('.') {
@@ -891,12 +1284,52 @@ impl<'a> Parser<'a> {
             return format_fraction(&numerator, &denominator);
         }
         if command == "sqrt" {
-            let value = self.parse_required_argument(true);
-            let value = value.trim();
-            return if simple(value) {
-                format!("√{value}")
+            while matches!(self.peek(), Some(' ' | '\t')) {
+                self.bump();
+            }
+            let degree = if self.peek() == Some('[') {
+                self.bump();
+                let Some(end) = self.source[self.position..].find(']') else {
+                    self.supported = false;
+                    return String::new();
+                };
+                let degree = &self.source[self.position..self.position + end];
+                self.position += end + 1;
+                let Some(degree) = render_nested(self.nodes, degree, self.display) else {
+                    self.supported = false;
+                    return String::new();
+                };
+                Some(degree)
             } else {
-                format!("√({value})")
+                None
+            };
+            let prefix = match degree.as_deref().map(str::trim) {
+                None | Some("2") => "√".to_owned(),
+                Some("3") => "∛".to_owned(),
+                Some("4") => "∜".to_owned(),
+                Some(value) => format!("{}√", format_script(value, true)),
+            };
+            let argument = self.parse_required_argument(true);
+            let value = argument.trim();
+            return if simple(value) {
+                format!("{prefix}{value}")
+            } else {
+                format!("{prefix}({value})")
+            };
+        }
+        if matches!(command.as_str(), "binom" | "dbinom" | "tbinom") {
+            return format!(
+                "({} choose {})",
+                self.parse_required_argument(true),
+                self.parse_required_argument(true)
+            );
+        }
+        if let Some(mark) = accent(&command) {
+            let value = self.parse_required_argument(true);
+            return if value.chars().count() == 1 {
+                format!("{value}{mark}")
+            } else {
+                format!("{command}({value})")
             };
         }
         if matches!(command.as_str(), "boxed" | "fbox") {
@@ -908,16 +1341,31 @@ impl<'a> Parser<'a> {
             return value.chars().map(blackboard).collect();
         }
         if command == "operatorname" {
-            if self.peek() == Some('*') {
+            let starred = self.peek() == Some('*');
+            if starred {
                 self.bump();
             }
             let operator = normalize_output(&self.parse_required_argument(true))
                 .trim()
                 .to_owned();
-            return self.parse_operator(&operator, "bracket", false, true);
+            return self.parse_operator(&operator, "bracket", starred, true);
         }
         if matches!(command.as_str(), "mod" | "bmod") {
             return " mod ".to_owned();
+        }
+        if matches!(command.as_str(), "pmod" | "pod") {
+            let value = self.parse_required_argument(true);
+            let prefix = if command == "pmod" { "mod " } else { "" };
+            return format!(" ({prefix}{})", value.trim());
+        }
+        if matches!(command.as_str(), "overset" | "stackrel" | "underset") {
+            let script = self.parse_required_argument(true);
+            let value = self.parse_required_argument(true);
+            return format!(
+                "{}{}",
+                value.trim(),
+                format_script(&script, command != "underset")
+            );
         }
         if is_plain_wrapper(&command) {
             let value = self.parse_required_argument(true);
@@ -1105,6 +1553,13 @@ impl<'a> Parser<'a> {
         rows
     }
 
+    fn nested(&mut self, source: &str, display: bool) -> String {
+        render_nested(self.nodes, source, display).unwrap_or_else(|| {
+            self.supported = false;
+            source.to_owned()
+        })
+    }
+
     fn parse_environment(&mut self) -> String {
         let Some(environment) = self.read_raw_group() else {
             return String::new();
@@ -1121,26 +1576,45 @@ impl<'a> Parser<'a> {
             environment.as_str(),
             "equation" | "equation*" | "displaymath"
         ) {
-            return render_nested(self.nodes, &body, self.display).unwrap_or_else(|| {
-                self.supported = false;
-                String::new()
-            });
+            return self.nested(&body, self.display);
         }
-        if matches!(
-            environment.as_str(),
-            "aligned"
-                | "align"
-                | "align*"
-                | "gather"
-                | "gathered"
-                | "split"
-                | "multline"
-                | "multline*"
-        ) {
-            let rows: Vec<_> = Self::split_rows(&body)
+        let paired = matches!(environment.as_str(), "alignedat" | "alignat" | "alignat*");
+        if paired
+            || matches!(
+                environment.as_str(),
+                "aligned"
+                    | "align"
+                    | "align*"
+                    | "gather"
+                    | "gathered"
+                    | "split"
+                    | "multline"
+                    | "multline*"
+            )
+        {
+            let body = if paired {
+                let body = body.trim_start();
+                body.strip_prefix('{')
+                    .and_then(|s| s.split_once('}'))
+                    .map_or(body, |(_, rest)| rest)
+            } else {
+                &body
+            };
+            let rows: Vec<_> = Self::split_rows(body)
                 .into_iter()
-                .map(|row| row.replace('&', ""))
-                .map(|row| render_nested(self.nodes, &row, self.display).unwrap_or_default())
+                .map(|row| {
+                    if paired {
+                        let cells: Vec<_> = row.split('&').collect();
+                        cells
+                            .chunks(2)
+                            .map(|pair| pair.concat())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    } else {
+                        row.replace('&', "")
+                    }
+                })
+                .map(|row| self.nested(&row, self.display))
                 .filter(|row| !row.trim().is_empty())
                 .collect();
             return rows.join("\n");
@@ -1165,8 +1639,82 @@ impl<'a> Parser<'a> {
             };
             return self.render_matrix(&environment, &body);
         }
+        if matches!(environment.as_str(), "cases" | "cases*") {
+            return self.render_cases(&body);
+        }
         self.supported = false;
         body
+    }
+
+    fn render_cases(&mut self, body: &str) -> String {
+        let mut rows = Vec::new();
+        for row in Self::split_rows(body) {
+            let cells: Vec<_> = row
+                .split('&')
+                .map(|cell| self.nested(cell, false))
+                .collect();
+            if cells.iter().any(|c| !c.is_empty()) {
+                let value = cells[0].trim();
+                rows.push((
+                    value.strip_suffix(',').unwrap_or(value).to_owned(),
+                    cells.get(1).map_or("", |s| s.trim()).to_owned(),
+                ));
+            }
+        }
+        let width = rows
+            .iter()
+            .map(|(value, _)| visible_width(value))
+            .max()
+            .unwrap_or(0);
+        let mut lines = Vec::new();
+        for (value, condition) in rows {
+            let content = if condition.is_empty() {
+                value
+            } else {
+                let first = condition
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("");
+                let prefix = if ["if", "when", "for", "otherwise"]
+                    .iter()
+                    .any(|w| first.eq_ignore_ascii_case(w))
+                {
+                    " "
+                } else {
+                    " if "
+                };
+                let pad = PROTECTED_SPACE
+                    .to_string()
+                    .repeat(width - visible_width(&value));
+                format!("{value}{pad}{prefix}{condition}")
+            };
+            lines.push(format!(" {content}"));
+        }
+        if lines.len() < 2 {
+            return lines
+                .first()
+                .map_or_else(String::new, |line| format!("⎧{line}"));
+        }
+        let baseline = lines.len() / 2;
+        if lines.len() % 2 == 0 {
+            lines.insert(baseline, String::new());
+        }
+        let last = lines.len() - 1;
+        for (i, line) in lines.iter_mut().enumerate() {
+            line.insert(
+                0,
+                if i == 0 {
+                    '⎧'
+                } else if i == last {
+                    '⎩'
+                } else {
+                    '⎨'
+                },
+            );
+        }
+        let index = self.nodes.len();
+        self.nodes.push(Node::Matrix { lines, baseline });
+        format!("{MARKER_START}{index}{MARKER_END}")
     }
 
     fn render_matrix(&mut self, environment: &str, body: &str) -> String {
@@ -1174,12 +1722,7 @@ impl<'a> Parser<'a> {
             .into_iter()
             .map(|row| {
                 row.split('&')
-                    .map(|cell| {
-                        render_nested(self.nodes, cell, false)
-                            .unwrap_or_default()
-                            .trim()
-                            .to_owned()
-                    })
+                    .map(|cell| self.nested(cell, false).trim().to_owned())
                     .collect::<Vec<_>>()
             })
             .filter(|row| row.iter().any(|cell| !cell.is_empty()))
@@ -1277,10 +1820,43 @@ pub(super) fn render(source: &str, display: bool) -> Option<String> {
         layout
             .lines
             .iter()
-            .map(|line| line[indentation..].trim_end())
+            .map(|line| line.get(indentation..).unwrap_or_default().trim_end())
             .collect::<Vec<_>>()
             .join("\n")
             .trim_end()
             .replace(PROTECTED_SPACE, " "),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn matches_pinned_public_latex_calls() {
+        let report = json::parse(include_str!(
+            "../../../tests/reference/upstream-suites/DF107.json"
+        ))
+        .unwrap();
+        let mut failures = Vec::new();
+        let mut count = 0;
+        for row in report["generated_cases"].members() {
+            for call in row["calls"].members() {
+                count += 1;
+                let source = call["source"].as_str().unwrap();
+                let display = call["options"]["display"].as_bool().unwrap_or(false);
+                let expected = if call["defined"] == true {
+                    Some(call["observed"].as_str().unwrap())
+                } else {
+                    None
+                };
+                let result = super::render(source, display);
+                if result.as_deref() != expected {
+                    failures.push(format!(
+                        "{source:?} (display={display}): expected {expected:?}, got {result:?}"
+                    ));
+                }
+            }
+        }
+        assert_eq!(count, 149);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

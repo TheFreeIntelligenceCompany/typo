@@ -11,9 +11,7 @@
     "--rust",
     "{rust}",
     "--rust-tests",
-    "{rust_tests}",
-    "--output",
-    "tests/reference/upstream-suites/DF107.json"
+    "{rust_tests}"
   ],
   "command": "python3 tests/reference/tui-latex-sdk.py --upstream /private/tmp/pi-v100-tag-current --pi /private/tmp/pi-v100-darwin-reference/pi/pi --rust /private/tmp/DF107-pi-port --rust-tests /tmp/DF107-pi-port-tests --output tests/reference/upstream-suites/DF107.json",
   "seconds": 3.709,

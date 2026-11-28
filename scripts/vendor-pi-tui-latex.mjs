@@ -13,6 +13,7 @@
  *
  * Usage: node scripts/vendor-pi-tui-latex.mjs --upstream /path/to/pi-1.0.0
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -26,6 +27,7 @@ if (index < 0 || !process.argv[index + 1]) {
 }
 const upstream = resolve(process.argv[index + 1]);
 const source = "packages/tui/src/latex.ts";
+execFileSync("git", ["-C", upstream, "diff", "--quiet", "a13d35a742c6ef8462812a28fbe1d8c8b7431c32", "--", source]);
 const drop = 'import { visibleWidth } from "./utils.ts";';
 let text = readFileSync(join(upstream, source), "utf8");
 if (!text.includes(drop)) throw Error(`${source}: missing expected line ${drop}`);

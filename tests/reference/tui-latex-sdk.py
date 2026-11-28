@@ -16,9 +16,9 @@ This script executes the pinned test bodies without rewriting an assertion:
             test case, helper, source string and expected value stays byte-for-
             byte identical to the pinned file.  Assertion operands and the exact
             `renderLatex(source, options)` result are recorded per case.
- 3. NATIVE  run the focused Rust Markdown transcript test that renders
-            representative inline/display formulas through `Markdown` with
-            `render_latex` enabled.
+ 3. NATIVE  check all 149 calls against the Rust renderer and four complete
+            inline/display Markdown transcripts. Compare the recorded native inputs
+            and expected results to the fresh public-host replay.
  4. REPORT  per-runtime-row and per-source-line verdicts into
             tests/reference/upstream-suites/DF107.json.
 
@@ -216,13 +216,37 @@ def replay(binary: Path, source: Path, package: str) -> dict:
     }
 
 
-def native_markdown(rust_tests: Path | None) -> dict:
+def native_markdown(upstream: Path, rust_tests: Path | None, generated: list[dict]) -> dict:
+    # Compare all four complete snapshots, including the display integral that
+    # nests a superscript. The native transcript test asserts the same lines.
+    probe = """
+import { Markdown } from "./packages/tui/dist/index.js";
+import { stripVTControlCharacters } from "node:util";
+const theme = new Proxy({}, {get: () => text => text});
+const snapshots = JSON.parse(process.argv[1]).map(source =>
+    new Markdown(source, 0, 0, theme).render(80).map(line => stripVTControlCharacters(line).trimEnd()).join("\\n"));
+console.log(JSON.stringify(snapshots));
+"""
+    oracle = subprocess.check_output(["node", "--input-type=module", "-e", probe, json.dumps(NATIVE_FORMULAS)],
+                                     cwd=upstream, text=True)
+    snapshots = json.loads(oracle)
+    recorded = json.loads(DEFAULT_REPORT.read_text())["generated_cases"]
+    if [row["calls"] for row in recorded] != [row["calls"] for row in generated]:
+        raise ValueError("Native formula fixtures differ from the fresh public comparison")
+    corpus = "interactive::markdown::latex::tests::matches_pinned_public_latex_calls"
     if rust_tests is None:
         command = ["cargo", "test", "--locked", "--bin", "pi-port", "--", NATIVE_TEST, "--exact", "--nocapture"]
     else:
         command = [str(rust_tests), NATIVE_TEST, "--exact", "--nocapture"]
     result, elapsed = run(command, cwd=REPO)
-    passed = bool(re.search(r"test result: ok\. 1 passed;", result.stdout))
+    if result.returncode == 0:
+        line = next((line for line in result.stdout.splitlines() if line.startswith("Markdown snapshots: ")), "")
+        if not line or json.loads(line.removeprefix("Markdown snapshots: ")) != snapshots:
+            raise ValueError("Native Markdown snapshots differ from the pinned Markdown renderer")
+    corpus_command = [corpus if arg == NATIVE_TEST else arg for arg in command]
+    corpus_result, corpus_elapsed = run(corpus_command, cwd=REPO)
+    passed = all(r.returncode == 0 and re.search(r"test result: ok\. 1 passed;", r.stdout)
+                 for r in [result, corpus_result])
     return {
         "test": NATIVE_TEST,
         "command": Path(command[0]).name,
@@ -230,6 +254,10 @@ def native_markdown(rust_tests: Path | None) -> dict:
         "passed": passed,
         "duration_ms": elapsed,
         "formulas": NATIVE_FORMULAS,
+        "native_formula_calls": sum(len(row["calls"]) for row in generated),
+        "native_formula_test": corpus,
+        "native_formula_milliseconds": corpus_elapsed,
+        "native_formula_stdout": corpus_result.stdout[-2000:],
         "stdout": (result.stdout or "")[-2000:],
         "stderr": (result.stderr or "")[-2000:],
     }
@@ -395,7 +423,7 @@ def build_report(upstream: Path, source: Path, pi: Path, rust: Path, rust_tests:
                 entry["observed"], entry["observed_defined"] = row["calls"][0]["observed"], row["calls"][0]["defined"]
         cases.append(entry)
 
-    native = native_markdown(rust_tests)
+    native = native_markdown(upstream, rust_tests, generated)
     if not native["passed"]:
         problems.append("native Markdown representative formula test failed")
 
@@ -424,8 +452,6 @@ def build_report(upstream: Path, source: Path, pi: Path, rust: Path, rust_tests:
             "{rust}",
             "--rust-tests",
             "{rust_tests}",
-            "--output",
-            "tests/reference/upstream-suites/DF107.json",
         ],
         "command": (
             f"python3 tests/reference/tui-latex-sdk.py --upstream {upstream} "
@@ -484,15 +510,16 @@ def main() -> None:
     parser.add_argument("--pi", required=True, type=Path)
     parser.add_argument("--rust", required=True, type=Path)
     parser.add_argument("--rust-tests", type=Path)
-    parser.add_argument("--output", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--output", type=Path, help="Write a new report after all checks pass")
     args = parser.parse_args()
     upstream = args.upstream.resolve(strict=True)
     source = (upstream / SUITE).resolve()
     if not source.is_relative_to(upstream) or source.relative_to(upstream).as_posix() != SUITE:
         raise SystemExit(f"unexpected suite path {source}")
     report, ok = build_report(upstream, source, args.pi.resolve(strict=True), args.rust.resolve(strict=True), args.rust_tests)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    if args.output and ok:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     print(
         f"{report['suite']}: {report['summary']['verified_literals']}/"
         f"{report['summary']['literal_cases']} source lines, "

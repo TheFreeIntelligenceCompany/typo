@@ -4531,7 +4531,26 @@ Cases in `packages/ai/test/lazy-module-load.test.ts`:
 - L81 `loads only the Anthropic SDK when streaming through the lazy API wrapper` → **TS-ONLY** Asserts Node/TypeScript lazy module loading; Rust binary has no JS module graph (extension host loading covered separately in resources.rs).
 - L103 `loads only the Anthropic SDK when dispatching through streamSimple` → **TS-ONLY** Asserts Node/TypeScript lazy module loading; Rust binary has no JS module graph (extension host loading covered separately in resources.rs).
 
-| `llama-cpp-classify.test.ts` | 15 | PARTIAL | 0/0/0/0/15 |
+| `llama-cpp-classify.test.ts` | 15 | PARTIAL | 15/0/0/0/0 |
+
+Cases in `packages/ai/test/llama-cpp-classify.test.ts`:
+
+- L117 `answers choice, bool and score questions from label log-probabilities` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L157 `repeats the state around all questions and ends with this question's labels` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L201 `shares everything before the final question across the questions of a request` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L216 `divides label log-probabilities by the temperature` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L229 `rejects non-positive temperatures before sending requests` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L238 `retries deeper readouts when a label is missing and fails without inventing zeros` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L257 `closes a reasoning block the template leaves open` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L269 `reads labels in reply position and rejects labels that are not one token` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L292 `caches label tokens per server and model` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L306 `validates option counts before sending requests` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L325 `passes completion payloads and responses through the request hooks` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L352 `reports server errors and cancellation` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L373 `rejects models for other classifier APIs` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L381 `derives the server root from OpenAI-compatible base URLs` → **REVIEWED** tests/reference/llama-classifier-suite.py
+- L387 `computes TypeSafe's confidence and expected scores` → **REVIEWED** tests/reference/llama-classifier-suite.py
+
 | `max-thinking.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/ai/test/max-thinking.test.ts`:
@@ -6783,10 +6802,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2632
+- REVIEWED: 2647
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2182
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2412 entries)
+- UNVERIFIED: 2167
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2397 entries)
 

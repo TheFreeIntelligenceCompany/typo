@@ -1815,21 +1815,6 @@ packages/ai/test/lazy-module-load.test.ts:65 :: does not load provider SDKs when
 packages/ai/test/lazy-module-load.test.ts:74 :: does not load provider SDKs when importing the compat entrypoint
 packages/ai/test/lazy-module-load.test.ts:81 :: loads only the Anthropic SDK when streaming through the lazy API wrapper
 packages/ai/test/lazy-module-load.test.ts:103 :: loads only the Anthropic SDK when dispatching through streamSimple
-packages/ai/test/llama-cpp-classify.test.ts:117 :: answers choice, bool and score questions from label log-probabilities
-packages/ai/test/llama-cpp-classify.test.ts:157 :: repeats the state around all questions and ends with this question's labels
-packages/ai/test/llama-cpp-classify.test.ts:201 :: shares everything before the final question across the questions of a request
-packages/ai/test/llama-cpp-classify.test.ts:216 :: divides label log-probabilities by the temperature
-packages/ai/test/llama-cpp-classify.test.ts:229 :: rejects non-positive temperatures before sending requests
-packages/ai/test/llama-cpp-classify.test.ts:238 :: retries deeper readouts when a label is missing and fails without inventing zeros
-packages/ai/test/llama-cpp-classify.test.ts:257 :: closes a reasoning block the template leaves open
-packages/ai/test/llama-cpp-classify.test.ts:269 :: reads labels in reply position and rejects labels that are not one token
-packages/ai/test/llama-cpp-classify.test.ts:292 :: caches label tokens per server and model
-packages/ai/test/llama-cpp-classify.test.ts:306 :: validates option counts before sending requests
-packages/ai/test/llama-cpp-classify.test.ts:325 :: passes completion payloads and responses through the request hooks
-packages/ai/test/llama-cpp-classify.test.ts:352 :: reports server errors and cancellation
-packages/ai/test/llama-cpp-classify.test.ts:373 :: rejects models for other classifier APIs
-packages/ai/test/llama-cpp-classify.test.ts:381 :: derives the server root from OpenAI-compatible base URLs
-packages/ai/test/llama-cpp-classify.test.ts:387 :: computes TypeSafe's confidence and expected scores
 packages/ai/test/max-thinking.test.ts:15 :: is opt-in for ordinary reasoning models
 packages/ai/test/max-thinking.test.ts:51 :: supports a hole between high and max
 packages/ai/test/message-types.test.ts:14 :: preserves JSON-compatible detail types without requiring index signatures

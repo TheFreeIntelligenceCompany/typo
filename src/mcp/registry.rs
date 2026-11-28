@@ -2075,11 +2075,12 @@ impl Registry {
         &mut self,
         batch: &mut ServerBatch,
         cancel: &Cancellation,
+        max_wait: std::time::Duration,
     ) -> Option<BatchEvent> {
         if let Some(event) = batch.ready.pop_front() {
             return Some(event);
         }
-        match self.poll_server_batch(batch, cancel)? {
+        match self.poll_server_batch(batch, cancel, max_wait)? {
             BatchEvent::Waiting => Some(BatchEvent::Waiting),
             BatchEvent::Progress(id, params) => Some(match &batch.requests[&id] {
                 BatchRequest::Tool {
@@ -2210,16 +2211,13 @@ impl Registry {
         &mut self,
         batch: &mut ServerBatch,
         cancel: &Cancellation,
+        max_wait: Duration,
     ) -> Option<BatchEvent> {
         if let Some((index, error)) = batch.failures.pop_front() {
             return Some(BatchEvent::Completed(index, Err(error)));
         }
         let peers = batch.peers.len();
-        let max_wait = if peers == 1 {
-            Duration::from_millis(5)
-        } else {
-            Duration::ZERO
-        };
+        let max_wait = if peers == 1 { max_wait } else { Duration::ZERO };
         for _ in 0..peers {
             let mut peer = batch.peers.pop_front().expect("pending MCP peer");
             let event = self
@@ -2322,7 +2320,11 @@ impl Registry {
                     let mut batch = ServerBatch::default();
                     self.enqueue_tool_call(&mut batch, 0, name, arguments.clone(), None)?;
                     let mut outcome = None;
-                    while let Some(event) = self.next_server_batch_event(&mut batch, cancel) {
+                    while let Some(event) = self.next_server_batch_event(
+                        &mut batch,
+                        cancel,
+                        Duration::from_millis(5),
+                    ) {
                         if let BatchEvent::Completed(_, result) = event {
                             outcome = Some(result.map_err(Error::from));
                             break;
@@ -2784,7 +2786,11 @@ mod tests {
         }
         let mut completed = Vec::new();
         while completed.len() < 2 {
-            match registry.next_server_batch_event(&mut batch, &cancel) {
+            match registry.next_server_batch_event(
+                &mut batch,
+                &cancel,
+                Duration::from_millis(5),
+            ) {
                 Some(BatchEvent::Completed(index, result)) => {
                     completed.push((index, result.map_err(|e| e.to_string())));
                 }
@@ -2813,7 +2819,11 @@ mod tests {
             .unwrap();
         let mut result = None;
         while result.is_none() {
-            match registry.next_server_batch_event(&mut batch, &cancel) {
+            match registry.next_server_batch_event(
+                &mut batch,
+                &cancel,
+                Duration::from_millis(5),
+            ) {
                 Some(BatchEvent::Completed(_, completed)) => result = Some(completed),
                 Some(_) => {}
                 None => break,

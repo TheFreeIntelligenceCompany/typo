@@ -3841,7 +3841,7 @@ function callableTools(entries) {
 // Run a nested tool through the agent so it gets validation, hooks, permissions and
 // `tool_execution_*` events with `parentToolCallId`. Resolves with the outcome the
 // agent reports; tool failures come back as `isError: true` instead of rejecting.
-function executeNestedTool(callerId, defaultSignal, send, name, args, options = {}) {
+function executeNestedTool(callerId, defaultSignal, send, name, args, options = {}, isEntered = () => false) {
     const callId = String(++nextNestedCall);
     const custom = options.signal !== undefined && options.signal !== defaultSignal;
     const signal = options.signal ?? defaultSignal;
@@ -3854,15 +3854,21 @@ function executeNestedTool(callerId, defaultSignal, send, name, args, options = 
             else signal.addEventListener("abort", cancel, {once:true});
             pending.cancel = () => signal.removeEventListener("abort", cancel);
         }
-        send({nestedToolCall:{callId,name,args,customSignal:custom,aborted:signal?.aborted === true}});
+        const dispatch = () => send({nestedToolCall:{callId,name,args,customSignal:custom,aborted:signal?.aborted === true}});
+        // Pi's bridge handles a nested call on a later turn. In a synchronous entry
+        // the call must still be recorded before the entry acknowledges, but in an
+        // async continuation a following progress update belongs to the same turn
+        // and must be written first.
+        if (isEntered()) queueMicrotask(dispatch);
+        else dispatch();
     });
 }
 
-function installNestedTools(ctx, request, defaultSignal, send) {
+function installNestedTools(ctx, request, defaultSignal, send, isEntered = () => false) {
     Object.defineProperties(ctx, {
         tools:{get() { return callableTools(request.callableTools); }},
         executeTool:{value:(name, args, options) =>
-            executeNestedTool(request.id, defaultSignal, send, name, args, options)},
+            executeNestedTool(request.id, defaultSignal, send, name, args, options, isEntered)},
     });
 }
 
@@ -4521,7 +4527,8 @@ async function handle(request) {
                 return;
             }
             const display=request.context.toolDisplay;
-            installNestedTools(ctx, request, active.signal, send);
+            let entered=false;
+            installNestedTools(ctx, request, active.signal, send, () => entered);
             let lastResult, refreshHandle;
             const report=partialResult=>{
                 lastResult=partialResult;
@@ -4536,13 +4543,21 @@ async function handle(request) {
                 });
             };
             let result;
+            // Pi invokes every tool entry in call order and lets its synchronous prefix run
+            // before the next entry starts. Acknowledge that point so the Rust scheduler can
+            // order later dispatches the same way; the frame follows any synchronous
+            // progress frames the entry emitted.
+            const enter=()=>{if(!entered){entered=true;send({entered:true});}};
             try {
                 if (!request.validated) {
                     request.args = await validateToolInput(tool, request.name, request.args);
                 }
-                result=await tool.execute(request.id, request.args, active.signal, report, ctx);
+                const pending = tool.execute(request.id, request.args, active.signal, report, ctx);
+                enter();
+                result=await pending;
             }
             finally {
+                enter();
                 if(component) delete component.refresh;
                 if(refreshHandle) clearImmediate(refreshHandle);
             }

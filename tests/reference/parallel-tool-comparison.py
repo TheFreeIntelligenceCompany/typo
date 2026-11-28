@@ -2,9 +2,11 @@
 """Compare default tool concurrency in Pi 1.0 and the Rust CLI.
 
 Usage: python3 tests/reference/parallel-tool-comparison.py PI_BINARY RUST_BINARY
-Add an optional scenario name (for example, bash-updates) to compare only that case.
-Both binary paths must be absolute. The loopback provider sends two Bash calls;
-the first sleeps so the second should finish first when execution is parallel.
+Add optional scenario names (for example, trio or trio-nested) to compare only
+those cases. Both binary paths must be absolute. The loopback provider drives
+the requested calls; trio scenarios mix builtins, MCP, and extension tools to
+compare dispatch and progress ordering. Concurrent completion order is
+normalized for scenarios where Pi itself varies it between runs.
 """
 
 import http.server
@@ -141,6 +143,42 @@ def run(binary, scenario):
                                 {"index": 1, "id": "shell", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "printf fast"})}},
                                 {"index": 2, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
                                 {"index": 3, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        elif scenario == "trio-reverse":
+                            # MCP is prepared first, but its request cannot start until the
+                            # extension entry has run its synchronous prefix.
+                            calls = [
+                                {"index": 0, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                                {"index": 1, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
+                            ]
+                        elif scenario == "trio-async-yield":
+                            # The entry yields before its first progress update; the MCP
+                            # sibling must proceed while the extension is suspended.
+                            calls = [
+                                {"index": 0, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0, "yieldFirst": 120})}},
+                                {"index": 1, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        elif scenario == "trio-nested":
+                            # A nested host call starts after every entry, and the parent
+                            # extension keeps running while it waits for the result.
+                            calls = [
+                                {"index": 0, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0, "nested": True})}},
+                                {"index": 1, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        elif scenario == "trio-async-nested":
+                            # The entry yields before starting a nested host call, so the
+                            # MCP sibling runs while the parent is suspended.
+                            calls = [
+                                {"index": 0, "id": "ext", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0, "yieldFirst": 50, "nested": True})}},
+                                {"index": 1, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
+                            ]
+                        elif scenario == "trio-two-extensions":
+                            # Two extension entries share the host; their synchronous
+                            # prefixes still run in call order.
+                            calls = [
+                                {"index": 0, "id": "one", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
+                                {"index": 1, "id": "two", "type": "function", "function": {"name": "probe", "arguments": json.dumps({"delay": 0})}},
+                                {"index": 2, "id": "mcp", "type": "function", "function": {"name": "mcp__docs__probe", "arguments": json.dumps({"label": "fast"})}},
                             ]
                         else:
                             probe_id, probe_args = ("ext", {"delay": 0})
@@ -578,9 +616,20 @@ export default pi => {
                 extension.write_text('''import {existsSync} from "node:fs";
 export default pi => pi.registerTool({
   name: "probe", label: "Probe", description: "Trio fixture",
-  parameters: {type: "object", properties: {delay: {type: "number"}}, required: ["delay"]},
+  parameters: {type: "object", properties: {delay: {type: "number"}, yieldFirst: {type: "number"}, nested: {type: "boolean"}}, required: ["delay"]},
   %s
-  async execute(id, args, signal, update) {
+  async execute(id, args, signal, update, ctx) {
+    if (args.yieldFirst) await new Promise(resolve => setTimeout(resolve, args.yieldFirst));
+    if (args.nested) {
+      const pending = ctx.executeTool("bash", {"command": "sleep 0.1; printf nested"});
+      update({content: [{type: "text", text: id}]});
+      const nested = await pending;
+      if (nested?.isError !== false || nested.toolCall?.name !== "bash" ||
+          nested.result?.content?.[0]?.text !== "nested") {
+        throw new Error("Unexpected nested bash outcome: " + JSON.stringify(nested));
+      }
+      return {content: [{type: "text", text: id}], details: {}};
+    }
     update({content: [{type: "text", text: id}]});
     if (id === "seq") return {content: [{type: "text", text: existsSync("fast-called") ? "marker-leaked" : "seq-first"}], details: {}};
     await new Promise(resolve => setTimeout(resolve, args.delay));
@@ -712,10 +761,22 @@ export default pi => { %s pi.registerTool({
                            for e in events if e["type"] == "message_end"
                            and e["message"].get("role") == "toolResult"]
                 return execution, results
-            execution = [(event["type"], event["toolCallId"]) for event in events
-                         if event["type"] in ("tool_execution_start", "tool_execution_end")]
+            if scenario in ("trio-nested", "trio-async-nested"):
+                # Nested call ids are allocated independently by each host, so pair
+                # them with their tool name and parent instead of comparing the id.
+                execution = [(event["type"], event["toolCallId"] if not event.get("parentToolCallId")
+                              else event["toolName"], event.get("parentToolCallId"))
+                             for event in events
+                             if event["type"] in ("tool_execution_start", "tool_execution_end")]
+            else:
+                execution = [(event["type"], event["toolCallId"]) for event in events
+                             if event["type"] in ("tool_execution_start", "tool_execution_end")]
             results = [event["message"]["toolCallId"] for event in events
                        if event["type"] == "message_end" and event["message"].get("role") == "toolResult"]
+            if scenario in ("trio-nested", "trio-async-nested"):
+                parent = next(event["message"] for event in events if event["type"] == "message_end"
+                              and event["message"].get("role") == "toolResult" and event["message"].get("toolCallId") == "ext")
+                assert not parent["isError"] and parent["content"][0]["text"] == "ext", parent
             if scenario == "mcp-search-parallel":
                 tool_names = [[entry["function"]["name"] for entry in request["tools"]]
                               for request in requests]
@@ -783,11 +844,60 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     reference_path, candidate_path = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
     differences = []
+    # Concurrent siblings finish in whatever order their IO settles. Pi itself
+    # produces different end orders on repeated runs of the same scenario (six
+    # trio-deadline runs produced three distinct sequences, and trio-failure
+    # alternated between boom/mcp), so exact completion order is not reference
+    # behavior. Keep the preparation/start order and the transcript exact, and
+    # treat each contiguous run of completions as unordered. The probe's
+    # synchronous entry update and everything before it stays ordered; only the
+    # async updates that race a sibling are compared as a set.
+    racing_completion = {
+        "trio", "trio-failure", "trio-deadline", "trio-script",
+        "trio-reverse", "trio-two-extensions",
+    }
+    sync_probe = {
+        "trio": "ext", "trio-failure": "boom", "trio-deadline": "ext",
+        "trio-reverse": "ext", "trio-two-extensions": "two",
+    }
+
+    def normalize_execution(execution):
+        ordered = []
+        run = []
+        for event in execution:
+            if event[0] == "tool_execution_end":
+                run.append(event)
+                continue
+            if run:
+                ordered.extend(sorted(run, key=repr))
+                run = []
+            ordered.append(event)
+        if run:
+            ordered.extend(sorted(run, key=repr))
+        return ordered
+
+    def normalize(scenario, result):
+        if scenario not in racing_completion or not isinstance(result, tuple) or not result:
+            return result
+        if not isinstance(result[0], list):
+            return result
+        result = list(result)
+        result[0] = normalize_execution(result[0])
+        probe = sync_probe.get(scenario)
+        if probe is not None and len(result) > 2 and isinstance(result[2], list):
+            updates = result[2]
+            boundary = next((i for i, (call_id, _) in enumerate(updates) if call_id == probe), None)
+            if boundary is not None:
+                result[2] = updates[:boundary + 1] + sorted(updates[boundary + 1:], key=lambda update: update[0])
+        return tuple(result)
+
     scenarios = sys.argv[3:] or (
         "builtin", "mixed", "read", "mutations", "write-parallel",
         "mutations-symlink", "mutations-symlinked-dir", "mutations-nested",
         "mutations-cross", "mutations-errors", "mutations-dotdot", "extension",
         "trio", "trio-sequential", "trio-invalid", "trio-failure", "trio-deadline", "trio-script",
+        "trio-reverse", "trio-async-yield", "trio-nested", "trio-async-nested",
+        "trio-two-extensions",
         "sequential", "cross", "cross-sequential", "hook", "cross-hook", "lifecycle",
         "mcp", "mcp-disconnect", "mcp-disconnect-single", "mcp-timeout", "mcp-hooks",
         "mcp-result-hooks", "mcp-result-hooks-immediate", "mcp-peers",
@@ -812,7 +922,7 @@ if __name__ == "__main__":
         candidate = run(candidate_path, scenario)
         print(scenario, "Pi:", reference)
         print(scenario, "Rust:", candidate)
-        if reference != candidate:
+        if normalize(scenario, reference) != normalize(scenario, candidate):
             differences.append(scenario)
     if differences:
         sys.exit("Tool execution behavior differs")

@@ -689,7 +689,11 @@ fn session_expiry_recovers_concurrent_calls() {
     let cancel = Cancellation::default();
     let mut completed = Vec::new();
     while completed.len() < 2 {
-        match registry.next_server_batch_event(&mut batch, &cancel) {
+        match registry.next_server_batch_event(
+            &mut batch,
+            &cancel,
+            Duration::from_millis(5),
+        ) {
             Some(BatchEvent::Completed(index, result)) => {
                 completed.push((index, result.map_err(|error| error.to_string())));
             }

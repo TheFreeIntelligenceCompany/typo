@@ -780,6 +780,12 @@ pub fn read(
         )
         .into());
     }
+    if events.cancel.aborted() && (google || model["api"] == "mistral-conversations") {
+        // Official Pi surfaces these transports' abort diagnostics as an
+        // error event without first closing the text block.  Keep the partial
+        // text in the stream state so finish_message still preserves it.
+        return Err("The operation was aborted.".into());
+    }
     let result = if responses {
         stream.responses.finish(model)
     } else if google {

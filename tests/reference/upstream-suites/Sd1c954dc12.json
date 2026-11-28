@@ -1,0 +1,361 @@
+{
+  "suite": "packages/ai/test/abort.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "summary": {
+    "literal_cases": 41,
+    "verified": 41,
+    "blocked": 0,
+    "scope": "Direct SDK/stream abort behavior over deterministic loopback transports for every provider advertised by the pinned abort suite, including Codex WebSocket/SSE and Bedrock binary event streams. No live provider or paid credential is used."
+  },
+  "argv": [
+    "{python}",
+    "tests/reference/abort-suite-loopback.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--write-report"
+  ],
+  "command": "{python} tests/reference/abort-suite-loopback.py --upstream {upstream} --pi {pi} --rust {rust} --write-report",
+  "seconds": 46.583,
+  "notes": [
+    "All 41 literals across 20 groups are registered. The 19 advertised provider names include openai in both Chat Completions and Responses groups, and Bedrock adds the third abort-then-new-message case.",
+    "The upstream mid-stream body returns after the first post-abort event (`if (abortFired) return;`), so its explicit stopReason/content assertions and the continue follow-up are not executed. This adapter captures the SDK result separately and verifies an aborted stop reason, non-empty partial content, and matching post-abort frames.",
+    "Request audit per run: 20 initial mid-stream requests plus one Bedrock new-message follow-up; immediate aborts issue no request. No credential-gated case is skipped.",
+    "Codex is exercised over WebSocket with an SSE retry path, Bedrock through a binary application/vnd.amazon.eventstream fixture, and every other adapter through its native SSE or streaming frames. Only synthetic credentials and loopback endpoints are used.",
+    "Event traces, stop reasons, response IDs, and provider-specific abort diagnostics match between official Pi 1.0.0 and Rust for all 41 cases.",
+    "The generic title extractor in reconcile_upstream_cases.py finds 39 titles because its regex does not match the two it.skipIf(condition)(...) Codex literals at lines 325 and 330; this adapter extracts and verifies all 41."
+  ],
+  "cases": [
+    {
+      "line": 104,
+      "group": "AI Providers Abort Tests > Google Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 108,
+      "group": "AI Providers Abort Tests > Google Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 121,
+      "group": "AI Providers Abort Tests > OpenAI Completions Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 125,
+      "group": "AI Providers Abort Tests > OpenAI Completions Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 133,
+      "group": "AI Providers Abort Tests > OpenAI Responses Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 137,
+      "group": "AI Providers Abort Tests > OpenAI Responses Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 147,
+      "group": "AI Providers Abort Tests > Azure OpenAI Responses Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 151,
+      "group": "AI Providers Abort Tests > Azure OpenAI Responses Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 159,
+      "group": "AI Providers Abort Tests > Anthropic Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 163,
+      "group": "AI Providers Abort Tests > Anthropic Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 171,
+      "group": "AI Providers Abort Tests > Mistral Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 175,
+      "group": "AI Providers Abort Tests > Mistral Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 183,
+      "group": "AI Providers Abort Tests > Together AI Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 187,
+      "group": "AI Providers Abort Tests > Together AI Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 195,
+      "group": "AI Providers Abort Tests > Baseten Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 199,
+      "group": "AI Providers Abort Tests > Baseten Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 207,
+      "group": "AI Providers Abort Tests > MiniMax Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 211,
+      "group": "AI Providers Abort Tests > MiniMax Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 219,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo (API billing) Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 223,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo (API billing) Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 231,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo Token Plan (CN) Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 235,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo Token Plan (CN) Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 243,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo Token Plan (AMS) Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 247,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo Token Plan (AMS) Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 255,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo Token Plan (SGP) Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 259,
+      "group": "AI Providers Abort Tests > Xiaomi MiMo Token Plan (SGP) Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 267,
+      "group": "AI Providers Abort Tests > Qwen Token Plan Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 271,
+      "group": "AI Providers Abort Tests > Qwen Token Plan Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 279,
+      "group": "AI Providers Abort Tests > Qwen Token Plan Individual Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 283,
+      "group": "AI Providers Abort Tests > Qwen Token Plan Individual Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 291,
+      "group": "AI Providers Abort Tests > Qwen Token Plan (CN) Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 295,
+      "group": "AI Providers Abort Tests > Qwen Token Plan (CN) Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 303,
+      "group": "AI Providers Abort Tests > Kimi For Coding Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 307,
+      "group": "AI Providers Abort Tests > Kimi For Coding Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 315,
+      "group": "AI Providers Abort Tests > Vercel AI Gateway Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 319,
+      "group": "AI Providers Abort Tests > Vercel AI Gateway Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 325,
+      "group": "AI Providers Abort Tests > OpenAI Codex Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 330,
+      "group": "AI Providers Abort Tests > OpenAI Codex Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 339,
+      "group": "AI Providers Abort Tests > Amazon Bedrock Provider Abort",
+      "title": "should abort mid-stream",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 343,
+      "group": "AI Providers Abort Tests > Amazon Bedrock Provider Abort",
+      "title": "should handle immediate abort",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    },
+    {
+      "line": 347,
+      "group": "AI Providers Abort Tests > Amazon Bedrock Provider Abort",
+      "title": "should handle abort then new message",
+      "status": "verified",
+      "evidence": "tests/reference/abort-suite-loopback.py::main",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback fixture"
+    }
+  ]
+}

@@ -591,7 +591,14 @@ pub(crate) fn chat(
         &mut stream,
         events,
     );
-    finish_chat_reply(stream, &mut reply, model, connection.thinking, result, events.cancel.aborted());
+    finish_chat_reply(
+        stream,
+        &mut reply,
+        model,
+        connection.thinking,
+        result,
+        events.cancel.aborted(),
+    );
     Ok(reply)
 }
 
@@ -606,6 +613,13 @@ pub(crate) fn finish_chat_reply(
 ) {
     let discard_partial = stream.discards_partial_on_failure(descriptor);
     stream.finish_message(reply, descriptor);
+    // `start` is published as soon as response headers arrive, which can race
+    // with a pre-aborted signal.  Treat the presence of streamed content or
+    // response metadata as the reliable signal that a request actually ran.
+    let produced_output = !reply["content"].is_empty()
+        || !reply["responseId"].is_null()
+        || !reply["usage"].is_null()
+        || !reply["rawStopReason"].is_null();
     match result {
         Ok((_, reason)) => {
             reply["stopReason"] = match reason.as_str() {
@@ -617,17 +631,36 @@ pub(crate) fn finish_chat_reply(
             .into();
         }
         Err(error) => {
-            reply["stopReason"] = if aborted {
-                "aborted"
+            reply["stopReason"] = if aborted { "aborted" } else { "error" }.into();
+            reply["errorMessage"] = if aborted {
+                aborted_error_message(&descriptor["api"], produced_output).into()
             } else {
-                "error"
-            }
-            .into();
-            reply["errorMessage"] = error.to_string().into();
+                error.to_string().into()
+            };
         }
     }
     if discard_partial && matches!(reply["stopReason"].as_str(), Some("aborted" | "error")) {
         reply["content"] = Value::new_array();
     }
     reply["thinkingLevel"] = thinking.into();
+}
+
+/// Match the abort diagnostics official Pi exposes for each streaming transport.
+fn aborted_error_message(api: &Value, produced_output: bool) -> &'static str {
+    match api.as_str() {
+        // Codex reports the same message whether the request was rejected
+        // before connecting or the WebSocket/SSE stream was interrupted.
+        Some("openai-codex-responses") => "Request was aborted",
+        // Mistral's SDK produces the DOMException wording even for a
+        // pre-aborted signal.
+        Some("mistral-conversations") => "The operation was aborted.",
+        _ if !produced_output => "Request aborted",
+        Some("google-generative-ai" | "google-vertex" | "anthropic-messages") => {
+            "The operation was aborted."
+        }
+        Some("openai-responses" | "azure-openai-responses") => {
+            "OpenAI Responses stream ended before a terminal response event"
+        }
+        _ => "Request was aborted",
+    }
 }

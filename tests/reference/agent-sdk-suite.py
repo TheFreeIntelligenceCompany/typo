@@ -68,11 +68,15 @@ const log = process.env.PI_AGENT_SUITE_LOG;
 const results = [];
 for (const [title, body, template] of cases) {
     const started = Date.now();
-    const row = {title, template, passed: true};
+    const row = {title, template, passed: false};
     try {
-        await body();
+        if (body === null) {
+            row.skipped = true;
+        } else {
+            await body();
+            row.passed = true;
+        }
     } catch (error) {
-        row.passed = false;
         row.error = error && error.stack ? String(error.stack) : String(error);
     }
     row.milliseconds = Date.now() - started;

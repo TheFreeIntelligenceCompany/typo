@@ -94,10 +94,8 @@ const describe = (_name, callback) => {
 describe.skipIf = condition => (_name, callback) => runOrSkip(condition, callback);
 describe.skip = (_name, callback) => runOrSkip(true, callback);
 const it = (title, body) => {
-    const skipped = skipping;
     const enclosing = [...scopes].reverse();
-    cases.push([title, async () => {
-        if (skipped) return;
+    cases.push([title, skipping ? null : async () => {
         try { await body(); }
         finally {
             for (const scope of enclosing) for (const cleanup of [...scope].reverse()) await cleanup();
@@ -167,14 +165,17 @@ def main():
         rows, _ = sdk["execute"](binary, extension, 120)
         if [row["title"] for row in rows] != titles:
             raise SystemExit(f"{label} executed a different set or order of tests")
-        failed = [(row["title"], row.get("error")) for row in rows if not row["passed"]]
+        skipped = {row["title"] for row in rows if row.get("skipped")}
+        if skipped != expected_pending:
+            raise SystemExit(f"{label} skipped {skipped}, expected {expected_pending}")
+        failed = [(row["title"], row.get("error")) for row in rows if not row["passed"] and not row.get("skipped")]
         if args.suite == "validation" and label == "Pi":
             if (len(failed) != 1 or failed[0][0] != VALIDATION_LIMIT
                     or "is not a constructor" not in failed[0][1] or "validateToolArguments" not in failed[0][1]):
                 raise SystemExit(f"Recheck the pinned standalone validator discrepancy: {failed}")
         elif failed:
             raise SystemExit(f"{label} assertion failures: {failed}")
-        print(f"{label}: {len(rows) - len(failed)}/{len(titles)} passed", flush=True)
+        print(f"{label}: {sum(row['passed'] for row in rows)} passed, {len(failed)} failed, {len(skipped)} skipped", flush=True)
 
     argv = ["{python}", "tests/reference/models-runtime-parity.py", "--upstream", "{upstream}",
             "--pi", "{pi}", "--rust", "{rust}"]

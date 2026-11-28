@@ -1736,12 +1736,6 @@ packages/coding-agent/test/suite/regressions/2860-replaced-session-context.test.
 packages/coding-agent/test/suite/regressions/2860-replaced-session-context.test.ts:243 :: supports withSession for switchSession
 packages/coding-agent/test/suite/regressions/3217-scoped-model-order.test.ts:34 :: propagates reordered scoped models back to the session state
 packages/coding-agent/test/suite/regressions/3217-scoped-model-order.test.ts:65 :: preserves scoped model order in the /model scoped tab
-packages/coding-agent/test/suite/regressions/3302-find-path-glob.test.ts:50 :: basename pattern still matches (regression-safe)
-packages/coding-agent/test/suite/regressions/3302-find-path-glob.test.ts:55 :: directory-prefixed pattern with ** tail matches subtree
-packages/coding-agent/test/suite/regressions/3302-find-path-glob.test.ts:62 :: leading ** wildcard with path segments matches
-packages/coding-agent/test/suite/regressions/3302-find-path-glob.test.ts:68 :: src/**/*.spec.ts matches nested spec file
-packages/coding-agent/test/suite/regressions/3303-find-nested-gitignore.test.ts:52 :: applies a/.gitignore only inside a/ and leaves b/ untouched
-packages/coding-agent/test/suite/regressions/3303-find-nested-gitignore.test.ts:75 :: scopes each .gitignore to its own subtree
 packages/coding-agent/test/suite/regressions/3317-network-connection-lost-retry.test.ts:14 :: retries transient "Network connection lost." failures
 packages/coding-agent/test/suite/regressions/3592-no-builtin-tools-keeps-extension-tools.test.ts:73 :: keeps extension tools active when built-in defaults are disabled
 packages/coding-agent/test/suite/regressions/3592-no-builtin-tools-keeps-extension-tools.test.ts:89 :: still disables all tools when noTools is all

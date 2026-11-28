@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1091 normalized keys
+- Rust tests indexed: 1105 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -2055,21 +2055,21 @@ Cases in `packages/coding-agent/test/suite/regressions/3217-scoped-model-order.t
 - L34 `propagates reordered scoped models back to the session state` → **UNVERIFIED** —
 - L65 `preserves scoped model order in the /model scoped tab` → **UNVERIFIED** —
 
-| `suite/regressions/3302-find-path-glob.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `suite/regressions/3302-find-path-glob.test.ts` | 4 | DIFF | 4/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/suite/regressions/3302-find-path-glob.test.ts`:
 
-- L50 `basename pattern still matches (regression-safe)` → **UNVERIFIED** —
-- L55 `directory-prefixed pattern with ** tail matches subtree` → **UNVERIFIED** —
-- L62 `leading ** wildcard with path segments matches` → **UNVERIFIED** —
-- L68 `src/**/*.spec.ts matches nested spec file` → **UNVERIFIED** —
+- L50 `basename pattern still matches (regression-safe)` → **REVIEWED** tests/reference/filesystem-tools.py::find-3302-basename
+- L55 `directory-prefixed pattern with ** tail matches subtree` → **REVIEWED** tests/reference/filesystem-tools.py::find-3302-subtree
+- L62 `leading ** wildcard with path segments matches` → **REVIEWED** tests/reference/filesystem-tools.py::find-3302-leading
+- L68 `src/**/*.spec.ts matches nested spec file` → **REVIEWED** tests/reference/filesystem-tools.py::find-3302-spec
 
-| `suite/regressions/3303-find-nested-gitignore.test.ts` | 2 | RUST | 0/0/0/0/2 |
+| `suite/regressions/3303-find-nested-gitignore.test.ts` | 2 | DIFF | 2/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/suite/regressions/3303-find-nested-gitignore.test.ts`:
 
-- L52 `applies a/.gitignore only inside a/ and leaves b/ untouched` → **UNVERIFIED** —
-- L75 `scopes each .gitignore to its own subtree` → **UNVERIFIED** —
+- L52 `applies a/.gitignore only inside a/ and leaves b/ untouched` → **REVIEWED** tests/reference/filesystem-tools.py::find-3303-flat
+- L75 `scopes each .gitignore to its own subtree` → **REVIEWED** tests/reference/filesystem-tools.py::find-3303-deep
 
 | `suite/regressions/3317-network-connection-lost-retry.test.ts` | 1 | UNRESOLVED | 0/0/0/0/1 |
 
@@ -5380,10 +5380,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1159
+- REVIEWED: 1165
 - RUST: 1
 - DIFF: 235
 - TS-ONLY: 37
-- UNVERIFIED: 3612
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3885 entries)
+- UNVERIFIED: 3606
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3879 entries)
 

@@ -11,11 +11,15 @@ const CLI_IDENTITY: [(&str, &str); 2] = [("AI_AGENT", "pi"), ("PI_CODING_AGENT",
 static OFFLINE: OnceLock<bool> = OnceLock::new();
 static PROXY: OnceLock<String> = OnceLock::new();
 
-pub(crate) fn model_network_enabled() -> bool {
-    !OFFLINE
+pub(crate) fn offline_enabled() -> bool {
+    OFFLINE
         .get()
         .copied()
         .unwrap_or_else(|| crate::resources::offline(false))
+}
+
+pub(crate) fn model_network_enabled() -> bool {
+    !offline_enabled()
 }
 
 pub(crate) fn configure(args: &[String]) {
@@ -64,7 +68,9 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     }
     // curl only reads lowercase http_proxy. Native provider traffic follows
     // the same proxy precedence as the reference HTTP dispatcher.
-    if program == "curl"
+    if std::path::Path::new(program)
+        .file_name()
+        .is_some_and(|name| name == "curl" || name == "curl.exe")
         && env::var_os("http_proxy").is_none()
         && let Some(http) = var("HTTP_PROXY")
     {

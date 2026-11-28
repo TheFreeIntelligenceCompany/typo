@@ -1,7 +1,5 @@
 //! Optional read-only filesystem tools.
 use crate::{Error, provider::Cancellation};
-use ::ignore::WalkBuilder;
-use globset::GlobBuilder;
 use json::{JsonValue as Value, object};
 use std::{
     collections::HashMap,
@@ -14,23 +12,6 @@ use std::{
 };
 
 const MAX_BYTES: usize = 50 * 1024;
-fn executable(names: &[&str]) -> Option<PathBuf> {
-    let filename = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    if let Ok(agent) = crate::resources::agent_dir() {
-        let local = agent.join("bin").join(filename(names[0]));
-        if local.is_file() {
-            return Some(local);
-        }
-    }
-    let search_path = std::env::var_os("PATH")?;
-    names.iter().find_map(|name| {
-        let name = filename(name);
-        std::env::split_paths(&search_path)
-            .map(|dir| dir.join(&name))
-            .find(|path| path.is_file())
-    })
-}
-
 fn wait_for_search(child: &Mutex<std::process::Child>) -> std::io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.lock().unwrap().try_wait()? {
@@ -186,91 +167,6 @@ fn trailing_dir(relative: &Path, is_dir: bool) -> String {
     name
 }
 
-fn builtin_find(
-    dir: &Path,
-    glob: &str,
-    limit: f64,
-    cancel: &Cancellation,
-) -> Result<Vec<String>, Error> {
-    let max = limit.to_string().parse::<usize>().map_err(|_| {
-        let reason = if limit < 0.0 {
-            "a value is required for '--max-results <count>' but none was supplied".to_owned()
-        } else {
-            let kind = if limit.fract() != 0.0 {
-                "invalid digit found in string"
-            } else {
-                "number too large to fit in target type"
-            };
-            format!("invalid value '{limit}' for '--max-results <count>': {kind}")
-        };
-        format!("error: {reason}\n\nFor more information, try '--help'.")
-    })?;
-    if !dir.is_dir() {
-        return Err(format!(
-            "[fd error]: Search path {dir:?} is not a directory.\n[fd error]: No valid search paths given."
-        )
-        .into());
-    }
-    let pattern = find_pattern(if glob.is_empty() { "**" } else { glob });
-    let matcher = GlobBuilder::new(&pattern)
-        .literal_separator(true)
-        .case_insensitive(!pattern.chars().any(char::is_uppercase))
-        .build()
-        .map_err(|error| format!("[fd error]: {error}"))?
-        .compile_matcher();
-
-    let mut walker = WalkBuilder::new(dir);
-    walker
-        .hidden(false)
-        .require_git(in_git_repo(dir))
-        .add_custom_ignore_filename(".fdignore")
-        .sort_by_file_path(Path::cmp);
-    let config = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| crate::path_input::home_dir().map(|home| home.join(".config")))
-    };
-    if let Some(file) = config
-        .map(|dir| dir.join("fd/ignore"))
-        .filter(|file| file.is_file())
-    {
-        walker.add_ignore(file);
-    }
-
-    let mut result = Vec::new();
-    for entry in walker.build() {
-        if cancel.aborted() {
-            return Err("Operation aborted".into());
-        }
-        let Ok(entry) = entry else { continue };
-        if entry.depth() == 0 {
-            continue;
-        }
-        let file = entry.path();
-        let candidate = if glob.contains('/') {
-            file
-        } else {
-            Path::new(entry.file_name())
-        };
-        if matcher.is_match(candidate) {
-            let relative = file.strip_prefix(dir)?;
-            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-            let name = trailing_dir(relative, is_dir);
-            result.push(if is_dir {
-                name
-            } else {
-                name.trim_end().to_owned()
-            });
-            if max > 0 && result.len() == max {
-                break;
-            }
-        }
-    }
-    Ok(result)
-}
-
 fn fd_find(
     executable: &Path,
     dir: &Path,
@@ -349,11 +245,12 @@ pub fn find(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
         .ok_or("Expected string field pattern")?;
     let limit = args["limit"].as_f64().unwrap_or(1000.0);
     let limit = if limit == 0.0 { 0.0 } else { limit };
-    let lines = if let Some(fd) = executable(&["fd", "fdfind"]) {
-        fd_find(&fd, &dir, glob, limit, cancel)?
-    } else {
-        builtin_find(&dir, glob, limit, cancel)?
-    };
+    let fd = crate::tools_manager::ensure(crate::tools_manager::Tool::Fd, |_| {});
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    let fd = fd.ok_or("fd is not available and could not be downloaded")?;
+    let lines = fd_find(&fd, &dir, glob, limit, cancel)?;
     if lines.is_empty() {
         return Ok(text_result("No files found matching pattern"));
     }
@@ -374,6 +271,11 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
+    let rg = crate::tools_manager::ensure(crate::tools_manager::Tool::Rg, |_| {})
+        .ok_or("ripgrep (rg) is not available and could not be downloaded")?;
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
     let path = resolve_search_path(cwd, args)?;
     let is_directory = fs::metadata(&path)
         .map_err(|_| format!("Path not found: {}", path.display()))?
@@ -383,7 +285,7 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
         .ok_or("Expected string field pattern")?;
     let limit = args["limit"].as_f64().unwrap_or(100.0).max(1.0);
     let context = args["context"].as_f64().unwrap_or(0.0).max(0.0);
-    let mut cmd = crate::process_env::command(executable(&["rg"]).unwrap_or_else(|| "rg".into()));
+    let mut cmd = crate::process_env::command(rg);
     cmd.args(["--json", "--line-number", "--color=never", "--hidden"]);
     if args["ignoreCase"] == true {
         cmd.arg("--ignore-case");
@@ -534,51 +436,6 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn builtin_find_supports_fd_globs_and_nested_git_ignore_boundaries() {
-        let dir = std::env::temp_dir().join(format!("pi-find-walk-{}", std::process::id()));
-        fs::create_dir_all(dir.join(".git")).unwrap();
-        fs::create_dir_all(dir.join("sub/.git")).unwrap();
-        for (file, content) in [
-            (".gitignore", "ignored.txt\n"),
-            ("sub/.fdignore", "local.txt\n"),
-            ("alpha.txt", ""),
-            ("ignored.txt", ""),
-            ("sub/ignored.txt", ""),
-            ("sub/local.txt", ""),
-            ("sub/match.txt", ""),
-        ] {
-            fs::write(dir.join(file), content).unwrap();
-        }
-        let cancel = Cancellation::default();
-        let alternates = builtin_find(&dir, "{alpha,beta}.txt", 1000.0, &cancel);
-        let scoped = builtin_find(&dir, "sub/*.txt", 1000.0, &cancel);
-        let too_small = builtin_find(&dir, "*.txt", 1.5, &cancel);
-        let empty_pattern = builtin_find(&dir, "", 1000.0, &cancel).unwrap();
-        let all = builtin_find(&dir, "**", 1000.0, &cancel).unwrap();
-        for path in [dir.join("alpha.txt"), dir.join("absent")] {
-            assert_eq!(
-                builtin_find(&path, "[", 1000.0, &cancel)
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "[fd error]: Search path {path:?} is not a directory.\n[fd error]: No valid search paths given."
-                )
-            );
-        }
-        fs::remove_dir_all(dir).unwrap();
-        assert_eq!(alternates.unwrap(), ["alpha.txt"]);
-        assert_eq!(scoped.unwrap(), ["sub/ignored.txt", "sub/match.txt"]);
-        assert!(!empty_pattern.is_empty());
-        assert_eq!(empty_pattern, all);
-        assert!(
-            too_small
-                .unwrap_err()
-                .to_string()
-                .contains("invalid digit found in string")
-        );
-    }
 
     #[cfg(unix)]
     #[test]

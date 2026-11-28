@@ -96,6 +96,24 @@ def setup(root: pathlib.Path, name: str):
         locked = root / "locked"
         locked.mkdir(exist_ok=True)
         locked.chmod(0o000)
+    elif name.startswith("find-3302-"):
+        for file in ("some/parent/child/file.ext", "some/parent/child/test.spec.ts", "src/foo/bar/example.spec.ts"):
+            w(file, "")
+    elif name.startswith("find-3303-"):
+        w("a/.gitignore", "ignored.txt\n")
+        for file in ("a/ignored.txt", "a/kept.txt", "b/ignored.txt", "b/kept.txt", "root.txt"):
+            w(file, "")
+        if name == "find-3303-deep":
+            w("a/deep/.gitignore", "secret.txt\n")
+            for file in ("a/deep/ignored.txt", "a/deep/secret.txt", "a/deep/kept.txt"):
+                w(file, "")
+    elif name == "find-nested-repo":
+        (root / ".git").mkdir()
+        (root / "sub/.git").mkdir(parents=True)
+        w(".gitignore", "ignored.txt\n")
+        w("sub/.fdignore", "local.txt\n")
+        for file in ("alpha.txt", "ignored.txt", "sub/ignored.txt", "sub/local.txt", "sub/match.txt"):
+            w(file, "")
     elif name.startswith("find-"):
         w("visible.txt", "visible")
         w(".secret/hidden.txt", "hidden")
@@ -175,6 +193,7 @@ CALLS = {
     "ls-limit": [("ls", {"path": "many", "limit": 5})],
     "ls-symlink-dir": [("ls", {"path": "dirlink"})],
     "ls-unreadable": [("ls", {"path": "locked"})],
+    "find-nested-repo": [("find", {"pattern": "sub/*.txt"}), ("find", {"pattern": "{alpha,beta}.txt"})],
     "find-basic": [("find", {"pattern": "**/*.txt", "path": "."})],
     "find-hidden": [("find", {"pattern": "**/*.txt", "path": ".secret"})],
     "find-subpattern": [("find", {"pattern": "sub/*.txt"})],
@@ -197,6 +216,22 @@ CALLS = {
         ("edit", {"path": "target.txt", "edits": [{"oldText": "beta", "newText": "BETA"}]}),
     ],
 }
+
+# Pi's #3302 and #3303 suites compare sets of paths; fd visits files in parallel.
+CHILD = "some/parent/child/"
+SPECS = [CHILD + "test.spec.ts", "src/foo/bar/example.spec.ts"]
+SUBTREE = [CHILD + "file.ext", CHILD + "test.spec.ts"]
+SIBLINGS = ["a/kept.txt", "b/ignored.txt", "b/kept.txt", "root.txt"]
+FIND_REGRESSIONS = {
+    "find-3302-basename": ("*.spec.ts", SPECS),
+    "find-3302-subtree": ("some/parent/child/**", SUBTREE),
+    "find-3302-leading": ("**/parent/child/*", SUBTREE),
+    "find-3302-spec": ("src/**/*.spec.ts", ["src/foo/bar/example.spec.ts"]),
+    "find-3303-flat": ("**/*.txt", SIBLINGS),
+    "find-3303-deep": ("**/*.txt", ["a/deep/kept.txt", *SIBLINGS]),
+}
+for scenario, (pattern, _) in FIND_REGRESSIONS.items():
+    CALLS[scenario] = [("find", {"pattern": pattern})]
 
 SCENARIOS = list(CALLS)
 
@@ -314,6 +349,13 @@ def run(binary, name):
                     content.append(f"<{block.get('type')}:{block.get('mimeType')}:{len(block.get('data') or '')}>")
             details = message.get("details")
             results.append((message.get("toolCallId"), message.get("isError"), content, details))
+        if name in FIND_REGRESSIONS:
+            assert len(results) == 1, (name, results, process.stderr)
+            tool_id, failed, content, details = results[0]
+            assert not failed and len(content) == 1, results
+            files = sorted(content[0].splitlines())
+            assert files == sorted(FIND_REGRESSIONS[name][1]), (name, files)
+            results = [(tool_id, failed, files, details)]
         physical = str(root.resolve())
         text = json.dumps({"results": results, "added": added, "changed": changed}, sort_keys=True, default=str)
         text = text.replace(physical, "<root>").replace(str(root), "<root>")

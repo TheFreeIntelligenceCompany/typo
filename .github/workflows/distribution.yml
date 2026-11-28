@@ -68,10 +68,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ripgrep
+          sudo apt-get install -y fd-find ripgrep
       - name: Install fixture prerequisites (macOS)
         if: runner.os == 'macOS'
-        run: brew install ripgrep
+        run: brew install fd ripgrep
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

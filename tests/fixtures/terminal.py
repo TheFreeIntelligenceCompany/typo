@@ -73,7 +73,7 @@ module.exports = pi => {
         'import fs from "node:fs"; export default () => { fs.writeFileSync("trusted-loaded","yes"); };')
     master, slave = pty.openpty()
     env = dict(os.environ, PI_CODING_AGENT_DIR=temp, OPENROUTER_API_KEY="dummy",
-               WAYLAND_DISPLAY="clipboard-fixture", PATH=temp + os.pathsep + os.environ["PATH"])
+               PI_OFFLINE="1", WAYLAND_DISPLAY="clipboard-fixture", PATH=temp + os.pathsep + os.environ["PATH"])
     proc = subprocess.Popen([sys.argv[1], "--no-session", "-e", str(extension), "first question"], env=env,
                             cwd=temp, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)

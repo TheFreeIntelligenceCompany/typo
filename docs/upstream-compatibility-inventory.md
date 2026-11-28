@@ -564,8 +564,8 @@ Known-failing (stronger than unresolved): `preprompt-compaction-followup.py` cur
 | `suite/regressions/2835-tools-allowlist-filters-extension-tools.test.ts` | 2 | RUST | [tests/terminal.rs::concurrent_extension_tools_render_updates_in_fullscreen](../tests/terminal.rs) |
 | `suite/regressions/2860-replaced-session-context.test.ts` | 3 | RUST | [tests/rpc.rs::exporting_active_rpc_session_includes_live_agent_context](../tests/rpc.rs) |
 | `suite/regressions/3217-scoped-model-order.test.ts` | 2 | RUST | [tests/rpc.rs::startup_and_custom_model_fallback_follow_configuration_order](../tests/rpc.rs) |
-| `suite/regressions/3302-find-path-glob.test.ts` | 4 | PARTIAL | [tests/terminal.rs::native_path_attachments_and_command_arguments_complete_without_extensions](../tests/terminal.rs) |
-| `suite/regressions/3303-find-nested-gitignore.test.ts` | 2 | RUST | [src/search.rs::builtin_find_supports_fd_globs_and_nested_git_ignore_boundaries](../src/search.rs) |
+| `suite/regressions/3302-find-path-glob.test.ts` | 4 | DIFF | [filesystem glob and ignore comparisons](../tests/reference/filesystem-tools.py) |
+| `suite/regressions/3303-find-nested-gitignore.test.ts` | 2 | DIFF | [filesystem glob and ignore comparisons](../tests/reference/filesystem-tools.py) |
 | `suite/regressions/3317-network-connection-lost-retry.test.ts` | 1 | UNRESOLVED | [tests/rpc.rs::toggling_auto_retry_during_streaming_persists_for_the_next_process](../tests/rpc.rs) |
 | `suite/regressions/3592-no-builtin-tools-keeps-extension-tools.test.ts` | 3 | RUST | [tests/arguments.rs::parses_no_builtin_tools_with_explicit_tools_flags_80](../tests/arguments.rs) |
 | `suite/regressions/3616-settings-inmemory-reload.test.ts` | 3 | PARTIAL | [tests/rpc.rs::trusted_project_settings_win_command_name_collisions](../tests/rpc.rs) |

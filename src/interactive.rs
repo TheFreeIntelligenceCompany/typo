@@ -1217,6 +1217,10 @@ pub fn run(
     }
     #[cfg(not(any(unix, windows)))]
     show_history(&agent);
+    // Upstream mounts the TUI, then fetches fd and rg in parallel before the
+    // editor accepts input. Without this, search silently depends on the
+    // user's PATH even though Pi provisions its own copies.
+    crate::tools_manager::ensure_interactive();
     let mut sink = Events::terminal(fullscreen, agent.settings.hide_thinking);
     // SIGTERM/SIGHUP: upstream disposes the session (session_shutdown) before
     // restoring the terminal and exits 0. Keep the handle alive until the

@@ -339,6 +339,7 @@ mod thinking;
 mod tool_arguments;
 mod tool_history;
 mod tools;
+mod tools_manager;
 mod upload;
 mod usage;
 mod user_bash;

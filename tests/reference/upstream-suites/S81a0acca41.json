@@ -1,0 +1,41 @@
+{
+  "suite": "packages/coding-agent/test/suite/regressions/3302-find-path-glob.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/filesystem-tools.py",
+    "{pi}",
+    "{rust}",
+    "find-3302-basename",
+    "find-3302-subtree",
+    "find-3302-leading",
+    "find-3302-spec"
+  ],
+  "cases": [
+    {
+      "line": 50,
+      "title": "basename pattern still matches (regression-safe)",
+      "status": "verified",
+      "evidence": "tests/reference/filesystem-tools.py::find-3302-basename"
+    },
+    {
+      "line": 55,
+      "title": "directory-prefixed pattern with ** tail matches subtree",
+      "status": "verified",
+      "evidence": "tests/reference/filesystem-tools.py::find-3302-subtree"
+    },
+    {
+      "line": 62,
+      "title": "leading ** wildcard with path segments matches",
+      "status": "verified",
+      "evidence": "tests/reference/filesystem-tools.py::find-3302-leading"
+    },
+    {
+      "line": 68,
+      "title": "src/**/*.spec.ts matches nested spec file",
+      "status": "verified",
+      "evidence": "tests/reference/filesystem-tools.py::find-3302-spec"
+    }
+  ],
+  "generated_cases": []
+}

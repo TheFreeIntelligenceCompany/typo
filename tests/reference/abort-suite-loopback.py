@@ -41,6 +41,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from reconcile_upstream_cases import extract_titles
+
 HERE = Path(__file__).resolve().parent
 REPORT = HERE / "upstream-suites/Sd1c954dc12.json"
 PIN = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
@@ -967,7 +969,7 @@ def compare_traces(pi: list[dict], rust: list[dict]) -> list[str]:
     return failures
 
 
-def build_report(cases: list[dict], rows: list[dict]) -> dict:
+def build_report(cases: list[dict], rows: list[dict], source: str) -> dict:
     by_key = {(row["line"], row["title"]): row for row in rows}
     report_cases = []
     for case in cases:
@@ -987,6 +989,9 @@ def build_report(cases: list[dict], rows: list[dict]) -> dict:
                 ),
             }
         )
+    ledger = set(extract_titles(source))
+    generated_cases = [case for case in report_cases if (case["title"], case["line"]) not in ledger]
+    report_cases = [case for case in report_cases if (case["title"], case["line"]) in ledger]
     verified = sum(1 for case in report_cases if case["status"] == "verified")
     blocked = len(report_cases) - verified
     return {
@@ -996,6 +1001,7 @@ def build_report(cases: list[dict], rows: list[dict]) -> dict:
             "literal_cases": len(report_cases),
             "verified": verified,
             "blocked": blocked,
+            "registered_cases": len(cases),
             "scope": (
                 "Direct SDK/stream abort behavior over deterministic loopback transports for every "
                 "provider advertised by the pinned abort suite, including Codex WebSocket/SSE and "
@@ -1051,6 +1057,7 @@ def build_report(cases: list[dict], rows: list[dict]) -> dict:
             ),
         ],
         "cases": report_cases,
+        "generated_cases": generated_cases,
     }
 
 
@@ -1150,10 +1157,10 @@ def main():
                         for provider, by_kind in sorted(request_counts(request_runs.get(label, [])).items()):
                             print(f"  {provider}: {dict(by_kind)}")
                 return 1
-            report = build_report(cases, runs["pi"])
+            report = build_report(cases, runs["pi"], source)
             print(
                 f"verified {report['summary']['verified']}/{report['summary']['literal_cases']} "
-                f"literal abort cases on Pi 1.0.0 and Rust"
+                f"ledger cases and {len(report['generated_cases'])} conditional cases on Pi 1.0.0 and Rust"
             )
             if args.write_report:
                 REPORT.write_text(json.dumps(report, indent=2) + "\n")

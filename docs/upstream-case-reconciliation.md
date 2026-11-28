@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1457 normalized keys
+- Rust tests indexed: 1472 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3656,7 +3656,50 @@ Cases in `packages/agent/test/proxy.test.ts`:
 
 | Upstream file | Cases | File verdict | Reviewed / Rust name / differential lead / TS-only lead / no lead |
 | --- | ---: | --- | --- |
-| `abort.test.ts` | 39 | PARTIAL | 0/0/0/0/39 |
+| `abort.test.ts` | 39 | PARTIAL | 39/0/0/0/0 |
+
+Cases in `packages/ai/test/abort.test.ts`:
+
+- L104 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L108 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L121 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L125 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L133 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L137 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L147 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L151 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L159 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L163 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L171 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L175 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L183 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L187 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L195 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L199 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L207 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L211 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L219 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L223 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L231 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L235 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L243 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L247 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L255 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L259 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L267 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L271 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L279 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L283 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L291 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L295 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L303 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L307 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L315 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L319 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L339 `should abort mid-stream` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L343 `should handle immediate abort` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+- L347 `should handle abort then new message` → **REVIEWED** tests/reference/abort-suite-loopback.py::main
+
 | `anthropic-adaptive-thinking-models.test.ts` | 1 | RUST | 1/0/0/0/0 |
 
 Cases in `packages/ai/test/anthropic-adaptive-thinking-models.test.ts`:
@@ -6740,10 +6783,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2572
+- REVIEWED: 2611
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2242
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2472 entries)
+- UNVERIFIED: 2203
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2433 entries)
 

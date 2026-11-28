@@ -1457,45 +1457,6 @@ packages/agent/test/e2e.test.ts:352 :: continues and processes tool results
 packages/agent/test/proxy.test.ts:33 :: preserves tool-call metadata received only on toolcall_end
 packages/agent/test/proxy.test.ts:78 :: processes terminal metadata when the event is not newline-terminated
 packages/agent/test/proxy.test.ts:99 :: emits an error instead of hanging when the stream ends without a terminal event
-packages/ai/test/abort.test.ts:104 :: should abort mid-stream
-packages/ai/test/abort.test.ts:108 :: should handle immediate abort
-packages/ai/test/abort.test.ts:121 :: should abort mid-stream
-packages/ai/test/abort.test.ts:125 :: should handle immediate abort
-packages/ai/test/abort.test.ts:133 :: should abort mid-stream
-packages/ai/test/abort.test.ts:137 :: should handle immediate abort
-packages/ai/test/abort.test.ts:147 :: should abort mid-stream
-packages/ai/test/abort.test.ts:151 :: should handle immediate abort
-packages/ai/test/abort.test.ts:159 :: should abort mid-stream
-packages/ai/test/abort.test.ts:163 :: should handle immediate abort
-packages/ai/test/abort.test.ts:171 :: should abort mid-stream
-packages/ai/test/abort.test.ts:175 :: should handle immediate abort
-packages/ai/test/abort.test.ts:183 :: should abort mid-stream
-packages/ai/test/abort.test.ts:187 :: should handle immediate abort
-packages/ai/test/abort.test.ts:195 :: should abort mid-stream
-packages/ai/test/abort.test.ts:199 :: should handle immediate abort
-packages/ai/test/abort.test.ts:207 :: should abort mid-stream
-packages/ai/test/abort.test.ts:211 :: should handle immediate abort
-packages/ai/test/abort.test.ts:219 :: should abort mid-stream
-packages/ai/test/abort.test.ts:223 :: should handle immediate abort
-packages/ai/test/abort.test.ts:231 :: should abort mid-stream
-packages/ai/test/abort.test.ts:235 :: should handle immediate abort
-packages/ai/test/abort.test.ts:243 :: should abort mid-stream
-packages/ai/test/abort.test.ts:247 :: should handle immediate abort
-packages/ai/test/abort.test.ts:255 :: should abort mid-stream
-packages/ai/test/abort.test.ts:259 :: should handle immediate abort
-packages/ai/test/abort.test.ts:267 :: should abort mid-stream
-packages/ai/test/abort.test.ts:271 :: should handle immediate abort
-packages/ai/test/abort.test.ts:279 :: should abort mid-stream
-packages/ai/test/abort.test.ts:283 :: should handle immediate abort
-packages/ai/test/abort.test.ts:291 :: should abort mid-stream
-packages/ai/test/abort.test.ts:295 :: should handle immediate abort
-packages/ai/test/abort.test.ts:303 :: should abort mid-stream
-packages/ai/test/abort.test.ts:307 :: should handle immediate abort
-packages/ai/test/abort.test.ts:315 :: should abort mid-stream
-packages/ai/test/abort.test.ts:319 :: should handle immediate abort
-packages/ai/test/abort.test.ts:339 :: should abort mid-stream
-packages/ai/test/abort.test.ts:343 :: should handle immediate abort
-packages/ai/test/abort.test.ts:347 :: should handle abort then new message
 packages/ai/test/anthropic-auth-token.test.ts:93 :: resolves ANTHROPIC_AUTH_TOKEN as a bearer Authorization header
 packages/ai/test/anthropic-auth-token.test.ts:114 :: preserves ANTHROPIC_OAUTH_TOKEN as OAuth-shaped API auth
 packages/ai/test/anthropic-auth-token.test.ts:134 :: uses Authorization headers without OAuth-mode request shaping

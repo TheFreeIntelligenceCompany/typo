@@ -224,7 +224,7 @@ python3 scripts/package_distribution.py \
 Both builds share `../.cargo-target`, so the scratch build replaces
 `debug/pi-port`; rebuild the worktree binary afterwards before running the
 harness. The manifest must match the host target and be newer than the running
-version. Otherwise the leg is skipped and the reason is recorded in `notes`.
+version. Supplying an invalid manifest fails the verification run.
 
 The official leg reports 33 cases: 31 passed and 2 blocked TUI cases, matching
 the pre-existing reconciliation. The official executable is recorded as

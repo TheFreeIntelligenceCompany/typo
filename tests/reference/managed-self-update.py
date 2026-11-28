@@ -17,8 +17,8 @@ Usage:
 With `--distribution-manifest PATH` the runner also installs a genuine archive
 written by `scripts/package_distribution.py` (manifest plus the archive next to
 it) over the real `--rust` executable. The package must be built for this host
-and carry a version newer than `--rust`; otherwise the leg is skipped and
-recorded in `notes`. Build one from a scratch snapshot with a bumped crate
+and carry a version newer than `--rust`. An invalid supplied manifest fails
+the run. Build one from a scratch snapshot with a bumped crate
 version without touching the checked-in `Cargo.toml`.
 """
 from __future__ import annotations
@@ -283,26 +283,26 @@ def distribution_case(work: Path, rust: Path, server: Server, served: Path, targ
     required = [key for key in ("version", "target", "archive", "sha256", "binary", "files")
                 if key not in manifest]
     if required:
-        return None, (f"Distribution leg skipped: {manifest_path.name} lacks {required}; "
+        raise ValueError(f"Invalid distribution manifest: {manifest_path.name} lacks {required}; "
                       "pass the per-target manifest written by package_distribution.py.")
     version = str(manifest["version"])
     local, remote = version_tuple(rust_version), version_tuple(version)
     if manifest.get("target") != target:
-        return None, (f"Distribution leg skipped: {manifest_path.name} is built for "
+        raise ValueError(f"Invalid distribution manifest: {manifest_path.name} is built for "
                       f"{manifest.get('target')}, this host is {target}.")
     if local is None or remote is None or remote <= local:
-        return None, (f"Distribution leg skipped: {manifest_path.name} version {version} "
+        raise ValueError(f"Invalid distribution manifest: {manifest_path.name} version {version} "
                       f"is not newer than the running {rust_version}.")
     archive_path = manifest_path.parent / str(manifest["archive"])
     if not archive_path.is_file():
-        return None, f"Distribution leg skipped: archive {archive_path.name} is missing."
+        raise ValueError(f"Distribution archive {archive_path.name} is missing.")
     archive = archive_path.read_bytes()
     if hashlib.sha256(archive).hexdigest() != manifest["sha256"]:
-        return None, (f"Distribution leg skipped: archive {archive_path.name} does not "
+        raise ValueError(f"Invalid distribution manifest: archive {archive_path.name} does not "
                       "match the manifest sha256.")
     files = {row["path"]: row for row in manifest.get("files", [])}
     if not files:
-        return None, f"Distribution leg skipped: {manifest_path.name} records no file hashes."
+        raise ValueError(f"{manifest_path.name} records no file hashes.")
 
     # Serve the archive and manifest exactly as the packager wrote them. The
     # GitHub latest-release response is a v-tag; once it is consumed the
@@ -405,7 +405,7 @@ def distribution_case(work: Path, rust: Path, server: Server, served: Path, targ
         "secondLaunch": second,
         "secondRequests": second_requests,
     }
-    return case, None
+    return case
 
 
 def main() -> int:
@@ -821,12 +821,8 @@ def main() -> int:
             # 13. A genuine package_distribution.py archive, when supplied.
             if args.distribution_manifest:
                 manifest_path = args.distribution_manifest.resolve()
-                case, skip = distribution_case(work, rust, server, served, target,
-                                               rust_version, manifest_path)
-                if case is not None:
-                    report["rustCases"].append(case)
-                else:
-                    report["notes"].append(skip)
+                report["rustCases"].append(distribution_case(
+                    work, rust, server, served, target, rust_version, manifest_path))
             else:
                 report["notes"].append(
                     "Distribution leg skipped (--distribution-manifest not supplied).")

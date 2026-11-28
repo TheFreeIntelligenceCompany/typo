@@ -583,7 +583,7 @@ export default pi => pi.registerTool({
         if ("mcp__docs__search" not in body["names"] or body["error"]
                 or text(body) != "nested guide\nnested faq" or o["declared"] != [["probe"]] * 3):
             return "divergent", f"Unexpected nested search or declarations: {body}, {o['declared']}"
-    return "verified", "RPC warning and active tools match; the model-only probe lists and invokes the nested MCP search."
+    return "verified", "tests/reference/agent-session-mcp-suite.py::auto_false checks the RPC warning and empty active tools; a model-only tool lists and calls the nested MCP search."
 
 
 def final_active(observed):
@@ -630,7 +630,7 @@ def warn_neither():
     ok = all(o["exited"] and o["request_count"] == 1 and final_active(o) == []
              and ui_notices(o) == expected for o in (pi, rust))
     return ("verified" if ok else "divergent",
-            "RPC startup warns exactly once and the extension observes an empty final active tool list.")
+            "tests/reference/agent-session-mcp-suite.py::warn_neither checks the RPC warning count, severity, text and empty final active tool list.")
 
 
 @check("other_codemode")

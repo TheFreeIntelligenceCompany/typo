@@ -21,11 +21,11 @@
     "{rust}"
   ],
   "command": "{python} tests/reference/agent-session-mcp-suite.py --upstream {upstream} --suite {suite} --pi {pi} --rust {rust}",
-  "seconds": 191.503,
+  "seconds": 208.336,
   "summary": {
-    "verified": 27,
+    "verified": 29,
     "divergent": 0,
-    "blocked": 17
+    "blocked": 15
   },
   "literal_count": 36,
   "generated_count": 8,
@@ -99,10 +99,9 @@
     {
       "line": 505,
       "title": "does not activate codemode when autoEnableCodemode is false",
-      "status": "blocked",
-      "seconds": 1.775,
-      "reason": "active tools match ([]) but the suite also asserts a UI notification; --mode json has no notification event: Rust declared [[]]",
-      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::auto_false checks the RPC warning and empty active tools; a model-only tool lists and calls the nested MCP search.",
+      "seconds": 6.13
     },
     {
       "line": 517,
@@ -121,10 +120,9 @@
     {
       "line": 549,
       "title": "warns when deferred MCP tools have neither tool_search nor codemode",
-      "status": "blocked",
-      "seconds": 2.928,
-      "reason": "active tools match ([]) but the warning is UI-only and absent from --mode json",
-      "evidence": "tests/reference/agent-session-mcp-suite.py::CHECKS"
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-mcp-suite.py::warn_neither checks the RPC warning count, severity, text and empty final active tool list.",
+      "seconds": 2.521
     },
     {
       "line": 560,

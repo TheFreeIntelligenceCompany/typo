@@ -107,9 +107,28 @@ def check_alt_enter(exe, mode):
         return server.prompts
 
 
+def check_input_dialog(exe, mode):
+    extension = r"""
+import {appendFileSync} from "node:fs";
+export default pi => pi.registerCommand("asktest", {handler: async (_args, ctx) => {
+    const value = await ctx.ui.input("TYPE_A_VALUE", "value");
+    appendFileSync(process.env.PI_TEST_STOPS, JSON.stringify({stage: "resolved", value}) + "\n");
+}});
+"""
+    with held_turn(exe, mode, extension_code=extension) as (term, server, stops):
+        os.write(term.master, b"/asktest\r")
+        assert wait(term, lambda: any("TYPE_A_VALUE" in row["text"] for row in term.screen.snapshot()))
+        os.write(term.master, b"answer\r")
+        assert wait(term, lambda: stage(stops, "resolved") is not None)
+        assert stage(stops, "resolved")["value"] == "answer"
+        assert not server.release.is_set() and server.requests == 1
+
+
 def main(exe):
     failures = []
     for mode in ("regular", "fullscreen"):
+        check_input_dialog(exe, mode)
+        print(f"{mode} live input dialog passed", flush=True)
         observed = check_live_command(exe, mode)
         print(f"{mode} live command: {observed}", flush=True)
         if observed != (False, True, "assistant", "VISIBLE_DRAFT", 1):

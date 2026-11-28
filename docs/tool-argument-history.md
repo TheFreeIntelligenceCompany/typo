@@ -1,9 +1,8 @@
 # Tool argument history
 
-Pi prepares a tool call twice: once for validation/execution and, for arguments
-that its preparer mutates in place, implicitly again for the live assistant
-message. The second effect is easy to miss because the prepared value is not
-returned to the agent loop; it is the same object the loop still holds.
+Pi passes the model's arguments to the tool preparer. If the preparer changes
+the object in place, the live assistant message also sees the change. The
+session entry has already been written when preparation runs.
 
 ## Upstream mechanics
 
@@ -65,9 +64,8 @@ Notes:
   the raw session entry and emits `message_end`) and before the live assistant
   is copied into `new_messages` and `self.messages`. It skips tools shadowed by
   an extension or MCP server, matching Pi's tool-registry lookup.
-- `finish_turn` can no longer correlate the stored assistant entry by exact
-  equality after the live mutation; it falls back to the timestamp shared by
-  the stored entry and the live message.
+- The agent captures the assistant session entry ID before preparation and
+  uses that ID to associate the live `turn_end` event with the persisted entry.
 
 The committed regression is `tests/history_args.rs`. It drives JSON mode with a
 curl shim and asserts the raw/prepared split for `message_end`,
@@ -77,13 +75,7 @@ resumed request.
 ## Verification
 
 ```sh
-cd /Users/dennison/develop/pi-morph-queue-AUo9Ig/DF109-tool-history-args
-CARGO_TARGET_DIR=/Users/dennison/develop/pi-morph-queue-AUo9Ig/.cargo-target-df109 \
-  cargo test --locked --test history_args
-
-python3 /Users/dennison/develop/pi-port/docs/dogfood-fe958d3/scripts/parity_edit_history.py \
-  /tmp/pi-v100-darwin-reference/pi/pi \
-  /Users/dennison/develop/pi-morph-queue-AUo9Ig/.cargo-target-df109/debug/pi-port
+cargo test --locked --test history_args
 ```
 
 The differential covers 12 shapes and both the first run and resume. On base

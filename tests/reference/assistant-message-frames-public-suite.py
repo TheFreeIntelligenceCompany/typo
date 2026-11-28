@@ -82,7 +82,7 @@ COST_TITLES = ["encodes and reduces a many-delta stream with bounded incremental
 
 def parse_upstream(path: Path):
     source = path.read_text()
-    matches = list(re.finditer(r'^\s*it\("([^"]+)",\s*(?:async\s*)?\(\)\s*=>\s*\{', source, re.MULTILINE))
+    matches = list(re.finditer(r'^[ \t]*it\("([^"]+)",\s*(?:async\s*)?\(\)\s*=>\s*\{', source, re.MULTILINE))
     titles = [match.group(1) for match in matches]
     lines = [source.count("\n", 0, match.start()) + 1 for match in matches]
     throws = re.findall(r'\.toThrow\(\s*"([^"]+)"\s*\)', source)

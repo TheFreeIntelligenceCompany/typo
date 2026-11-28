@@ -3805,7 +3805,31 @@ Cases in `packages/ai/test/anthropic-tool-name-normalization.test.ts`:
 - L111 `should NOT map find to Glob - find is not a CC tool name` → **UNVERIFIED** —
 - L164 `should handle custom tools that don't match any CC tool names` → **UNVERIFIED** —
 
-| `assistant-message-frame.test.ts` | 20 | PARTIAL | 0/0/0/0/20 |
+| `assistant-message-frame.test.ts` | 20 | PARTIAL | 20/0/0/0/0 |
+
+Cases in `packages/ai/test/assistant-message-frame.test.ts`:
+
+- L41 `uses authoritative text end content and signature` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L64 `preserves provider thinking level from the stream start` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L74 `preserves initial and final thinking metadata, including redaction` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L108 `parses unfinished tool JSON once and uses authoritative completed arguments` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L147 `round-trips OpenAI Responses content supplied only by authoritative end events` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L230 `reconciles queued text events against one advanced live partial without duplicate content` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L252 `trims only the covered prefix when a start snapshot lands inside a delta` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L268 `checkpoints queued tool JSON without replaying covered deltas` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L296 `resumes legacy grammar tool JSON from initial arguments` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L331 `streams tool JSON compactly from an empty argument start` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L359 `accepts a pre-generation error but rejects success or updates before start` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L382 `treats end signature metadata, including absence, as authoritative` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L424 `stores authoritative final arguments in toolcall_end frames` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L451 `whitelists public block fields from provider-shaped partials` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L489 `supports interleaved streams by contentIndex` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L514 `snapshots mutable event data and keeps reduction pure` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L545 `omits terminal events because settlement is separate` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L558 `returns undefined when there is no start frame` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L563 `rejects frames before start, wrong block kinds, duplicate ends, and index gaps` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+- L597 `rejects conversion events whose contentIndex points to the wrong block kind` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
+
 | `azure-openai-base-url.test.ts` | 17 | PARTIAL | 1/0/0/0/16 |
 
 Cases in `packages/ai/test/azure-openai-base-url.test.ts`:
@@ -6406,10 +6430,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2281
+- REVIEWED: 2301
 - RUST: 2
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2534
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2763 entries)
+- UNVERIFIED: 2514
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2743 entries)
 

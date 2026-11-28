@@ -115,7 +115,7 @@ def run(binary, url, mode, resumed, scenario=None):
             wrong = {m: lines.count(m) for m in markers if lines.count(m) != 1}
             assert not wrong, f"expected once, found {wrong}:\n" + "\n".join(l for l in lines if l)
 
-        subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "100", "-y", "20" if scenario else "60",
+        subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "100", "-y", "20" if scenario in ("page-up", "page-up-streaming", "error") else "60",
                         "-c", str(project), command], check=True)
         try:
             wait("(auto)")
@@ -148,6 +148,12 @@ def run(binary, url, mode, resumed, scenario=None):
                     wait("streamed-23")
                     expect(["streamed-23"])
                 return
+            if scenario == "session-info":
+                submit("first")
+                submit("/session", "Session Info")
+                time.sleep(1)
+                assert "Session Info" in screen(), "session info erased after redraw"
+                return
             if scenario == "error":
                 submit("first")
                 submit("refused", "FIXTURE-REFUSED")
@@ -178,7 +184,7 @@ def main():
     for binary in sys.argv[1:]:
         binary = str(Path(binary).resolve(strict=True))
         plan = [(mode, resumed, None) for mode in ("fullscreen", "regular") for resumed in (False, True)]
-        plan += [("fullscreen", False, name) for name in ("page-up", "page-up-streaming", "error")]
+        plan += [("fullscreen", False, name) for name in ("page-up", "page-up-streaming", "error", "session-info")]
         for mode, resumed, scenario in plan:
             label = f"{binary} {mode} {'resumed' if resumed else 'fresh'}{' ' + scenario if scenario else ''}"
             try:

@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1439 normalized keys
+- Rust tests indexed: 1443 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -104,20 +104,20 @@ Cases in `packages/coding-agent/test/agent-session-stats.test.ts`:
 - L268 `groups tool and summary usage separately from model-attributed usage` → **UNVERIFIED** —
 - L293 `ignores zero-usage messages when checking for post-compaction context usage` → **UNVERIFIED** —
 
-| `agent-session-tree-navigation.test.ts` | 10 | RUST | 0/0/0/0/10 |
+| `agent-session-tree-navigation.test.ts` | 10 | RUST | 8/0/0/0/2 |
 
 Cases in `packages/coding-agent/test/agent-session-tree-navigation.test.ts`:
 
 - L29 `should navigate to user message and put text in editor` → **UNVERIFIED** —
-- L56 `should navigate to non-user message without editor text` → **UNVERIFIED** —
+- L56 `should navigate to non-user message without editor text` → **REVIEWED** tests/reference/branch-summaries.py::nav_to_assistant (ctx.navigateTree over RPC plus /tree editor-text probe)
 - L78 `should create branch summary when navigating with summarize=true` → **UNVERIFIED** —
-- L108 `should attach summary to correct parent when navigating to nested user message` → **UNVERIFIED** —
-- L147 `should attach summary to selected node when navigating to assistant message` → **UNVERIFIED** —
-- L175 `should handle abort during summarization` → **UNVERIFIED** —
-- L214 `should not create summary when navigating without summarize option` → **UNVERIFIED** —
-- L238 `should handle navigation to same position (no-op)` → **UNVERIFIED** —
-- L257 `should support custom summarization instructions` → **UNVERIFIED** —
-- L292 `should navigate between branches correctly` → **UNVERIFIED** —
+- L108 `should attach summary to correct parent when navigating to nested user message` → **REVIEWED** tests/reference/branch-summaries.py::nav_summary_nested_user
+- L147 `should attach summary to selected node when navigating to assistant message` → **REVIEWED** tests/reference/branch-summaries.py::nav_summary_assistant
+- L175 `should handle abort during summarization` → **REVIEWED** tests/reference/branch-summaries.py::nav_abort -> rpc_during_summary(abort=True)
+- L214 `should not create summary when navigating without summarize option` → **REVIEWED** tests/reference/branch-summaries.py::nav_without_summary
+- L238 `should handle navigation to same position (no-op)` → **REVIEWED** tests/reference/branch-summaries.py::nav_noop
+- L257 `should support custom summarization instructions` → **REVIEWED** tests/reference/branch-summaries.py::nav_custom_instructions with branch-summaries.py::summary_text
+- L292 `should navigate between branches correctly` → **REVIEWED** tests/reference/branch-summaries.py::nav_between_branches
 
 | `ansi-utils.test.ts` | 5 | UNRESOLVED | 0/0/0/0/5 |
 
@@ -5803,7 +5803,203 @@ Cases in `packages/tui/test/editor-history-keybindings.test.ts`:
 
 - L14 `browses history directly without first moving the cursor` → **UNVERIFIED** —
 
-| `editor.test.ts` | 192 | PARTIAL | 0/0/0/0/192 |
+| `editor.test.ts` | 192 | PARTIAL | 192/0/0/0/0 |
+
+Cases in `packages/tui/test/editor.test.ts`:
+
+- L47 `does nothing on Up arrow when history is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L55 `shows most recent history entry on Up arrow when editor is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L66 `cycles through history entries on repeated Up arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L86 `jumps to start before entering history from a non-empty draft` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L106 `navigates forward through history with Down arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L131 `exits history mode when typing a character` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L142 `exits history mode on setText` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L156 `does not add empty strings to history` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L171 `does not add consecutive duplicates to history` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L185 `allows non-consecutive duplicates in history` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L202 `uses cursor movement instead of history when editor has content` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L218 `limits history to 100 entries` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L239 `places cursor at start after browsing history upward` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L254 `places cursor at end after browsing history downward` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L273 `allows opposite-direction cursor movement within multi-line history entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L292 `returns cursor position` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L307 `returns lines as a defensive copy` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L320 `inserts backslash immediately (no buffering)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L329 `converts standalone backslash to newline on Enter` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L338 `inserts backslash normally when followed by other characters` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L347 `does not trigger newline when backslash is not immediately before cursor` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L363 `only removes one backslash when multiple are present` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L378 `ignores printable CSI-u sequences with unsupported modifiers` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L386 `inserts shifted CSI-u letters as text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L394 `inserts shifted xterm modifyOtherKeys letters as text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L404 `inserts mixed ASCII, umlauts, and emojis as literal text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L423 `deletes single-code-unit unicode characters (umlauts) with Backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L437 `deletes multi-code-unit emojis with single Backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L450 `inserts characters at the correct position after cursor movement over umlauts` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L468 `moves cursor across multi-code-unit emojis with single arrow key` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L488 `preserves umlauts across line breaks` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L503 `replaces the entire document with unicode text via setText (paste simulation)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L513 `moves cursor to document start on Ctrl+A and inserts at the beginning` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L525 `deletes words correctly with Ctrl+W and Alt+Backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L575 `navigates words correctly with Ctrl+Left/Right` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L629 `stops at fullwidth Chinese punctuation (issue #4972)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L661 `handles mixed CJK and ASCII word movement` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L707 `centers scroll indicators on wide borders` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L720 `keeps truncated scroll indicators within width and preserves their color (issue #6962)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L745 `wraps lines correctly when text contains wide emojis` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L760 `wraps long text with emojis at correct positions` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L777 `renders isolated Thai and Lao AM clusters without width drift` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L789 `wraps CJK characters correctly (each is 2 columns wide)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L809 `handles mixed ASCII and wide characters in wrapping` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L825 `renders cursor correctly on wide characters` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L841 `does not exceed terminal width with emoji at wrap boundary` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L856 `shows cursor at end of line before wrap, wraps on next char` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L878 `wraps at word boundaries instead of mid-word` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L900 `does not start lines with leading whitespace after word wrap` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L921 `breaks long words (URLs) at character level` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L935 `preserves multiple spaces within words on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L947 `handles empty string` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L958 `handles single word that fits exactly` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L971 `wraps word to next line when it ends exactly at terminal width` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L981 `keeps whitespace at terminal width boundary on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L991 `handles unbreakable word filling width exactly followed by space` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L999 `wraps word to next line when it fits width but not remaining space` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1007 `keeps word with multi-space and following word together when they fit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1015 `keeps word with multi-space and following word when they fill width exactly` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1023 `splits when word plus multi-space plus word exceeds width` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1032 `breaks long whitespace at line boundary` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1041 `breaks long whitespace at line boundary 2` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1050 `breaks whitespace spanning full lines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1059 `force-breaks when wide char after word boundary wrap still overflows` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1077 `splits oversized atomic segment across multiple chunks` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1102 `splits oversized atomic segment at start of line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1122 `splits oversized atomic segment at end of line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1141 `splits consecutive oversized atomic segments` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1163 `wraps normally after oversized atomic segment` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1201 `Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1214 `Ctrl+U saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1234 `Ctrl+K saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1247 `Ctrl+Y does nothing when kill ring is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1255 `Alt+Y cycles through kill ring after Ctrl+Y` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1282 `Alt+Y does nothing if not preceded by yank` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1298 `Alt+Y does nothing if kill ring has ≤1 entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1311 `consecutive Ctrl+W accumulates into one kill ring entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1326 `Ctrl+U accumulates multiline deletes including newlines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1358 `backward deletions prepend, forward deletions append during accumulation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1374 `non-delete actions break kill accumulation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1397 `non-yank actions break Alt+Y chain` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1416 `kill ring rotation persists after cycling` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1444 `consecutive deletions across lines coalesce into one entry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1469 `Ctrl+K at line end deletes newline and coalesces` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1496 `handles yank in middle of text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1511 `handles yank-pop in middle of text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1536 `multiline yank and yank-pop in middle of text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1564 `Alt+D deletes word forward and saves to kill ring` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1581 `Alt+D at end of line deletes newline` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1598 `does nothing when undo stack is empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1605 `coalesces consecutive word characters into one undo unit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1630 `undoes spaces one at a time` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1652 `undoes newlines and signals next word to capture state` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1678 `undoes backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1693 `undoes forward delete` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1710 `undoes Ctrl+W (delete word backward)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1733 `undoes Ctrl+K (delete to line end)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1760 `undoes Ctrl+U (delete to line start)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1784 `undoes yank` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1801 `undoes single-line paste atomically` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1820 `does not trigger autocomplete during single-line paste` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1840 `decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux popup)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1850 `undoes multi-line paste atomically` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1869 `undoes insertTextAtCursor atomically` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1888 `insertTextAtCursor handles multiline text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1909 `insertTextAtCursor normalizes CRLF and CR line endings` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1926 `undoes setText to empty string` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1949 `clears undo stack on submit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L1971 `exits history browsing mode on undo` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2003 `undo restores to pre-history state even after multiple history navigations` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2042 `cursor movement starts new undo unit` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2075 `no-op delete operations do not push undo snapshots` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2096 `undoes autocomplete` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2135 `triggers and debounces symbol completion after CJK punctuation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2178 `does not auto-trigger after CJK letters or for unprefixed paths` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2221 `requests path completion after CJK punctuation only on Tab` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2242 `completes Chinese path prefixes after whitespace or CJK punctuation with Tab` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2264 `ends unquoted trigger and debounce contexts at whitespace or CJK punctuation` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2297 `re-triggers CJK path completion after accepting directories and deleting` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2347 `auto-applies single force-file suggestion without showing menu` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2388 `shows menu when force-file has multiple suggestions` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2432 `keeps suggestions open when typing in force mode (Tab-triggered)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2484 `debounces @ autocomplete while typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2517 `re-queries the autocomplete picker when the cursor moves back into the command name` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2576 `debounces # autocomplete while typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2609 `debounces custom triggerCharacters autocomplete while typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2635 `resets custom triggerCharacters when provider changes` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2661 `aborts active @ autocomplete when typing continues` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2698 `hides autocomplete when backspacing slash command to empty` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2738 `applies exact typed slash-argument value on Enter even when first item is highlighted` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2794 `selects first prefix match on Enter when typed arg is not exact match` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2845 `highlights unique prefix match as user types (before full exact match)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2894 `selects first prefix match when multiple items match` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L2940 `works for built-in-style command argument completion path (model-like)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3003 `awaits async slash command argument completions` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3028 `ignores invalid slash command argument completion results` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3051 `does not show argument completions when command has no argument completer` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3079 `jumps forward to first occurrence of character on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3092 `jumps forward to next occurrence after cursor` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3107 `jumps forward across multiple lines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3123 `jumps backward to first occurrence before cursor on same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3136 `jumps backward across multiple lines` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3149 `does nothing when character is not found (forward)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3162 `does nothing when character is not found (backward)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3175 `is case-sensitive` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3195 `cancels jump mode when Ctrl+] is pressed again` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3210 `cancels jump mode on Escape and processes the Escape` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3228 `cancels backward jump mode when Ctrl+Alt+] is pressed again` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3243 `searches for special characters` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3263 `handles empty text gracefully` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3275 `resets lastAction when jumping` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3311 `preserves target column when moving up through a shorter line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3334 `preserves target column when moving down through a shorter line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3355 `resets sticky column on horizontal movement (left arrow)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3380 `resets sticky column on horizontal movement (right arrow)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3407 `resets sticky column on typing` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3431 `resets sticky column on backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3455 `resets sticky column on Ctrl+A (move to line start)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3476 `resets sticky column on Ctrl+E (move to line end)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3500 `resets sticky column on word movement (Ctrl+Left)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3523 `resets sticky column on word movement (Ctrl+Right)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3549 `resets sticky column on undo` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3587 `handles multiple consecutive up/down movements` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3612 `moves correctly through wrapped visual lines without getting stuck` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3636 `handles setText resetting sticky column` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3656 `sets preferredVisualCol when pressing right at end of prompt (last line)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3685 `handles editor resizes when preferredVisualCol is on the same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3710 `handles editor resizes when preferredVisualCol is on a different line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3748 `rewrapped lines: target fits current visual column` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3774 `rewrapped lines: target shorter than current visual column` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3815 `creates a paste marker for large pastes` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3821 `treats paste marker as single unit for right arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3846 `treats paste marker as single unit for left arrow` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3868 `treats paste marker as single unit for backspace` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3890 `treats paste marker as single unit for forward delete` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3906 `treats paste marker as single unit for word movement` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3930 `undo restores marker after backspace deletion` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3952 `undo after paste marker deletion restores the paste registry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3967 `undo after deleting the first of two paste markers restores both registry entries` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L3986 `renumbers the paste registry in ascending id order when markers are out of order in text` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4007 `undo after setText restores paste markers and registry` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4022 `handles multiple paste markers in same line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4051 `does not treat manually typed marker-like text as atomic (no valid paste ID)` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4066 `does not crash when paste marker is wider than terminal width` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4089 `does not crash when text + paste marker exceeds terminal width with cursor on marker` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4124 `wordWrapLine re-checks overflow after backtracking to wrap opportunity` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4153 `expands large pasted content literally in getExpandedText` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4175 `snaps to the paste marker start when navigating down into it` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4210 `preserves sticky column when navigating through paste marker line` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4252 `does not get stuck moving down from a multi-visual-line paste marker` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4313 `skips marker continuation VLs when preferred col falls in marker tail` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+- L4354 `submits large pasted content literally` → **REVIEWED** tests/reference/tui-editor-sdk.py::public Editor
+
 | `fuzzy.test.ts` | 14 | PARTIAL | 14/0/0/0/0 |
 
 Cases in `packages/tui/test/fuzzy.test.ts`:
@@ -6485,10 +6681,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2350
+- REVIEWED: 2550
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2464
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2694 entries)
+- UNVERIFIED: 2264
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2494 entries)
 

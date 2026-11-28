@@ -13,8 +13,8 @@
     "--rust-tests",
     "{rust_tests}"
   ],
-  "command": "python3 tests/reference/tui-latex-sdk.py --upstream /private/tmp/pi-v100-tag-current --pi /private/tmp/pi-v100-darwin-reference/pi/pi --rust /private/tmp/DF107-pi-port --rust-tests /tmp/DF107-pi-port-tests --output tests/reference/upstream-suites/DF107.json",
-  "seconds": 3.709,
+  "command": "python3 tests/reference/tui-latex-sdk.py --upstream /private/tmp/pi-v100-tag-current --pi /private/tmp/pi-v100-darwin-reference/pi/pi --rust /Users/dennison/develop/pi-morph-queue-AUo9Ig/target-DF96-codex-public-sdk-counters/debug/pi-port --rust-tests ../target-DF96-codex-public-sdk-counters/debug/deps/pi_port-0ae50d85837d9978 --output tests/reference/upstream-suites/DF107.json",
+  "seconds": 10.327,
   "cases": [
     {
       "line": 9,
@@ -4659,13 +4659,13 @@
         "verified": 111
       },
       "Rust @earendil-works/pi-tui": {
-        "binary": "/private/tmp/DF107-pi-port",
+        "binary": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target-DF96-codex-public-sdk-counters/debug/pi-port",
         "package": "@earendil-works/pi-tui",
         "cases": 111,
         "verified": 111
       },
       "Rust @mariozechner/pi-tui": {
-        "binary": "/private/tmp/DF107-pi-port",
+        "binary": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target-DF96-codex-public-sdk-counters/debug/pi-port",
         "package": "@mariozechner/pi-tui",
         "cases": 111,
         "verified": 111
@@ -4673,17 +4673,21 @@
     },
     "native_markdown": {
       "test": "interactive::markdown::tests::latex_formulas_render_in_assistant_markdown",
-      "command": "DF107-pi-port-tests",
+      "command": "pi_port-0ae50d85837d9978",
       "exit": 0,
       "passed": true,
-      "duration_ms": 81.043,
+      "duration_ms": 20.226,
       "formulas": [
         "Inline $\\mathbb{C}^3 \\to \\mathbb{C}^3$ and $x^2$.",
         "$$\nx=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$",
         "$$\n\\sum_{n=1}^{\\infty}\\frac{1}{n^2}=\\frac{\\pi^2}{6}\n$$",
         "$$\n\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}\n$$"
       ],
-      "stdout": "\nrunning 1 test\ntest interactive::markdown::tests::latex_formulas_render_in_assistant_markdown ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 761 filtered out; finished in 0.04s\n\n",
+      "native_formula_calls": 149,
+      "native_formula_test": "interactive::markdown::latex::tests::matches_pinned_public_latex_calls",
+      "native_formula_milliseconds": 25.534,
+      "native_formula_stdout": "\nrunning 1 test\ntest interactive::markdown::latex::tests::matches_pinned_public_latex_calls ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 769 filtered out; finished in 0.01s\n\n",
+      "stdout": "\nrunning 1 test\nMarkdown snapshots: [\"Inline ℂ³ → ℂ³ and x².\",\"    -b±√(b²-4ac)\\nx = ────────────\\n         2a\",\" ∞   1    π²\\n ∑   ── = ──\\nn=1  n²   6\",\"     2\\n∞  -x      √π\\n∫ e   dx = ──\\n0          2\"]\ntest interactive::markdown::tests::latex_formulas_render_in_assistant_markdown ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 769 filtered out; finished in 0.00s\n\n",
       "stderr": ""
     },
     "candidate_run": {
@@ -4702,7 +4706,7 @@
   "public_exports": {
     "hosts": {
       "Pi": "/private/tmp/pi-v100-darwin-reference/pi/pi",
-      "Rust": "/private/tmp/DF107-pi-port"
+      "Rust": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target-DF96-codex-public-sdk-counters/debug/pi-port"
     },
     "packages": [
       "@earendil-works/pi-tui",

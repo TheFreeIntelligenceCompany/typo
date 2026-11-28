@@ -2,6 +2,14 @@
 
 The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mario Zechner and the Pi contributors. The reference is the upstream [Pi 1.0.0 tag](https://github.com/earendil-works/pi/tree/v1.0.0). Match observable behavior across the CLI, protocols, provider adapters, and JavaScript/TypeScript compatibility surface. Measure performance using the same inputs in release builds. Use upstream tests to guide the port and verify the Rust executable against the reference.
 
+## November 28 native platforms, footer and formula rendering
+
+**2,678 of 5,044 pinned source cases have reviewed evidence (53.1%). The remaining inventory contains 2,366 cases.** The native Windows x86-64, Linux x86-64, Linux arm64 and macOS arm64 matrices passed at `08c9d2f`. All four archives passed clean installation. At `5031a56`, the Windows console probe passed 76 checks with zero differences from Pi. All 11 legacy credential migration cases matched. The physical Windows keyboard, clipboard and drag-resize checks remain open. [Native verification](docs/platform-verification.md)
+
+The public footer component shipped at `bd61784`. All 11 pinned assertions have coverage, including nine run through both real extension hosts. Fourteen previously broken example extensions now load on both hosts, and the nine automated example exercises matched. Six interactive examples received load-only checks in that comparison. [Footer comparisons](tests/reference/footer-component-suite.py) · [Extension example matrix](tests/reference/example-extensions-matrix.py)
+
+At `90e04e3`, all 111 LaTeX runtime cases passed through both public package names in both real CLIs. Those cases contain 20 distinct source registrations. Testing the 149 recorded calls against the native Rust terminal renderer uncovered 24 differences that the initial four Markdown examples had missed. All 149 now match, along with four full Markdown renders including the nested superscripts in the Gaussian integral. [LaTeX comparisons](tests/reference/tui-latex-sdk.py)
+
 ## November 28 extension startup, Azure and llama.cpp
 
 **2,647 of 5,044 pinned source cases are verified, with 2,397 open.** The Azure Responses suite passed all 17 original Vitest cases and all 17 Rust comparisons. One case already had ledger credit. The wire comparison uses a loopback proxy with fixture credentials. It checks URL and query construction, default and custom headers, the deployment mapping, cache keys, tool schema and response storage. Its SDK fixture checks that a callback can mutate an event before normalization. All five supplemental wire probes also passed. [Azure suite evidence](tests/reference/upstream-suites/Se9c43f35c5.json)

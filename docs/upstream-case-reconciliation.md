@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1481 normalized keys
+- Rust tests indexed: 1483 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -6258,7 +6258,31 @@ Cases in `packages/tui/test/keys.test.ts`:
 - L621 `should parse legacy function and modifier sequences` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse legacy function and modifier sequences
 - L629 `should parse double bracket pageUp` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse double bracket pageUp
 
-| `latex.test.ts` | 20 | PARTIAL | 0/0/0/0/20 |
+| `latex.test.ts` | 20 | PARTIAL | 20/0/0/0/0 |
+
+Cases in `packages/tui/test/latex.test.ts`:
+
+- L9 `renders ${JSON.stringify(source)}` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L295 `renders common symbols, roots, sums, and integrals` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L302 `renders common accents and binomial notation` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L309 `renders extended symbols and negated relations` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L317 `renders relational algebra join operators` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L326 `renders delimiter commands and invisible delimiters` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L334 `renders named, modular, overlaid, and underlaid operators` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L340 `renders indexed roots and additional accents and wrappers` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L357 `renders additional display environments` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L368 `uses natural case conditions and aligns matrix columns` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L379 `composes matrices with fractions and adjacent matrices` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L417 `normalizes relation, multiplication, and named-operator spacing` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L432 `treats a backslash followed by a line ending as control space` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L444 `stacks operator limits in display mode` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L457 `centers even case rows around a middle brace` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L464 `stacks fractions in display mode` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L475 `keeps nested display fractions linear` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L495 `lays out unsupported and nested scripts while keeping script fractions linear` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L505 `returns undefined for unsupported commands` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+- L509 `returns undefined for malformed groups and environments` → **REVIEWED** vendor/pi-tui/latex.mjs::renderLatex
+
 | `layout.test.ts` | 15 | PARTIAL | 0/0/0/0/15 |
 | `markdown.test.ts` | 81 | PARTIAL | 80/0/0/0/1 |
 
@@ -6802,10 +6826,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2658
+- REVIEWED: 2678
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2156
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2386 entries)
+- UNVERIFIED: 2136
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2366 entries)
 

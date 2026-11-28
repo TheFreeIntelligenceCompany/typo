@@ -2144,26 +2144,6 @@ packages/tui/test/keybindings.test.ts:30 :: binds unmodified terminal viewport s
 packages/tui/test/keybindings.test.ts:49 :: does not evict selector confirm when input submit is rebound
 packages/tui/test/keybindings.test.ts:58 :: does not evict cursor bindings when another action reuses the same key
 packages/tui/test/keybindings.test.ts:67 :: still reports direct user binding conflicts without evicting defaults
-packages/tui/test/latex.test.ts:9 :: renders ${JSON.stringify(source)}
-packages/tui/test/latex.test.ts:295 :: renders common symbols, roots, sums, and integrals
-packages/tui/test/latex.test.ts:302 :: renders common accents and binomial notation
-packages/tui/test/latex.test.ts:309 :: renders extended symbols and negated relations
-packages/tui/test/latex.test.ts:317 :: renders relational algebra join operators
-packages/tui/test/latex.test.ts:326 :: renders delimiter commands and invisible delimiters
-packages/tui/test/latex.test.ts:334 :: renders named, modular, overlaid, and underlaid operators
-packages/tui/test/latex.test.ts:340 :: renders indexed roots and additional accents and wrappers
-packages/tui/test/latex.test.ts:357 :: renders additional display environments
-packages/tui/test/latex.test.ts:368 :: uses natural case conditions and aligns matrix columns
-packages/tui/test/latex.test.ts:379 :: composes matrices with fractions and adjacent matrices
-packages/tui/test/latex.test.ts:417 :: normalizes relation, multiplication, and named-operator spacing
-packages/tui/test/latex.test.ts:432 :: treats a backslash followed by a line ending as control space
-packages/tui/test/latex.test.ts:444 :: stacks operator limits in display mode
-packages/tui/test/latex.test.ts:457 :: centers even case rows around a middle brace
-packages/tui/test/latex.test.ts:464 :: stacks fractions in display mode
-packages/tui/test/latex.test.ts:475 :: keeps nested display fractions linear
-packages/tui/test/latex.test.ts:495 :: lays out unsupported and nested scripts while keeping script fractions linear
-packages/tui/test/latex.test.ts:505 :: returns undefined for unsupported commands
-packages/tui/test/latex.test.ts:509 :: returns undefined for malformed groups and environments
 packages/tui/test/layout.test.ts:16 :: allocates vertical grow space deterministically
 packages/tui/test/layout.test.ts:34 :: does not render fixed-basis scroll content during stack measurement
 packages/tui/test/layout.test.ts:51 :: paints only clipped rows from very large scroll content

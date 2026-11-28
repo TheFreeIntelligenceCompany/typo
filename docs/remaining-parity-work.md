@@ -151,20 +151,29 @@ for two extensions with different private copies of the same dependency.
 Skill discovery passed 28 pinned cases. A CLI comparison checked that tilde
 and absolute paths discover the same real skill and preserve its source information.
 
-The fullscreen transcript on this revision lost the current prompt after the
-first reply. Of seven history scenarios on macOS, Pi passed seven and Rust
-passed the two regular-mode scenarios. On the
-[fullscreen review branch](https://github.com/dennisonbertram/pi-port/commit/7cf4bfa),
-Pi and Rust both passed the eight history scenarios on macOS arm64 and
-Linux arm64, including the additional local command check. The following
-integration failures on both platforms still require reconciliation before
-merging that branch.
+### Fullscreen transcript verified at eeeec37
 
-| Check | What to reproduce |
-| --- | --- |
-| `tests/fixtures/transcript.py` | Replace an in-progress tool snapshot, finish the tool, and inspect the visible and retained transcript. The fullscreen viewport consumed carriage returns in the progress renderer's cursor-control sequences. Check single-line and multiline extension renderers. |
-| `tests/fixtures/editor.py` | Resize the fullscreen terminal to 13 columns during editing. Check the caret, the submitted provider request, and the wrapped reply. The fixture waits for a literal CRLF between parts of the reply. Inspect terminal cells as well as output bytes. |
-| `tests/fixtures/transport_settings.py` | Enable terminal progress, submit a prompt, and check the order of the progress start, visible reply, progress clear and idle prompt. |
+The first reply on 73cd894 erased the current prompt from the fullscreen
+transcript. Official Pi passed seven initial history scenarios and Rust passed
+the two regular-mode scenarios. At eeeec37 both executables passed eight
+history scenarios on macOS arm64 and Linux arm64, including fresh and resumed
+sessions, scrolling while a reply streams, error retention and persistent
+`/session` output. Run [the history comparison](../tests/reference/interactive-turn-history.py)
+with the two executables. Preserving earlier turns across `/reload` is a separate open check.
+
+Fullscreen redraw now replaces the previous tool progress rows, including
+multiline extension output. The integration tests check the terminal cells
+during progress and after settlement, a narrow terminal's wrapped reply,
+and the visible reply before the terminal progress indicator clears. Both
+arm64 platforms passed the eight terminal-image comparisons and the
+regular and fullscreen busy-editor paste comparisons on this production code.
+The Windows x86-64 GNU LLVM build succeeded. Native Windows testing remains open.
+
+The default Rust run passed 1,084 tests on macOS arm64 and on a repeat Linux
+arm64 run. Both ignored ten tests. The initial Linux run passed 1,083 tests
+and failed `json_mode_preprompt_compaction_followup_rejects_original_prompt`
+because the original prompt was accepted. The compaction scheduling issue
+remains open. These terminal regressions add no entries to the upstream case count.
 
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

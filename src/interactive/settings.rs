@@ -7,8 +7,13 @@
 //! fullscreen drag-selection/copy-on-select, and mouse-wheel line scaling) are
 //! intentionally absent: exposing a value that cannot affect behavior would
 //! make the selector lie.
+mod theme;
+
 use super::{Agent, Error, Events};
-use crate::session_picker::{SettingRow, settings_menu};
+use crate::session_picker::{
+    SettingChoices as Choices, SettingRow, SettingsHandler, settings_menu,
+};
+use crate::terminal::Terminal;
 use json::JsonValue as Value;
 
 const BOOLEANS: &[&str] = &["true", "false"];
@@ -23,12 +28,6 @@ const TREE_FILTER: &[&str] = &["default", "no-tools", "user-only", "labeled-only
 const TUI_MODES: &[&str] = &["regular", "fullscreen"];
 const EXIT_OUTPUT: &[&str] = &["transcript", "resume-hint"];
 const SCROLLBARS: &[&str] = &["auto", "always", "hidden"];
-
-#[derive(Clone, Copy)]
-enum Choices {
-    Static(&'static [&'static str]),
-    Dynamic(fn(&Agent) -> Vec<String>),
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -47,15 +46,6 @@ struct Setting {
     description: &'static str,
     choices: Choices,
     kind: Kind,
-}
-
-impl Choices {
-    fn values(self, agent: &Agent) -> Vec<String> {
-        match self {
-            Self::Static(values) => values.iter().map(|value| (*value).to_owned()).collect(),
-            Self::Dynamic(values) => values(agent),
-        }
-    }
 }
 
 const SETTINGS: &[Setting] = &[
@@ -248,7 +238,7 @@ const SETTINGS: &[Setting] = &[
         path: &["theme"],
         label: "Theme",
         description: "Color theme for the interface",
-        choices: Choices::Dynamic(theme_choices),
+        choices: Choices::Submenu,
         kind: Kind::Text,
     },
 ];
@@ -308,31 +298,6 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     }
 }
 
-fn theme_choices(agent: &Agent) -> Vec<String> {
-    let setting = agent
-        .extension_commands()
-        .active_theme()
-        .or_else(|| agent.settings.theme.clone())
-        .unwrap_or_else(|| "system".into());
-    let automatic = if setting.contains('/') {
-        setting.clone()
-    } else {
-        format!("{setting}/{setting}")
-    };
-    let mut values = vec!["system".to_owned(), automatic];
-    for name in ["dark", "light"] {
-        if !values.iter().any(|value| value == name) {
-            values.push(name.into());
-        }
-    }
-    for name in agent.settings.theme_files.keys() {
-        if !name.contains('/') && !values.iter().any(|value| value == name) {
-            values.push(name.clone());
-        }
-    }
-    values
-}
-
 /// Same positive detection as Pi's terminal capabilities. The native renderer
 /// does not draw images yet, but the setting gates image-aware extension
 /// renderers and must follow the same platform conditions.
@@ -361,6 +326,149 @@ pub(crate) fn images_supported() -> bool {
         || env == "iterm.app"
 }
 
+struct Handler<'a> {
+    agent: &'a mut Agent,
+    sink: &'a Events,
+    active: &'a [&'static Setting],
+}
+
+impl SettingsHandler for Handler<'_> {
+    fn change(&mut self, index: usize, next: &str) -> Result<String, Error> {
+        apply(self.agent, self.sink, self.active[index], next)
+    }
+
+    fn submenu(&mut self, index: usize, term: &mut Terminal) -> Result<Option<String>, Error> {
+        match self.active[index].id {
+            "theme" => {
+                let result = theme::select(self.agent, self.sink, term, self.active[index]);
+                self.agent.settings.theme_preview = None;
+                result
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
+fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Result<String, Error> {
+    let path = setting.path;
+    let saved = if setting.id == "autocompact" {
+        agent.settings.auto_compaction.set(next == "true")?
+    } else {
+        let stored = match setting.kind {
+            Kind::Bool => (next == "true").into(),
+            Kind::Int => next.parse::<u64>().unwrap_or(0).into(),
+            Kind::HttpIdle => crate::provider::http_idle::choice(next).into(),
+            Kind::Quiet => match next {
+                "true" => true.into(),
+                "header" => "header".into(),
+                _ => false.into(),
+            },
+            Kind::Trust => match next {
+                "Always trust" => "always".into(),
+                "Never trust" => "never".into(),
+                _ => "ask".into(),
+            },
+            Kind::Text => next.into(),
+        };
+        crate::resources::update_global_settings(|settings| {
+            let mut field = settings;
+            for name in path {
+                if field.is_null() {
+                    *field = Value::new_object();
+                }
+                if !field.is_object() {
+                    return Err(format!("Expected {} settings to be an object", path[0]).into());
+                }
+                field = &mut field[*name];
+            }
+            *field = stored;
+            Ok(())
+        })?
+    };
+    match setting.id {
+        "autocompact" => {}
+        "show-images" => agent.settings.show_images = next == "true",
+        "image-width" => {
+            agent.settings.image_width_cells = next.parse::<u64>().unwrap_or(60).max(1) as usize;
+        }
+        "auto-resize-images" => agent.settings.resize_images = next == "true",
+        "block-images" => agent.settings.block_images = next == "true",
+        "skill-commands" => agent.settings.skill_commands = next == "true",
+        "editor-padding" => {
+            agent.settings.editor_padding_x = next.parse().unwrap_or(0);
+        }
+        "output-padding" => {
+            agent.settings.output_pad = usize::from(next == "1");
+        }
+        "autocomplete-max-visible" => {
+            agent.settings.autocomplete_max_visible =
+                next.parse::<usize>().unwrap_or(5).clamp(3, 20);
+        }
+        "terminal-progress" => {
+            agent.settings.show_terminal_progress = next == "true";
+            sink.configure_terminal_progress(agent.settings.show_terminal_progress);
+        }
+        "steering-mode" => agent.settings.queue_modes.all_steer = next == "all",
+        "follow-up-mode" => agent.settings.queue_modes.all_follow = next == "all",
+        "transport" => {
+            agent.settings.transport = next.into();
+            if let Some(connection) = &mut agent.connection {
+                connection.transport = next.into();
+            }
+        }
+        "http-idle-timeout" => {
+            agent.settings.http_timeouts.idle = crate::provider::http_idle::choice(next);
+            if let Some(connection) = &mut agent.connection {
+                connection.http_timeouts = agent.settings.http_timeouts;
+            }
+        }
+        "cache-warming-mode" => {
+            agent.settings.cache_warming_mode = match next {
+                "idle" => "idle",
+                "off" => "off",
+                _ => "streaming",
+            };
+            agent
+                .cache_warmer
+                .reconcile(agent.settings.cache_warming_mode, false);
+        }
+        "hide-thinking" => agent.settings.hide_thinking = next == "true",
+        "quiet-startup" => {
+            agent.settings.quiet_startup = next.into();
+            agent.settings.show_startup_details = agent.settings.verbose || next == "false";
+            agent.settings.show_startup_header = agent.settings.verbose || next != "true";
+        }
+        "default-project-trust" => {
+            agent.settings.default_project_trust = match next {
+                "Always trust" => "always",
+                "Never trust" => "never",
+                _ => "ask",
+            }
+            .into();
+        }
+        "double-escape-action" => agent.settings.double_escape_action = next.into(),
+        "tree-filter-mode" => agent.settings.tree_filter_mode = next.into(),
+        "tui-mode" => agent.settings.fullscreen = next == "fullscreen",
+        "fullscreen-exit-output" => {
+            agent.settings.exit_transcript = next == "transcript";
+        }
+        "fullscreen-scrollbar" => {
+            agent.settings.fullscreen_scrollbar =
+                crate::editor_viewport::Scrollbar::from_setting(next);
+        }
+        "theme" => {
+            agent.settings.theme = Some(next.into());
+            agent.settings.theme_preview = None;
+            agent.extension_commands().clear_active_theme();
+        }
+        _ => unreachable!(),
+    }
+    agent
+        .extension_commands()
+        .settings_changed(saved, &[path])?;
+    Ok(value(agent, setting))
+}
+
 pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     let active: Vec<&Setting> = SETTINGS
         .iter()
@@ -373,128 +481,14 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
         .map(|setting| SettingRow {
             label: setting.label,
             description: setting.description,
-            values: setting.choices.values(agent),
+            choices: setting.choices,
             current: value(agent, setting),
         })
         .collect();
-    settings_menu(&mut rows, |i, next| {
-        let setting = active[i];
-        let path = setting.path;
-        let saved = if setting.id == "autocompact" {
-            agent.settings.auto_compaction.set(next == "true")?
-        } else {
-            let stored = match setting.kind {
-                Kind::Bool => (next == "true").into(),
-                Kind::Int => next.parse::<u64>().unwrap_or(0).into(),
-                Kind::HttpIdle => crate::provider::http_idle::choice(next).into(),
-                Kind::Quiet => match next {
-                    "true" => true.into(),
-                    "header" => "header".into(),
-                    _ => false.into(),
-                },
-                Kind::Trust => match next {
-                    "Always trust" => "always".into(),
-                    "Never trust" => "never".into(),
-                    _ => "ask".into(),
-                },
-                Kind::Text => next.into(),
-            };
-            crate::resources::update_global_settings(|settings| {
-                let mut field = settings;
-                for name in path {
-                    if field.is_null() {
-                        *field = Value::new_object();
-                    }
-                    if !field.is_object() {
-                        return Err(format!("Expected {} settings to be an object", path[0]).into());
-                    }
-                    field = &mut field[*name];
-                }
-                *field = stored;
-                Ok(())
-            })?
-        };
-        match setting.id {
-            "autocompact" => {}
-            "show-images" => agent.settings.show_images = next == "true",
-            "image-width" => {
-                agent.settings.image_width_cells =
-                    next.parse::<u64>().unwrap_or(60).max(1) as usize;
-            }
-            "auto-resize-images" => agent.settings.resize_images = next == "true",
-            "block-images" => agent.settings.block_images = next == "true",
-            "skill-commands" => agent.settings.skill_commands = next == "true",
-            "editor-padding" => {
-                agent.settings.editor_padding_x = next.parse().unwrap_or(0);
-            }
-            "output-padding" => {
-                agent.settings.output_pad = usize::from(next == "1");
-            }
-            "autocomplete-max-visible" => {
-                agent.settings.autocomplete_max_visible =
-                    next.parse::<usize>().unwrap_or(5).clamp(3, 20);
-            }
-            "terminal-progress" => {
-                agent.settings.show_terminal_progress = next == "true";
-                sink.configure_terminal_progress(agent.settings.show_terminal_progress);
-            }
-            "steering-mode" => agent.settings.queue_modes.all_steer = next == "all",
-            "follow-up-mode" => agent.settings.queue_modes.all_follow = next == "all",
-            "transport" => {
-                agent.settings.transport = next.into();
-                if let Some(connection) = &mut agent.connection {
-                    connection.transport = next.into();
-                }
-            }
-            "http-idle-timeout" => {
-                agent.settings.http_timeouts.idle = crate::provider::http_idle::choice(next);
-                if let Some(connection) = &mut agent.connection {
-                    connection.http_timeouts = agent.settings.http_timeouts;
-                }
-            }
-            "cache-warming-mode" => {
-                agent.settings.cache_warming_mode = match next {
-                    "idle" => "idle",
-                    "off" => "off",
-                    _ => "streaming",
-                };
-                agent
-                    .cache_warmer
-                    .reconcile(agent.settings.cache_warming_mode, false);
-            }
-            "hide-thinking" => agent.settings.hide_thinking = next == "true",
-            "quiet-startup" => {
-                agent.settings.quiet_startup = next.into();
-                agent.settings.show_startup_details = agent.settings.verbose || next == "false";
-                agent.settings.show_startup_header = agent.settings.verbose || next != "true";
-            }
-            "default-project-trust" => {
-                agent.settings.default_project_trust = match next {
-                    "Always trust" => "always",
-                    "Never trust" => "never",
-                    _ => "ask",
-                }
-                .into();
-            }
-            "double-escape-action" => agent.settings.double_escape_action = next.into(),
-            "tree-filter-mode" => agent.settings.tree_filter_mode = next.into(),
-            "tui-mode" => agent.settings.fullscreen = next == "fullscreen",
-            "fullscreen-exit-output" => {
-                agent.settings.exit_transcript = next == "transcript";
-            }
-            "fullscreen-scrollbar" => {
-                agent.settings.fullscreen_scrollbar =
-                    crate::editor_viewport::Scrollbar::from_setting(next);
-            }
-            "theme" => {
-                agent.settings.theme = Some(next.into());
-                agent.extension_commands().clear_active_theme();
-            }
-            _ => unreachable!(),
-        }
-        agent
-            .extension_commands()
-            .settings_changed(saved, &[path])?;
-        Ok(value(agent, setting))
-    })
+    let mut handler = Handler {
+        agent,
+        sink,
+        active: &active,
+    };
+    settings_menu(&mut rows, &mut handler)
 }

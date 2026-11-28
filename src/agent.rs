@@ -255,6 +255,9 @@ pub struct AgentSettings {
     pub tree_filter_mode: String,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
     pub theme: Option<String>,
+    /// Transient theme shown while the settings theme selector previews a
+    /// choice. Unlike `theme`, this is never written to settings.
+    pub(crate) theme_preview: Option<String>,
     pub theme_files: crate::export::ThemeFiles,
     pub transport: String,
     pub(crate) http_timeouts: crate::provider::http_idle::Timeouts,
@@ -326,6 +329,7 @@ impl AgentSettings {
                 .unwrap_or(false),
             theme_files: crate::export::theme_files(resources, args),
             theme: resources.initial_theme(args).map(str::to_owned),
+            theme_preview: None,
             http_timeouts: crate::provider::http_idle::Timeouts::load(
                 resources.effective_settings(),
             )?,

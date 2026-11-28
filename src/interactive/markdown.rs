@@ -114,7 +114,7 @@ impl Markdown {
         }
     }
     pub(crate) fn for_agent(agent: &Agent) -> Self {
-        let selected = agent.extension_commands().active_theme();
+        let selected = agent.settings.theme_preview.clone().or_else(|| agent.extension_commands().active_theme());
         let setting = selected.as_deref().or(agent.settings.theme.as_deref());
         let colorfgbg = env::var("COLORFGBG").ok();
         let palette = crate::export::theme_vars(
@@ -172,6 +172,13 @@ impl Markdown {
             }
         }
         format!("{}{text}\x1b[39m", self.style(color, ""))
+    }
+    pub(crate) fn bold(&self, text: &str) -> String {
+        if self.styled && !text.is_empty() {
+            format!("\x1b[1m{text}\x1b[22m")
+        } else {
+            text.to_owned()
+        }
     }
     pub(crate) fn render(&self, src: &str, width: usize, kind: &str, streaming: bool) -> String {
         let width = width.saturating_sub(2 * self.output_pad).max(1);

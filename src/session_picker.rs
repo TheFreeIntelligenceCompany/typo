@@ -467,16 +467,31 @@ pub fn select_thinking(
     )
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SettingChoices {
+    Static(&'static [&'static str]),
+    Submenu,
+}
+
 pub(crate) struct SettingRow {
     pub label: &'static str,
     pub description: &'static str,
-    pub values: Vec<String>,
+    pub choices: SettingChoices,
     pub current: String,
+}
+
+/// Applies changes made in [`settings_menu`]. A handler is one mutable borrow
+/// of the owning state, which lets a submenu reuse the same terminal.
+pub(crate) trait SettingsHandler {
+    fn change(&mut self, index: usize, next: &str) -> Result<String, Error>;
+    fn submenu(&mut self, _index: usize, _term: &mut Terminal) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
 }
 
 pub fn settings_menu(
     rows: &mut [SettingRow],
-    mut change: impl FnMut(usize, &str) -> Result<String, Error>,
+    handler: &mut impl SettingsHandler,
 ) -> Result<(), Error> {
     let mut query = String::new();
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
@@ -526,12 +541,18 @@ pub fn settings_menu(
             Key::Enter | Key::Text(' ') if key == Key::Enter || query.is_empty() => {
                 if let Some(i) = active {
                     let row = &mut rows[i];
-                    let next = row
-                        .values
-                        .iter()
-                        .position(|value| value == &row.current)
-                        .map_or(0, |n| (n + 1) % row.values.len());
-                    row.current = change(i, &row.values[next])?;
+                    match row.choices {
+                        SettingChoices::Submenu => {
+                            if let Some(current) = handler.submenu(i, &mut term)? {
+                                row.current = current;
+                            }
+                        }
+                        SettingChoices::Static(values) => {
+                            let next = values.iter().position(|&v| v == row.current)
+                                .map_or(0, |n| (n + 1) % values.len());
+                            row.current = handler.change(i, values[next])?;
+                        }
+                    }
                 }
             }
             Key::Text(c) => {

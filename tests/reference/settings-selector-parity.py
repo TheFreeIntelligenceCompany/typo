@@ -4,9 +4,7 @@
 Each case starts from an identical seeded settings.json, opens `/settings`,
 searches for one control, records the highlighted row, presses Enter, and reads
 the persisted value. Both Pi 1.0.0 and the Rust port are driven through the same
-PTY. The two binaries use different theme navigation (Pi opens a submenu; the
-port cycles its flat, documented-equivalent list), so that case compares the
-result of a deliberate navigation path rather than a single Enter.
+PTY and use the same theme submenu navigation path.
 
 Usage:
   python3 tests/reference/settings-selector-parity.py \
@@ -94,7 +92,7 @@ CASES = [
     ("Fullscreen exit output", "fullscreen exit", "transcript", "resume-hint", ["fullscreenExitOutput"], "resume-hint", b"\r"),
     ("Fullscreen scrollbar", "fullscreen scrollbar", "auto", "always", ["fullscreenScrollbar"], "always", b"\r"),
 ]
-THEME_NAV = {"pi": b"\r\x1b[B\x1b[B\r", "port": b"\r\r"}
+THEME_NAV = {"pi": b"\r\x1b[B\x1b[B\r", "port": b"\r\x1b[B\x1b[B\r"}
 
 
 def at(value, path):

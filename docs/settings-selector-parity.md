@@ -40,11 +40,12 @@ process starts.
 | TUI mode | `tuiMode` | `regular`, `fullscreen` (`fullscreen`) | Immediately switches the editor/alternate-screen mode after `/settings` returns, prints ` TUI mode: <mode>`, recreates the editor, and redraws the transcript. Also the startup default when `--tui-mode` is absent. |
 | Fullscreen exit output | `fullscreenExitOutput` | `transcript`, `resume-hint` (`transcript`) | Next fullscreen exit. |
 | Fullscreen scrollbar | `fullscreenScrollbar` | `auto`, `always`, `hidden` (`auto`) | Next render; the editor scrollbar is reconfigured before the next prompt. |
-| Theme | `theme` | dynamic: `system`, `<current>/<current>`, `dark`, `light`, ordinary theme names | Immediately updates the settings theme and clears an extension-selected active theme; next render uses it. |
+| Theme | `theme` | persisted setting: `system`, `dark`, `light`, a custom theme name, or an automatic `light/dark` pair | Opens the theme submenu. Single-theme Enter and automatic Apply save immediately, clear an extension-selected active theme, and repaint on the next render. Highlighting previews the theme without writing settings; Esc restores the previous one. |
 
-Theme values build from the current explicit or extension theme. An explicit
-`a/b` theme appears as that value; otherwise the automatic value is rendered as
-`<current>/<current>`. Custom theme files without `/` are appended.
+The theme row shows the effective theme: an extension-selected active theme,
+otherwise the persisted setting. Custom theme files without `/` are appended
+after `system`, `automatic`, `dark`, and `light`; an automatic pair is shown as
+the saved `light/dark` value.
 
 ## Conditional and platform conditions
 
@@ -88,4 +89,22 @@ These Pi controls still require implementation and verification.
 
 ## Theme navigation
 
-Pi opens a submenu with separate choices for light and dark terminal appearances. The Rust selector cycles through the available theme values in a single row. The direct comparison checks persistence of an explicit theme. Submenu navigation, preview and configuring the automatic pair still need comparison.
+The theme submenu matches Pi's two-mode selector:
+
+- **Single theme** lists `system`, `automatic`, then every theme Pi can load.
+  Moving the cursor previews each theme; Enter saves it and returns to
+  `/settings`. Esc cancels the preview without writing `settings.json`.
+- **Automatic theme** edits separate `Light theme` and `Dark theme` values,
+  previewing the temporary `light/dark` pair as each half changes. `Apply`
+  persists the pair. `Change mode` returns to the single-theme list using the
+  half active for the current terminal appearance. Esc at either level cancels
+  the edits and restores the previously persisted theme.
+
+The [theme automatic comparison](../tests/reference/theme-automatic-parity.py)
+drives both binaries through the single menu, live preview colors, staged pair,
+Apply, restart, nested cancel, automatic cancel, and Change mode:
+
+```sh
+python3 tests/reference/theme-automatic-parity.py \
+    --port "$PWD/target/debug/pi-port" --pi "$PI_BINARY"
+```

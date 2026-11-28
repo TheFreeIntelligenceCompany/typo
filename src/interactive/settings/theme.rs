@@ -1,0 +1,506 @@
+use super::{Agent, Error, Events, Setting, apply, value};
+use crate::interactive::markdown::Markdown;
+use crate::session_picker::clipped;
+use crate::terminal::{Key, Terminal};
+use std::io::Write;
+
+/// Pi's automatic pair syntax: exactly one `/`, with both halves non-empty.
+fn parse_theme_pair(setting: &str) -> Option<(String, String)> {
+    let (light, dark) = setting.split_once('/')?;
+    if dark.contains('/') {
+        return None;
+    }
+    let (light, dark) = (light.trim(), dark.trim());
+    (!light.is_empty() && !dark.is_empty()).then(|| (light.to_owned(), dark.to_owned()))
+}
+
+fn preferred_theme(available: &[String], preferred: Option<&str>) -> String {
+    preferred
+        .filter(|name| available.iter().any(|candidate| candidate == *name))
+        .map(str::to_owned)
+        .or_else(|| available.iter().find(|name| *name == "system").cloned())
+        .or_else(|| available.first().cloned())
+        .unwrap_or_else(|| "system".into())
+}
+
+fn available_themes(agent: &Agent) -> Vec<String> {
+    let files = &agent.settings.theme_files;
+    let colorfgbg = std::env::var("COLORFGBG").ok();
+    let mut names = vec!["system".to_owned(), "dark".to_owned(), "light".to_owned()];
+    names.extend(files.keys().filter(|name| !name.contains('/')).cloned());
+    names.sort();
+    names.dedup();
+    // Pi only lists themes that load successfully. Built-ins always do.
+    names.retain(|name| crate::export::theme_vars(Some(name), colorfgbg.as_deref(), files).is_ok());
+    if let Some(index) = names.iter().position(|name| name == "system") {
+        let system = names.remove(index);
+        names.insert(0, system);
+    }
+    names
+}
+
+fn theme_setting_valid(setting: &str, available: &[String]) -> bool {
+    if let Some((light, dark)) = parse_theme_pair(setting) {
+        return available.contains(&light) && available.contains(&dark);
+    }
+    !setting.contains('/') && available.iter().any(|name| name == setting)
+}
+
+/// Preview a valid setting. Pi leaves the active theme untouched when a
+/// preview cannot be loaded, rather than falling back to no colors.
+fn preview_theme(agent: &mut Agent, setting: &str, available: &[String]) {
+    if theme_setting_valid(setting, available) {
+        agent.settings.theme_preview = Some(setting.to_owned());
+    }
+}
+
+fn terminal_is_light() -> bool {
+    crate::export::terminal_is_light(std::env::var("COLORFGBG").ok().as_deref())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ThemeMode {
+    Single,
+    Automatic,
+}
+
+struct ThemeState {
+    mode: ThemeMode,
+    single: String,
+    light: String,
+    dark: String,
+    available: Vec<String>,
+}
+
+impl ThemeState {
+    fn pair(&self) -> String {
+        format!("{}/{}", self.light, self.dark)
+    }
+
+    fn active_automatic(&self) -> String {
+        if terminal_is_light() {
+            self.light.clone()
+        } else {
+            self.dark.clone()
+        }
+    }
+}
+
+struct ThemeItem {
+    value: String,
+    label: String,
+    description: Option<String>,
+}
+
+fn theme_items(available: &[String], current: &str) -> Vec<ThemeItem> {
+    available
+        .iter()
+        .map(|name| ThemeItem {
+            value: name.clone(),
+            label: format!("{}{name}", if name == current { "✓ " } else { "  " }),
+            description: (name == "system")
+                .then(|| "Theme created from your terminal's colors".to_owned()),
+        })
+        .collect()
+}
+
+fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
+    let mut items = vec![
+        ThemeItem {
+            value: "system".into(),
+            label: format!(
+                "{}system",
+                if state.single == "system" {
+                    "✓ "
+                } else {
+                    "  "
+                }
+            ),
+            description: Some("Theme created from your terminal's colors".into()),
+        },
+        ThemeItem {
+            value: "/".into(),
+            label: "  automatic".into(),
+            description: Some("Use separate themes for light and dark terminal appearance".into()),
+        },
+    ];
+    items.extend(
+        state
+            .available
+            .iter()
+            .filter(|name| *name != "system")
+            .map(|name| ThemeItem {
+                value: name.clone(),
+                label: format!("{}{name}", if name == &state.single { "✓ " } else { "  " }),
+                description: None,
+            }),
+    );
+    items
+}
+
+fn automatic_header() -> [&'static str; 5] {
+    [
+        "Automatic Theme",
+        "",
+        "Choose themes for terminal light and dark appearance.",
+        "Light/dark detection requires terminal support.",
+        "",
+    ]
+}
+
+fn select_hint(term: &Terminal) -> String {
+    format!(
+        "  {} to select · {} to go back",
+        term.key_label(Key::Enter, "Enter"),
+        term.key_label(Key::Cancel, "Esc")
+    )
+}
+
+fn change_hint(term: &Terminal) -> String {
+    format!(
+        "  {}/Space to change · {} to cancel",
+        term.key_label(Key::Enter, "Enter"),
+        term.key_label(Key::Cancel, "Esc")
+    )
+}
+
+fn draw_theme_list(
+    agent: &Agent,
+    term: &mut Terminal,
+    header: &[&str],
+    title: &str,
+    description: &str,
+    items: &[ThemeItem],
+    selected: usize,
+    hint: &str,
+) -> Result<(), Error> {
+    let md = Markdown::for_agent(agent);
+    let mut screen = String::from("\x1b[H\x1b[2J");
+    for (index, line) in header.iter().enumerate() {
+        let line = clipped(line, term.width);
+        screen.push_str(&if index == 0 {
+            md.bold(&md.paint("accent", &line))
+        } else {
+            md.paint("muted", &line)
+        });
+        screen.push_str("\r\n");
+    }
+    screen.push_str(&md.bold(&md.paint("accent", &clipped(title, term.width))));
+    screen.push_str("\r\n");
+    if !description.is_empty() {
+        screen.push_str("\r\n");
+        screen.push_str(&md.paint("muted", &clipped(description, term.width)));
+        screen.push_str("\r\n");
+    }
+    screen.push_str("\r\n");
+    let label_width = (items
+        .iter()
+        .map(|item| unicode_width::UnicodeWidthStr::width(item.label.as_str()))
+        .max()
+        .unwrap_or(0)
+        + 2)
+    .clamp(12, 32);
+    let visible = items.len().min(10);
+    let start = selected
+        .saturating_sub(visible / 2)
+        .min(items.len() - visible);
+    for (index, item) in items.iter().enumerate().skip(start).take(visible) {
+        let marker = if index == selected { "→ " } else { "  " };
+        let selected_row = index == selected;
+        let max_content = term.width.saturating_sub(4);
+        let mut line = format!("{marker}{}", clipped(&item.label, max_content));
+        let column = label_width.min(max_content);
+        let description_width = max_content.saturating_sub(column);
+        if let Some(description) = &item.description
+            && term.width > 40
+            && description_width > 10
+        {
+            let label = clipped(&item.label, column.saturating_sub(2));
+            let gap = column.saturating_sub(unicode_width::UnicodeWidthStr::width(label.as_str()));
+            let detail = format!(
+                "{}{}",
+                " ".repeat(gap),
+                clipped(description, description_width)
+            );
+            line = format!("{marker}{label}");
+            if selected_row {
+                line.push_str(&detail);
+            } else {
+                line.push_str(&md.paint("muted", &detail));
+            }
+        }
+        screen.push_str(&if selected_row {
+            md.paint("accent", &line)
+        } else {
+            line
+        });
+        screen.push_str("\r\n");
+    }
+    if items.len() > visible {
+        let position = format!("  ({}/{})", selected + 1, items.len());
+        screen.push_str(&md.paint("muted", &clipped(&position, term.width.saturating_sub(2))));
+        screen.push_str("\r\n");
+    }
+    screen.push_str("\r\n");
+    screen.push_str(&md.paint("dim", &clipped(hint, term.width)));
+    screen.push_str("\r\n");
+    term.output.write_all(screen.as_bytes())?;
+    term.output.flush()?;
+    Ok(())
+}
+
+fn draw_automatic(
+    agent: &Agent,
+    term: &mut Terminal,
+    state: &ThemeState,
+    selected: usize,
+) -> Result<(), Error> {
+    let items = [
+        (
+            "Light theme",
+            state.light.as_str(),
+            "Theme to use in automatic mode when the terminal is light",
+        ),
+        (
+            "Dark theme",
+            state.dark.as_str(),
+            "Theme to use in automatic mode when the terminal is dark",
+        ),
+        ("Apply", "save and go back", "Save and go back"),
+        (
+            "Change mode",
+            "switch to single theme",
+            "Switch to one theme for light and dark",
+        ),
+    ];
+    let md = Markdown::for_agent(agent);
+    let mut screen = String::from("\x1b[H\x1b[2J");
+    for (index, line) in automatic_header().iter().enumerate() {
+        let line = clipped(line, term.width);
+        screen.push_str(&if index == 0 {
+            md.bold(&md.paint("accent", &line))
+        } else {
+            md.paint("muted", &line)
+        });
+        screen.push_str("\r\n");
+    }
+    for (index, (label, value, _)) in items.iter().enumerate() {
+        let marker = if index == selected { "→ " } else { "  " };
+        let line = clipped(&format!("{marker}{label:<11}  {value}"), term.width);
+        screen.push_str(&if index == selected {
+            md.paint("accent", &line)
+        } else {
+            line
+        });
+        screen.push_str("\r\n");
+    }
+    screen.push_str("\r\n");
+    screen.push_str(&md.paint(
+        "dim",
+        &clipped(&format!("  {}", items[selected].2), term.width),
+    ));
+    screen.push_str("\r\n");
+    screen.push_str(&md.paint("dim", &clipped(&change_hint(term), term.width)));
+    screen.push_str("\r\n");
+    term.output.write_all(screen.as_bytes())?;
+    term.output.flush()?;
+    Ok(())
+}
+
+fn nested_theme_menu(
+    agent: &mut Agent,
+    term: &mut Terminal,
+    state: &ThemeState,
+    light: bool,
+) -> Result<Option<String>, Error> {
+    let (title, description, current) = if light {
+        (
+            "Light Theme",
+            "Select the theme to use for light terminal appearance",
+            &state.light,
+        )
+    } else {
+        (
+            "Dark Theme",
+            "Select the theme to use for dark terminal appearance",
+            &state.dark,
+        )
+    };
+    let items = theme_items(&state.available, current);
+    let mut selected = state
+        .available
+        .iter()
+        .position(|name| name == current)
+        .unwrap_or(0);
+    loop {
+        draw_theme_list(
+            agent,
+            term,
+            &automatic_header(),
+            title,
+            description,
+            &items,
+            selected,
+            &select_hint(term),
+        )?;
+        match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
+            Key::Up => {
+                selected = (selected + state.available.len() - 1) % state.available.len();
+                let preview = state.available[selected].clone();
+                preview_theme(agent, &preview, &state.available);
+            }
+            Key::Down => {
+                selected = (selected + 1) % state.available.len();
+                let preview = state.available[selected].clone();
+                preview_theme(agent, &preview, &state.available);
+            }
+            Key::Enter => return Ok(Some(state.available[selected].clone())),
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn select(
+    agent: &mut Agent,
+    sink: &Events,
+    term: &mut Terminal,
+    setting: &Setting,
+) -> Result<Option<String>, Error> {
+    let available = available_themes(agent);
+    let original = value(agent, setting);
+    let pair = parse_theme_pair(&original);
+    let (light, dark) = match &pair {
+        Some((light, dark)) => (light.clone(), dark.clone()),
+        None => {
+            let preferred = (!original.contains('/')).then_some(original.as_str());
+            let name = preferred_theme(&available, preferred);
+            (name.clone(), name)
+        }
+    };
+    let single = match &pair {
+        Some(_) => {
+            let active = if terminal_is_light() { &light } else { &dark };
+            preferred_theme(&available, Some(active))
+        }
+        None => preferred_theme(
+            &available,
+            (!original.contains('/')).then_some(original.as_str()),
+        ),
+    };
+    let mut state = ThemeState {
+        mode: if pair.is_some() {
+            ThemeMode::Automatic
+        } else {
+            ThemeMode::Single
+        },
+        single,
+        light,
+        dark,
+        available,
+    };
+    agent.settings.theme_preview = None;
+    loop {
+        if state.mode == ThemeMode::Single {
+            let items = single_items(&state);
+            let mut selected = items
+                .iter()
+                .position(|item| item.value == state.single)
+                .unwrap_or(0);
+            loop {
+                draw_theme_list(
+                    agent,
+                    term,
+                    &[],
+                    "Theme",
+                    "Select a theme, or choose automatic to follow terminal appearance.",
+                    &items,
+                    selected,
+                    &select_hint(term),
+                )?;
+                match term.key()? {
+                    Key::Cancel | Key::Interrupt | Key::Eof => {
+                        agent.settings.theme_preview = None;
+                        return Ok(None);
+                    }
+                    Key::Up => {
+                        selected = (selected + items.len() - 1) % items.len();
+                        let preview = if items[selected].value == "/" {
+                            state.pair()
+                        } else {
+                            items[selected].value.clone()
+                        };
+                        preview_theme(agent, &preview, &state.available);
+                    }
+                    Key::Down => {
+                        selected = (selected + 1) % items.len();
+                        let preview = if items[selected].value == "/" {
+                            state.pair()
+                        } else {
+                            items[selected].value.clone()
+                        };
+                        preview_theme(agent, &preview, &state.available);
+                    }
+                    Key::Enter => {
+                        let next = items[selected].value.clone();
+                        if next == "/" {
+                            state.mode = ThemeMode::Automatic;
+                            let preview = state.pair();
+                            preview_theme(agent, &preview, &state.available);
+                            break;
+                        }
+                        state.single = next.clone();
+                        agent.settings.theme_preview = None;
+                        let saved = apply(agent, sink, setting, &next)?;
+                        return Ok(Some(saved));
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            let mut selected = 0usize;
+            loop {
+                draw_automatic(agent, term, &state, selected)?;
+                match term.key()? {
+                    Key::Cancel | Key::Interrupt | Key::Eof => {
+                        agent.settings.theme_preview = None;
+                        return Ok(None);
+                    }
+                    Key::Up => selected = (selected + 3) % 4,
+                    Key::Down => selected = (selected + 1) % 4,
+                    Key::Enter | Key::Text(' ') => match selected {
+                        0 => {
+                            if let Some(theme) = nested_theme_menu(agent, term, &state, true)? {
+                                state.light = theme;
+                            }
+                            let preview = state.pair();
+                            preview_theme(agent, &preview, &state.available);
+                        }
+                        1 => {
+                            if let Some(theme) = nested_theme_menu(agent, term, &state, false)? {
+                                state.dark = theme;
+                            }
+                            let preview = state.pair();
+                            preview_theme(agent, &preview, &state.available);
+                        }
+                        2 => {
+                            let next = state.pair();
+                            agent.settings.theme_preview = None;
+                            let saved = apply(agent, sink, setting, &next)?;
+                            return Ok(Some(saved));
+                        }
+                        3 => {
+                            state.mode = ThemeMode::Single;
+                            state.single = state.active_automatic();
+                            let preview = state.single.clone();
+                            preview_theme(agent, &preview, &state.available);
+                            break;
+                        }
+                        _ => unreachable!(),
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+}

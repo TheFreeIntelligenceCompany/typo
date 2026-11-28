@@ -257,16 +257,20 @@ impl<'a> From<&'a Session> for Snapshot<'a> {
         }
     }
 }
-pub(crate) fn resolve_theme<'a>(
-    theme: Option<&'a str>,
-    colorfgbg: Option<&str>,
-) -> (Option<&'a str>, bool) {
-    let light = colorfgbg
+pub(crate) fn terminal_is_light(colorfgbg: Option<&str>) -> bool {
+    colorfgbg
         .and_then(|s| s.rsplit(';').next())
         .map(str::trim)
         .filter(|s| s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse::<u8>().ok())
-        .is_some_and(|n| matches!(n, 7 | 9..=15));
+        .is_some_and(|n| matches!(n, 7 | 9..=15))
+}
+
+pub(crate) fn resolve_theme<'a>(
+    theme: Option<&'a str>,
+    colorfgbg: Option<&str>,
+) -> (Option<&'a str>, bool) {
+    let light = terminal_is_light(colorfgbg);
     let selected = theme.and_then(|setting| {
         if let Some((day, night)) = setting.split_once('/') {
             let (day, night) = (day.trim(), night.trim());

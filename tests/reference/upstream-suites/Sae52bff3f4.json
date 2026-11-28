@@ -18,176 +18,298 @@
       "title": "should load a valid skill",
       "line": 31,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should allow names that don't match parent directory",
       "line": 44,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should warn when name contains invalid characters",
       "line": 57,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should warn when name exceeds 64 characters",
       "line": 67,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should warn and skip skill when description is missing",
       "line": 77,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should ignore unknown frontmatter fields",
       "line": 87,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should load nested skills recursively",
       "line": 97,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should prefer a directory's root SKILL.md over nested SKILL.md files",
       "line": 108,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should skip files without frontmatter",
       "line": 120,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should warn and skip skill when YAML frontmatter is invalid",
       "line": 131,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should preserve multiline descriptions from YAML",
       "line": 141,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should warn when name contains consecutive hyphens",
       "line": 153,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should load all skills from fixture directory",
       "line": 163,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should return empty for non-existent directory",
       "line": 175,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should use parent directory name when name not in frontmatter",
       "line": 185,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should parse disable-model-invocation frontmatter field",
       "line": 198,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should default disableModelInvocation to false when not specified",
       "line": 213,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     },
     {
       "title": "should return empty string for no skills",
       "line": 225,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should format skills as XML",
       "line": 230,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should include intro text before XML",
       "line": 250,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should escape XML special characters",
       "line": 268,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should format multiple skills",
       "line": 285,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should exclude skills with disableModelInvocation from prompt",
       "line": 308,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should return empty string when all skills have disableModelInvocation",
       "line": 332,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (formatSkillsForPrompt)",
+      "operations": [
+        "formatSkillsForPrompt"
+      ]
     },
     {
       "title": "should load from explicit skillPaths",
       "line": 352,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkills)",
+      "operations": [
+        "loadSkills"
+      ]
     },
     {
       "title": "should warn when skill path does not exist",
       "line": 364,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkills)",
+      "operations": [
+        "loadSkills"
+      ]
     },
     {
       "title": "should expand ~ in skillPaths",
       "line": 375,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkills)",
+      "operations": [
+        "loadSkills"
+      ]
     },
     {
       "title": "should detect name collisions and keep first skill",
       "line": 394,
       "status": "verified",
-      "evidence": "src/skills.rs::upstream_suite_adapter"
+      "evidence": "src/skills.rs::upstream_suite_adapter",
+      "check": "src/skills.rs::upstream_suite_adapter (loadSkillsFromDir)",
+      "operations": [
+        "loadSkillsFromDir"
+      ]
     }
   ],
   "generated_cases": [],
-  "runner_milliseconds": {
-    "pi": 828.236166,
-    "adapter": 668.9177910000001,
-    "rust": 367.97958300000005
+  "skips": [],
+  "summary": {
+    "literal_cases": 28,
+    "generated_cases": 0,
+    "skips": 0,
+    "adapter_calls": 30,
+    "statuses": {
+      "verified": 28
+    }
   },
-  "seconds": 45.871
+  "runner_milliseconds": {
+    "pi": 569.5604999999999,
+    "adapter": 621.6536669999999,
+    "rust": 377.8327919999999
+  },
+  "seconds": 38.526
 }

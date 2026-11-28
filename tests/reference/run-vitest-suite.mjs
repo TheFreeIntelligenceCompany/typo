@@ -268,6 +268,13 @@ function main(argv) {
     assert.ok((piCounts[testCase.name] ?? 0) > 0, `${testCase.name} made no adapter calls`);
   }
 
+  const operationsByCase = new Map();
+  for (const call of piPass.calls) {
+    const operations = operationsByCase.get(call.name) ?? [];
+    if (!operations.includes(call.op)) operations.push(call.op);
+    operationsByCase.set(call.name, operations);
+  }
+
   const result = {
     suite: path.relative(upstreamRoot, suite),
     target: path.relative(upstreamRoot, target),
@@ -276,6 +283,7 @@ function main(argv) {
     cases: piPass.cases.map((testCase) => ({
       ...testCase,
       calls: piCounts[testCase.name] ?? 0,
+      operations: operationsByCase.get(testCase.name) ?? [],
     })),
   };
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

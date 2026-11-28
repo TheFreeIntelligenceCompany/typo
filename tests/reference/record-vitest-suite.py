@@ -46,22 +46,36 @@ def main():
     literal_cases = inventory["extract_cases"](source)
     literal_titles = {title for title, _ in literal_cases}
     title_counts = Counter(row["title"] for row in result["cases"])
+    rows_by_title = {row["title"]: row for row in result["cases"]}
     generated = []
     for row in result["cases"]:
         if row["title"] not in literal_titles or title_counts[row["title"]] > 1:
             generated.append({"fullName": row["fullName"], "title": row["title"],
-                              "status": "verified", "evidence": args.evidence})
+                              "status": "verified", "evidence": args.evidence,
+                              "operations": row.get("operations", [])})
     cases = []
     for title, line in literal_cases:
         case = {"title": title, "line": line}
         if title_counts[title] == 1:
-            case.update(status="verified", evidence=args.evidence)
+            operations = rows_by_title[title].get("operations", [])
+            check = args.evidence
+            if operations:
+                check += f" ({', '.join(operations)})"
+            case.update(status="verified", evidence=args.evidence, check=check,
+                        operations=operations)
         else:
             case.update(status="blocked",
                         reason="No unique runtime title match. Review generated registrations.")
         cases.append(case)
+    skips = [{"fullName": row["fullName"], "title": row["title"], "status": row["status"]}
+             for row in result["cases"] if row["status"] != "passed"]
+    statuses = Counter(case["status"] for case in cases)
     report = {"suite": args.suite, "pin": pin, "argv": argv, "cases": cases,
-              "generated_cases": generated, "runner_milliseconds": result["milliseconds"],
+              "generated_cases": generated, "skips": skips,
+              "summary": {"literal_cases": len(cases), "generated_cases": len(generated),
+                          "skips": len(skips), "adapter_calls": result["adapter_calls"],
+                          "statuses": dict(statuses)},
+              "runner_milliseconds": result["milliseconds"],
               "seconds": round(time.monotonic() - start, 3)}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n")

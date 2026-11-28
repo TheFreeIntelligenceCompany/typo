@@ -34,6 +34,7 @@ const moduleFiles = {
     toolValidation: ["vendor/typebox/validation.mjs"],
     agentCore: ["src/extensions/agent-core.mjs"],
     modelStream: ["src/extensions/model-stream.mjs"],
+    packageManager: ["src/extensions/package-manager.mjs"],
     typebox: ["vendor/typebox/index.mjs"],
 };
 function bundle() {

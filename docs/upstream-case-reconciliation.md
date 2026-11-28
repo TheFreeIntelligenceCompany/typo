@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1239 normalized keys
+- Rust tests indexed: 1251 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -799,7 +799,60 @@ Cases in `packages/coding-agent/test/extensions-input-event.test.ts`:
 - L110 `catches handler errors and continues` → **UNVERIFIED** —
 - L119 `hasHandlers returns correct value` → **UNVERIFIED** —
 
-| `extensions-runner.test.ts` | 49 | PARTIAL | 0/0/0/0/49 |
+| `extensions-runner.test.ts` | 49 | PARTIAL | 49/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/extensions-runner.test.ts`:
+
+- L115 `reflects the getScopedModels context action on ctx.scopedModels` → **REVIEWED** tests/reference/extensions-runner-host.mjs::scoped_models
+- L131 `continues past undecided handlers and returns the first yes/no decision` → **REVIEWED** tests/reference/extensions-runner-host.mjs::project_trust
+- L170 `warns when extension shortcut conflicts with built-in` → **REVIEWED** src/keybindings.rs::extension_shortcuts_cannot_override_reserved_defaults
+- L193 `allows a shortcut when the reserved set no longer contains the default key` → **REVIEWED** src/keybindings.rs::extension_shortcuts_allow_freed_reserved_key
+- L217 `warns but allows when extension uses non-reserved built-in shortcut` → **REVIEWED** src/keybindings.rs::extension_shortcuts_allow_non_reserved_builtin
+- L245 `blocks shortcuts for reserved actions even when rebound` → **REVIEWED** src/keybindings.rs::extension_shortcuts_block_rebound_reserved_action
+- L269 `blocks shortcuts when reserved key is also bound to non-reserved actions` → **REVIEWED** src/keybindings.rs::extension_shortcuts_block_shared_reserved_key
+- L292 `blocks shortcuts when reserved action has multiple keys` → **REVIEWED** src/keybindings.rs::extension_shortcuts_block_multi_key_reserved_action
+- L316 `warns but allows when non-reserved action has multiple keys` → **REVIEWED** src/keybindings.rs::extension_shortcuts_allow_multi_key_non_reserved_action
+- L342 `warns when two extensions register same shortcut` → **REVIEWED** src/keybindings.rs::duplicate_extension_shortcuts_last_registration_wins
+- L378 `collects tools from multiple extensions` → **REVIEWED** tests/reference/extensions-runner-host.mjs::tools_collected
+- L403 `rejects extension tools without a parameter schema` → **REVIEWED** tests/reference/extensions-runner-host.mjs::tool_missing_parameters
+- L428 `keeps first tool when two extensions register the same name` → **REVIEWED** tests/reference/extensions-runner-host.mjs::tool_first_wins
+- L466 `collects commands from multiple extensions` → **REVIEWED** tests/reference/extensions-runner-host.mjs::commands_collected
+- L487 `gets command by invocation name` → **REVIEWED** tests/reference/extensions-runner-host.mjs::command_by_invocation
+- L511 `suffixes duplicate extension commands in insertion order` → **REVIEWED** tests/reference/extensions-runner-host.mjs::duplicate_commands
+- L539 `exposes the current abort signal on ExtensionContext` → **REVIEWED** tests/reference/extensions-runner-host.mjs::abort_signal
+- L557 `exposes print mode and hasUI false by default` → **REVIEWED** tests/reference/extensions-runner-host.mjs::context_print
+- L567 `exposes project trust state on ExtensionContext` → **REVIEWED** tests/reference/extensions-runner-host.mjs::context_trust
+- L579 `exposes rpc mode with hasUI true when an RPC UI context is provided` → **REVIEWED** tests/reference/extensions-runner-host.mjs::context_rpc
+- L590 `exposes tui mode with hasUI true when a TUI UI context is provided` → **REVIEWED** tests/reference/extensions-runner-host.mjs::context_tui
+- L603 `calls error listeners when handler throws` → **REVIEWED** tests/reference/extensions-runner-host.mjs::error_listener
+- L630 `fails closed when a user_bash handler throws` → **REVIEWED** tests/reference/extensions-runner-host.mjs::user_bash_throw
+- L683 `accepts valid user_bash operations and result overrides` → **REVIEWED** tests/reference/extensions-runner-host.mjs::user_bash_valid
+- L709 `gets Markdown transformers in extension load order` → **REVIEWED** tests/reference/extensions-runner-host.mjs::markdown_transformers
+- L724 `gets message renderer by type` → **REVIEWED** tests/reference/extensions-runner-host.mjs::message_renderer
+- L742 `gets entry renderer by type` → **REVIEWED** tests/reference/extensions-runner-host.mjs::entry_renderer
+- L759 `collects flags from extensions` → **REVIEWED** tests/reference/extensions-runner-host.mjs::flags_collected
+- L777 `keeps first flag when two extensions register the same name` → **REVIEWED** tests/reference/extensions-runner-host.mjs::flag_first_wins
+- L807 `rejects default values that do not match the flag type` → **REVIEWED** tests/reference/extensions-runner-host.mjs::flag_default_type
+- L827 `can set flag values` → **REVIEWED** tests/reference/extensions-runner-host.mjs::flag_value_storage
+- L850 `keeps ctx.getSystemPrompt() in sync with chained system prompt updates` → **REVIEWED** tests/reference/extensions-runner-host.mjs::before_agent_start
+- L892 `chains shared draft proposals and preserves omitted result fields` → **REVIEWED** tests/reference/extensions-runner-suite.py::rpc_boundary::boundary_chain
+- L956 `reports invalid boundary previews and lets later handlers repair the proposal` → **REVIEWED** tests/reference/extensions-runner-suite.py::rpc_boundary::boundary_invalid
+- L1004 `keeps shared mutations made before a handler throws` → **REVIEWED** tests/reference/extensions-runner-suite.py::rpc_boundary::boundary_throw
+- L1035 `chains content modifications across handlers` → **REVIEWED** tests/reference/extensions-runner-host.mjs::tool_result_chained
+- L1082 `preserves previous modifications when later handlers return partial patches` → **REVIEWED** tests/reference/extensions-runner-host.mjs::tool_result_partial
+- L1127 `bindCore ignores invalid queued registrations and reports extension error` → **REVIEWED** tests/reference/extensions-runner-host.mjs::provider_invalid_at_bind
+- L1150 `pre-bind unregister removes all queued registrations for a provider` → **REVIEWED** tests/reference/extensions-runner-host.mjs::provider_unregister_pending
+- L1174 `post-bind register and unregister take effect immediately` → **REVIEWED** tests/reference/extensions-runner-host.mjs::provider_post_bind
+- L1199 `passes fork options through to the bound handler` → **REVIEWED** tests/reference/extensions-runner-suite.py::rpc_fork
+- L1231 `allows self-removal without skipping neighboring handlers` → **REVIEWED** tests/reference/extensions-runner-host.mjs::event_self_removal
+- L1250 `removes duplicate registrations independently and cleans up the last handler` → **REVIEWED** tests/reference/extensions-runner-host.mjs::event_duplicate_removal
+- L1280 `keeps removed pending handlers in the current dispatch` → **REVIEWED** tests/reference/extensions-runner-host.mjs::event_removed_pending
+- L1301 `defers registrations made during dispatch until the next dispatch` → **REVIEWED** tests/reference/extensions-runner-host.mjs::event_deferred_registration
+- L1321 `uses a fresh handler list for nested dispatches` → **REVIEWED** tests/reference/extensions-runner-host.mjs::event_nested_dispatch
+- L1344 `returns true when handlers exist for event type` → **REVIEWED** tests/reference/extensions-runner-host.mjs::has_handlers
+- L1361 `lets a handler mutate headers in place and preserves existing headers` → **REVIEWED** tests/reference/extensions-runner-host.mjs::provider_headers_mutate
+- L1381 `isolates a throwing handler and still applies the others` → **REVIEWED** tests/reference/extensions-runner-host.mjs::provider_headers_throw
+
 | `external-editor.test.ts` | 3 | RUST | 0/0/0/0/3 |
 
 Cases in `packages/coding-agent/test/external-editor.test.ts`:
@@ -1492,7 +1545,138 @@ Cases in `packages/coding-agent/test/package-manager-ssh.test.ts`:
 - L80 `should treat host/path shorthand as local without git: prefix` → **UNVERIFIED** —
 - L87 `should normalize protocol and shorthand-prefixed URLs to same identity` → **UNVERIFIED** —
 
-| `package-manager.test.ts` | 127 | PARTIAL | 0/0/0/0/127 |
+| `package-manager.test.ts` | 127 | PARTIAL | 119/0/0/0/8 |
+
+Cases in `packages/coding-agent/test/package-manager.test.ts`:
+
+- L106 `should return no package-sourced paths when no sources configured` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L116 `should resolve local extension paths from settings` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L127 `should resolve built-in extensions with user exclusions and project overrides` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L156 `should resolve skill paths from settings` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L176 `should auto-discover root markdown skills from .pi skill dirs` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L192 `should resolve project paths relative to .pi` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L204 `should auto-discover user prompts with overrides` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L216 `should resolve symlinked user and project resources once` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L284 `should auto-discover project prompts with overrides` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L296 `should resolve directory with package.json pi.extensions in extensions setting` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L332 `should use the agent dir as baseDir for user .pi/agent skills` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L345 `should use the project .pi dir as baseDir for project .pi skills` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L359 `should use ~/.agents as baseDir for user .agents skills` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L384 `should use each project .agents dir as baseDir for project .agents skills` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L420 `should scan .agents/skills from cwd up to git repo root` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L450 `should scan .agents/skills up to filesystem root when not in a git repo` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L474 `should ignore root markdown files in .agents/skills but discover nested markdown skills` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L502 `should keep ~/.agents/skills user-scoped when cwd is under home in a non-git directory` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L538 `should dedupe user skill entries when ~/.pi/agent/skills is a symlink to ~/.agents/skills` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L569 `should respect .gitignore in skill directories` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L589 `should not apply parent .gitignore to .pi auto-discovery` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L603 `should resolve local paths` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L611 `should handle directories with pi manifest` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L640 `should keep pi manifest entries with leading tilde package-relative` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L674 `should handle directories with auto-discovery layout` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L686 `should stop recursing when a package skill directory contains SKILL.md` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L701 `should emit progress events` → **UNVERIFIED** —
+- L717 `should preserve argv entries containing spaces` → **REVIEWED** tests/reference/package-manager-cli.py::space_install/space_calls ... install through an executable and managed root containing spaces preserves each argv entry and completes the install
+- L733 `should use npmCommand argv for npm installs` → **REVIEWED** tests/reference/package-manager-cli.py::npm_install/argv_calls ... npm install reaches the wrapped command as mise exec node@20 -- npm install @scope/pkg --prefix <agent>/npm --legacy-peer-deps
+- L764 `should pass legacy peer deps when uninstalling npm packages` → **REVIEWED** tests/reference/package-manager-cli.py::npm_remove/argv_calls ... npm uninstall receives --legacy-peer-deps and both CLIs persist identical settings
+- L777 `should use bun --cwd for npm package installs` → **REVIEWED** tests/reference/package-manager-cli.py::bun_install/argv_calls ... bun install receives --cwd <agent>/npm --omit=peer through the configured npmCommand
+- L798 `should install git package dependencies without auto-installing peers` → **REVIEWED** tests/reference/package-manager-cli.py::git_dep_failure ... a real clone is created, npm install --omit=dev --legacy-peer-deps is attempted in the checkout, and a failed install exits 1 with the checkout pruned
+- L818 `should remove a newly created checkout when git clone fails` → **REVIEWED** tests/reference/package-manager-cli.py::git_clone_failure ... a failed clone exits 1 and removes the checkout, host directory and empty parents; only git/.gitignore remains
+- L834 `should remove a newly cloned checkout when dependency installation fails` → **REVIEWED** tests/reference/package-manager-cli.py::git_dep_failure ... a failed dependency install removes the cloned checkout and prunes the empty host directory
+- L854 `should reconcile an existing git checkout to a pinned ref during install` → **REVIEWED** tests/reference/package-manager-cli.py::git_reconcile ... pinned installs v1 then v2 reconcile the same checkout; settings and checkout contents match after both commands
+- L884 `should reconcile an existing git checkout to its update target when installing without a ref` → **REVIEWED** tests/reference/package-manager-cli.py::git_reconcile/git_unpinned_fetch ... install without a ref fetches origin/main, resets the checkout, removes untracked files and package-lock.json, and persists the unpinned source
+- L916 `should prefer the package manager after a separator over the outer executable` → **REVIEWED** src/upstream_test_adapter.rs::gitDependencyArgs -> src/packages/transport.rs::upstream_git_dependency_args -> dependency_args + Npm::new; src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new
+- L938 `should detect pnpm through a corepack wrapper without a separator` → **REVIEWED** tests/reference/package-manager-cli.py::corepack_install/argv_calls ... corepack pnpm install is invoked with the managed prefix and the pnpm peer-build config flags
+- L977 `should disable peer installation for git package dependencies with bun` → **REVIEWED** tests/reference/package-manager-cli.py::git_dep_bun ... a git dependency install runs bun install --omit=dev --omit=peer in the checkout
+- L1006 `should update git package dependencies without auto-installing peers` → **REVIEWED** tests/reference/package-manager-cli.py::repair_update ... update repairs missing git dependencies with npm install --omit=dev --legacy-peer-deps and preserves untracked files
+- L1035 `should repair missing git package dependencies when the checkout is already current` → **REVIEWED** tests/reference/package-manager-cli.py::repair_update ... a current checkout with missing node_modules is repaired by npm install without a clean, preserving untracked files
+- L1063 `should repair deleted git package dependencies when cleaning fails` → **REVIEWED** tests/reference/package-manager-cli.py::cleanfail_update ... git clean fails inside the checkout, the command reports the failure, and the dependency repair still runs
+- L1096 `should disable peer installation through wrapped pnpm when updating git dependencies` → **REVIEWED** tests/reference/package-manager-cli.py::update_git_dep_pnpm ... a wrapped mise/pnpm update runs pnpm install --prod with all three peer/build safety flags from the checkout
+- L1146 `should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes` → **UNVERIFIED** —
+- L1185 `should install user npm packages into the pi-managed npm root` → **REVIEWED** tests/reference/package-manager-cli.py::npm_lifecycle/npm_lifecycle_settings ... install npm:example creates <agent>/npm/node_modules/example and list reports that managed path; subsequent lifecycle outputs and settings match
+- L1232 `should load legacy pnpm global package paths from pnpm list output` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_list/legacy_rpc ... pnpm list -g --depth 0 --json supplies the legacy global path, list reports it, and RPC loads the legacy extension
+- L1275 `should resolve wrapped pnpm global package paths from pnpm list output` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_wrapped ... the wrapped mise/pnpm command resolves the same legacy global path from pnpm list output
+- L1301 `should ignore malformed legacy pnpm global package lists` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_malformed/legacy_malformed_calls ... a malformed pnpm list yields a package without a path and no fallback pnpm root -g call
+- L1318 `should emit progress events on install attempt` → **UNVERIFIED** —
+- L1333 `should recognize github URLs without git: prefix` → **REVIEWED** tests/reference/package-manager-cli.py::github_no_prefix ... https://github.com/example/repo@v1 (rewritten to a local bare repository) is parsed as Git, cloned, and persisted
+- L1347 `should parse package source types from docs examples` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1370 `should never parse dot-relative paths as git` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1382 `should reject paths outside git install roots` → **REVIEWED** src/upstream_test_adapter.rs::gitPath -> src/packages/source.rs::upstream_git_path -> Source::git_root + segment validation
+- L1401 `should place temporary npm packages under the agent temp extension folder` → **REVIEWED** src/upstream_test_adapter.rs::npmPath -> src/packages/source.rs::upstream_npm_path -> Source::npm_root; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1421 `should store global local packages relative to agent settings base` → **REVIEWED** src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge
+- L1435 `should store project local packages relative to .pi settings base` → **REVIEWED** src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge
+- L1449 `should remove local package entries using equivalent path forms` → **REVIEWED** src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge
+- L1460 `should return false when adding the same git source with the same ref` → **REVIEWED** src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge
+- L1469 `should update the ref when adding the same git source with a different ref` → **REVIEWED** src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge
+- L1477 `should preserve package filters when replacing a package source ref` → **REVIEWED** src/upstream_test_adapter.rs::editSourceSettings -> src/packages.rs::upstream_edit_source_settings -> Source::parse/identity + settings merge
+- L1503 `should parse HTTPS GitHub URLs correctly` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1511 `should parse HTTPS URLs with git: prefix` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1518 `should parse HTTPS URLs with ref` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1527 `should parse host/path shorthand only with git: prefix` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1534 `should treat host/path shorthand as local without git: prefix` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1539 `should parse HTTPS URLs with .git suffix` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1546 `should parse GitLab HTTPS URLs` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1553 `should parse Bitbucket HTTPS URLs` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1560 `should parse Codeberg HTTPS URLs` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1567 `should generate correct package identity for protocol and git:-prefixed URLs` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L1580 `should deduplicate git URLs with different supported formats` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L1603 `should handle HTTPS URLs with refs in resolve` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse
+- L1615 `should exclude extensions with ! pattern` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1628 `should filter themes with glob patterns` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1643 `should filter prompts with exclusion pattern` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1656 `should filter skills with exclusion pattern` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1676 `should work without patterns (backward compatible)` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1690 `should support glob patterns in manifest extensions` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L1713 `should support glob patterns in manifest skills` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L1740 `should expand positive glob manifest entries before collecting skills` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L1767 `should sort manifest glob matches and use exact entries for dot paths and symlink traversal` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L1823 `should apply user filters on top of manifest filters (not replace)` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1861 `should exclude extensions from package with ! pattern` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1884 `should filter themes from package` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1905 `should combine include and exclude patterns` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1928 `should work with direct paths (no patterns)` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1949 `should resolve autoload-disabled project package entries as deltas over global packages` → **REVIEWED** src/upstream_test_adapter.rs::npmRoot -> src/packages/source.rs::upstream_npm_root -> Source::npm_root; src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity; src/upstream_test_adapter.rs::packageManagerName -> src/packages/transport.rs::upstream_package_manager -> Npm::new; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1975 `should resolve autoload-disabled package entries as positive-only without a global package` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity; src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L1995 `should force-include extensions with + pattern after exclusion` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2011 `should force-include overrides exclude in package filters` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2034 `should force-include multiple resources` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2059 `should force-include after specific exclusion` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2073 `should handle force-include in manifest patterns` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L2095 `should force-include themes` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2110 `should force-include prompts` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2127 `should force-exclude top-level resources` → **REVIEWED** src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2140 `should force-exclude in package filters` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2163 `should dedupe same local package in global and project (project wins)` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2185 `should keep both if different packages` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolve -> src/resources.rs::Resources::upstream_new + src/package_resources.rs::list + src/resource_paths.rs::top_level_roots
+- L2201 `should dedupe SSH and HTTPS URLs for same repo` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L2215 `should dedupe SSH and HTTPS with refs` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L2228 `should dedupe SSH URL with ssh:// protocol and git@ format` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L2241 `should dedupe all supported URL formats for same repo` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L2260 `should keep different repos separate (HTTPS vs SSH)` → **REVIEWED** src/upstream_test_adapter.rs::packageIdentity -> src/packages/source.rs::Source::identity
+- L2275 `should only load index.ts from subdirectories, not helper modules` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L2305 `should respect package.json pi.extensions manifest in subdirectories` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L2330 `should handle mixed top-level files and subdirectories` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L2359 `should skip subdirectories without index.ts or manifest` → **REVIEWED** src/upstream_test_adapter.rs::parseSource -> src/packages/source.rs::Source::parse; src/upstream_test_adapter.rs::resolveExtensionSources -> src/package_resources.rs::upstream_sources -> discover
+- L2379 `should update npm range packages using the configured spec` → **REVIEWED** tests/reference/package-manager-cli.py::npm_updates ... a configured npm range is looked up through npm view and the same spec upgrades the installed package from 1.0.0 to the registry latest
+- L2404 `should skip project npm update when installed version matches latest` → **REVIEWED** tests/reference/package-manager-cli.py::project_skip_update ... a project npm:example@^1.0.0 install at 1.3.1 invokes npm view but makes no install call when the registry version matches
+- L2425 `should skip npm updates when the installed version is newer than the registry version` → **REVIEWED** tests/reference/package-manager-cli.py::skip_update/skip_calls ... an installed 2.0.0 package newer than the registry 1.0.0 is not installed again; npm view is still called through the configured argv
+- L2444 `should migrate legacy user npm installs into the managed npm root during update` → **REVIEWED** tests/reference/package-manager-cli.py::legacy_migrate ... update resolves the legacy pnpm install, runs pnpm install legacy-pkg@latest --prefix <agent>/npm, and leaves the managed package at 2.0.0
+- L2482 `should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages` → **UNVERIFIED** —
+- L2603 `should suggest npm source prefixes for update lookups` → **REVIEWED** tests/reference/package-manager-cli.py::suggest_npm ... update example exits 1 with the official No matching package + Did you mean npm:example? message
+- L2611 `should suggest git source prefixes for update lookups` → **REVIEWED** tests/reference/package-manager-cli.py::suggest_git ... update github.com/example/repo exits 1 with the official Did you mean git:github.com/example/repo? message
+- L2619 `should skip installing missing package sources when offline` → **REVIEWED** tests/reference/package-manager-cli.py::offline_resolve/offline_calls ... PI_OFFLINE=1 with missing npm and Git sources starts normally, loads no package resources, and makes no npm/pnpm calls
+- L2631 `should skip refreshing temporary git sources when offline` → **REVIEWED** tests/reference/package-manager-cli.py::temp_git_offline ... a pre-populated temporary checkout is loaded under PI_OFFLINE with no git invocation
+- L2648 `should load a new checkout when a pinned temporary git source changes ref` → **REVIEWED** tests/reference/package-manager-cli.py::temp_git_ref_change ... an old v1 temporary checkout is left in place; @v2 creates a different per-ref checkout and loads its temp-new command
+- L2676 `should not run npm view during resolve for installed unpinned packages` → **REVIEWED** tests/reference/package-manager-cli.py::resolve_no_view ... RPC resolution of an installed unpinned npm package loads its extension without any npm view call
+- L2691 `should reinstall pinned npm packages when installed version does not match` → **REVIEWED** tests/reference/package-manager-cli.py::pinned_install_reinstall ... a stale 0.9.0 npm install with source npm:ex@1.0.0 is reinstalled by an explicit install and list reloads 1.0.0
+- L2705 `should not check package updates when offline` → **REVIEWED** tests/reference/package-manager-cli.py::offline_update/offline_calls ... PI_OFFLINE=1 update --extensions succeeds with Updated packages and makes no npm view or install calls
+- L2714 `should report updates for installed unpinned npm packages` → **UNVERIFIED** —
+- L2733 `should not report npm updates when the installed version is newer than the registry version` → **UNVERIFIED** —
+- L2745 `should skip pinned packages when checking for updates` → **UNVERIFIED** —
+- L2764 `should use npm view to fetch latest version` → **REVIEWED** tests/reference/package-manager-cli.py::skip_update/skip_calls ... update obtains the registry version through npm view <name> version --json before deciding the installed package is current
+- L2777 `should use npmCommand argv for npm update checks` → **REVIEWED** tests/reference/package-manager-cli.py::skip_calls ... update checks use the configured npmCommand argv verbatim, including the wrapper executable path and npm view arguments
+- L2798 `should wait for close before resolving captured stdout` → **UNVERIFIED** —
+
 | `path-utils.test.ts` | 13 | PARTIAL | 0/0/0/0/13 |
 | `paths.test.ts` | 21 | PARTIAL | 0/0/0/0/21 |
 | `pi-user-agent.test.ts` | 1 | UNRESOLVED | 0/0/0/0/1 |
@@ -5992,10 +6176,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1855
+- REVIEWED: 2023
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 2947
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3189 entries)
+- UNVERIFIED: 2779
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3021 entries)
 

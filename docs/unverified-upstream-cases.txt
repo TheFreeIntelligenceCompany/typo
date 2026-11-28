@@ -398,55 +398,6 @@ packages/coding-agent/test/extensions-input-event.test.ts:88 :: passes source co
 packages/coding-agent/test/extensions-input-event.test.ts:98 :: passes streamingBehavior correctly
 packages/coding-agent/test/extensions-input-event.test.ts:110 :: catches handler errors and continues
 packages/coding-agent/test/extensions-input-event.test.ts:119 :: hasHandlers returns correct value
-packages/coding-agent/test/extensions-runner.test.ts:115 :: reflects the getScopedModels context action on ctx.scopedModels
-packages/coding-agent/test/extensions-runner.test.ts:131 :: continues past undecided handlers and returns the first yes/no decision
-packages/coding-agent/test/extensions-runner.test.ts:170 :: warns when extension shortcut conflicts with built-in
-packages/coding-agent/test/extensions-runner.test.ts:193 :: allows a shortcut when the reserved set no longer contains the default key
-packages/coding-agent/test/extensions-runner.test.ts:217 :: warns but allows when extension uses non-reserved built-in shortcut
-packages/coding-agent/test/extensions-runner.test.ts:245 :: blocks shortcuts for reserved actions even when rebound
-packages/coding-agent/test/extensions-runner.test.ts:269 :: blocks shortcuts when reserved key is also bound to non-reserved actions
-packages/coding-agent/test/extensions-runner.test.ts:292 :: blocks shortcuts when reserved action has multiple keys
-packages/coding-agent/test/extensions-runner.test.ts:316 :: warns but allows when non-reserved action has multiple keys
-packages/coding-agent/test/extensions-runner.test.ts:342 :: warns when two extensions register same shortcut
-packages/coding-agent/test/extensions-runner.test.ts:378 :: collects tools from multiple extensions
-packages/coding-agent/test/extensions-runner.test.ts:403 :: rejects extension tools without a parameter schema
-packages/coding-agent/test/extensions-runner.test.ts:428 :: keeps first tool when two extensions register the same name
-packages/coding-agent/test/extensions-runner.test.ts:466 :: collects commands from multiple extensions
-packages/coding-agent/test/extensions-runner.test.ts:487 :: gets command by invocation name
-packages/coding-agent/test/extensions-runner.test.ts:511 :: suffixes duplicate extension commands in insertion order
-packages/coding-agent/test/extensions-runner.test.ts:539 :: exposes the current abort signal on ExtensionContext
-packages/coding-agent/test/extensions-runner.test.ts:557 :: exposes print mode and hasUI false by default
-packages/coding-agent/test/extensions-runner.test.ts:567 :: exposes project trust state on ExtensionContext
-packages/coding-agent/test/extensions-runner.test.ts:579 :: exposes rpc mode with hasUI true when an RPC UI context is provided
-packages/coding-agent/test/extensions-runner.test.ts:590 :: exposes tui mode with hasUI true when a TUI UI context is provided
-packages/coding-agent/test/extensions-runner.test.ts:603 :: calls error listeners when handler throws
-packages/coding-agent/test/extensions-runner.test.ts:630 :: fails closed when a user_bash handler throws
-packages/coding-agent/test/extensions-runner.test.ts:683 :: accepts valid user_bash operations and result overrides
-packages/coding-agent/test/extensions-runner.test.ts:709 :: gets Markdown transformers in extension load order
-packages/coding-agent/test/extensions-runner.test.ts:724 :: gets message renderer by type
-packages/coding-agent/test/extensions-runner.test.ts:742 :: gets entry renderer by type
-packages/coding-agent/test/extensions-runner.test.ts:759 :: collects flags from extensions
-packages/coding-agent/test/extensions-runner.test.ts:777 :: keeps first flag when two extensions register the same name
-packages/coding-agent/test/extensions-runner.test.ts:807 :: rejects default values that do not match the flag type
-packages/coding-agent/test/extensions-runner.test.ts:827 :: can set flag values
-packages/coding-agent/test/extensions-runner.test.ts:850 :: keeps ctx.getSystemPrompt() in sync with chained system prompt updates
-packages/coding-agent/test/extensions-runner.test.ts:892 :: chains shared draft proposals and preserves omitted result fields
-packages/coding-agent/test/extensions-runner.test.ts:956 :: reports invalid boundary previews and lets later handlers repair the proposal
-packages/coding-agent/test/extensions-runner.test.ts:1004 :: keeps shared mutations made before a handler throws
-packages/coding-agent/test/extensions-runner.test.ts:1035 :: chains content modifications across handlers
-packages/coding-agent/test/extensions-runner.test.ts:1082 :: preserves previous modifications when later handlers return partial patches
-packages/coding-agent/test/extensions-runner.test.ts:1127 :: bindCore ignores invalid queued registrations and reports extension error
-packages/coding-agent/test/extensions-runner.test.ts:1150 :: pre-bind unregister removes all queued registrations for a provider
-packages/coding-agent/test/extensions-runner.test.ts:1174 :: post-bind register and unregister take effect immediately
-packages/coding-agent/test/extensions-runner.test.ts:1199 :: passes fork options through to the bound handler
-packages/coding-agent/test/extensions-runner.test.ts:1231 :: allows self-removal without skipping neighboring handlers
-packages/coding-agent/test/extensions-runner.test.ts:1250 :: removes duplicate registrations independently and cleans up the last handler
-packages/coding-agent/test/extensions-runner.test.ts:1280 :: keeps removed pending handlers in the current dispatch
-packages/coding-agent/test/extensions-runner.test.ts:1301 :: defers registrations made during dispatch until the next dispatch
-packages/coding-agent/test/extensions-runner.test.ts:1321 :: uses a fresh handler list for nested dispatches
-packages/coding-agent/test/extensions-runner.test.ts:1344 :: returns true when handlers exist for event type
-packages/coding-agent/test/extensions-runner.test.ts:1361 :: lets a handler mutate headers in place and preserves existing headers
-packages/coding-agent/test/extensions-runner.test.ts:1381 :: isolates a throwing handler and still applies the others
 packages/coding-agent/test/external-editor.test.ts:36 :: edits a prompt inside a private temporary directory
 packages/coding-agent/test/external-editor.test.ts:52 :: keeps the original content when the editor exits unsuccessfully
 packages/coding-agent/test/external-editor.test.ts:58 :: returns empty content when the editor clears the prompt
@@ -780,132 +731,13 @@ packages/coding-agent/test/package-manager-ssh.test.ts:66 :: should parse shorth
 packages/coding-agent/test/package-manager-ssh.test.ts:75 :: should treat git@host:path as local without git: prefix
 packages/coding-agent/test/package-manager-ssh.test.ts:80 :: should treat host/path shorthand as local without git: prefix
 packages/coding-agent/test/package-manager-ssh.test.ts:87 :: should normalize protocol and shorthand-prefixed URLs to same identity
-packages/coding-agent/test/package-manager.test.ts:106 :: should return no package-sourced paths when no sources configured
-packages/coding-agent/test/package-manager.test.ts:116 :: should resolve local extension paths from settings
-packages/coding-agent/test/package-manager.test.ts:127 :: should resolve built-in extensions with user exclusions and project overrides
-packages/coding-agent/test/package-manager.test.ts:156 :: should resolve skill paths from settings
-packages/coding-agent/test/package-manager.test.ts:176 :: should auto-discover root markdown skills from .pi skill dirs
-packages/coding-agent/test/package-manager.test.ts:192 :: should resolve project paths relative to .pi
-packages/coding-agent/test/package-manager.test.ts:204 :: should auto-discover user prompts with overrides
-packages/coding-agent/test/package-manager.test.ts:216 :: should resolve symlinked user and project resources once
-packages/coding-agent/test/package-manager.test.ts:284 :: should auto-discover project prompts with overrides
-packages/coding-agent/test/package-manager.test.ts:296 :: should resolve directory with package.json pi.extensions in extensions setting
-packages/coding-agent/test/package-manager.test.ts:332 :: should use the agent dir as baseDir for user .pi/agent skills
-packages/coding-agent/test/package-manager.test.ts:345 :: should use the project .pi dir as baseDir for project .pi skills
-packages/coding-agent/test/package-manager.test.ts:359 :: should use ~/.agents as baseDir for user .agents skills
-packages/coding-agent/test/package-manager.test.ts:384 :: should use each project .agents dir as baseDir for project .agents skills
-packages/coding-agent/test/package-manager.test.ts:420 :: should scan .agents/skills from cwd up to git repo root
-packages/coding-agent/test/package-manager.test.ts:450 :: should scan .agents/skills up to filesystem root when not in a git repo
-packages/coding-agent/test/package-manager.test.ts:474 :: should ignore root markdown files in .agents/skills but discover nested markdown skills
-packages/coding-agent/test/package-manager.test.ts:502 :: should keep ~/.agents/skills user-scoped when cwd is under home in a non-git directory
-packages/coding-agent/test/package-manager.test.ts:538 :: should dedupe user skill entries when ~/.pi/agent/skills is a symlink to ~/.agents/skills
-packages/coding-agent/test/package-manager.test.ts:569 :: should respect .gitignore in skill directories
-packages/coding-agent/test/package-manager.test.ts:589 :: should not apply parent .gitignore to .pi auto-discovery
-packages/coding-agent/test/package-manager.test.ts:603 :: should resolve local paths
-packages/coding-agent/test/package-manager.test.ts:611 :: should handle directories with pi manifest
-packages/coding-agent/test/package-manager.test.ts:640 :: should keep pi manifest entries with leading tilde package-relative
-packages/coding-agent/test/package-manager.test.ts:674 :: should handle directories with auto-discovery layout
-packages/coding-agent/test/package-manager.test.ts:686 :: should stop recursing when a package skill directory contains SKILL.md
 packages/coding-agent/test/package-manager.test.ts:701 :: should emit progress events
-packages/coding-agent/test/package-manager.test.ts:717 :: should preserve argv entries containing spaces
-packages/coding-agent/test/package-manager.test.ts:733 :: should use npmCommand argv for npm installs
-packages/coding-agent/test/package-manager.test.ts:764 :: should pass legacy peer deps when uninstalling npm packages
-packages/coding-agent/test/package-manager.test.ts:777 :: should use bun --cwd for npm package installs
-packages/coding-agent/test/package-manager.test.ts:798 :: should install git package dependencies without auto-installing peers
-packages/coding-agent/test/package-manager.test.ts:818 :: should remove a newly created checkout when git clone fails
-packages/coding-agent/test/package-manager.test.ts:834 :: should remove a newly cloned checkout when dependency installation fails
-packages/coding-agent/test/package-manager.test.ts:854 :: should reconcile an existing git checkout to a pinned ref during install
-packages/coding-agent/test/package-manager.test.ts:884 :: should reconcile an existing git checkout to its update target when installing without a ref
-packages/coding-agent/test/package-manager.test.ts:916 :: should prefer the package manager after a separator over the outer executable
-packages/coding-agent/test/package-manager.test.ts:938 :: should detect pnpm through a corepack wrapper without a separator
-packages/coding-agent/test/package-manager.test.ts:977 :: should disable peer installation for git package dependencies with bun
-packages/coding-agent/test/package-manager.test.ts:1006 :: should update git package dependencies without auto-installing peers
-packages/coding-agent/test/package-manager.test.ts:1035 :: should repair missing git package dependencies when the checkout is already current
-packages/coding-agent/test/package-manager.test.ts:1063 :: should repair deleted git package dependencies when cleaning fails
-packages/coding-agent/test/package-manager.test.ts:1096 :: should disable peer installation through wrapped pnpm when updating git dependencies
 packages/coding-agent/test/package-manager.test.ts:1146 :: should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes
-packages/coding-agent/test/package-manager.test.ts:1185 :: should install user npm packages into the pi-managed npm root
-packages/coding-agent/test/package-manager.test.ts:1232 :: should load legacy pnpm global package paths from pnpm list output
-packages/coding-agent/test/package-manager.test.ts:1275 :: should resolve wrapped pnpm global package paths from pnpm list output
-packages/coding-agent/test/package-manager.test.ts:1301 :: should ignore malformed legacy pnpm global package lists
 packages/coding-agent/test/package-manager.test.ts:1318 :: should emit progress events on install attempt
-packages/coding-agent/test/package-manager.test.ts:1333 :: should recognize github URLs without git: prefix
-packages/coding-agent/test/package-manager.test.ts:1347 :: should parse package source types from docs examples
-packages/coding-agent/test/package-manager.test.ts:1370 :: should never parse dot-relative paths as git
-packages/coding-agent/test/package-manager.test.ts:1382 :: should reject paths outside git install roots
-packages/coding-agent/test/package-manager.test.ts:1401 :: should place temporary npm packages under the agent temp extension folder
-packages/coding-agent/test/package-manager.test.ts:1421 :: should store global local packages relative to agent settings base
-packages/coding-agent/test/package-manager.test.ts:1435 :: should store project local packages relative to .pi settings base
-packages/coding-agent/test/package-manager.test.ts:1449 :: should remove local package entries using equivalent path forms
-packages/coding-agent/test/package-manager.test.ts:1460 :: should return false when adding the same git source with the same ref
-packages/coding-agent/test/package-manager.test.ts:1469 :: should update the ref when adding the same git source with a different ref
-packages/coding-agent/test/package-manager.test.ts:1477 :: should preserve package filters when replacing a package source ref
-packages/coding-agent/test/package-manager.test.ts:1503 :: should parse HTTPS GitHub URLs correctly
-packages/coding-agent/test/package-manager.test.ts:1511 :: should parse HTTPS URLs with git: prefix
-packages/coding-agent/test/package-manager.test.ts:1518 :: should parse HTTPS URLs with ref
-packages/coding-agent/test/package-manager.test.ts:1527 :: should parse host/path shorthand only with git: prefix
-packages/coding-agent/test/package-manager.test.ts:1534 :: should treat host/path shorthand as local without git: prefix
-packages/coding-agent/test/package-manager.test.ts:1539 :: should parse HTTPS URLs with .git suffix
-packages/coding-agent/test/package-manager.test.ts:1546 :: should parse GitLab HTTPS URLs
-packages/coding-agent/test/package-manager.test.ts:1553 :: should parse Bitbucket HTTPS URLs
-packages/coding-agent/test/package-manager.test.ts:1560 :: should parse Codeberg HTTPS URLs
-packages/coding-agent/test/package-manager.test.ts:1567 :: should generate correct package identity for protocol and git:-prefixed URLs
-packages/coding-agent/test/package-manager.test.ts:1580 :: should deduplicate git URLs with different supported formats
-packages/coding-agent/test/package-manager.test.ts:1603 :: should handle HTTPS URLs with refs in resolve
-packages/coding-agent/test/package-manager.test.ts:1615 :: should exclude extensions with ! pattern
-packages/coding-agent/test/package-manager.test.ts:1628 :: should filter themes with glob patterns
-packages/coding-agent/test/package-manager.test.ts:1643 :: should filter prompts with exclusion pattern
-packages/coding-agent/test/package-manager.test.ts:1656 :: should filter skills with exclusion pattern
-packages/coding-agent/test/package-manager.test.ts:1676 :: should work without patterns (backward compatible)
-packages/coding-agent/test/package-manager.test.ts:1690 :: should support glob patterns in manifest extensions
-packages/coding-agent/test/package-manager.test.ts:1713 :: should support glob patterns in manifest skills
-packages/coding-agent/test/package-manager.test.ts:1740 :: should expand positive glob manifest entries before collecting skills
-packages/coding-agent/test/package-manager.test.ts:1767 :: should sort manifest glob matches and use exact entries for dot paths and symlink traversal
-packages/coding-agent/test/package-manager.test.ts:1823 :: should apply user filters on top of manifest filters (not replace)
-packages/coding-agent/test/package-manager.test.ts:1861 :: should exclude extensions from package with ! pattern
-packages/coding-agent/test/package-manager.test.ts:1884 :: should filter themes from package
-packages/coding-agent/test/package-manager.test.ts:1905 :: should combine include and exclude patterns
-packages/coding-agent/test/package-manager.test.ts:1928 :: should work with direct paths (no patterns)
-packages/coding-agent/test/package-manager.test.ts:1949 :: should resolve autoload-disabled project package entries as deltas over global packages
-packages/coding-agent/test/package-manager.test.ts:1975 :: should resolve autoload-disabled package entries as positive-only without a global package
-packages/coding-agent/test/package-manager.test.ts:1995 :: should force-include extensions with + pattern after exclusion
-packages/coding-agent/test/package-manager.test.ts:2011 :: should force-include overrides exclude in package filters
-packages/coding-agent/test/package-manager.test.ts:2034 :: should force-include multiple resources
-packages/coding-agent/test/package-manager.test.ts:2059 :: should force-include after specific exclusion
-packages/coding-agent/test/package-manager.test.ts:2073 :: should handle force-include in manifest patterns
-packages/coding-agent/test/package-manager.test.ts:2095 :: should force-include themes
-packages/coding-agent/test/package-manager.test.ts:2110 :: should force-include prompts
-packages/coding-agent/test/package-manager.test.ts:2127 :: should force-exclude top-level resources
-packages/coding-agent/test/package-manager.test.ts:2140 :: should force-exclude in package filters
-packages/coding-agent/test/package-manager.test.ts:2163 :: should dedupe same local package in global and project (project wins)
-packages/coding-agent/test/package-manager.test.ts:2185 :: should keep both if different packages
-packages/coding-agent/test/package-manager.test.ts:2201 :: should dedupe SSH and HTTPS URLs for same repo
-packages/coding-agent/test/package-manager.test.ts:2215 :: should dedupe SSH and HTTPS with refs
-packages/coding-agent/test/package-manager.test.ts:2228 :: should dedupe SSH URL with ssh:// protocol and git@ format
-packages/coding-agent/test/package-manager.test.ts:2241 :: should dedupe all supported URL formats for same repo
-packages/coding-agent/test/package-manager.test.ts:2260 :: should keep different repos separate (HTTPS vs SSH)
-packages/coding-agent/test/package-manager.test.ts:2275 :: should only load index.ts from subdirectories, not helper modules
-packages/coding-agent/test/package-manager.test.ts:2305 :: should respect package.json pi.extensions manifest in subdirectories
-packages/coding-agent/test/package-manager.test.ts:2330 :: should handle mixed top-level files and subdirectories
-packages/coding-agent/test/package-manager.test.ts:2359 :: should skip subdirectories without index.ts or manifest
-packages/coding-agent/test/package-manager.test.ts:2379 :: should update npm range packages using the configured spec
-packages/coding-agent/test/package-manager.test.ts:2404 :: should skip project npm update when installed version matches latest
-packages/coding-agent/test/package-manager.test.ts:2425 :: should skip npm updates when the installed version is newer than the registry version
-packages/coding-agent/test/package-manager.test.ts:2444 :: should migrate legacy user npm installs into the managed npm root during update
 packages/coding-agent/test/package-manager.test.ts:2482 :: should batch npm updates per scope and run git updates in parallel while skipping pinned npm and current packages
-packages/coding-agent/test/package-manager.test.ts:2603 :: should suggest npm source prefixes for update lookups
-packages/coding-agent/test/package-manager.test.ts:2611 :: should suggest git source prefixes for update lookups
-packages/coding-agent/test/package-manager.test.ts:2619 :: should skip installing missing package sources when offline
-packages/coding-agent/test/package-manager.test.ts:2631 :: should skip refreshing temporary git sources when offline
-packages/coding-agent/test/package-manager.test.ts:2648 :: should load a new checkout when a pinned temporary git source changes ref
-packages/coding-agent/test/package-manager.test.ts:2676 :: should not run npm view during resolve for installed unpinned packages
-packages/coding-agent/test/package-manager.test.ts:2691 :: should reinstall pinned npm packages when installed version does not match
-packages/coding-agent/test/package-manager.test.ts:2705 :: should not check package updates when offline
 packages/coding-agent/test/package-manager.test.ts:2714 :: should report updates for installed unpinned npm packages
 packages/coding-agent/test/package-manager.test.ts:2733 :: should not report npm updates when the installed version is newer than the registry version
 packages/coding-agent/test/package-manager.test.ts:2745 :: should skip pinned packages when checking for updates
-packages/coding-agent/test/package-manager.test.ts:2764 :: should use npm view to fetch latest version
-packages/coding-agent/test/package-manager.test.ts:2777 :: should use npmCommand argv for npm update checks
 packages/coding-agent/test/package-manager.test.ts:2798 :: should wait for close before resolving captured stdout
 packages/coding-agent/test/path-utils.test.ts:9 :: should expand ~ to home directory
 packages/coding-agent/test/path-utils.test.ts:14 :: should expand ~/path to home directory

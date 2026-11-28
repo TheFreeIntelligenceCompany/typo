@@ -152,299 +152,299 @@
       "line": 115,
       "title": "reflects the getScopedModels context action on ctx.scopedModels",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#scoped_models"
+      "evidence": "tests/reference/extensions-runner-host.mjs::scoped_models"
     },
     {
       "line": 131,
       "title": "continues past undecided handlers and returns the first yes/no decision",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#project_trust"
+      "evidence": "tests/reference/extensions-runner-host.mjs::project_trust"
     },
     {
       "line": 170,
       "title": "warns when extension shortcut conflicts with built-in",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_cannot_override_reserved_defaults)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_cannot_override_reserved_defaults"
     },
     {
       "line": 193,
       "title": "allows a shortcut when the reserved set no longer contains the default key",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_allow_freed_reserved_key)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_allow_freed_reserved_key"
     },
     {
       "line": 217,
       "title": "warns but allows when extension uses non-reserved built-in shortcut",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_allow_non_reserved_builtin)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_allow_non_reserved_builtin"
     },
     {
       "line": 245,
       "title": "blocks shortcuts for reserved actions even when rebound",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_block_rebound_reserved_action)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_block_rebound_reserved_action"
     },
     {
       "line": 269,
       "title": "blocks shortcuts when reserved key is also bound to non-reserved actions",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_block_shared_reserved_key)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_block_shared_reserved_key"
     },
     {
       "line": 292,
       "title": "blocks shortcuts when reserved action has multiple keys",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_block_multi_key_reserved_action)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_block_multi_key_reserved_action"
     },
     {
       "line": 316,
       "title": "warns but allows when non-reserved action has multiple keys",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test extension_shortcuts_allow_multi_key_non_reserved_action)"
+      "evidence": "src/keybindings.rs::extension_shortcuts_allow_multi_key_non_reserved_action"
     },
     {
       "line": 342,
       "title": "warns when two extensions register same shortcut",
       "status": "verified",
-      "evidence": "src/keybindings.rs (test duplicate_extension_shortcuts_last_registration_wins)"
+      "evidence": "src/keybindings.rs::duplicate_extension_shortcuts_last_registration_wins"
     },
     {
       "line": 378,
       "title": "collects tools from multiple extensions",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#tools_collected"
+      "evidence": "tests/reference/extensions-runner-host.mjs::tools_collected"
     },
     {
       "line": 403,
       "title": "rejects extension tools without a parameter schema",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#tool_missing_parameters"
+      "evidence": "tests/reference/extensions-runner-host.mjs::tool_missing_parameters"
     },
     {
       "line": 428,
       "title": "keeps first tool when two extensions register the same name",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#tool_first_wins"
+      "evidence": "tests/reference/extensions-runner-host.mjs::tool_first_wins"
     },
     {
       "line": 466,
       "title": "collects commands from multiple extensions",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#commands_collected"
+      "evidence": "tests/reference/extensions-runner-host.mjs::commands_collected"
     },
     {
       "line": 487,
       "title": "gets command by invocation name",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#command_by_invocation"
+      "evidence": "tests/reference/extensions-runner-host.mjs::command_by_invocation"
     },
     {
       "line": 511,
       "title": "suffixes duplicate extension commands in insertion order",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#duplicate_commands"
+      "evidence": "tests/reference/extensions-runner-host.mjs::duplicate_commands"
     },
     {
       "line": 539,
       "title": "exposes the current abort signal on ExtensionContext",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#abort_signal"
+      "evidence": "tests/reference/extensions-runner-host.mjs::abort_signal"
     },
     {
       "line": 557,
       "title": "exposes print mode and hasUI false by default",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#context_print"
+      "evidence": "tests/reference/extensions-runner-host.mjs::context_print"
     },
     {
       "line": 567,
       "title": "exposes project trust state on ExtensionContext",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#context_trust"
+      "evidence": "tests/reference/extensions-runner-host.mjs::context_trust"
     },
     {
       "line": 579,
       "title": "exposes rpc mode with hasUI true when an RPC UI context is provided",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#context_rpc"
+      "evidence": "tests/reference/extensions-runner-host.mjs::context_rpc"
     },
     {
       "line": 590,
       "title": "exposes tui mode with hasUI true when a TUI UI context is provided",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#context_tui"
+      "evidence": "tests/reference/extensions-runner-host.mjs::context_tui"
     },
     {
       "line": 603,
       "title": "calls error listeners when handler throws",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#error_listener"
+      "evidence": "tests/reference/extensions-runner-host.mjs::error_listener"
     },
     {
       "line": 630,
       "title": "fails closed when a user_bash handler throws",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_throw"
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_throw"
     },
     {
       "line": 683,
       "title": "accepts valid user_bash operations and result overrides",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_valid"
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_valid"
     },
     {
       "line": 709,
       "title": "gets Markdown transformers in extension load order",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#markdown_transformers"
+      "evidence": "tests/reference/extensions-runner-host.mjs::markdown_transformers"
     },
     {
       "line": 724,
       "title": "gets message renderer by type",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#message_renderer"
+      "evidence": "tests/reference/extensions-runner-host.mjs::message_renderer"
     },
     {
       "line": 742,
       "title": "gets entry renderer by type",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#entry_renderer"
+      "evidence": "tests/reference/extensions-runner-host.mjs::entry_renderer"
     },
     {
       "line": 759,
       "title": "collects flags from extensions",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#flags_collected"
+      "evidence": "tests/reference/extensions-runner-host.mjs::flags_collected"
     },
     {
       "line": 777,
       "title": "keeps first flag when two extensions register the same name",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#flag_first_wins"
+      "evidence": "tests/reference/extensions-runner-host.mjs::flag_first_wins"
     },
     {
       "line": 807,
       "title": "rejects default values that do not match the flag type",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#flag_default_type"
+      "evidence": "tests/reference/extensions-runner-host.mjs::flag_default_type"
     },
     {
       "line": 827,
       "title": "can set flag values",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#flag_value_storage"
+      "evidence": "tests/reference/extensions-runner-host.mjs::flag_value_storage"
     },
     {
       "line": 850,
       "title": "keeps ctx.getSystemPrompt() in sync with chained system prompt updates",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#before_agent_start"
+      "evidence": "tests/reference/extensions-runner-host.mjs::before_agent_start"
     },
     {
       "line": 892,
       "title": "chains shared draft proposals and preserves omitted result fields",
       "status": "verified",
-      "evidence": "src/agent.rs + tests/reference/extensions-runner-suite.py#boundary_chain",
+      "evidence": "tests/reference/extensions-runner-suite.py::rpc_boundary::boundary_chain",
       "reason": "RPC agent_before_settle scenario"
     },
     {
       "line": 956,
       "title": "reports invalid boundary previews and lets later handlers repair the proposal",
       "status": "verified",
-      "evidence": "src/agent.rs + tests/reference/extensions-runner-suite.py#boundary_invalid",
+      "evidence": "tests/reference/extensions-runner-suite.py::rpc_boundary::boundary_invalid",
       "reason": "RPC agent_before_settle scenario"
     },
     {
       "line": 1004,
       "title": "keeps shared mutations made before a handler throws",
       "status": "verified",
-      "evidence": "src/agent.rs + tests/reference/extensions-runner-suite.py#boundary_throw",
+      "evidence": "tests/reference/extensions-runner-suite.py::rpc_boundary::boundary_throw",
       "reason": "RPC agent_before_settle scenario"
     },
     {
       "line": 1035,
       "title": "chains content modifications across handlers",
       "status": "verified",
-      "evidence": "src/agent.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#tool_result_chained"
+      "evidence": "tests/reference/extensions-runner-host.mjs::tool_result_chained"
     },
     {
       "line": 1082,
       "title": "preserves previous modifications when later handlers return partial patches",
       "status": "verified",
-      "evidence": "src/agent.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#tool_result_partial"
+      "evidence": "tests/reference/extensions-runner-host.mjs::tool_result_partial"
     },
     {
       "line": 1127,
       "title": "bindCore ignores invalid queued registrations and reports extension error",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#provider_invalid_at_bind"
+      "evidence": "tests/reference/extensions-runner-host.mjs::provider_invalid_at_bind"
     },
     {
       "line": 1150,
       "title": "pre-bind unregister removes all queued registrations for a provider",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#provider_unregister_pending"
+      "evidence": "tests/reference/extensions-runner-host.mjs::provider_unregister_pending"
     },
     {
       "line": 1174,
       "title": "post-bind register and unregister take effect immediately",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#provider_post_bind"
+      "evidence": "tests/reference/extensions-runner-host.mjs::provider_post_bind"
     },
     {
       "line": 1199,
       "title": "passes fork options through to the bound handler",
       "status": "verified",
-      "evidence": "src/extensions.rs + src/extensions/host.cjs + tests/reference/extensions-runner-suite.py#fork_options",
+      "evidence": "tests/reference/extensions-runner-suite.py::rpc_fork",
       "reason": "RPC session_before_fork scenario"
     },
     {
       "line": 1231,
       "title": "allows self-removal without skipping neighboring handlers",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#event_self_removal"
+      "evidence": "tests/reference/extensions-runner-host.mjs::event_self_removal"
     },
     {
       "line": 1250,
       "title": "removes duplicate registrations independently and cleans up the last handler",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#event_duplicate_removal"
+      "evidence": "tests/reference/extensions-runner-host.mjs::event_duplicate_removal"
     },
     {
       "line": 1280,
       "title": "keeps removed pending handlers in the current dispatch",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#event_removed_pending"
+      "evidence": "tests/reference/extensions-runner-host.mjs::event_removed_pending"
     },
     {
       "line": 1301,
       "title": "defers registrations made during dispatch until the next dispatch",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#event_deferred_registration"
+      "evidence": "tests/reference/extensions-runner-host.mjs::event_deferred_registration"
     },
     {
       "line": 1321,
       "title": "uses a fresh handler list for nested dispatches",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#event_nested_dispatch"
+      "evidence": "tests/reference/extensions-runner-host.mjs::event_nested_dispatch"
     },
     {
       "line": 1344,
       "title": "returns true when handlers exist for event type",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#has_handlers"
+      "evidence": "tests/reference/extensions-runner-host.mjs::has_handlers"
     },
     {
       "line": 1361,
       "title": "lets a handler mutate headers in place and preserves existing headers",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#provider_headers_mutate"
+      "evidence": "tests/reference/extensions-runner-host.mjs::provider_headers_mutate"
     },
     {
       "line": 1381,
       "title": "isolates a throwing handler and still applies the others",
       "status": "verified",
-      "evidence": "src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#provider_headers_throw"
+      "evidence": "tests/reference/extensions-runner-host.mjs::provider_headers_throw"
     }
   ],
   "generated_cases": [
@@ -452,42 +452,42 @@
       "line": 652,
       "fullName": "ExtensionRunner error handling fails closed when a user_bash handler returns an empty object",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_empty",
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_empty",
       "reason": "generated it.each row"
     },
     {
       "line": 652,
       "fullName": "ExtensionRunner error handling fails closed when a user_bash handler returns null operations",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_null_operations",
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_null_operations",
       "reason": "generated it.each row"
     },
     {
       "line": 652,
       "fullName": "ExtensionRunner error handling fails closed when a user_bash handler returns operations without exec",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_missing_exec",
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_missing_exec",
       "reason": "generated it.each row"
     },
     {
       "line": 652,
       "fullName": "ExtensionRunner error handling fails closed when a user_bash handler returns a null result",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_null_result",
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_null_result",
       "reason": "generated it.each row"
     },
     {
       "line": 652,
       "fullName": "ExtensionRunner error handling fails closed when a user_bash handler returns an incomplete result",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_incomplete_result",
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_incomplete_result",
       "reason": "generated it.each row"
     },
     {
       "line": 652,
       "fullName": "ExtensionRunner error handling fails closed when a user_bash handler returns operations and a result",
       "status": "verified",
-      "evidence": "src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#user_bash_operations_and_result",
+      "evidence": "tests/reference/extensions-runner-host.mjs::user_bash_operations_and_result",
       "reason": "generated it.each row"
     }
   ]

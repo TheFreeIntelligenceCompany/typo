@@ -461,11 +461,7 @@ def main() -> int:
             else:
                 payload = observed.get("observed") or {}
                 reason = payload.get("note") if isinstance(payload, dict) else None
-                evidence = f"src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#{scenario}"
-                if title.startswith("fails closed when a user_bash"):
-                    evidence = f"src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#{scenario}"
-                elif title.startswith("chains content modifications") or title.startswith("preserves previous modifications"):
-                    evidence = f"src/agent.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#{scenario}"
+                evidence = f"tests/reference/extensions-runner-host.mjs::{scenario}"
                 entry.update(status="verified", evidence=evidence)
                 if reason:
                     entry["reason"] = reason
@@ -474,12 +470,12 @@ def main() -> int:
             if shortcut_checks.get(check) != "ok":
                 entry.update(status="blocked", reason=f"keybinding test {check} did not pass")
             else:
-                entry.update(status="verified", evidence=f"src/keybindings.rs (test {check})")
+                entry.update(status="verified", evidence=f"src/keybindings.rs::{check}")
         elif title in BOUNDARY:
             scenario = BOUNDARY[title]
-            entry.update(status=boundary[scenario]["status"], evidence=f"src/agent.rs + tests/reference/extensions-runner-suite.py#{scenario}", reason="RPC agent_before_settle scenario")
+            entry.update(status=boundary[scenario]["status"], evidence=f"tests/reference/extensions-runner-suite.py::rpc_boundary::{scenario}", reason="RPC agent_before_settle scenario")
         elif title == "passes fork options through to the bound handler":
-            entry.update(status=fork["status"], evidence="src/extensions.rs + src/extensions/host.cjs + tests/reference/extensions-runner-suite.py#fork_options", reason="RPC session_before_fork scenario")
+            entry.update(status=fork["status"], evidence="tests/reference/extensions-runner-suite.py::rpc_fork", reason="RPC session_before_fork scenario")
         else:
             entry.update(status="blocked", reason="no production check mapped")
         cases.append(entry)
@@ -495,7 +491,7 @@ def main() -> int:
                 "line": each_line,
                 "fullName": assertion["fullName"],
                 "status": "verified" if observed else "blocked",
-                "evidence": f"src/user_bash.rs + src/extensions/host.cjs + tests/reference/extensions-runner-host.mjs#{scenario}",
+                "evidence": f"tests/reference/extensions-runner-host.mjs::{scenario}",
                 **({"reason": "generated it.each row"} if observed else {"reason": "host scenario missing"}),
             }
         )

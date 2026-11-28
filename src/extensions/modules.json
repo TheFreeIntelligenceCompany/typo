@@ -7,6 +7,9 @@
     "vendor/pi-coding-agent/session-projection.mjs",
     "src/extensions/session-manager.mjs"
   ],
+  "footerComponent": [
+    "vendor/pi-coding-agent/footer.mjs"
+  ],
   "customUi": [
     "src/extensions/custom-ui.mjs"
   ],

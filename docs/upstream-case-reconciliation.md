@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1479 normalized keys
+- Rust tests indexed: 1481 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -905,21 +905,21 @@ Cases in `packages/coding-agent/test/footer-data-provider.test.ts`:
 - L227 `updates the cached branch when the reftable directory changes` → **UNVERIFIED** —
 - L250 `retries git watchers 5 seconds after an async fs.watch error` → **UNVERIFIED** —
 
-| `footer-width.test.ts` | 11 | PARTIAL | 0/0/0/0/11 |
+| `footer-width.test.ts` | 11 | PARTIAL | 11/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/footer-width.test.ts`:
 
-- L110 `does not abbreviate sibling paths that share the home prefix` → **UNVERIFIED** —
-- L114 `abbreviates the home directory and descendants` → **UNVERIFIED** —
-- L125 `keeps all lines within width for wide session names` → **UNVERIFIED** —
-- L136 `keeps stats line within width for wide model and provider names` → **UNVERIFIED** —
-- L160 `shows the physical model a virtual model routed to` → **UNVERIFIED** —
-- L175 `includes summary and tool result usage in the total cost` → **UNVERIFIED** —
-- L213 `updates cached usage totals after an entry is appended` → **UNVERIFIED** —
-- L223 `shows the latest cache hit rate when cache usage is present` → **UNVERIFIED** —
-- L240 `marks Kimi Coding costs as subscription estimates` → **UNVERIFIED** —
-- L257 `marks explicitly identified subscription auth` → **UNVERIFIED** —
-- L264 `does not mark generic OAuth sign-in as a subscription` → **UNVERIFIED** —
+- L110 `does not abbreviate sibling paths that share the home prefix` → **REVIEWED** src/footer.rs::tests::abbreviates_only_descendants_of_home
+- L114 `abbreviates the home directory and descendants` → **REVIEWED** src/footer.rs::tests::abbreviates_only_descendants_of_home
+- L125 `keeps all lines within width for wide session names` → **REVIEWED** tests/reference/footer-component-suite.py
+- L136 `keeps stats line within width for wide model and provider names` → **REVIEWED** tests/reference/footer-component-suite.py
+- L160 `shows the physical model a virtual model routed to` → **REVIEWED** tests/reference/footer-component-suite.py
+- L175 `includes summary and tool result usage in the total cost` → **REVIEWED** tests/reference/footer-component-suite.py
+- L213 `updates cached usage totals after an entry is appended` → **REVIEWED** tests/reference/footer-component-suite.py
+- L223 `shows the latest cache hit rate when cache usage is present` → **REVIEWED** tests/reference/footer-component-suite.py
+- L240 `marks Kimi Coding costs as subscription estimates` → **REVIEWED** tests/reference/footer-component-suite.py
+- L257 `marks explicitly identified subscription auth` → **REVIEWED** tests/reference/footer-component-suite.py
+- L264 `does not mark generic OAuth sign-in as a subscription` → **REVIEWED** tests/reference/footer-component-suite.py
 
 | `format-resume-command.test.ts` | 8 | UNRESOLVED | 0/0/0/0/8 |
 
@@ -6802,10 +6802,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2647
+- REVIEWED: 2658
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2167
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2397 entries)
+- UNVERIFIED: 2156
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2386 entries)
 

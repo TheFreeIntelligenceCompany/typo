@@ -398,17 +398,6 @@ packages/coding-agent/test/footer-data-provider.test.ts:177 :: does not notify l
 packages/coding-agent/test/footer-data-provider.test.ts:202 :: debounces rapid reftable updates into a single async refresh
 packages/coding-agent/test/footer-data-provider.test.ts:227 :: updates the cached branch when the reftable directory changes
 packages/coding-agent/test/footer-data-provider.test.ts:250 :: retries git watchers 5 seconds after an async fs.watch error
-packages/coding-agent/test/footer-width.test.ts:110 :: does not abbreviate sibling paths that share the home prefix
-packages/coding-agent/test/footer-width.test.ts:114 :: abbreviates the home directory and descendants
-packages/coding-agent/test/footer-width.test.ts:125 :: keeps all lines within width for wide session names
-packages/coding-agent/test/footer-width.test.ts:136 :: keeps stats line within width for wide model and provider names
-packages/coding-agent/test/footer-width.test.ts:160 :: shows the physical model a virtual model routed to
-packages/coding-agent/test/footer-width.test.ts:175 :: includes summary and tool result usage in the total cost
-packages/coding-agent/test/footer-width.test.ts:213 :: updates cached usage totals after an entry is appended
-packages/coding-agent/test/footer-width.test.ts:223 :: shows the latest cache hit rate when cache usage is present
-packages/coding-agent/test/footer-width.test.ts:240 :: marks Kimi Coding costs as subscription estimates
-packages/coding-agent/test/footer-width.test.ts:257 :: marks explicitly identified subscription auth
-packages/coding-agent/test/footer-width.test.ts:264 :: does not mark generic OAuth sign-in as a subscription
 packages/coding-agent/test/format-resume-command.test.ts:53 :: returns a session resume command for default session dirs
 packages/coding-agent/test/format-resume-command.test.ts:61 :: includes unquoted safe session dirs for non-default session dirs
 packages/coding-agent/test/format-resume-command.test.ts:76 :: quotes session dirs containing spaces

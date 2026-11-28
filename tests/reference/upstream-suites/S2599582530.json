@@ -1,0 +1,84 @@
+{
+  "suite": "packages/coding-agent/test/footer-width.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/footer-component-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--rust-tests",
+    "{rust_tests}"
+  ],
+  "cases": [
+    {
+      "line": 110,
+      "title": "does not abbreviate sibling paths that share the home prefix",
+      "status": "verified",
+      "evidence": "src/footer.rs::tests::abbreviates_only_descendants_of_home"
+    },
+    {
+      "line": 114,
+      "title": "abbreviates the home directory and descendants",
+      "status": "verified",
+      "evidence": "src/footer.rs::tests::abbreviates_only_descendants_of_home"
+    },
+    {
+      "line": 125,
+      "title": "keeps all lines within width for wide session names",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 136,
+      "title": "keeps stats line within width for wide model and provider names",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 160,
+      "title": "shows the physical model a virtual model routed to",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 175,
+      "title": "includes summary and tool result usage in the total cost",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 213,
+      "title": "updates cached usage totals after an entry is appended",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 223,
+      "title": "shows the latest cache hit rate when cache usage is present",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 240,
+      "title": "marks Kimi Coding costs as subscription estimates",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 257,
+      "title": "marks explicitly identified subscription auth",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    },
+    {
+      "line": 264,
+      "title": "does not mark generic OAuth sign-in as a subscription",
+      "status": "verified",
+      "evidence": "tests/reference/footer-component-suite.py"
+    }
+  ]
+}

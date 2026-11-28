@@ -1468,7 +1468,9 @@ export default exports_value;
         ["@earendil-works/pi-tui", tuiExports],
         ["@earendil-works/pi-agent-core", request.agentCore],
         ["@mariozechner/pi-agent-core", `export * from "@earendil-works/pi-agent-core";`],
+        ["pi-port:footer-component", request.footerComponent],
         ["@earendil-works/pi-coding-agent", `
+            export {FooterComponent} from "pi-port:footer-component";
             export const {Theme,theme}=globalThis[Symbol.for("pi-port.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("pi-port.editor-components")];
             const coreApi=globalThis[Symbol.for("pi-port.core-api")];

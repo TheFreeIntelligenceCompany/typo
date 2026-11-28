@@ -230,16 +230,21 @@ pub(crate) struct OrderedHookCompletion {
     pub(crate) index: usize,
     pub(crate) ready: mpsc::Sender<usize>,
     pub(crate) channel: SyncSender<crate::rpc::Input>,
-    pub(crate) completion: crate::rpc::PreflightCompletion,
+    /// `None` when the completion only orders arbitration. The follow-up
+    /// prompt queued during preflight has no RPC request to settle, so it
+    /// must not publish a preflight completion.
+    pub(crate) completion: Option<crate::rpc::PreflightCompletion>,
     pub(crate) delivered: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl OrderedHookCompletion {
     pub(crate) fn finish(&self) {
         if !self.delivered.swap(true, Ordering::AcqRel) {
-            let _ = self.channel.send(crate::rpc::Input::PreflightHookCompleted(
-                self.completion.clone(),
-            ));
+            if let Some(completion) = &self.completion {
+                let _ = self.channel.send(crate::rpc::Input::PreflightHookCompleted(
+                    completion.clone(),
+                ));
+            }
             let _ = self.ready.send(self.index);
         }
     }

@@ -1734,12 +1734,17 @@ impl Registry {
         registered: Option<Value>,
         model_only: impl Fn(&str) -> bool,
     ) -> Option<Value> {
-        let mut next = registered.map(|entries| {
-            let mut defs = definitions.clone();
-            self.sync_registered(&entries, &mut defs, model_only);
-            defs
-        });
+        // Install handshakes that completed before this refresh before applying
+        // registration changes. A server removed at this boundary must withdraw
+        // the catalog of the connection that just finished, not the previous
+        // one, so its retained hidden names carry the latest definitions.
+        let mut next = None;
         self.drain_completed(definitions, &mut next);
+        if let Some(entries) = registered {
+            let mut defs = next.take().unwrap_or_else(|| definitions.clone());
+            self.sync_registered(&entries, &mut defs, model_only);
+            next = Some(defs);
+        }
         if !self.startup_waited {
             self.startup_waited = true;
             self.wait_pending(

@@ -4095,7 +4095,11 @@ async function handle(request) {
         runtimeState.mcpToolInfo = runtimeState.mcpToolInfo ?? {};
         runtimeState.mcpGeneration = runtimeState.mcpGeneration ?? {};
         const generation = request.generation ?? -1;
-        if (generation < (runtimeState.mcpGeneration[request.server] ?? -1)) return;
+        // Equal means the full catalog already installed this generation (or a
+        // later registry inherited its high-water mark), so the patch is either
+        // redundant or belongs to a discarded session. Only a strictly newer
+        // handshake may add or overwrite entries.
+        if (generation <= (runtimeState.mcpGeneration[request.server] ?? -1)) return;
         const knownNames = new Set(Object.keys(runtimeState.mcpToolInfo));
         for (const [name, info] of Object.entries(request.mcpToolInfo)) {
             // An entry without a namespace is a shared resource helper; the full

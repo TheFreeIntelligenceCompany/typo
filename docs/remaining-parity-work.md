@@ -33,6 +33,8 @@ The terminal input checks also exercised an extension consuming just the low sur
 
 The macOS report used the Rust binary at `fe958d3`. Direct comparisons below use the official Pi 1.0.0 executable and an isolated agent directory.
 
+At `53b838d`, all 24 cases from the original dogfood suite passed on macOS arm64 with live Morph models. The original report recorded 17 passes. The full macOS Cargo suite passed 1,030 tests with 7 ignored. The active-input comparison produced identical results for official Pi and Rust in all 12 scenarios on macOS. The same Rust revision also reproduced those 12 results on Linux arm64. The footer comparison matched 19 screen snapshots, covering the indexed system theme and a named theme. Terminal-reported RGB palettes have a separate check. These counts describe different suites and are tracked separately from the upstream case inventory.
+
 | Area | Evidence and remaining work |
 | --- | --- |
 | Turn input | The [real-terminal comparison](../tests/reference/interactive-turn-input.py) holds a provider response while the user types. It checks visible text, Esc cancellation, draft and cursor preservation, Ctrl+C clearing, Enter steering, Alt+Enter follow-up, Alt+Up restoration and the text and order of requests. The live dogfood suite also exercises cancellation of a model-started shell tool. Local commands entered during a live turn are dispatched once the agent becomes available. Exact Pi command timing, extension input hooks for queued submissions, retry countdowns and the final Windows console run remain open. |

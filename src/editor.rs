@@ -278,6 +278,14 @@ fn external_edit(command: &str, content: &str) -> Result<String, Error> {
     result
 }
 
+fn normalize_editor_text(text: String) -> String {
+    if text.contains(['\r', '\t']) {
+        text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ")
+    } else {
+        text
+    }
+}
+
 enum PasteUndo {
     Truncate(usize),
     Restore(Pastes),
@@ -294,7 +302,11 @@ fn apply_changes(
     for change in changes {
         match change {
             EditorChange::Set(text) => {
-                if text == *before && after.is_empty() && pastes.0.is_empty() {
+                let text = normalize_editor_text(text);
+                if text.strip_prefix(before.as_str()) == Some(after.as_str()) {
+                    before.push_str(after);
+                    after.clear();
+                    pastes.0.clear();
                     continue;
                 }
                 undo.push((
@@ -1560,10 +1572,6 @@ impl Editor {
                 suite_control = !matches!(command, SuiteCommand::ReadKey(_));
                 match command {
                     SuiteCommand::Set(text) => {
-                        let text = text
-                            .replace("\r\n", "\n")
-                            .replace('\r', "\n")
-                            .replace('\t', "    ");
                         apply_changes(
                             vec![EditorChange::Set(text)],
                             &mut before,
@@ -1666,8 +1674,7 @@ impl Editor {
                             ));
                             action = Action::Other;
                             index = self.history.len();
-                            let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
-                            before.push_str(&text);
+                            before.push_str(&normalize_editor_text(text));
                         }
                         Key::Ignore
                     }

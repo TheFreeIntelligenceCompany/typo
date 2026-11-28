@@ -40,6 +40,15 @@ EXT = r"""
 import fs from "node:fs";
 export default pi => {
   pi.on("session_start", () => fs.writeFileSync("ready", "1"));
+  pi.registerCommand("draft-probe", {
+    handler: (_args, ctx) => {
+      const text = "a\r\nb\tc\rd\u0085e";
+      ctx.ui.setEditorText(text);
+      const afterSet = ctx.ui.getEditorText();
+      ctx.ui.pasteToEditor("/p\x01q\u007fr\u0085s");
+      fs.writeFileSync("draft-readbacks", JSON.stringify([afterSet, ctx.ui.getEditorText()]));
+    },
+  });
   pi.on("input", (event) => {
     fs.appendFileSync("captured", JSON.stringify(event.text) + "\n");
     return {action: "handled"};
@@ -465,6 +474,18 @@ def run_one(exe, mode):
             os.write(master, b"\x1b[A\x1b[A\x1b[BY\r")
             wait_for(lambda: len(captured()) >= len(CASES) + 2, "history down")
             history_down = captured()[-1]
+            os.write(master, b"/draft-probe\r")
+            readbacks = root / "draft-readbacks"
+            wait_for(readbacks.exists, "extension editor readbacks")
+            set_text = "a\nb    c\nd\u0085e"
+            pasted_text = set_text + " /pq\x7fr\u0085s"
+            observed = json.loads(readbacks.read_text())
+            count = len(captured())
+            os.write(master, b"!\r")
+            wait_for(lambda: len(captured()) > count, "submit extension draft")
+            if observed != [set_text, pasted_text] or captured()[-1] != pasted_text + "!":
+                raise AssertionError(
+                    f"{exe} mode={mode} extension readbacks={observed!r}, submitted={captured()[-1]!r}")
             # Pi reserves one cursor cell on an 80-column terminal. With 78
             # letters, a two-cell flag starts a new row by itself.
             flag = "🇨".encode()

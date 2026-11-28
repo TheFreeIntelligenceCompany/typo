@@ -3376,8 +3376,9 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             const cp=Number(code);
             return ((cp>=65 && cp<=90) || (cp>=97 && cp<=122)) ? String.fromCharCode(cp & 31) : match;
         });
-        text = text.replace(/\r\n?/g,"\n").replace(/\t/g,"    ").replace(/[\p{Cc}]/gu,c=>c==="\n"?c:"");
+        text = text.replace(/\r\n?/g,"\n").replace(/\t/g,"    ");
         if (paste) {
+            text = text.replace(/[\x00-\x09\x0b-\x1f]/g,"");
             if (/^[/~.]/.test(text) && /[a-zA-Z0-9_]$/.test(draft.before)) text=" "+text;
             draft.before+=text;
         } else {

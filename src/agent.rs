@@ -1824,6 +1824,19 @@ impl Agent {
             return Ok(());
         };
         let message = &assistant["message"];
+        if let Some(compaction) = session
+            .branch_entries()
+            .find(|entry| entry["type"] == "compaction")
+            && let (Some(assistant_time), Some(compaction_time)) = (
+                message["timestamp"].as_i64(),
+                compaction["timestamp"]
+                    .as_str()
+                    .and_then(crate::session::parse_signed_timestamp),
+            )
+            && assistant_time <= compaction_time
+        {
+            return Ok(());
+        }
         let routed = if selected.descriptor["api"] == "pi-virtual" {
             crate::catalog::physical_model(
                 message["provider"].as_str().unwrap_or_default(),
@@ -1881,6 +1894,66 @@ impl Agent {
         Ok(())
     }
 
+    /// Mirrors Pi's pre-prompt `_checkCompaction(lastAssistant, false)`: a
+    /// truncated or overflowing final response is omitted and compacted before
+    /// the next user prompt is sent, without continuing the old run.
+    fn check_pre_prompt_recovery(&mut self, sink: &Events) -> Result<bool, Error> {
+        if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
+            return Ok(false);
+        }
+        let selected = self.selected()?.clone();
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        let Some(assistant) = session
+            .branch_entries()
+            .find(|entry| entry["message"]["role"] == "assistant")
+        else {
+            return Ok(false);
+        };
+        let message = &assistant["message"];
+        // The threshold path retains successful replies and never retries them.
+        if message["stopReason"] == "stop" {
+            return Ok(false);
+        }
+        let id = &assistant["id"];
+        let after: Vec<_> = session
+            .branch_entries()
+            .take_while(|entry| &entry["id"] != id)
+            .collect();
+        // A stale response from before the latest compaction boundary must not
+        // retrigger recovery on the first prompt after compaction.
+        if after.iter().any(|entry| entry["type"] == "compaction") {
+            return Ok(false);
+        }
+        let has_post_edit = after.iter().any(|entry| entry["type"] == "context_edit");
+        let latest_edit = after
+            .iter()
+            .copied()
+            .find(|entry| entry["type"] == "context_edit" && &entry["targetId"] == id);
+        let omitted = latest_edit.is_some_and(|entry| entry["replacement"].is_null());
+        let same_model = message["model"] == selected.model.as_str()
+            && message["provider"] == selected.provider.as_str();
+        let window = selected.descriptor["contextWindow"].as_u64().unwrap_or(0);
+        let desired = selected.descriptor["maxTokens"].as_u64().unwrap_or(0);
+        let explicit_overflow = message["stopReason"] == "error"
+            && crate::compaction::is_context_overflow(message, None);
+        let recoverable_overflow = !omitted
+            && !has_post_edit
+            && crate::compaction::is_context_overflow(message, Some(window));
+        let recoverable_length =
+            !omitted && crate::compaction::is_recoverable_length(message, desired);
+        let will_retry = message["stopReason"] != "stop";
+        if same_model
+            && (explicit_overflow && !omitted
+                || recoverable_overflow
+                || recoverable_length)
+        {
+            self.omit_last_attempt(sink)?;
+            self.auto_compact(sink, "overflow", will_retry, false)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn compact_before_next_turn(&mut self, sink: &Events) -> Result<(), Error> {
         if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(());
@@ -1892,6 +1965,23 @@ impl Agent {
         }
         let reserve = self.settings.compaction.tokens("reserveTokens", model)?;
         let session = self.session.as_ref().ok_or("Missing session")?;
+        let latest_compaction = session
+            .branch_entries()
+            .find(|entry| entry["type"] == "compaction");
+        if let Some(compaction) = latest_compaction
+            && let Some(assistant) = session
+                .branch_entries()
+                .find(|entry| entry["message"]["role"] == "assistant")
+            && let (Some(assistant_time), Some(compaction_time)) = (
+                assistant["message"]["timestamp"].as_i64(),
+                compaction["timestamp"]
+                    .as_str()
+                    .and_then(crate::session::parse_signed_timestamp),
+            )
+            && assistant_time <= compaction_time
+        {
+            return Ok(());
+        }
         let mut branch: Vec<_> = session.branch_entries().collect();
         branch.reverse();
         let projection = session_message::project_with_sources(branch.clone());
@@ -4268,6 +4358,9 @@ impl Agent {
                 .into();
         }
         if transcript_api {
+            transcript = transcript.members()
+                .filter_map(|message| session_message::router_message(message).transpose())
+                .collect::<Result<Vec<_>, _>>()?.into();
             let definitions = if !loadout.is_null() {
                 let mut projected = object! {toolsAdded:self.definitions.members().map(|definition| loadout_tool(definition,loadout)).collect::<Vec<_>>()};
                 hide_tool_declarations(&mut projected, loadout);
@@ -4527,7 +4620,7 @@ impl Agent {
         };
         connection.preflight()?;
         let queued_before_compaction = self.triggered_messages.len();
-        if connection.descriptor["api"] != "pi-virtual" {
+        if connection.descriptor["api"] != "pi-virtual" && !self.check_pre_prompt_recovery(sink)? {
             self.check_threshold(sink, false)?;
         }
         self.apply_pending_loadout()?;
@@ -5624,7 +5717,7 @@ impl Agent {
                 self.rebuild_session_history()?;
             }
         }
-        let mut result = self.run_turns(Some(input), before_start, sink);
+        let mut result = self.run_turns(Some(input), before_start, sink, true);
         while !sink.cancel.aborted() {
             // Input may arrive during automatic compaction after the turn's
             // last queue check. Deliver it before the agent_before_settle hook.
@@ -5665,7 +5758,7 @@ impl Agent {
                     break;
                 }
             }
-            result = self.run_turns(None, before_start, sink);
+            result = self.run_turns(None, before_start, sink, pending);
         }
         self.sync_rpc_selection();
         self.cache_warmer
@@ -5744,7 +5837,15 @@ impl Agent {
         if !drafts.is_empty() {
             self.rebuild_session_history()?;
         }
-        if should_continue && context["canContinue"] != true {
+        // A hook may have queued custom context (pi.sendMessage with
+        // triggerTurn:false). Pi flushes that queue immediately after the
+        // boundary drafts are committed, so the continuation decision and the
+        // continuation request both see it. Deferring the flush to the end of
+        // the run would persist the message but never continue from it.
+        self.flush_deferred_custom(sink)?;
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        context = boundary::preview(session, &Value::new_array(), sink, kind)?;
+        if !sink.cancel.aborted() && should_continue && context["canContinue"] != true {
             boundary::report(
                 sink,
                 kind,
@@ -5868,6 +5969,7 @@ impl Agent {
         prompt: Option<crate::rpc::TurnInput>,
         before_start: &Value,
         sink: &mut Events,
+        allow_follow: bool,
     ) -> Result<String, Error> {
         let providers = &self.prompt_resources.providers;
         if providers.has_virtual_models()
@@ -5891,7 +5993,10 @@ impl Agent {
         let mut turn_index = 0;
         self.start_turn(&mut turn_index, sink)?;
         let mut new_messages = Value::new_array();
-        let allow_follow = prompt.is_none();
+        // A run started by queued input drains its queue immediately. An
+        // explicit before-settle continuation runs only the boundary context;
+        // its queued follow-ups are drained by the next turn inside this run,
+        // after the explicit continuation stops.
         if let Some(input) = prompt {
             let update = if prepare_before_start {
                 prepared
@@ -6172,7 +6277,12 @@ impl Agent {
                         return Err(AssistantFailure(error).into());
                     }
                 } else if attempts > 0 {
+                    self.end_agent_run(new_messages, false, sink)?;
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;
+                    if stop == "error" {
+                        self.check_threshold(sink, true)?;
+                    }
+                    return Err(AssistantFailure(error).into());
                 }
                 self.end_agent_run(new_messages, false, sink)?;
                 if stop == "error" {
@@ -6190,6 +6300,9 @@ impl Agent {
                 attempts = 0;
             }
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
+            if !matches!(stop, "error" | "length" | "aborted") {
+                overflow_attempted = false;
+            }
             let cut_short = reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
             let overflow = matches!(stop, "error" | "length")

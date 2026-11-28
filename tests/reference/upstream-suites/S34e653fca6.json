@@ -1,0 +1,198 @@
+{
+  "suite": "packages/coding-agent/test/suite/agent-session-boundaries.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/agent-session-boundaries.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/agent-session-boundaries.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "seconds": 105.0,
+  "cases": [
+    {
+      "line": 22,
+      "title": "commits a retain-none turn_end compaction and explicitly continues once",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_1"
+    },
+    {
+      "line": 128,
+      "title": "keeps a boundary replacement verbatim through threshold compaction",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::make_case_3_check"
+    },
+    {
+      "line": 182,
+      "title": "keeps boundary input verbatim through threshold compaction when metadata follows it",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_4"
+    },
+    {
+      "line": 233,
+      "title": "refreshes canonical context before publishing boundary entry notifications",
+      "status": "blocked",
+      "reason": "entry_appended subscriber snapshots of session.messages are synchronous in-process state; RPC entry notifications carry no canonical-context snapshot, so the timing cannot be observed by either binary through the public protocol"
+    },
+    {
+      "line": 269,
+      "title": "continues from an agent_before_settle custom message before final settlement",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_6"
+    },
+    {
+      "line": 312,
+      "title": "persists custom context queued by agent_end before pre-settlement continuation",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_7"
+    },
+    {
+      "line": 354,
+      "title": "keeps a pre-settlement follow-up deferred until the explicit continuation would stop",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_8"
+    },
+    {
+      "line": 400,
+      "title": "defers runs started by agent_settled handlers until every settled handler completes",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_9"
+    },
+    {
+      "line": 439,
+      "title": "does not let an invalid explicit continuation suppress natural tool continuation",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_10"
+    },
+    {
+      "line": 479,
+      "title": "dispatches actionable turn_end for synthetic run failures",
+      "status": "blocked",
+      "reason": "the upstream test monkeypatches agent.prepareRequest to throw before any provider call; that in-process failure injection has no RPC or extension equivalent (a throwing before_agent_start handler is swallowed by the public host and the run still reaches the provider), so neither binary can reproduce the pre-provider synthetic failure"
+    },
+    {
+      "line": 506,
+      "title": "does not compact from usage belonging to a boundary-omitted assistant",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_12"
+    },
+    {
+      "line": 541,
+      "title": "does not trigger successful-response overflow from usage captured before a boundary edit",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_13"
+    },
+    {
+      "line": 578,
+      "title": "does not trigger threshold compaction from post-edit usage captured before a later compaction",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_14"
+    },
+    {
+      "line": 617,
+      "title": "does not treat retained pre-compaction assistant usage as post-compaction usage",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_15"
+    },
+    {
+      "line": 629,
+      "title": "persists custom context sent during pre-settlement before continuing",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_16"
+    },
+    {
+      "line": 665,
+      "title": "does not consume queued input when pre-settlement drafts leave system-only context",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_17"
+    },
+    {
+      "line": 705,
+      "title": "commits pre-settlement drafts but suppresses continuation when aborted during the hook",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_18"
+    },
+    {
+      "line": 746,
+      "title": "keeps truncated tool attempts in context for the natural next turn",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_19"
+    },
+    {
+      "line": 779,
+      "title": "resets length recovery after a successful intermediate assistant turn",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_20"
+    },
+    {
+      "line": 828,
+      "title": "gives a distinct queued follow-up its own length-recovery budget",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_21"
+    },
+    {
+      "line": 876,
+      "title": "finishes retry bookkeeping when a retry receives a nonretryable error",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_22"
+    },
+    {
+      "line": 894,
+      "title": "omits a recoverable projected replacement by its source entry ID",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_23"
+    },
+    {
+      "line": 928,
+      "title": "recovers an explicit overflow error after a retained boundary replacement",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_24"
+    },
+    {
+      "line": 974,
+      "title": "keeps follow-up work behind an automatic error retry",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_25"
+    },
+    {
+      "line": 1014,
+      "title": "marks the exhausted retry run as final",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_26"
+    },
+    {
+      "line": 1032,
+      "title": "keeps omissions and does not retry when recovery compaction fails",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::check_case_27"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 71,
+      "title": "preserves steering queue scheduling around a turn_end handoff",
+      "fullName": "preserves steering queue scheduling around a turn_end handoff",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::make_case_2"
+    },
+    {
+      "line": 71,
+      "title": "preserves follow-up queue scheduling around a turn_end handoff",
+      "fullName": "preserves follow-up queue scheduling around a turn_end handoff",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::make_case_2"
+    },
+    {
+      "line": 71,
+      "title": "preserves both queue scheduling around a turn_end handoff",
+      "fullName": "preserves both queue scheduling around a turn_end handoff",
+      "status": "verified",
+      "evidence": "tests/reference/agent-session-boundaries.py::make_case_2"
+    }
+  ],
+  "cli_comparisons": 58
+}

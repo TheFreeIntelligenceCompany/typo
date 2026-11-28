@@ -1860,7 +1860,37 @@ Cases in `packages/coding-agent/test/suite/agent-session-bash-persistence.test.t
 - L294 `records bash output through custom operations` → **UNVERIFIED** —
 - L310 `streams bash output to the callback and session events` → **UNVERIFIED** —
 
-| `suite/agent-session-boundaries.test.ts` | 26 | RUST | 0/0/0/0/26 |
+| `suite/agent-session-boundaries.test.ts` | 26 | PARTIAL | 24/0/0/0/2 |
+
+Cases in `packages/coding-agent/test/suite/agent-session-boundaries.test.ts`:
+
+- L22 `commits a retain-none turn_end compaction and explicitly continues once` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_1
+- L128 `keeps a boundary replacement verbatim through threshold compaction` → **REVIEWED** tests/reference/agent-session-boundaries.py::make_case_3_check
+- L182 `keeps boundary input verbatim through threshold compaction when metadata follows it` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_4
+- L233 `refreshes canonical context before publishing boundary entry notifications` → **UNVERIFIED** —
+- L269 `continues from an agent_before_settle custom message before final settlement` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_6
+- L312 `persists custom context queued by agent_end before pre-settlement continuation` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_7
+- L354 `keeps a pre-settlement follow-up deferred until the explicit continuation would stop` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_8
+- L400 `defers runs started by agent_settled handlers until every settled handler completes` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_9
+- L439 `does not let an invalid explicit continuation suppress natural tool continuation` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_10
+- L479 `dispatches actionable turn_end for synthetic run failures` → **UNVERIFIED** —
+- L506 `does not compact from usage belonging to a boundary-omitted assistant` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_12
+- L541 `does not trigger successful-response overflow from usage captured before a boundary edit` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_13
+- L578 `does not trigger threshold compaction from post-edit usage captured before a later compaction` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_14
+- L617 `does not treat retained pre-compaction assistant usage as post-compaction usage` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_15
+- L629 `persists custom context sent during pre-settlement before continuing` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_16
+- L665 `does not consume queued input when pre-settlement drafts leave system-only context` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_17
+- L705 `commits pre-settlement drafts but suppresses continuation when aborted during the hook` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_18
+- L746 `keeps truncated tool attempts in context for the natural next turn` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_19
+- L779 `resets length recovery after a successful intermediate assistant turn` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_20
+- L828 `gives a distinct queued follow-up its own length-recovery budget` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_21
+- L876 `finishes retry bookkeeping when a retry receives a nonretryable error` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_22
+- L894 `omits a recoverable projected replacement by its source entry ID` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_23
+- L928 `recovers an explicit overflow error after a retained boundary replacement` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_24
+- L974 `keeps follow-up work behind an automatic error retry` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_25
+- L1014 `marks the exhausted retry run as final` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_26
+- L1032 `keeps omissions and does not retry when recovery compaction fails` → **REVIEWED** tests/reference/agent-session-boundaries.py::check_case_27
+
 | `suite/agent-session-codemode.test.ts` | 21 | RUST | 0/0/0/0/21 |
 | `suite/agent-session-compaction-model-overrides.test.ts` | 2 | RUST | 0/0/2/0/0 |
 
@@ -5380,10 +5410,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1165
+- REVIEWED: 1189
 - RUST: 1
 - DIFF: 235
 - TS-ONLY: 37
-- UNVERIFIED: 3606
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3879 entries)
+- UNVERIFIED: 3582
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3855 entries)
 

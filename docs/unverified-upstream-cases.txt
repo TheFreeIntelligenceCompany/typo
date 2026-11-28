@@ -1532,32 +1532,8 @@ packages/coding-agent/test/suite/agent-session-bash-persistence.test.ts:245 :: d
 packages/coding-agent/test/suite/agent-session-bash-persistence.test.ts:265 :: persists aborted assistant messages
 packages/coding-agent/test/suite/agent-session-bash-persistence.test.ts:294 :: records bash output through custom operations
 packages/coding-agent/test/suite/agent-session-bash-persistence.test.ts:310 :: streams bash output to the callback and session events
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:22 :: commits a retain-none turn_end compaction and explicitly continues once
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:128 :: keeps a boundary replacement verbatim through threshold compaction
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:182 :: keeps boundary input verbatim through threshold compaction when metadata follows it
 packages/coding-agent/test/suite/agent-session-boundaries.test.ts:233 :: refreshes canonical context before publishing boundary entry notifications
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:269 :: continues from an agent_before_settle custom message before final settlement
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:312 :: persists custom context queued by agent_end before pre-settlement continuation
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:354 :: keeps a pre-settlement follow-up deferred until the explicit continuation would stop
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:400 :: defers runs started by agent_settled handlers until every settled handler completes
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:439 :: does not let an invalid explicit continuation suppress natural tool continuation
 packages/coding-agent/test/suite/agent-session-boundaries.test.ts:479 :: dispatches actionable turn_end for synthetic run failures
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:506 :: does not compact from usage belonging to a boundary-omitted assistant
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:541 :: does not trigger successful-response overflow from usage captured before a boundary edit
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:578 :: does not trigger threshold compaction from post-edit usage captured before a later compaction
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:617 :: does not treat retained pre-compaction assistant usage as post-compaction usage
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:629 :: persists custom context sent during pre-settlement before continuing
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:665 :: does not consume queued input when pre-settlement drafts leave system-only context
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:705 :: commits pre-settlement drafts but suppresses continuation when aborted during the hook
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:746 :: keeps truncated tool attempts in context for the natural next turn
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:779 :: resets length recovery after a successful intermediate assistant turn
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:828 :: gives a distinct queued follow-up its own length-recovery budget
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:876 :: finishes retry bookkeeping when a retry receives a nonretryable error
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:894 :: omits a recoverable projected replacement by its source entry ID
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:928 :: recovers an explicit overflow error after a retained boundary replacement
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:974 :: keeps follow-up work behind an automatic error retry
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:1014 :: marks the exhausted retry run as final
-packages/coding-agent/test/suite/agent-session-boundaries.test.ts:1032 :: keeps omissions and does not retry when recovery compaction fails
 packages/coding-agent/test/suite/agent-session-codemode.test.ts:118 :: presents callable tools per codemode.mode
 packages/coding-agent/test/suite/agent-session-codemode.test.ts:161 :: runs nested calls in parallel and returns only the script result
 packages/coding-agent/test/suite/agent-session-codemode.test.ts:203 :: routes nested calls through extension hooks

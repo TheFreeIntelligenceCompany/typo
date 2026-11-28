@@ -120,7 +120,7 @@ impl Replay {
             block_images: self.block_images,
             cache_retention: None,
             cache_session: Some(&self.session_id),
-            payload_hook: None,
+            sdk_hooks: None,
             request_metadata: None,
         };
         let mut stream = crate::stream::Stream::default();

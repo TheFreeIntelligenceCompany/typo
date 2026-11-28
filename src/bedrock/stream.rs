@@ -430,8 +430,9 @@ impl Response {
         events: &Events,
         observer: Option<&ProviderObserver>,
         start: Option<&crate::provider::MessageStart>,
+        sdk_hook: Option<&crate::extensions::ModelHooks>,
     ) -> Result<(Value, String), Error> {
-        let result = self.consume(input, model, events, observer, start);
+        let result = self.consume(input, model, events, observer, start, sdk_hook);
         if result.is_err()
             && !events.cancel.aborted()
             && let Some(id) = &self.request_id
@@ -452,6 +453,7 @@ impl Response {
         events: &Events,
         observer: Option<&ProviderObserver>,
         start: Option<&crate::provider::MessageStart>,
+        sdk_hook: Option<&crate::extensions::ModelHooks>,
     ) -> Result<(Value, String), Error> {
         let mut data = Vec::new();
         while let Some(len) = frame(&mut input, &mut data)? {
@@ -470,9 +472,13 @@ impl Response {
             } else {
                 json::parse(std::str::from_utf8(payload)?)?
             };
+            let mut packet = Value::new_object();
+            packet[name] = body.clone();
+            if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
+                hook.on_stream_event(&packet, model, &events.cancel)
+                    .map_err(crate::model_call::hook_error)?;
+            }
             if let Some(hook) = observer.filter(|h| h.listens("provider_stream_event")) {
-                let mut packet = Value::new_object();
-                packet[name] = body.clone();
                 hook.dispatch(&object!{"type":"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:packet},events)?;
             }
             if headers.kind == "exception" || name.ends_with("Exception") {
@@ -598,6 +604,7 @@ mod tests {
             BufReader::with_capacity(3, Cursor::new(body)),
             model,
             events,
+            None,
             None,
             None,
         )

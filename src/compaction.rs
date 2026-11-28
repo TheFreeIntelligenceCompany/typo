@@ -110,7 +110,7 @@ fn summarize(
         block_images: true,
         cache_retention: Some("none"),
         cache_session: None,
-        payload_hook: None,
+        sdk_hooks: None,
         request_metadata: None,
     };
     let mut attempt = 0;

@@ -585,6 +585,7 @@ pub(crate) fn consume_openai_nonstream_response(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn read(
     stream: &mut Stream,
     mut input: impl BufRead,
@@ -593,9 +594,12 @@ pub fn read(
     observer: Option<&crate::extensions::ProviderObserver>,
     start: Option<&crate::provider::MessageStart>,
     headerless: bool,
+    sdk_hook: Option<&crate::extensions::ModelHooks>,
 ) -> Result<Completion, Error> {
     if model["api"] == "bedrock-converse-stream" {
-        return stream.bedrock.read(input, model, events, observer, start);
+        return stream
+            .bedrock
+            .read(input, model, events, observer, start, sdk_hook);
     }
     let mut data = String::new();
     let mut saw_data = false;
@@ -629,6 +633,10 @@ pub fn read(
             }
             if headerless && let Some(start) = start {
                 start.publish(None, events)?;
+            }
+            if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
+                hook.on_stream_event(&body, model, &events.cancel)
+                    .map_err(crate::model_call::hook_error)?;
             }
             let result = stream.google.event(&body, model, events);
             stream.publish_updates(model, events, None)?;
@@ -704,6 +712,10 @@ pub fn read(
                     && let Some(start) = start
                 {
                     start.publish(None, events)?;
+                }
+                if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
+                    hook.on_stream_event(&packet, model, &events.cancel)
+                        .map_err(crate::model_call::hook_error)?;
                 }
                 if let Some(observer) = observer {
                     observer.dispatch(&object! {"type":"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:packet.clone()},events)?;

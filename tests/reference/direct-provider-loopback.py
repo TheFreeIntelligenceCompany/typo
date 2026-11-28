@@ -727,6 +727,7 @@ def run_ws_scenario(exe, base_models, transport, failures):
             "texts": [[t for t in texts] for texts in (normalize(ev1)[1], normalize(ev2)[1])],
             "reads": len(reads),
             "headers": ws_headers(seen),
+            "user_agents": [r["headers"].get("user-agent") for r in seen],
             "stderr": (err1 + err2).strip(),
         }
         if not (rc1 == rc2 == 0) or summary["stderr"]:
@@ -778,7 +779,7 @@ def check_ws_scenarios(pi, rust, base_models, failures):
             except Exception as exc: failures.append(f"codex/{transport}/{label} raised {exc!r}"); got[label] = None
         if not all(got.values()): continue
         a, b = got["pi"], got["rust"]
-        for key in ("rc", "attempts", "connections", "requests", "methods", "groups", "previous", "texts", "reads", "headers"):
+        for key in ("rc", "attempts", "connections", "requests", "methods", "groups", "previous", "texts", "reads", "headers", "user_agents"):
             if a[key] != b[key]: failures.append(f"codex/{transport} {key} differs pi={a[key]} rust={b[key]}")
         expected = {
             "sse": {"attempts": 0, "connections": 0, "requests": 3, "methods": ["POST"] * 3,

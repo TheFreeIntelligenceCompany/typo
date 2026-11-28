@@ -50,6 +50,16 @@ enum Wire {
     #[cfg(all(unix, test))]
     Local(std::os::unix::net::UnixStream),
 }
+
+impl Wire {
+    fn nonblocking(&self, enabled: bool) -> io::Result<()> {
+        match self {
+            Self::Tcp(socket) => socket.set_nonblocking(enabled),
+            #[cfg(all(unix, test))]
+            Self::Local(socket) => socket.set_nonblocking(enabled),
+        }
+    }
+}
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 impl Wire {
@@ -70,6 +80,7 @@ impl Wire {
 }
 struct TimedTcp {
     socket: Wire,
+    polling: bool,
     operation: Operation,
 }
 
@@ -113,6 +124,7 @@ impl TimedTcp {
         socket.set_write_timeout(Some(POLL))?;
         Ok(Self {
             socket: Wire::Tcp(socket),
+            polling: false,
             operation,
         })
     }
@@ -120,6 +132,9 @@ impl TimedTcp {
         &mut self,
         mut action: impl FnMut(&mut dyn ReadWrite) -> io::Result<T>,
     ) -> io::Result<T> {
+        if self.polling {
+            return action(self.socket.io());
+        }
         loop {
             self.operation.remaining()?;
             match action(self.socket.io()) {
@@ -225,6 +240,7 @@ impl Socket {
         let ws = WebSocket::from_raw_socket(
             Transport::Plain(TimedTcp {
                 socket: Wire::Local(stream),
+                polling: false,
                 operation,
             }),
             tungstenite::protocol::Role::Client,
@@ -326,6 +342,32 @@ impl Socket {
         })?;
         Ok(Self { ws, timeout })
     }
+    pub(super) fn reusable(&mut self) -> bool {
+        if !self.ws.can_read() || !self.ws.can_write() {
+            return false;
+        }
+        // Read through TLS and the WebSocket decoder so buffered close frames
+        // are visible and routine ping/pong traffic can keep the connection.
+        let tcp = self.ws.get_mut().tcp();
+        if tcp.socket.nonblocking(true).is_err() {
+            return false;
+        }
+        tcp.polling = true;
+        let mut reusable = true;
+        for _ in 0..32 {
+            match self.ws.read() {
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
+                Err(tungstenite::Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => break,
+                _ => {
+                    reusable = false;
+                    break;
+                }
+            }
+        }
+        let tcp = self.ws.get_mut().tcp();
+        tcp.polling = false;
+        tcp.socket.nonblocking(false).is_ok() && reusable
+    }
     pub(super) fn send_text(&mut self, text: &str, cancel: &Cancellation) -> Result<(), Error> {
         let operation = Operation::new(self.timeout, cancel)?;
         operation.remaining()?;
@@ -374,6 +416,37 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     const TIMEOUT: Duration = Duration::from_secs(3);
+    #[test]
+    fn idle_ping_keeps_the_socket_reusable_and_receives_a_pong() {
+        use std::net::TcpListener;
+        use tungstenite::protocol::Role;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let observer = client.try_clone().unwrap();
+        observer.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_nodelay(true).unwrap();
+        peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut server = WebSocket::from_raw_socket(peer, Role::Server, None);
+        let io = TimedTcp {
+            socket: Wire::Tcp(client),
+            polling: false,
+            operation: Operation::new(TIMEOUT, &Cancellation::default()).unwrap(),
+        };
+        let mut socket = Socket {
+            ws: WebSocket::from_raw_socket(Transport::Plain(io), Role::Client, None),
+            timeout: TIMEOUT,
+        };
+        server.send(Message::Ping(vec![42].into())).unwrap();
+        assert_eq!(observer.peek(&mut [0]).unwrap(), 1);
+        assert!(socket.reusable());
+        assert_eq!(server.read().unwrap(), Message::Pong(vec![42].into()));
+        server.close(None).unwrap();
+        assert_eq!(observer.peek(&mut [0]).unwrap(), 1);
+        assert!(!socket.reusable());
+    }
+
     fn tls_exchange(
         name: &'static str,
         trust_root: bool,
@@ -456,6 +529,7 @@ mod tests {
         client.set_write_timeout(Some(POLL)).unwrap();
         let io = TimedTcp {
             socket: Wire::Local(client),
+            polling: false,
             operation: Operation::new(TIMEOUT, &Cancellation::default()).unwrap(),
         };
         let request = Socket::request(

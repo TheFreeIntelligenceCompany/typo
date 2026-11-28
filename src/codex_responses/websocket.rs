@@ -6,7 +6,9 @@ use crate::{
 };
 use json::{JsonValue as Value, object};
 use std::{
-    sync::{Arc, Mutex, OnceLock, Weak},
+    collections::{HashMap, HashSet},
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -52,100 +54,103 @@ struct Entry {
     opened: Instant,
     last_used: Instant,
     previous: Option<Continuation>,
+    idle: Duration,
 }
 impl Entry {
-    fn reusable(&self) -> bool {
-        self.opened.elapsed() < MAX_AGE && self.last_used.elapsed() < IDLE
+    fn reusable(&mut self) -> bool {
+        self.opened.elapsed() < MAX_AGE
+            && self.last_used.elapsed() < self.idle
+            && self.socket.reusable()
     }
 }
 #[derive(Default)]
 pub(crate) struct Cache {
-    entry: Option<Entry>,
-    busy: bool,
-    fallback: Option<String>,
+    entries: HashMap<String, Entry>,
+    busy: HashSet<String>,
+    closed: bool,
 }
 pub(crate) type SharedCache = Arc<Mutex<Cache>>;
+static CACHES: OnceLock<Mutex<HashMap<String, SharedCache>>> = OnceLock::new();
+static FALLBACKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-fn expire_idle(cache: &SharedCache) {
-    static CACHES: OnceLock<Mutex<Vec<Weak<Mutex<Cache>>>>> = OnceLock::new();
-    let list = CACHES.get_or_init(Mutex::default);
-    let mut current = list.lock().unwrap();
-    let weak = Arc::downgrade(cache);
-    if current.iter().any(|c| c.ptr_eq(&weak)) {
-        return;
-    }
-    let start = current.is_empty();
-    current.push(weak);
-    if start {
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(5));
-                let mut list = list.lock().unwrap();
-                list.retain(|w| {
-                    w.upgrade().is_some_and(|cache| {
-                        let mut state = cache.lock().unwrap();
-                        if state.entry.as_ref().is_some_and(|e| !e.reusable()) {
-                            state.entry = None;
-                        }
-                        state.busy || state.entry.is_some()
-                    })
-                });
-                if list.is_empty() {
-                    break;
-                }
-            }
-        });
-    }
-}
-
-struct Lease<'a> {
-    cache: Option<&'a SharedCache>,
+struct Lease {
+    cache: Option<SharedCache>,
     entry: Option<Entry>,
     keep: bool,
+    account: String,
+    session: Option<String>,
 }
-impl Drop for Lease<'_> {
+impl Drop for Lease {
     fn drop(&mut self) {
-        if let Some(cache) = self.cache {
+        let Some(cache) = self.cache.take() else {
+            return;
+        };
+        let mut schedule = None;
+        {
+            let mut state = cache.lock().unwrap();
+            state.busy.remove(&self.account);
+            if self.keep
+                && !state.closed
+                && let Some(mut entry) = self.entry.take()
             {
-                let mut c = cache.lock().unwrap();
-                c.busy = false;
-                if self.keep
-                    && let Some(mut entry) = self.entry.take()
-                {
-                    entry.last_used = Instant::now();
-                    c.entry = Some(entry);
-                }
+                entry.last_used = Instant::now();
+                let deadline = entry.last_used + entry.idle;
+                state.entries.insert(entry.account.clone(), entry);
+                schedule = Some(deadline);
             }
-            if self.keep {
-                expire_idle(cache);
-            }
+        }
+        if let Some(deadline) = schedule {
+            schedule_expiry(deadline);
+        } else if let Some(session) = &self.session {
+            // The lease was discarded without a cached entry. Drop an empty
+            // session cache immediately instead of waiting for a later lookup.
+            remove_cache_if_empty(session, &cache);
         }
     }
 }
-impl<'a> Lease<'a> {
-    fn acquire(options: &Options<'a>, cancel: &Cancellation) -> Result<Self, Error> {
+impl Lease {
+    fn acquire(options: &Options<'_>, cancel: &Cancellation) -> Result<Self, Error> {
         let mut lease = Self {
             cache: None,
             entry: None,
             keep: false,
+            account: options.account.into(),
+            session: options
+                .session
+                .filter(|session| !session.is_empty())
+                .map(str::to_owned),
         };
-        if let Some(session) = options.session {
+        if let Some(session) = options.session.filter(|session| !session.is_empty()) {
             let mut state = options.cache.lock().unwrap();
-            if !state.busy {
-                state.busy = true;
-                lease.cache = Some(options.cache);
-                lease.entry = state.entry.take().filter(|e| {
-                    e.reusable() && e.session == session && e.account == options.account
-                });
+            if !state.closed && !state.busy.contains(options.account) {
+                state.busy.insert(options.account.into());
+                lease.cache = Some(options.cache.clone());
+                let entry = state.entries.remove(options.account);
+                drop(state);
+                lease.entry = entry.filter(|entry| entry.session == session);
+                if lease.entry.as_mut().is_some_and(|entry| !entry.reusable()) {
+                    lease.entry = None;
+                }
             }
         }
         if lease.entry.is_none() {
             let socket = Socket::connect(
                 &options.url,
                 &options.headers,
-                Duration::from_secs(15),
+                options.connect_timeout,
                 cancel,
-            )?;
+            )
+            .map_err(|error| {
+                if error.to_string().contains("timed out") {
+                    format!(
+                        "WebSocket connect timeout after {}ms",
+                        options.connect_timeout.as_millis()
+                    )
+                    .into()
+                } else {
+                    error
+                }
+            })?;
             let now = Instant::now();
             lease.entry = Some(Entry {
                 session: options.session.unwrap_or("").into(),
@@ -154,6 +159,7 @@ impl<'a> Lease<'a> {
                 opened: now,
                 last_used: now,
                 previous: None,
+                idle: options.cache_idle,
             });
         }
         Ok(lease)
@@ -161,12 +167,15 @@ impl<'a> Lease<'a> {
 }
 
 pub(crate) struct Options<'a> {
-    pub cache: &'a SharedCache,
+    pub cache: SharedCache,
     pub transport: &'a str,
     pub session: Option<&'a str>,
     pub account: &'a str,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    pub connect_timeout: Duration,
+    pub idle_timeout: Option<Duration>,
+    pub cache_idle: Duration,
 }
 
 impl<'a> Options<'a> {
@@ -218,14 +227,250 @@ impl<'a> Options<'a> {
                     .map(|s| format!("ws://{s}"))
             })
             .ok_or("Invalid Codex Responses URL")?;
+        let connect_timeout =
+            Duration::from_millis(connection.websocket_connect_timeout_ms.unwrap_or(15_000));
+        let idle_timeout = connection.http_timeouts.provider.map(Duration::from_millis);
+        let cache_idle = cache_idle(connection);
         Ok(Self {
-            cache: connection.codex_socket.as_ref().ok_or("Missing Codex WebSocket cache")?,
+            cache: shared_cache(session),
             transport: &connection.transport,
             session,
             account,
             url,
             headers: ws_headers,
+            connect_timeout,
+            idle_timeout,
+            cache_idle,
         })
+    }
+}
+
+fn cache_idle(connection: &crate::connection::Connection) -> Duration {
+    #[cfg(test)]
+    {
+        connection.websocket_cache_idle.unwrap_or(IDLE)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = connection;
+        IDLE
+    }
+}
+
+fn shared_cache(session: Option<&str>) -> SharedCache {
+    let Some(session) = session.filter(|session| !session.is_empty()) else {
+        return Arc::new(Mutex::new(Cache::default()));
+    };
+    let mut caches = CACHES.get_or_init(Mutex::default).lock().unwrap();
+    if let Some(cache) = caches.get(session) {
+        let empty = {
+            let state = cache.lock().unwrap();
+            state.entries.is_empty() && state.busy.is_empty() && !state.closed
+        };
+        if empty && Arc::strong_count(cache) == 1 {
+            caches.remove(session);
+        } else {
+            return cache.clone();
+        }
+    }
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    caches.insert(session.to_owned(), cache.clone());
+    cache
+}
+
+#[derive(Default)]
+struct Expiry {
+    deadline: Option<Instant>,
+    started: bool,
+}
+static EXPIRY: OnceLock<(Mutex<Expiry>, Condvar)> = OnceLock::new();
+
+fn expiry_state() -> &'static (Mutex<Expiry>, Condvar) {
+    EXPIRY.get_or_init(|| (Mutex::new(Expiry::default()), Condvar::new()))
+}
+
+/// Ask the idle sweeper to wake at `deadline`.
+///
+/// One process-wide thread handles every cached entry, like upstream's
+/// per-entry `setTimeout` but without leaving a sleeping thread behind for each
+/// reuse. It re-reads deadlines after every wake, so extending an entry's idle
+/// time never accumulates obsolete timers.
+fn schedule_expiry(deadline: Instant) {
+    let (lock, ready) = expiry_state();
+    let mut state = lock.lock().unwrap();
+    if state.deadline.is_none_or(|current| deadline < current) {
+        state.deadline = Some(deadline);
+        ready.notify_one();
+    }
+    if !state.started {
+        state.started = true;
+        let _ = thread::Builder::new()
+            .name("codex-websocket-idle".into())
+            .spawn(expiry_loop);
+    }
+}
+
+fn expiry_loop() {
+    let (lock, ready) = expiry_state();
+    loop {
+        {
+            let mut state = lock.lock().unwrap();
+            loop {
+                match state.deadline {
+                    None => state = ready.wait(state).unwrap(),
+                    Some(deadline) => {
+                        let now = Instant::now();
+                        if deadline > now {
+                            state = ready.wait_timeout(state, deadline - now).unwrap().0;
+                        } else {
+                            state.deadline = None;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let next = expire_idle_entries();
+        let mut state = lock.lock().unwrap();
+        state.deadline = match (state.deadline, next) {
+            (Some(current), Some(next)) => Some(current.min(next)),
+            (current, next) => current.or(next),
+        };
+    }
+}
+
+/// Drop every cached entry whose idle time has elapsed and return the next
+/// deadline. Sockets are closed after the cache locks are released.
+fn expire_idle_entries() -> Option<Instant> {
+    let Some(caches) = CACHES.get() else {
+        return None;
+    };
+    let mut expired = Vec::new();
+    let mut empty = Vec::new();
+    let mut next = None;
+    {
+        let caches = caches.lock().unwrap();
+        for (session, cache) in caches.iter() {
+            let mut state = cache.lock().unwrap();
+            let accounts: Vec<_> = state
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.last_used.elapsed() >= entry.idle)
+                .map(|(account, _)| account.clone())
+                .collect();
+            for account in accounts {
+                if let Some(entry) = state.entries.remove(&account) {
+                    expired.push(entry);
+                }
+            }
+            for entry in state.entries.values() {
+                let deadline = entry.last_used + entry.idle;
+                next = Some(next.map_or(deadline, |next: Instant| next.min(deadline)));
+            }
+            if state.entries.is_empty() && state.busy.is_empty() && !state.closed {
+                empty.push((session.clone(), cache.clone()));
+            }
+        }
+    }
+    drop(expired);
+    for (session, cache) in empty {
+        remove_cache_if_empty(&session, &cache);
+    }
+    next
+}
+
+fn remove_cache_if_empty(session: &str, cache: &SharedCache) {
+    let Some(caches) = CACHES.get() else {
+        return;
+    };
+    let mut caches = caches.lock().unwrap();
+    let Some(current) = caches.get(session) else {
+        return;
+    };
+    if !Arc::ptr_eq(current, cache) {
+        return;
+    }
+    let empty = {
+        let state = cache.lock().unwrap();
+        state.entries.is_empty() && state.busy.is_empty() && !state.closed
+    };
+    if empty && Arc::strong_count(cache) <= 2 {
+        caches.remove(session);
+    }
+}
+
+/// Close all sockets cached for a session without disabling its SSE fallback.
+///
+/// This mirrors upstream `closeOpenAICodexWebSocketSessions(sessionId)`: the
+/// fallback set is session policy, not socket state, and survives disposal.
+pub(crate) fn close_session(session: &str) {
+    let Some(caches) = CACHES.get() else {
+        return;
+    };
+    let mut caches = caches.lock().unwrap();
+    let Some(cache) = caches.remove(session) else {
+        return;
+    };
+    let entries = {
+        let mut state = cache.lock().unwrap();
+        state.closed = true;
+        state.busy.clear();
+        std::mem::take(&mut state.entries)
+    };
+    drop(caches);
+    drop(entries);
+}
+
+fn fallback_sessions() -> &'static Mutex<HashSet<String>> {
+    FALLBACKS.get_or_init(Mutex::default)
+}
+
+fn is_fallback_session(session: Option<&str>) -> bool {
+    session
+        .filter(|session| !session.is_empty())
+        .is_some_and(|session| fallback_sessions().lock().unwrap().contains(session))
+}
+
+fn record_fallback(session: Option<&str>) {
+    if let Some(session) = session.filter(|session| !session.is_empty()) {
+        fallback_sessions()
+            .lock()
+            .unwrap()
+            .insert(session.to_owned());
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fallback_active_for_test(session: &str) -> bool {
+    is_fallback_session(Some(session))
+}
+
+#[cfg(test)]
+pub(crate) fn cached_entry_count_for_test(session: &str) -> usize {
+    let Some(caches) = CACHES.get() else {
+        return 0;
+    };
+    let cache = caches.lock().unwrap().get(session).cloned();
+    cache
+        .map(|cache| cache.lock().unwrap().entries.len())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn clear_fallback_for_test(session: &str) {
+    fallback_sessions().lock().unwrap().remove(session);
+}
+
+#[cfg(test)]
+pub(crate) fn age_session_cache_for_test(
+    _provider: &str,
+    account: &str,
+    session: &str,
+    age: Duration,
+) {
+    let cache = shared_cache(Some(session));
+    if let Some(entry) = cache.lock().unwrap().entries.get_mut(account) {
+        entry.opened -= age;
     }
 }
 
@@ -246,9 +491,10 @@ pub(crate) fn complete(
     sdk_hook: Option<&crate::extensions::ModelHooks>,
     start: Option<&crate::provider::MessageStart>,
 ) -> Result<Option<Completion>, Error> {
-    if let Some(id) = options.session
-        && options.cache.lock().unwrap().fallback.as_deref() == Some(id)
-    {
+    if is_fallback_session(options.session) {
+        if let Some(session) = options.session.filter(|session| !session.is_empty()) {
+            remove_cache_if_empty(session, &options.cache);
+        }
         return Ok(None);
     }
     let mut retry_limit = true;
@@ -272,9 +518,17 @@ pub(crate) fn complete(
                 .send_text(&frame.dump(), &sink.cancel)
                 .map_err(Failure::Transport)?;
             loop {
+                let idle = options.idle_timeout.unwrap_or(Duration::from_secs(180));
                 let text = entry
                     .socket
-                    .next_text(Duration::from_secs(180), &sink.cancel)
+                    .next_text(idle, &sink.cancel)
+                    .map_err(|error| {
+                        if error.to_string().contains("timed out") {
+                            format!("WebSocket idle timeout after {}ms", idle.as_millis()).into()
+                        } else {
+                            error
+                        }
+                    })
                     .map_err(Failure::Transport)?;
                 let event = json::parse(&text).map_err(|err| {
                     Failure::Provider(format!("Invalid Codex WebSocket JSON: {err}").into())
@@ -371,9 +625,7 @@ pub(crate) fn complete(
                     started,
                     body.dump().len(),
                 );
-                if let Some(id) = options.session {
-                    options.cache.lock().unwrap().fallback = Some(id.to_owned());
-                }
+                record_fallback(options.session);
                 if started {
                     return Err(e);
                 }
@@ -418,14 +670,18 @@ mod tests {
             .unwrap();
         let now = Instant::now();
         let cache = Cache {
-            entry: Some(Entry {
-                session: "s".into(),
-                account: "acct".into(),
-                socket: Socket::from_upgraded(client).unwrap(),
-                opened: now,
-                last_used: now,
-                previous: None,
-            }),
+            entries: HashMap::from([(
+                "acct".into(),
+                Entry {
+                    session: "s".into(),
+                    account: "acct".into(),
+                    socket: Socket::from_upgraded(client).unwrap(),
+                    opened: now,
+                    last_used: now,
+                    previous: None,
+                    idle: IDLE,
+                },
+            )]),
             ..Default::default()
         };
         (
@@ -441,12 +697,15 @@ mod tests {
     #[cfg(unix)]
     fn cached_options(cache: &SharedCache) -> Options<'_> {
         Options {
-            cache,
+            cache: cache.clone(),
             transport: "auto",
             session: Some("s"),
             account: "acct",
             url: "ws://127.0.0.1:0".into(),
             headers: Vec::new(),
+            connect_timeout: Duration::from_secs(15),
+            idle_timeout: None,
+            cache_idle: IDLE,
         }
     }
 
@@ -541,8 +800,9 @@ mod tests {
         let details = &message["diagnostics"][0]["details"];
         assert_eq!(details["phase"], "after_message_stream_start");
         assert!(!details.has_key("fallbackTransport"));
-        assert!(cache.lock().unwrap().entry.is_none());
-        assert_eq!(cache.lock().unwrap().fallback.as_deref(), Some("s"));
+        assert!(cache.lock().unwrap().entries.is_empty());
+        assert!(fallback_active_for_test("s"));
+        clear_fallback_for_test("s");
         peer.join().unwrap();
     }
 }

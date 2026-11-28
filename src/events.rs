@@ -880,6 +880,10 @@ impl Events {
     pub fn set_usage(&self, usage: Value) {
         *self.usage.lock().unwrap() = usage;
     }
+    #[cfg(test)]
+    pub(crate) fn test_usage(&self) -> Value {
+        self.usage.lock().unwrap().clone()
+    }
     pub fn end(&self, msg: &Value) -> Result<(), Error> {
         self.emit(object! {"type":"message_end",message:msg.clone()})
     }

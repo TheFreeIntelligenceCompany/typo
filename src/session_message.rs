@@ -252,6 +252,9 @@ pub fn decode(message: &Value) -> Result<Option<Value>, Error> {
         }
         Some("assistant") => {
             let mut m = object! {role:"assistant",content:text};
+            if !message["endTurn"].is_null() {
+                m["endTurn"] = message["endTurn"].clone();
+            }
             m["_sourceBlocks"] = object! {api:message["api"].clone(),provider:message["provider"].clone(),model:message["model"].clone(),blocks:message["content"].clone()};
             if message["providerThinkingLevel"].is_string() {
                 m["_sourceBlocks"]["providerThinkingLevel"] =

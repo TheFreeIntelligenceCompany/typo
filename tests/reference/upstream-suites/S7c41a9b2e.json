@@ -1,0 +1,67 @@
+{
+  "suite": "packages/ai/test/anthropic-thinking-disable.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "anthropic-thinking-disable"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite anthropic-thinking-disable",
+  "cases": [
+    {
+      "line": 113,
+      "title": "sends thinking.type=disabled for budget-based reasoning models when thinking is off",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 120,
+      "title": "sends thinking.type=disabled for adaptive reasoning models when thinking is off",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 127,
+      "title": "sends thinking.type=disabled for Claude Opus 4.8 when thinking is off",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 134,
+      "title": "omits thinking.type=disabled for Claude Fable 5 when thinking is off",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 141,
+      "title": "uses adaptive thinking for Claude Opus 4.8 when reasoning is enabled",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 148,
+      "title": "uses adaptive thinking for Claude Sonnet 5 when reasoning is enabled",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 155,
+      "title": "maps xhigh reasoning to effort=xhigh for Claude Opus 4.8",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 164,
+      "title": "disables thinking for Claude reasoning models",
+      "status": "blocked",
+      "reason": "Requires ANTHROPIC_API_KEY and a live Anthropic endpoint; skipped locally."
+    }
+  ]
+}

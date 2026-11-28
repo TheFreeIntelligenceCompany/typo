@@ -16,6 +16,7 @@ SUITES = {
     "models-runtime": "S0083a13919",
     "anthropic-adaptive-thinking-models": "S2dbf17b8c5",
     "anthropic-temperature-compat": "S931f92bea0",
+    "anthropic-thinking-disable": "S7c41a9b2e",
     "env-api-keys": "S99a6d2ac92",
     "compat-env": "S2467507f83",
     "together-models": "S3406ba6b67",
@@ -78,14 +79,25 @@ REGISTER = """
 import {appendFileSync, writeFileSync} from "node:fs";
 const cases = [];
 const scopes = [[]];
+let skipping = false;
 const afterEach = callback => scopes.at(-1).push(callback);
+const runOrSkip = (condition, callback) => {
+    if (!condition) return callback();
+    const previous = skipping;
+    skipping = true;
+    try { callback(); } finally { skipping = previous; }
+};
 const describe = (_name, callback) => {
     scopes.push([]);
     try { callback(); } finally { scopes.pop(); }
 };
+describe.skipIf = condition => (_name, callback) => runOrSkip(condition, callback);
+describe.skip = (_name, callback) => runOrSkip(true, callback);
 const it = (title, body) => {
+    const skipped = skipping;
     const enclosing = [...scopes].reverse();
     cases.push([title, async () => {
+        if (skipped) return;
         try { await body(); }
         finally {
             for (const scope of enclosing) for (const cleanup of [...scope].reverse()) await cleanup();
@@ -94,6 +106,13 @@ const it = (title, body) => {
 };
 const test = it;
 """
+
+# Live-only suites still inventory their skipped branch, but the report records
+# the reason instead of pretending it ran without credentials.
+PENDING = {
+    ("anthropic-thinking-disable", "disables thinking for Claude reasoning models"):
+        "Requires ANTHROPIC_API_KEY and a live Anthropic endpoint; skipped locally.",
+}
 
 
 def main():
@@ -114,9 +133,14 @@ def main():
     subprocess.run(["git", "-C", upstream, "diff", "--exit-code", "HEAD", "--", suite], check=True)
     inventory = extract_cases(source)
     titles = [title for title, _ in inventory]
+    expected_pending = {title for (suite_name, title) in PENDING if suite_name == args.suite}
     with tempfile.TemporaryDirectory(prefix="pi-sdk-vitest-") as home:
-        oracle = sdk["oracle"](upstream, source, env={"PATH": os.environ["PATH"], "HOME": home})
-    if not titles or [row["title"] for row in oracle] != titles or any(row["status"] != "passed" for row in oracle):
+        oracle = sdk["oracle"](upstream, source, env={"PATH": os.environ["PATH"], "HOME": home},
+                               allow_skips=bool(expected_pending))
+    oracle_pending = {row["title"] for row in oracle if row["status"] != "passed"}
+    if (not titles or [row["title"] for row in oracle] != titles
+            or oracle_pending != expected_pending
+            or any(row["status"] != "passed" and row["title"] not in expected_pending for row in oracle)):
         raise SystemExit("Unmodified Vitest results differ from the literal source inventory")
 
     # Strip types before remapping the suite's implementation imports to the public SDK.
@@ -162,6 +186,8 @@ def main():
         if args.suite == "validation" and title == VALIDATION_LIMIT:
             case.update(status="divergent", reason="The original assertion passes in pinned Vitest and Rust. "
                         "The standalone Pi executable throws while TypeBox constructs the validator.")
+        elif (args.suite, title) in PENDING:
+            case.update(status="blocked", reason=PENDING[(args.suite, title)])
         else:
             case.update(status="verified", evidence="tests/reference/models-runtime-parity.py::main")
         cases.append(case)

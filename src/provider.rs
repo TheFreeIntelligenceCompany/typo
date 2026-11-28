@@ -1082,7 +1082,13 @@ fn complete_inner(
         }
         let mut params =
             crate::anthropic::request(connection, messages, definitions, options, subscription)?;
-        let betas = crate::anthropic::betas(model, &params, &header_options, subscription);
+        let betas = crate::anthropic::betas(
+            model,
+            &params,
+            &header_options,
+            subscription,
+            connection.sdk_interleaved,
+        );
         if !betas.is_empty() {
             params["betas"] = betas.into();
         }

@@ -475,6 +475,19 @@ pub(crate) fn provider_key(
     Ok((!resolved.is_empty()).then_some(resolved))
 }
 
+/// Explicit Anthropic thinking directive derived from SDK stream options.
+///
+/// The agent loop keeps using `Connection::thinking`; SDK calls record the
+/// caller's exact contract here so unspecified and `false` stay distinct.
+#[derive(Clone, Debug)]
+pub(crate) enum SdkThinking {
+    Omitted,
+    Disabled,
+    Managed { display: Value, effort: Value },
+    Adaptive { display: Value, effort: Option<Value> },
+    Budget { display: Value, budget_tokens: u64 },
+}
+
 #[derive(Clone)]
 pub struct Connection {
     pub(crate) codex_socket: Option<crate::codex_responses::websocket::SharedCache>,
@@ -499,6 +512,9 @@ pub struct Connection {
     pub model_default_thinking: Option<String>,
     pub global_thinking: Option<String>,
     pub thinking_budgets: Value,
+    pub(crate) sdk_thinking: Option<SdkThinking>,
+    pub(crate) sdk_temperature: Option<f64>,
+    pub(crate) sdk_interleaved: bool,
     key: String,
     key_source: KeySource,
     auth_header: bool,
@@ -763,6 +779,9 @@ impl Connection {
             provider_retries: crate::provider::RetrySettings::load(&settings),
             transport: settings["transport"].as_str().unwrap_or("auto").into(),
             thinking_budgets: settings["thinkingBudgets"].clone(),
+            sdk_thinking: None,
+            sdk_temperature: None,
+            sdk_interleaved: true,
             model_default_thinking,
             global_thinking,
             thinking,
@@ -1130,13 +1149,6 @@ impl Connection {
             headers.push("anthropic-version: 2023-06-01".into());
             headers.push("accept: application/json".into());
             headers.push("anthropic-dangerous-direct-browser-access: true".into());
-            if request["betas"].is_array() && !request["betas"].is_empty() {
-                let values: Vec<_> = request["betas"]
-                    .members()
-                    .filter_map(Value::as_str)
-                    .collect();
-                headers.push(format!("anthropic-beta: {}", values.join(",")));
-            }
         }
         let compat = &self.descriptor["compat"];
         let openrouter = self.provider == "openrouter" || self.url.contains("openrouter.ai");
@@ -1201,6 +1213,23 @@ impl Connection {
                 }
             }
         }
+        // The SDK normalizes explicit `anthropic-beta` values and lets the
+        // derived feature list replace the caller's raw header.
+        if self.descriptor["api"] == "anthropic-messages"
+            && request["betas"].is_array()
+            && !request["betas"].is_empty()
+        {
+            let values: Vec<_> = request["betas"]
+                .members()
+                .filter_map(Value::as_str)
+                .collect();
+            headers.retain(|header| {
+                !header
+                    .split_once([':', ';'])
+                    .is_some_and(|(k, _)| k.eq_ignore_ascii_case("anthropic-beta"))
+            });
+            headers.push(format!("anthropic-beta: {}", values.join(",")));
+        }
         if self.descriptor["api"] == "openai-codex-responses" {
             crate::codex_responses::apply_headers(&mut headers, key, session)?;
         }
@@ -1249,6 +1278,9 @@ impl Connection {
             model_default_thinking: None,
             global_thinking: None,
             thinking_budgets: Value::Null,
+            sdk_thinking: None,
+            sdk_temperature: None,
+            sdk_interleaved: true,
             key: "test".into(),
             key_source: KeySource::Literal,
             auth_header: false,

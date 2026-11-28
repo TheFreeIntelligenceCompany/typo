@@ -78,6 +78,66 @@ fn usage_tokens(message: &Value) -> u64 {
         })
 }
 
+/// Pi's `calculateContextTokens`, including its JavaScript arithmetic: a
+/// truthy total wins, otherwise a missing component makes the sum NaN and the
+/// usage is ignored.
+fn context_tokens(message: &Value) -> u64 {
+    let usage = &message["usage"];
+    let total = usage["totalTokens"].as_f64().unwrap_or(0.0);
+    let tokens = if total != 0.0 {
+        total
+    } else {
+        let mut sum = 0.0;
+        for field in ["input", "output", "cacheRead", "cacheWrite"] {
+            match usage[field].as_f64() {
+                Some(value) => sum += value,
+                None => return 0,
+            }
+        }
+        sum
+    };
+    if tokens.is_finite() && tokens > 0.0 {
+        tokens as u64
+    } else {
+        0
+    }
+}
+
+/// Pi's `estimateContextTokens` over a raw transcript.
+///
+/// The most recent successful assistant usage describes its prefix; only the
+/// messages after it are estimated textually. Without usable usage the whole
+/// transcript is estimated.
+pub fn transcript_tokens(messages: &Value) -> u64 {
+    let mut latest_timestamp = f64::NEG_INFINITY;
+    let mut usage: Option<(usize, u64)> = None;
+    for (index, message) in messages.members().enumerate() {
+        let timestamp = message["timestamp"].as_f64().unwrap_or(0.0);
+        if message["role"] == "assistant" {
+            let tokens = context_tokens(message);
+            if timestamp >= latest_timestamp
+                && !matches!(message["stopReason"].as_str(), Some("aborted" | "error"))
+                && tokens > 0
+            {
+                usage = Some((index, tokens));
+            }
+        }
+        latest_timestamp = latest_timestamp.max(timestamp);
+    }
+    if let Some((index, tokens)) = usage {
+        messages
+            .members()
+            .skip(index + 1)
+            .fold(tokens, |sum, message| {
+                sum.saturating_add(message_tokens(message))
+            })
+    } else {
+        messages
+            .members()
+            .fold(0, |sum, message| sum.saturating_add(message_tokens(message)))
+    }
+}
+
 pub fn model_window<'a>(
     selected: &Value,
     branch: impl Iterator<Item = &'a Value>,

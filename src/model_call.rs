@@ -487,6 +487,16 @@ pub(crate) fn chat(
         Connection::registry_chat_model(model, &registry)?
     };
     connection.apply_operation_options(options)?;
+    let simple = operation["name"] == "models.streamSimple";
+    let anthropic_sdk = model["api"] == "anthropic-messages"
+        && connection.stream_host.is_none()
+        && matches!(operation["name"].as_str(), Some("models.stream" | "models.streamSimple"));
+    let cap = model["maxTokens"].as_u64().unwrap_or(4096).max(1);
+    let output_limit = if anthropic_sdk {
+        crate::anthropic::apply_sdk_options(&mut connection, model, context, options, simple)
+    } else {
+        options["maxTokens"].as_u64().unwrap_or(cap).min(cap)
+    };
     let accepts_sampling_params = connection.stream_host.is_none()
         && matches!(
             model["api"].as_str(),
@@ -509,7 +519,10 @@ pub(crate) fn chat(
             }
         }
     }
-    if let Some(level) = options["reasoning"].as_str() {
+    if anthropic_sdk && !simple {
+        // Raw Anthropic calls ignore `reasoning`; only `thinkingEnabled` and
+        // the explicit thinking controls reach the wire.
+    } else if let Some(level) = options["reasoning"].as_str() {
         connection.thinking = if model["api"] == "bedrock-converse-stream" {
             // The Bedrock SDK maps the caller's effort using the physical model.
             crate::thinking::LEVELS
@@ -519,7 +532,7 @@ pub(crate) fn chat(
         } else {
             crate::thinking::clamp(model, level)
         };
-    } else if operation["name"] == "models.streamSimple"
+    } else if simple
         && model["api"] == "anthropic-messages"
         && connection.stream_host.is_none()
     {
@@ -550,7 +563,6 @@ pub(crate) fn chat(
         None,
     )?;
     let mut stream = crate::stream::Stream::default();
-    let cap = model["maxTokens"].as_u64().unwrap_or(4096).max(1);
     let publish_start = |message: &Value, sink: &Events| {
         sink.update(object! {"type":"start",partial:message.clone()})
     };
@@ -562,7 +574,7 @@ pub(crate) fn chat(
         &provider::RequestOptions {
             observer: None,
             message_start: Some(&start),
-            output_limit: options["maxTokens"].as_u64().unwrap_or(cap).min(cap),
+            output_limit,
             block_images: false,
             cache_retention: options["cacheRetention"]
                 .as_str()

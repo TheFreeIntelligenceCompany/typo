@@ -1,6 +1,11 @@
 //! Anthropic Messages request projection and incremental content-block decoder.
 pub(crate) mod subscription;
-use crate::{Error, connection::Connection, events::Events, stream_json::StreamingArguments};
+use crate::{
+    Error,
+    connection::{Connection, SdkThinking},
+    events::Events,
+    stream_json::StreamingArguments,
+};
 use json::{JsonValue as Value, object};
 
 fn image_block(part: &Value) -> Result<Value, Error> {
@@ -125,6 +130,183 @@ pub(super) fn effort(conn: &Connection) -> &str {
         })
 }
 
+/// Pi's `mapThinkingLevelToEffort`: native level mappings win, otherwise the
+/// five generic levels collapse onto `low`/`medium`/`high`.
+pub(super) fn map_thinking_level_to_effort(model: &Value, level: &str) -> Value {
+    if let Some(mapped) = model["thinkingLevelMap"][level].as_str() {
+        return mapped.into();
+    }
+    match level {
+        "minimal" | "low" => "low",
+        "medium" => "medium",
+        _ => "high",
+    }
+    .into()
+}
+
+/// Pi's `clampMaxTokensToContext`; a non-positive window keeps the caller cap.
+fn clamp_max_tokens_to_context(model: &Value, context: &Value, max_tokens: u64) -> u64 {
+    let window = model["contextWindow"].as_f64().unwrap_or(0.0);
+    if window <= 0.0 {
+        return max_tokens.max(1);
+    }
+    let available = window - crate::context::transcript_tokens(&context["messages"]) as f64 - 4096.;
+    (max_tokens as f64).min(available.max(1.)) as u64
+}
+
+fn thinking_budget_for_level(level: &str, custom: &Value) -> u64 {
+    let level = match level {
+        "xhigh" | "max" => "high",
+        level => level,
+    };
+    custom[level].as_u64().unwrap_or(match level {
+        "minimal" => 1024,
+        "low" => 2048,
+        "medium" => 8192,
+        _ => 16384,
+    })
+}
+
+fn adjust_max_tokens_for_thinking(
+    base: u64,
+    model_max: u64,
+    level: &str,
+    custom: &Value,
+) -> (u64, u64) {
+    let mut budget = thinking_budget_for_level(level, custom);
+    let max_tokens = base.saturating_add(budget).min(model_max);
+    if max_tokens <= budget {
+        budget = budget.min(max_tokens.saturating_sub(1024));
+    }
+    (max_tokens, budget)
+}
+
+/// Project `stream`/`streamSimple` options onto the Anthropic contract and
+/// return the request's `max_tokens`.
+///
+/// Unlike the agent loop, raw calls deliberately distinguish an absent
+/// `thinkingEnabled` from `false`, ignore `reasoning`, and never inherit the
+/// configured thinking level. `streamSimple` derives its own directive first.
+pub(crate) fn apply_sdk_options(
+    conn: &mut Connection,
+    model: &Value,
+    context: &Value,
+    options: &Value,
+    simple: bool,
+) -> u64 {
+    use crate::extensions::oauth::js_truthy;
+
+    let compat = &model["compat"];
+    let managed = compat["supportsMidConvoEffort"] == true;
+    let thinking_enabled = if simple {
+        js_truthy(&options["reasoning"])
+    } else {
+        js_truthy(&options["thinkingEnabled"])
+    };
+    let display = |options: &Value| -> Value {
+        if options["thinkingDisplay"].is_null() {
+            "summarized".into()
+        } else {
+            options["thinkingDisplay"].clone()
+        }
+    };
+    let model_max = model["maxTokens"].as_u64().unwrap_or(4096);
+    let (max_tokens, legacy_budget) = if !simple {
+        (options["maxTokens"].as_u64().unwrap_or(model_max), None)
+    } else {
+        let base = clamp_max_tokens_to_context(
+            model,
+            context,
+            options["maxTokens"].as_u64().unwrap_or(model_max),
+        );
+        if thinking_enabled && compat["forceAdaptiveThinking"] != true {
+            let (adjusted_max, adjusted_budget) = adjust_max_tokens_for_thinking(
+                base,
+                model_max,
+                options["reasoning"].as_str().unwrap_or(""),
+                &options["thinkingBudgets"],
+            );
+            let max_tokens = clamp_max_tokens_to_context(model, context, adjusted_max);
+            let budget = adjusted_budget.min(max_tokens.saturating_sub(1024));
+            (max_tokens, Some(budget))
+        } else {
+            (base, None)
+        }
+    };
+    conn.sdk_thinking = Some(if managed {
+        let effort = if simple {
+            if thinking_enabled && compat["forceAdaptiveThinking"] == true {
+                map_thinking_level_to_effort(model, options["reasoning"].as_str().unwrap_or(""))
+            } else {
+                "high".into()
+            }
+        } else if options["effort"].is_null() {
+            "high".into()
+        } else {
+            options["effort"].clone()
+        };
+        SdkThinking::Managed {
+            display: if simple {
+                "summarized".into()
+            } else {
+                display(options)
+            },
+            effort,
+        }
+    } else if model["reasoning"] == true {
+        if thinking_enabled {
+            let display = if simple {
+                "summarized".into()
+            } else {
+                display(options)
+            };
+            if compat["forceAdaptiveThinking"] == true {
+                let effort = if simple {
+                    Some(map_thinking_level_to_effort(
+                        model,
+                        options["reasoning"].as_str().unwrap_or(""),
+                    ))
+                } else if js_truthy(&options["effort"]) {
+                    Some(options["effort"].clone())
+                } else {
+                    None
+                };
+                SdkThinking::Adaptive { display, effort }
+            } else {
+                let budget_tokens = if simple {
+                    legacy_budget.unwrap_or(0)
+                } else {
+                    options["thinkingBudgetTokens"].as_u64().unwrap_or(1024)
+                };
+                SdkThinking::Budget {
+                    display,
+                    budget_tokens,
+                }
+            }
+        } else if (simple || options["thinkingEnabled"] == false)
+            && !(model["thinkingLevelMap"].has_key("off")
+                && model["thinkingLevelMap"]["off"].is_null())
+        {
+            SdkThinking::Disabled
+        } else {
+            SdkThinking::Omitted
+        }
+    } else {
+        SdkThinking::Omitted
+    });
+    conn.sdk_temperature = options["temperature"]
+        .as_f64()
+        .filter(|_| !thinking_enabled && !managed && compat["supportsTemperature"] != false);
+    conn.sdk_interleaved = if simple {
+        true
+    } else if options["interleavedThinking"].is_null() {
+        true
+    } else {
+        js_truthy(&options["interleavedThinking"])
+    };
+    max_tokens
+}
+
 fn unsupported_strict_keyword(key: &str, value: &Value) -> bool {
     match key {
         "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf"
@@ -181,6 +363,7 @@ pub(super) fn betas(
     request: &Value,
     headers: &Value,
     subscription: bool,
+    interleaved: bool,
 ) -> Vec<String> {
     if let Some((_, configured)) = headers
         .entries()
@@ -203,7 +386,7 @@ pub(super) fn betas(
     if !request["tools"].is_empty() && model["compat"]["supportsEagerToolInputStreaming"] == false {
         betas.push("fine-grained-tool-streaming-2025-05-14");
     }
-    if request["thinking"]["type"] == "enabled" {
+    if interleaved && request["thinking"]["type"] == "enabled" {
         betas.push("interleaved-thinking-2025-05-14");
     }
     if !request["fallbacks"].is_empty() {
@@ -368,7 +551,11 @@ pub fn request(
         }
     }
     if managed {
-        messages.push(object! {role:"system",content:[],output_config:{effort:effort(conn)}});
+        let level = match &conn.sdk_thinking {
+            Some(SdkThinking::Managed { effort, .. }) => effort.clone(),
+            _ => effort(conn).into(),
+        };
+        messages.push(object! {role:"system",content:[],output_config:{effort:level}});
     }
     let limit = options.output_limit;
     let mut body =
@@ -392,7 +579,32 @@ pub fn request(
         }
         body["tools"] = tools.into();
     }
-    if model["compat"]["supportsMidConvoEffort"] == true {
+    if let Some(sdk) = &conn.sdk_thinking {
+        match sdk {
+            SdkThinking::Omitted => {}
+            SdkThinking::Disabled => body["thinking"] = object! {"type":"disabled"},
+            SdkThinking::Managed { display, .. } => {
+                body["thinking"] = object! {"type":"adaptive",display:display.clone(),block_binding:object!{prefix_mismatch_behavior:"drop_block"}};
+                body["output_config"] = object! {effort:"high"};
+            }
+            SdkThinking::Adaptive { display, effort } => {
+                body["thinking"] = object! {"type":"adaptive",display:display.clone()};
+                if let Some(effort) = effort {
+                    body["output_config"] = object! {effort:effort.clone()};
+                }
+            }
+            SdkThinking::Budget {
+                display,
+                budget_tokens,
+            } => {
+                body["thinking"] = object! {
+                    "type":"enabled",
+                    budget_tokens:if *budget_tokens == 0 { 1024 } else { *budget_tokens },
+                    display:display.clone()
+                };
+            }
+        }
+    } else if model["compat"]["supportsMidConvoEffort"] == true {
         body["thinking"] = object! {"type":"adaptive",display:"summarized",block_binding:object!{prefix_mismatch_behavior:"drop_block"}};
         body["output_config"] = object! {effort:"high"};
     } else if model["reasoning"] == true && conn.thinking != "off" {
@@ -423,7 +635,11 @@ pub fn request(
     {
         body["thinking"] = object! {"type":"disabled"};
     }
-    if model["compat"]["supportsTemperature"] != false
+    if conn.sdk_thinking.is_some() {
+        if let Some(temperature) = conn.sdk_temperature {
+            body["temperature"] = temperature.into();
+        }
+    } else if model["compat"]["supportsTemperature"] != false
         && !managed
         && !matches!(
             body["thinking"]["type"].as_str(),
@@ -432,6 +648,15 @@ pub fn request(
         && model["samplingParams"]["temperature"].is_number()
     {
         body["temperature"] = model["samplingParams"]["temperature"].clone();
+    }
+    if let Some(choice) = &conn.operation_tool_choice
+        && crate::extensions::oauth::js_truthy(choice)
+    {
+        if let Some(kind) = choice.as_str() {
+            body["tool_choice"] = object! {type:kind};
+        } else if choice.is_object() {
+            body["tool_choice"] = choice.clone();
+        }
     }
     let fallbacks: Vec<_> = model["compat"]["allowedFallbackModels"]
         .members()
@@ -805,12 +1030,12 @@ mod tests {
         let eager_request = object! {tools:json::array![eager_tool]};
         let legacy_request = object! {tools:json::array![legacy_tool]};
         let empty_request = object! {};
-        assert!(betas(&eager_model, &eager_request, &object! {}, false).is_empty());
+        assert!(betas(&eager_model, &eager_request, &object! {}, false, true).is_empty());
         assert_eq!(
-            betas(&legacy_model, &legacy_request, &object! {}, false),
+            betas(&legacy_model, &legacy_request, &object! {}, false, true),
             ["fine-grained-tool-streaming-2025-05-14"]
         );
-        assert!(betas(&legacy_model, &empty_request, &object! {}, false).is_empty());
+        assert!(betas(&legacy_model, &empty_request, &object! {}, false, true).is_empty());
     }
 
     // Upstream: packages/ai/test/google-shared-signed-empty-blocks.test.ts analogue for

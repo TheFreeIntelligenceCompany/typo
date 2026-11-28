@@ -7230,13 +7230,14 @@ printf '%s\n' \
 export default pi => pi.on("session_start", async (_, ctx) => {
     const context = {messages:[{role:"user",content:"direct",timestamp:0}]};
     for (const [provider,id,reasoning] of [
-        ["anthropic","claude-opus-4-6","off"],
+        ["anthropic","claude-opus-4-6",undefined],
         ["anthropic","claude-opus-4-6","high"],
-        ["anthropic","claude-opus-4-7","off"],
-        ["proxy","compat-blocked","off"]
+        ["anthropic","claude-opus-4-7",undefined],
+        ["proxy","compat-blocked",undefined]
     ]) {
         const model = ctx.modelRegistry.find(provider,id);
-        const result = await ctx.modelRegistry.streamSimple(model,context,{reasoning,temperature:0}).result();
+        const options = reasoning ? {reasoning, temperature:0} : {temperature:0};
+        const result = await ctx.modelRegistry.streamSimple(model,context,options).result();
         if (result.stopReason !== "stop") throw Error(result.errorMessage);
     }
 });
@@ -10032,4 +10033,306 @@ export default pi => {
     assert_eq!(calls[0]["arguments"]["command"], "echo FALLBACK");
     let text = nested_assistant_text(&events);
     assert!(text.contains("outer:FALLBACK:call_1/1"), "{text}");
+}
+
+fn anthropic_sdk_configs(configs: &str) -> Vec<&str> {
+    configs
+        .split("=====REQ=====")
+        .filter(|config| !config.trim().is_empty())
+        .collect()
+}
+
+fn anthropic_sdk_body(config: &str) -> json::JsonValue {
+    let data = config
+        .lines()
+        .find_map(|line| line.strip_prefix("data-binary = "))
+        .unwrap_or_else(|| panic!("request without a body:\n{config}"));
+    json::parse(json::parse(data).unwrap().as_str().unwrap()).unwrap()
+}
+
+fn anthropic_sdk_header(config: &str, name: &str) -> Option<String> {
+    config.lines().find_map(|line| {
+        let value = line.strip_prefix("header = \"")?.trim_end_matches('"');
+        let (key, value) = value.split_once(':')?;
+        key.trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| value.trim_start().to_owned())
+    })
+}
+
+#[test]
+fn anthropic_sdk_raw_and_simple_options_match_pi_ai_contract() {
+    let fixture = Fixture::new(
+        "anthropic-sdk-raw-options",
+        r#"#!/usr/bin/env python3
+import sys
+config = sys.stdin.read()
+with open("requests", "a") as log:
+    log.write(config)
+    log.write("=====REQ=====\n")
+print("event: message_start")
+print('data: {"type":"message_start","message":{"id":"r","type":"message","role":"assistant","model":"claude-opus-4-6","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}')
+print()
+print("event: content_block_start")
+print('data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}')
+print()
+print("event: content_block_delta")
+print('data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}')
+print()
+print("event: content_block_stop")
+print('data: {"type":"content_block_stop","index":0}')
+print()
+print("event: message_delta")
+print('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}')
+print()
+print("event: message_stop")
+print('data: {"type":"message_stop"}')
+print()
+"#,
+    );
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("sdk-options.ts"),
+        r#"
+import {getModel, stream, streamSimple} from "@earendil-works/pi-ai";
+export default pi => pi.on("session_start", async (_, ctx) => {
+    const context = {messages:[{role:"user",content:"x",timestamp:1}]};
+    const sites = [
+        ["raw", stream],
+        ["simple", streamSimple],
+        ["registryRaw", ctx.modelRegistry.stream.bind(ctx.modelRegistry)],
+        ["registrySimple", ctx.modelRegistry.streamSimple.bind(ctx.modelRegistry)]
+    ];
+    const options = [
+        {},
+        {temperature:0},
+        {thinkingEnabled:false,temperature:0},
+        {thinkingEnabled:true,thinkingDisplay:"omitted",effort:"low"},
+        {reasoning:"low"}
+    ];
+    for (const [, call] of sites) {
+        for (const option of options) {
+            const model = {...getModel("anthropic","claude-opus-4-6"), baseUrl:"https://fixture.invalid"};
+            const result = await call(model, context, {...option, apiKey:"fixture", maxRetries:0}).result();
+            if (result.stopReason !== "stop") throw Error(result.errorMessage);
+        }
+    }
+});
+"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .args([
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-opus-4-6",
+            "-e",
+            "sdk-options.ts",
+        ])
+        .env("ANTHROPIC_API_KEY", "fixture")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let configs = fs::read_to_string(fixture.0.join("requests")).unwrap();
+    let blocks = anthropic_sdk_configs(&configs);
+    assert!(blocks.len() >= 20, "{}", blocks.len());
+    let requests: Vec<_> = blocks.iter().map(|block| anthropic_sdk_body(block)).collect();
+    let raw_expected = [
+        (json::Null, None, None),
+        (json::Null, Some(0.), None),
+        (
+            json::object! {"type":"disabled"},
+            Some(0.),
+            None,
+        ),
+        (
+            json::object! {"type":"adaptive",display:"omitted"},
+            None,
+            Some("low"),
+        ),
+        (json::Null, None, None),
+    ];
+    let simple_expected = [
+        (json::object! {"type":"disabled"}, None, None),
+        (json::object! {"type":"disabled"}, Some(0.), None),
+        (json::object! {"type":"disabled"}, Some(0.), None),
+        (json::object! {"type":"disabled"}, None, None),
+        (
+            json::object! {"type":"adaptive",display:"summarized"},
+            None,
+            Some("low"),
+        ),
+    ];
+    for (index, (thinking, temperature, effort)) in raw_expected
+        .iter()
+        .chain(simple_expected.iter())
+        .enumerate()
+    {
+        let request = &requests[index];
+        assert_eq!(&request["thinking"], thinking, "request {index}");
+        assert_eq!(
+            request["temperature"].as_f64(),
+            *temperature,
+            "request {index}"
+        );
+        assert_eq!(
+            request["output_config"]["effort"].as_str(),
+            *effort,
+            "request {index}"
+        );
+        assert_eq!(request["max_tokens"], 128000, "request {index}");
+        assert!(!request.has_key("tool_choice"), "request {index}");
+    }
+    // Registry and root calls share the same derivation.
+    for index in 0..20 {
+        assert_eq!(
+            requests[index]["thinking"],
+            requests[index % 10 + 10]["thinking"],
+            "request {index}"
+        );
+    }
+    assert_eq!(
+        anthropic_sdk_header(blocks[0], "x-api-key").as_deref(),
+        Some("fixture")
+    );
+    assert_eq!(anthropic_sdk_header(blocks[0], "anthropic-beta"), None);
+}
+
+#[test]
+fn anthropic_sdk_managed_legacy_and_budget_options_match_pi_ai_contract() {
+    let fixture = Fixture::new(
+        "anthropic-sdk-managed-options",
+        r#"#!/usr/bin/env python3
+import sys
+config = sys.stdin.read()
+with open("requests", "a") as log:
+    log.write(config)
+    log.write("=====REQ=====\n")
+print("event: message_start")
+print('data: {"type":"message_start","message":{"id":"r","type":"message","role":"assistant","model":"claude-opus-4-6","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}')
+print()
+print("event: message_delta")
+print('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}')
+print()
+print("event: message_stop")
+print('data: {"type":"message_stop"}')
+print()
+"#,
+    );
+    fixture.enable_node();
+    fs::write(
+        fixture.0.join("sdk-managed.ts"),
+        r#"
+import {getModel, stream, streamSimple} from "@earendil-works/pi-ai";
+export default pi => pi.on("session_start", async (_, ctx) => {
+    const context = {messages:[{role:"user",content:"x",timestamp:1}]};
+    const calls = [
+        ["claude-opus-5", stream, {}],
+        ["claude-opus-5", stream, {thinkingEnabled:false,temperature:0}],
+        ["claude-opus-5", streamSimple, {reasoning:"xhigh"}],
+        ["claude-sonnet-4-5", streamSimple, {reasoning:"high"}],
+        ["claude-sonnet-4-5", stream, {thinkingEnabled:true,thinkingBudgetTokens:0}],
+        ["claude-sonnet-4-5", stream, {thinkingEnabled:true,interleavedThinking:false}],
+        ["claude-sonnet-4-5", streamSimple, {reasoning:"high",maxTokens:5000,thinkingBudgets:{high:4096}}],
+        ["claude-opus-4-7", stream, {temperature:0}],
+        ["claude-opus-4-7", stream, {thinkingEnabled:false}],
+        ["claude-fable-5", stream, {thinkingEnabled:false}],
+        ["claude-sonnet-4-5", stream, {thinkingEnabled:true,headers:{"anthropic-beta":"my-beta"}}],
+        ["claude-sonnet-4-5", stream, {thinkingEnabled:true,headers:{"anthropic-beta":"a, b, a"}}]
+    ];
+    for (const [id, call, option] of calls) {
+        const model = {...getModel("anthropic",id), baseUrl:"https://fixture.invalid"};
+        const result = await call(model, context, {...option, apiKey:"fixture", maxRetries:0}).result();
+        if (result.stopReason !== "stop") throw Error(result.errorMessage);
+    }
+});
+"#,
+    )
+    .unwrap();
+    let output = fixture
+        .command()
+        .args([
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-opus-4-6",
+            "-e",
+            "sdk-managed.ts",
+        ])
+        .env("ANTHROPIC_API_KEY", "fixture")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let configs = fs::read_to_string(fixture.0.join("requests")).unwrap();
+    let blocks = anthropic_sdk_configs(&configs);
+    assert!(blocks.len() >= 12, "{}", blocks.len());
+    let requests: Vec<_> = blocks.iter().map(|block| anthropic_sdk_body(block)).collect();
+
+    // Managed models always use adaptive thinking and effort-only messages.
+    let managed = &requests[0];
+    assert_eq!(
+        managed["thinking"],
+        json::object! {"type":"adaptive",display:"summarized",block_binding:{prefix_mismatch_behavior:"drop_block"}}
+    );
+    assert_eq!(managed["output_config"]["effort"], "high");
+    assert_eq!(
+        managed["messages"][managed["messages"].len() - 1]["output_config"]["effort"],
+        "high"
+    );
+    assert!(!managed.has_key("temperature"));
+    let managed_disabled = &requests[1];
+    assert_eq!(managed_disabled["thinking"], managed["thinking"]);
+    assert!(!managed_disabled.has_key("temperature"));
+    let managed_simple = &requests[2];
+    assert_eq!(managed_simple["thinking"], managed["thinking"]);
+    assert_eq!(managed_simple["output_config"]["effort"], "high");
+    assert_eq!(
+        managed_simple["messages"][managed_simple["messages"].len() - 1]["output_config"]["effort"],
+        "xhigh"
+    );
+
+    // Legacy budget thinking and interleaved beta toggles.
+    let legacy = &requests[3];
+    assert_eq!(
+        legacy["thinking"],
+        json::object! {"type":"enabled",budget_tokens:16384,display:"summarized"}
+    );
+    assert_eq!(legacy["max_tokens"], 64000);
+    assert_eq!(
+        anthropic_sdk_header(blocks[3], "anthropic-beta").as_deref(),
+        Some("interleaved-thinking-2025-05-14")
+    );
+    let zero_budget = &requests[4];
+    assert_eq!(zero_budget["thinking"]["budget_tokens"], 1024);
+    let no_interleaved = &requests[5];
+    assert_eq!(no_interleaved["thinking"]["budget_tokens"], 1024);
+    assert_eq!(anthropic_sdk_header(blocks[5], "anthropic-beta"), None);
+    let adjusted = &requests[6];
+    assert_eq!(adjusted["thinking"]["budget_tokens"], 4096);
+    assert_eq!(adjusted["max_tokens"], 9096);
+
+    // Temperature and off-map compatibility.
+    assert!(!requests[7].has_key("temperature"));
+    assert_eq!(requests[8]["thinking"], json::object! {"type":"disabled"});
+    assert!(!requests[9].has_key("thinking"));
+
+    // Explicit betas replace the derived list and are normalized like the SDK.
+    assert_eq!(
+        anthropic_sdk_header(blocks[10], "anthropic-beta").as_deref(),
+        Some("my-beta")
+    );
+    assert_eq!(
+        anthropic_sdk_header(blocks[11], "anthropic-beta").as_deref(),
+        Some("a,b")
+    );
 }

@@ -243,13 +243,15 @@ const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 export function resolveToCwd(filePath, cwd) {
     let normalized = String(filePath ?? "").replace(UNICODE_SPACES, " ");
     if (normalized.startsWith("@")) normalized = normalized.slice(1);
-    const home = process.env.HOME || process.env.USERPROFILE || "";
-    if (normalized === "~") normalized = home;
-    else if (normalized.startsWith("~/")) normalized = path.join(home, normalized.slice(2));
-    return path.isAbsolute(normalized) ? path.resolve(normalized) : path.resolve(cwd, normalized);
+    return resolveLocalPath(normalized, cwd);
 }
 async function pathExists(filePath) {
     try { await fsAccess(filePath, fsConstants.F_OK); return true; } catch { return false; }
+}
+function resolveLocalPath(input, baseDir = process.cwd()) {
+    const normalized = normalizeConfigPath(input);
+    const normalizedBaseDir = normalizeConfigPath(baseDir);
+    return path.isAbsolute(normalized) ? path.resolve(normalized) : path.resolve(normalizedBaseDir, normalized);
 }
 function normalizeConfigPath(input) {
     if (process.platform === "win32" && !input.includes("\\")) {
@@ -1959,12 +1961,6 @@ const DEFAULT_MAX_AGENT_RETRY_DELAY_MS = 60_000;
 const DEFAULT_TOOL_NAMES = ["read", "bash", "edit", "write"];
 const CACHE_WARMING_MODES = ["off", "streaming", "idle"];
 
-function settingsResolvePath(input, baseDir = process.cwd()) {
-    const normalized = normalizeConfigPath(input);
-    const normalizedBaseDir = normalizeConfigPath(baseDir);
-    return path.isAbsolute(normalized) ? path.resolve(normalized) : path.resolve(normalizedBaseDir, normalized);
-}
-
 function settingsStripBom(content) {
     return content.replace(/^\uFEFF/, "");
 }
@@ -2047,8 +2043,8 @@ function toSettingsError(scope, error, settingsPath) {
 
 class FileSettingsStorage {
     constructor(cwd, agentDir) {
-        const resolvedCwd = settingsResolvePath(cwd);
-        const resolvedAgentDir = settingsResolvePath(agentDir);
+        const resolvedCwd = resolveLocalPath(cwd);
+        const resolvedAgentDir = resolveLocalPath(agentDir);
         this.globalSettingsPath = path.join(resolvedAgentDir, "settings.json");
         this.projectSettingsPath = path.join(resolvedCwd, SETTINGS_CONFIG_DIR_NAME, "settings.json");
     }
@@ -2157,8 +2153,8 @@ export class SettingsManager {
     }
 
     static create(cwd, agentDir = getAgentDir(), options = {}) {
-        const resolvedCwd = settingsResolvePath(cwd);
-        const resolvedAgentDir = settingsResolvePath(agentDir);
+        const resolvedCwd = resolveLocalPath(cwd);
+        const resolvedAgentDir = resolveLocalPath(agentDir);
         const storage = new FileSettingsStorage(resolvedCwd, resolvedAgentDir);
         return SettingsManager.#fromStorageWithPaths(storage, options, {
             global: path.join(resolvedAgentDir, "settings.json"),

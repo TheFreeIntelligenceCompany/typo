@@ -261,15 +261,18 @@ def snapshot(root: pathlib.Path):
     return state
 
 
-def run(binary, name):
+def run(binary, name, prepare_calls=None):
     with tempfile.TemporaryDirectory() as temporary:
         root = pathlib.Path(temporary) / "work"
         root.mkdir()
         agent = pathlib.Path(temporary) / "agent"
         agent.mkdir()
-        setup(root, name)
+        if prepare_calls is None:
+            setup(root, name)
+            calls = CALLS[name]
+        else:
+            calls = prepare_calls(root)
         before = snapshot(root)
-        calls = CALLS[name]
         requests = []
 
         class Handler(http.server.BaseHTTPRequestHandler):

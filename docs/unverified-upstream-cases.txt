@@ -692,19 +692,6 @@ packages/coding-agent/test/package-manager-ssh.test.ts:66 :: should parse shorth
 packages/coding-agent/test/package-manager-ssh.test.ts:75 :: should treat git@host:path as local without git: prefix
 packages/coding-agent/test/package-manager-ssh.test.ts:80 :: should treat host/path shorthand as local without git: prefix
 packages/coding-agent/test/package-manager-ssh.test.ts:87 :: should normalize protocol and shorthand-prefixed URLs to same identity
-packages/coding-agent/test/path-utils.test.ts:9 :: should expand ~ to home directory
-packages/coding-agent/test/path-utils.test.ts:14 :: should expand ~/path to home directory
-packages/coding-agent/test/path-utils.test.ts:19 :: should keep tilde-prefixed filenames literal
-packages/coding-agent/test/path-utils.test.ts:24 :: should normalize Unicode spaces
-packages/coding-agent/test/path-utils.test.ts:33 :: should resolve absolute paths as-is
-packages/coding-agent/test/path-utils.test.ts:39 :: should resolve relative paths against cwd
-packages/coding-agent/test/path-utils.test.ts:44 :: should resolve tilde-prefixed filenames against cwd
-packages/coding-agent/test/path-utils.test.ts:71 :: should resolve existing file path
-packages/coding-agent/test/path-utils.test.ts:79 :: should handle NFC vs NFD Unicode normalization (macOS filenames with accents)
-packages/coding-agent/test/path-utils.test.ts:107 :: should handle curly quotes vs straight quotes (macOS filenames)
-packages/coding-agent/test/path-utils.test.ts:127 :: should handle combined NFC + curly quote (French macOS screenshots)
-packages/coding-agent/test/path-utils.test.ts:144 :: should handle macOS screenshot AM/PM variant with narrow no-break space
-packages/coding-agent/test/path-utils.test.ts:159 :: should handle macOS screenshot lowercase am/pm variant (en_AU locale)
 packages/coding-agent/test/paths.test.ts:30 :: returns the real path for a regular file
 packages/coding-agent/test/paths.test.ts:37 :: resolves symlinks to their targets
 packages/coding-agent/test/paths.test.ts:46 :: resolves directory symlinks

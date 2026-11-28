@@ -123,6 +123,11 @@ impl Markdown {
             &agent.settings.theme_files,
         );
         let mut theme = palette.map(|css| Self::palette(&css)).unwrap_or_default();
+        // Pi's interactive theme selects a terminal palette independently of
+        // the NO_COLOR setting inherited by a child shell.
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            theme.styled = env::var("TERM").as_deref() != Ok("dumb");
+        }
         theme.output_pad = agent.settings.output_pad;
         theme.transformer = agent.extension_commands().markdown_transformer();
         theme.faint_dim = matches!(crate::export::resolve_theme(setting, colorfgbg.as_deref()).0, None | Some("system"));

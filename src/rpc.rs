@@ -397,6 +397,10 @@ impl Server {
             self.leaf = session.leaf_id().clone();
         }
     }
+    fn append_observed_entry(&mut self, entry: Value) {
+        self.leaf = entry["id"].clone();
+        self.entries.push(entry);
+    }
     fn reproject_messages(&mut self) -> Result<(), Error> {
         let leaf = (!self.leaf.is_null()).then(|| self.leaf.clone());
         let mut branch: Vec<_> =
@@ -1301,16 +1305,7 @@ impl Server {
         if let Some(agent) = self.agent.as_mut() {
             agent.record_bash(&message)?;
             self.messages.push(message);
-            self.entries.push(
-                agent
-                    .session
-                    .as_ref()
-                    .unwrap()
-                    .transcript
-                    .last()
-                    .unwrap()
-                    .clone(),
-            )
+            self.sync_entries();
         } else if self.state["isStreaming"] != true
             && (self.state["isCompacting"] == true
                 || self
@@ -1549,11 +1544,11 @@ impl Server {
     fn prepare_fork(&mut self, cmd: &Value) -> Result<Option<Replacement>, Error> {
         let clone = cmd["type"] == "clone";
         let entry_id = if clone {
-            self.entries
-                .last()
-                .map(|e| e["id"].clone())
-                .filter(|id| !id.is_null() && *id != false && *id != "" && id.as_f64() != Some(0.0))
-                .ok_or("Cannot clone session: no current entry selected")?
+            let leaf = &self.leaf;
+            if leaf.is_null() || *leaf == false || *leaf == "" || leaf.as_f64() == Some(0.0) {
+                return Err("Cannot clone session: no current entry selected".into());
+            }
+            leaf.clone()
         } else {
             cmd["entryId"].clone()
         };
@@ -2235,7 +2230,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             Input::CacheWarmed => {
                 if let Some(agent) = s.agent.as_deref_mut() {
                     for entry in agent.drain_cache_warms() {
-                        s.entries.push(entry.clone());
+                        s.append_observed_entry(entry.clone());
                         write(object! {"type":"entry_appended",entry:entry})?;
                     }
                 }
@@ -2308,14 +2303,14 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if s.active.is_some() {
                     s.sync_entries();
                 } else {
-                    s.entries.push(entry);
+                    s.append_observed_entry(entry);
                 }
             }
             Input::Projection(entry, messages) => {
                 if s.active.is_some() {
                     s.sync_entries();
                 } else {
-                    s.entries.push(entry);
+                    s.append_observed_entry(entry);
                 }
                 if s.idle_history_recorded {
                     s.reproject_messages()?;
@@ -2420,6 +2415,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if result.is_ok() || history_recorded {
                     let session = agent.session.as_ref().unwrap();
                     s.entries = session.transcript.clone();
+                    s.leaf = session.leaf_id().clone();
                     s.messages = session.projected_messages()?;
                 }
                 s.agent = Some(agent);
@@ -2608,7 +2604,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     agent.rebuild_session_history()?;
                 }
                 for entry in agent.drain_cache_warms() {
-                    s.entries.push(entry.clone());
+                    s.append_observed_entry(entry.clone());
                     write(object! {"type":"entry_appended",entry:entry})?;
                 }
                 let started = s.state["isStreaming"] == true || s.settling;

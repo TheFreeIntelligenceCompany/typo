@@ -1460,6 +1460,9 @@ export default pi => {
     assert_eq!(navigate(&mut c, "u1", object! {}), object! {cancelled:false});
     assert_eq!(c.cmd("get_tree")["data"]["leafId"], Value::Null);
     assert_eq!(c.cmd("get_entries")["data"]["leafId"], Value::Null);
+    let clone = c.cmd("clone");
+    assert_eq!(clone["success"], false);
+    assert_eq!(clone["error"], "Cannot clone session: no current entry selected");
     assert!(
         c.cmd("get_messages")["data"]["messages"]
             .members()
@@ -1510,6 +1513,22 @@ export default pi => {
             .unwrap()["role"],
         "branchSummary"
     );
+
+    assert_eq!(navigate(&mut c, "a1", object! {}), object! {cancelled:false});
+    assert_eq!(c.cmd("clone")["success"], true);
+    assert_eq!(c.cmd("get_messages")["data"]["messages"].len(), 2);
+    c.send(object! {"type":"bash",command:"echo current-branch",id:"shell"});
+    loop {
+        let event = c.until("id", "shell");
+        if event["type"] == "response" {
+            assert_eq!(event["success"], true, "{event}");
+            break;
+        }
+    }
+    let entries = c.cmd("get_entries")["data"].clone();
+    let shell_entry = entries["entries"].members().last().unwrap();
+    assert_eq!(shell_entry["message"]["role"], "bashExecution");
+    assert_eq!(entries["leafId"], shell_entry["id"]);
 }
 
 #[test]

@@ -67,8 +67,11 @@ class Provider:
                     started.set()
                     if not release.wait(60):
                         return
+                if owner.reply == "navigation-oracle" and "<conversation>" in json.dumps(body):
+                    # The original abort test checks isCompacting after 100 ms.
+                    time.sleep(0.6)
                 events = anthropic if route.endswith("/messages") else completions
-                for name, data in events(owner.reply, body):
+                for name, data in events("focus" if owner.reply == "navigation-oracle" else owner.reply, body):
                     prefix = f"event: {name}\n" if name else ""
                     text = data if isinstance(data, str) else json.dumps(data)
                     try:
@@ -958,6 +961,61 @@ SUMMARY_CASES = {78, 108, 147, 257, 292}
 
 
 
+def run_navigation_oracle(upstream, provider):
+    package = upstream / "packages/coding-agent"
+    suite = package / "test/agent-session-tree-navigation.test.ts"
+    with tempfile.TemporaryDirectory(prefix="pi-nav-oracle-") as directory:
+        root = Path(directory).resolve()
+        preload = root / "loopback.mjs"
+        preload.write_text("""
+const send = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname !== "api.anthropic.com" || url.pathname !== "/v1/messages") {
+        throw new Error("Unexpected request in navigation fixture: " + url.origin + url.pathname);
+    }
+    return send(new URL(url.pathname + url.search, process.env.PI_FIXTURE_URL), {
+        method: req.method, headers: req.headers, body: await req.arrayBuffer(), signal: req.signal,
+    });
+};
+""")
+        report = root / "verdicts.json"
+        env = {"HOME": str(root), "PATH": os.environ["PATH"], "PI_CODING_AGENT_DIR": str(root / "agent"),
+               "ANTHROPIC_API_KEY": "fixture", "PI_FIXTURE_URL": provider.url,
+               "PI_OFFLINE": "1", "NODE_OPTIONS": "--import=" + preload.as_uri()}
+        provider.reply = "navigation-oracle"
+        process = subprocess.run(
+            ["node", str(upstream / "node_modules/vitest/vitest.mjs"), "run", str(suite.relative_to(package)),
+             "--reporter=json", "--outputFile=" + str(report)], cwd=package, env=env,
+            capture_output=True, text=True, timeout=180)
+        if not report.is_file():
+            raise RuntimeError(process.stdout + process.stderr)
+        verdict = json.loads(report.read_text())
+        rows = [row for group in verdict["testResults"] for row in group["assertionResults"]]
+        check([row["title"] for row in rows] == [title for title, _ in NAVIGATION.values()],
+              f"Unexpected pinned registrations: {process.stdout} {process.stderr}")
+        # Both original tests select tree[0], a system message in a fresh
+        # Pi 1.0.0 session. It has no editorText. Keep these two cases open.
+        expected = {NAVIGATION[29][0]: "First message", NAVIGATION[78][0]: "What is 2+2?"}
+        for row in rows:
+            if row["title"] in expected:
+                message = f"expected undefined to be '{expected[row['title']]}'"
+                errors = row["failureMessages"]
+                check(row["status"] == "failed" and len(errors) == 1 and message in errors[0],
+                      f"Unexpected original assertion result: {row}")
+            else:
+                check(row["status"] == "passed", str(row))
+        check(process.returncode == 1 and verdict["numFailedTests"] == len(expected)
+              and len(verdict["testResults"]) == 1 and not verdict["testResults"][0].get("message"),
+              f"Unexpected Vitest run failure: {process.stderr} {verdict}")
+        check(provider.requests, "original suite made no provider requests")
+        print(f"Original Vitest navigation suite: {len(rows) - len(expected)} passed, "
+              f"{len(expected)} known root-selection failures, {len(provider.requests)} loopback requests",
+              flush=True)
+        provider.requests.clear()
+
+
 RELATED = {
     "navigateTree uses the default summarizer": command_default_summarizer,
     "navigateTree without summarize saves no summary": command_without_summary,
@@ -978,6 +1036,7 @@ def main():
     parser.add_argument("rust", type=Path)
     parser.add_argument("group", choices=["summarization", "extensions", "related", "compaction", "rpc", "navigation"])
     parser.add_argument("--json", type=Path, help="write observations here")
+    parser.add_argument("--upstream", type=Path, help="also run the pinned navigation Vitest suite")
     args = parser.parse_args()
     binaries = {"pi": args.pi.resolve(strict=True), "rust": args.rust.resolve(strict=True)}
     provider = Provider()
@@ -995,6 +1054,8 @@ def main():
             for surface, run in surfaces.items():
                 plan.append((line, title, surface, run))
     elif args.group == "navigation":
+        if args.upstream:
+            run_navigation_oracle(args.upstream.resolve(strict=True), provider)
         for line, (title, run) in NAVIGATION.items():
             for api in (("openai-completions", "anthropic-messages") if line in SUMMARY_CASES
                         else ("openai-completions",)):

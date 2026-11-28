@@ -5,12 +5,12 @@
     {
       "line": 29,
       "title": "should navigate to user message and put text in editor",
-      "status": "verified",
-      "evidence": "tests/reference/branch-summaries.py::nav_to_user (ctx.navigateTree over RPC plus /tree editor-text probe)",
+      "status": "blocked",
       "check": "cancelled:false, leaf:null, tree rooted at u1, get_messages empty, no summary; after /tree the editor holds 'first branch', submitting it sends 'first branch CONTINUED' in both binaries",
       "variants": [
         "openai-completions"
-      ]
+      ],
+      "reason": "Original Pi 1.0.0 Vitest selects a system root and fails its editorText assertion. Explicit user-root navigation matches on the public CLI."
     },
     {
       "line": 56,
@@ -25,13 +25,13 @@
     {
       "line": 78,
       "title": "should create branch summary when navigating with summarize=true",
-      "status": "verified",
-      "evidence": "tests/reference/branch-summaries.py::nav_summary_root (ctx.navigateTree over RPC plus /tree editor-text probe)",
+      "status": "blocked",
       "check": "one branch_summary saved with parentId:null and non-empty text, leaf:summary, abandoned u2/a2 reachable from the prompt while the target u1 is excluded; after /tree the editor holds 'first branch'",
       "variants": [
         "openai-completions",
         "anthropic-messages"
-      ]
+      ],
+      "reason": "Original Pi 1.0.0 Vitest selects a system root and fails its editorText assertion. Explicit user-root navigation matches on the public CLI."
     },
     {
       "line": 108,
@@ -152,7 +152,9 @@
     "tests/reference/branch-summaries.py",
     "{pi}",
     "{rust}",
-    "navigation"
+    "navigation",
+    "--upstream",
+    "{upstream}"
   ],
   "notes": [
     "The pinned suite is gated by describe.skipIf(!API_KEY) and sends live Anthropic prompts. No API key or live provider was used; both binaries talk to the loopback fixture provider in tests/reference/branch-summaries.py, which stands in for the model and returns deterministic summary text.",
@@ -162,7 +164,8 @@
     "L257 proves that custom instructions reach the summarizer request (fixture echoes 'Additional focus: <instructions>' into the saved summary). It does not claim that a real model obeys the instruction.",
     "Upstream L108 creates three user entries; the fixture uses u1/a1/u2/a2, which preserves the nested-user shape and the asserted parent/child relation. Upstream L292 also builds its branch from a1; the fixture appends u3/a3 from a1.",
     "Rust regression coverage: tests/rpc.rs::extension_tree_navigation_updates_rpc_leaf switches to a fixture session, navigates through an extension to a1, the root and a2, verifies the no-op, then summarizes and checks the tree leaf, summary parent/fromId and projected branchSummary.",
-    "The RPC leaf fix is src/rpc.rs: Server now tracks leafId explicitly instead of using the last transcript entry, because settings entries and abandoned branches make the last entry an invalid leaf after navigation."
+    "The RPC leaf fix is src/rpc.rs: Server now tracks leafId explicitly instead of using the last transcript entry, because settings entries and abandoned branches make the last entry an invalid leaf after navigation.",
+    "The unmodified upstream Vitest suite runs with an isolated Anthropic loopback. Eight cases pass. Lines 29 and 78 select the actual first root message (system) and fail on an undefined editorText. The public CLI checks separately exercise an explicit user target. Those two original assertions remain open."
   ],
   "summary": {
     "literal_cases": 10,
@@ -171,5 +174,6 @@
     },
     "generated_cases": 5,
     "scope": "All 10 pinned cases replayed against official Pi 1.0.0 and the Rust CLI on macOS arm64 through a loopback provider; 30 differential runs (10 cases, 5 extra anthropic-messages variants), terminal /tree editor probes and RPC leaf/entries/messages comparisons. No live model calls."
-  }
+  },
+  "command": "{python} tests/reference/branch-summaries.py {pi} {rust} navigation --upstream {upstream}"
 }

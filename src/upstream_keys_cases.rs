@@ -268,7 +268,7 @@ fn upstream_keys_cases() {
     let mut decode_printable_json = json::JsonValue::new_object();
     for input in &inputs {
         decode_printable_json[input.as_str()] =
-            match crate::keyboard_protocol::decode_printable_key(input.as_bytes()) {
+            match crate::terminal::decode_printable_key(input.as_bytes()) {
                 Some(text) => text.into(),
                 None => json::JsonValue::Null,
             };

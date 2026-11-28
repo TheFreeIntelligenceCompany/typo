@@ -1507,6 +1507,32 @@ impl KittyKey {
         Self::parse(sequence).or_else(|| Self::parse_modify_other_keys(sequence))
     }
 
+    fn text_code(&self) -> u32 {
+        if self.modifiers == 1 {
+            self.shifted.unwrap_or(self.code)
+        } else {
+            self.code
+        }
+    }
+
+    fn printable(&self, kitty: bool) -> Option<char> {
+        if self.modifiers > 1 {
+            return None;
+        }
+        let code = self.text_code();
+        if kitty {
+            match code {
+                57399..=57408 => return Some(char::from(b'0' + (code - 57399) as u8)),
+                57409..=57413 => return Some(char::from(b"./*-+"[(code - 57409) as usize])),
+                57415 => return Some('='),
+                57416 => return Some(','),
+                57417..=57426 => return None,
+                _ => {}
+            }
+        }
+        char::from_u32(code).filter(|_| code >= 32)
+    }
+
     fn shortcut_code(&self) -> u32 {
         let code = self.code;
         if self.modifiers & 1 != 0 && (65..=90).contains(&code) {
@@ -1537,17 +1563,22 @@ impl KittyKey {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn decode_printable_key(sequence: &[u8]) -> Option<String> {
+    let sequence = sequence.strip_prefix(b"\x1b[")?;
+    KittyKey::parse_shortcut(sequence)?
+        .printable(sequence.ends_with(b"u"))
+        .map(String::from)
+}
+
 fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
-    let (code, shifted, modifiers) = if let Some(key) = KittyKey::parse(sequence) {
-        let code = if key.modifiers > 1 {
-            key.shortcut_code()
-        } else {
-            key.code
-        };
-        (code, key.shifted, key.modifiers)
+    let key = KittyKey::parse_shortcut(sequence)?;
+    let kitty = sequence.ends_with(b"u");
+    let modifiers = key.modifiers;
+    let code = if kitty && modifiers > 1 {
+        key.shortcut_code()
     } else {
-        let key = KittyKey::parse_modify_other_keys(sequence)?;
-        (key.code, None, key.modifiers)
+        key.code
     };
     if mode == Mode::FullscreenEditor && modifiers == 5 && matches!(code, 70 | 102) {
         return Some(Key::Edit(EditKey::Search));
@@ -1608,21 +1639,13 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
             _ => return None,
         });
     }
-    let code = if modifiers == 1 {
-        shifted.unwrap_or(code)
-    } else {
-        code
-    };
-    Some(match code {
+    Some(match key.text_code() {
         13 | 57414 if modifiers == 1 => Key::Edit(EditKey::Newline),
         13 | 57414 => Key::Enter,
         27 => Key::Cancel,
         9 => Key::Scope,
         127 => Key::Erase,
-        57399..=57408 => Key::Text(char::from(b'0' + (code - 57399) as u8)),
-        57409..=57413 => Key::Text(char::from(b"./*-+"[(code - 57409) as usize])),
-        57415 => Key::Text('='),
-        57416 => Key::Text(','),
+        57399..=57413 | 57415 | 57416 => Key::Text(key.printable(kitty)?),
         57350 | 57417 => Key::Left,
         57351 | 57418 => Key::Right,
         57352 | 57419 => Key::Up,
@@ -1633,7 +1656,7 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
         57357 | 57424 => Key::End,
         57349 | 57426 => Key::Edit(EditKey::DeleteForward),
         57344..=63743 => return None,
-        _ => Key::Text(char::from_u32(code).filter(|c| !c.is_control())?),
+        _ => Key::Text(key.printable(kitty).filter(|c| !c.is_control())?),
     })
 }
 
@@ -2180,7 +2203,7 @@ mod tests {
 
     #[test]
     fn printable_kitty_and_modify_other_keys_sequences_match_upstream() {
-        use crate::keyboard_protocol::decode_printable_key;
+        use super::decode_printable_key;
         assert_eq!(decode_printable_key(b"\x1b[27;2;69~").as_deref(), Some("E"));
         assert_eq!(decode_printable_key(b"\x1b[27;2;196~").as_deref(), Some("\u{c4}"));
         assert_eq!(decode_printable_key(b"\x1b[27;2;32~").as_deref(), Some(" "));

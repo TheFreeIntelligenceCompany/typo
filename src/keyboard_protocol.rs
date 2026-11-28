@@ -239,56 +239,6 @@ impl KeyboardProtocol {
     }
 }
 
-/// Port of pinned `decodePrintableKey` (`decodeKittyPrintable ??
-/// decodeModifyOtherKeysPrintable`) for exact native assertions.  Upstream keeps
-/// this internal, so it is compiled for tests rather than exported as product
-/// API; the real-PTY fixture covers the production path.
-#[cfg(test)]
-pub(crate) fn decode_printable_key(sequence: &[u8]) -> Option<String> {
-    // Upstream receives the sequence without the leading CSI introducer; the
-    // native helper accepts both the full bytes and that stripped form.
-    let sequence = sequence.strip_prefix(b"\x1b[").unwrap_or(sequence);
-    if let Some(key) = crate::terminal::KittyKey::parse(sequence) {
-        // KittyKey already removed Caps/Num Lock bits.
-        if key.modifiers & !1 != 0 {
-            return None;
-        }
-        let mut codepoint = key.code;
-        if key.modifiers & 1 != 0
-            && let Some(shifted) = key.shifted
-        {
-            codepoint = shifted;
-        }
-        codepoint = normalize_kitty_functional_codepoint(codepoint);
-        return (codepoint >= 32)
-            .then(|| char::from_u32(codepoint))
-            .flatten()
-            .map(String::from);
-    }
-    let key = crate::terminal::KittyKey::parse_modify_other_keys(sequence)?;
-    if key.modifiers & !1 != 0 || key.code < 32 {
-        return None;
-    }
-    char::from_u32(key.code).map(String::from)
-}
-
-#[cfg(test)]
-fn normalize_kitty_functional_codepoint(codepoint: u32) -> u32 {
-    match codepoint {
-        57399..=57408 => codepoint - 57399 + u32::from(b'0'),
-        57409 => u32::from(b'.'),
-        57410 => u32::from(b'/'),
-        57411 => u32::from(b'*'),
-        57412 => u32::from(b'-'),
-        57413 => u32::from(b'+'),
-        57415 => u32::from(b'='),
-        57416 => u32::from(b','),
-        // Arrow/functional keypad codepoints are not printable; keep them out
-        // of the printable range so callers return None like upstream.
-        other => other,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

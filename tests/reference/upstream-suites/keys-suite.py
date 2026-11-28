@@ -1161,7 +1161,7 @@ def evaluate(
                 "unsupported modifiers' was previously credited because no matrix name "
                 "fired.  It now asserts the public helper's exact undefined return.",
                 "Both undefined decodePrintableKey assertions are now verified from the "
-                "native test-only helper return, corroborated by the PTY showing no "
+                "production terminal decoder return, corroborated by the PTY showing no "
                 "draft text.  The helper stays unexported, matching upstream.",
             ],
             "remaining": remaining,

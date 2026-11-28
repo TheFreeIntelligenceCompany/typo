@@ -16,10 +16,11 @@
 //! Scope: this port covers the pinned suite plus the deferred-response API
 //! (`fetchDeferred`/`cancelDeferred`, `options.deferred`). The JavaScript
 //! facade owns the public queue and factory callbacks; Rust owns usage and
-//! prompt-cache estimates, UTF-16 chunking, pacing and event order. Chunk sizes
-//! use a fixed PRNG seed instead of `Math.random`, so a non-fixed
-//! `tokenSize.min != tokenSize.max` keeps the same invariants but not the same
-//! partition as Pi.
+//! prompt-cache estimates, UTF-16 chunking, pacing and event order. The facade
+//! draws chunk sizes with the host's `Math.random` (as Pi does) and passes the
+//! resulting UTF-16 chunk lengths down, so a stubbed `Math.random` reproduces
+//! Pi's exact partition. A stream without a plan (direct `HostBridge` users)
+//! seeds a per-stream PRNG from OS entropy instead of a constant.
 use json::{JsonValue as Value, array, object};
 use std::collections::HashMap;
 use std::sync::{
@@ -240,11 +241,13 @@ fn with_usage_estimate(
     message
 }
 
-/// xorshift64*, deterministic stand-in for `Math.random`.
+/// xorshift64*, used only for streams that arrive without a JS chunk plan.
 ///
-/// Pi only makes chunk sizes observable when `tokenSize.min` equals
-/// `tokenSize.max`, in which case the random draw is multiplied by zero, so a
-/// fixed seed keeps runs reproducible without changing any asserted behavior.
+/// Pi calls `Math.random` once per chunk. The facade mirrors that and sends the
+/// resulting token sizes, which keeps a stubbed `Math.random` deterministic
+/// across hosts. Direct `HostBridge` callers have no JS plan, so each stream
+/// seeds this PRNG from OS entropy: fresh random chunks like Pi, never a
+/// constant partition.
 fn next_random(state: &mut u64) -> u64 {
     let mut x = *state;
     x ^= x >> 12;
@@ -254,29 +257,72 @@ fn next_random(state: &mut u64) -> u64 {
     x.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
 
+fn fresh_seed() -> u64 {
+    static FALLBACK: AtomicU64 = AtomicU64::new(0);
+    let mut bytes = [0u8; 8];
+    if getrandom::getrandom(&mut bytes).is_ok() {
+        let seed = u64::from_le_bytes(bytes);
+        if seed != 0 {
+            return seed;
+        }
+    }
+    // Keep same-millisecond fallback streams distinct if entropy is unavailable.
+    let counter = FALLBACK.fetch_add(1, Ordering::Relaxed);
+    now_ms() ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x2545_f491_4f6c_dd1d
+}
+
+/// `splitStringByTokenSize`, with the JS character counts injected when the
+/// facade supplied them. `plan` holds one UTF-16 length per chunk; a stream
+/// that runs past the plan (or has none) draws fresh token sizes from `rng`.
 fn split_by_token_size(
     text: &str,
     min_token: usize,
     max_token: usize,
+    plan: Option<&[usize]>,
     rng: &mut u64,
 ) -> Vec<Vec<u16>> {
     // Pi measures and slices JavaScript strings in UTF-16 code units, including
     // lone surrogates. Keep the same unit vectors until an event is encoded.
     let units: Vec<u16> = text.encode_utf16().collect();
+    if units.is_empty() {
+        // `chunks.length > 0 ? chunks : [""]` in Pi.
+        return vec![Vec::new()];
+    }
     let span = (max_token - min_token + 1) as u64;
     let mut chunks = Vec::new();
     let mut index = 0;
+    let mut step = 0;
     while index < units.len() {
-        let token_size = min_token + (next_random(rng) % span) as usize;
-        let char_size = token_size.saturating_mul(4).max(1);
+        let char_size = plan
+            .and_then(|sizes| sizes.get(step))
+            .copied()
+            .unwrap_or_else(|| {
+                let token_size = min_token + (next_random(rng) % span) as usize;
+                // `Math.max(1, tokenSize * 4)`.
+                token_size.saturating_mul(4).max(1)
+            });
+        step += 1;
         let end = (index + char_size).min(units.len());
         chunks.push(units[index..end].to_vec());
         index = end;
     }
-    if chunks.is_empty() {
-        chunks.push(Vec::new());
-    }
     chunks
+}
+
+/// `chunks` from the start request: one row of UTF-16 chunk lengths per block.
+fn chunk_plan(request: &Value) -> Vec<Vec<usize>> {
+    if !request["chunks"].is_array() {
+        return Vec::new();
+    }
+    request["chunks"]
+        .members()
+        .map(|row| {
+            row.members()
+                .filter_map(|size| size.as_u64())
+                .map(|size| size.max(1) as usize)
+                .collect()
+        })
+        .collect()
 }
 
 /// Encode a JavaScript string as JSON. A slice can end in the middle of a
@@ -443,6 +489,7 @@ impl FauxProvider {
         context: &Value,
         options: &Value,
         model_id: &str,
+        plan: Vec<Vec<usize>>,
     ) -> FauxStream {
         let cloned = clone_message(message, &self.api, &self.provider, model_id);
         let message = with_usage_estimate(cloned, context, options, &mut self.prompt_cache);
@@ -451,6 +498,7 @@ impl FauxProvider {
             self.min_token,
             self.max_token,
             self.tokens_per_second,
+            plan,
         )
     }
 }
@@ -491,6 +539,7 @@ impl FauxRegistry {
         })?;
         let model = &request["model"];
         let model_id = model["id"].as_str().unwrap_or(DEFAULT_MODEL_ID).to_owned();
+        let plan = chunk_plan(request);
         match request["kind"].as_str().unwrap_or_default() {
             "message" => {
                 let message = request["message"].clone();
@@ -500,6 +549,7 @@ impl FauxRegistry {
                         &request["context"],
                         &request["options"],
                         &model_id,
+                        plan,
                     ))
                 } else {
                     // A deferred response is finalized exactly once on its
@@ -509,6 +559,7 @@ impl FauxRegistry {
                         provider.min_token,
                         provider.max_token,
                         provider.tokens_per_second,
+                        plan,
                     ))
                 }
             }
@@ -550,12 +601,14 @@ impl FauxRegistry {
                 provider.min_token,
                 provider.max_token,
                 provider.tokens_per_second,
+                plan,
             )),
             "deferred" => Ok(FauxStream::new(
                 deferred_message(model, &request["handle"]),
                 provider.min_token,
                 provider.max_token,
                 provider.tokens_per_second,
+                plan,
             )),
             other => Err(format!("unknown faux start kind: {other}")),
         }
@@ -687,6 +740,7 @@ pub(crate) struct FauxStream {
     block_units: Vec<Vec<u16>>,
     min_token: usize,
     max_token: usize,
+    plan: Vec<Vec<usize>>,
     tokens_per_second: Option<f64>,
     rng: u64,
     control: Arc<StreamControl>,
@@ -705,6 +759,7 @@ impl FauxStream {
         min_token: usize,
         max_token: usize,
         tokens_per_second: Option<f64>,
+        plan: Vec<Vec<usize>>,
     ) -> Self {
         let blocks = message["content"].members().cloned().collect();
         let mut partial = message.clone();
@@ -721,8 +776,9 @@ impl FauxStream {
             block_units: Vec::new(),
             min_token,
             max_token,
+            plan,
             tokens_per_second,
-            rng: 0x9e37_79b9_7f4a_7c15,
+            rng: fresh_seed(),
             control: Arc::new(StreamControl::default()),
             started: false,
             index: 0,
@@ -742,7 +798,7 @@ impl FauxStream {
             "reason": "error",
             "error": message.clone(),
         };
-        let mut stream = Self::new(message, 0, 0, None);
+        let mut stream = Self::new(message, 0, 0, None, Vec::new());
         stream.blocks.clear();
         stream.pending_error = Some(event);
         stream
@@ -821,6 +877,7 @@ impl FauxStream {
             &text,
             self.min_token,
             self.max_token,
+            self.plan.get(self.index).map(Vec::as_slice),
             &mut self.rng,
         );
         self.chunk_index = 0;
@@ -1016,7 +1073,7 @@ mod tests {
     #[test]
     fn token_chunks_use_javascript_utf16_units() {
         let mut rng = 1;
-        let chunks = split_by_token_size("abcdefg\u{1F600}hijklmnop", 1, 1, &mut rng);
+        let chunks = split_by_token_size("abcdefg\u{1F600}hijklmnop", 1, 1, None, &mut rng);
         assert_eq!(chunks.len(), 5);
         assert_eq!(chunks[0], "abcd".encode_utf16().collect::<Vec<_>>());
         let mut expected = "efg".encode_utf16().collect::<Vec<_>>();
@@ -1027,6 +1084,106 @@ mod tests {
         assert_eq!(chunks[2], expected);
         assert_eq!(chunks[4], "op".encode_utf16().collect::<Vec<_>>());
         assert!(utf16_value(&chunks[1])["$piFauxUtf16"].is_array());
+    }
+
+    #[test]
+    fn injected_chunk_plan_controls_javascript_slicing_and_bounds() {
+        // JS draws token sizes and converts them to UTF-16 chunk lengths; the
+        // facade sends those lengths so Rust slices exactly the same units.
+        let lengths = |chunks: &[Vec<u16>]| chunks.iter().map(Vec::len).collect::<Vec<_>>();
+        let plan = [4usize, 4, 12, 4, 8];
+        let mut rng = 1;
+        let sizes = lengths(&split_by_token_size(
+            &"a".repeat(61), 1, 3, Some(&plan), &mut rng));
+        assert_eq!(sizes[..5], [4, 4, 12, 4, 8]);
+        assert_eq!(sizes.iter().sum::<usize>(), 61);
+        // Once the plan runs out, fresh token draws stay within min..=max; only
+        // the final chunk can be shorter than four units.
+        assert!(sizes[5..sizes.len() - 1].iter().all(|len| (4..=12).contains(len)));
+        assert!((1..=12).contains(sizes.last().unwrap()));
+        let sizes = lengths(&split_by_token_size(
+            &"a".repeat(40), 1, 2, Some(&plan), &mut rng));
+        assert_eq!(sizes[..5], [4, 4, 12, 4, 8]);
+        assert_eq!(sizes.iter().sum::<usize>(), 40);
+        assert!(sizes[5..sizes.len() - 1].iter().all(|len| (4..=8).contains(len)));
+        assert!((1..=8).contains(sizes.last().unwrap()));
+    }
+
+    #[test]
+    fn empty_text_still_emits_one_empty_chunk() {
+        let mut rng = 1;
+        let chunks = split_by_token_size("", 1, 3, Some(&[]), &mut rng);
+        assert_eq!(chunks, vec![Vec::<u16>::new()]);
+    }
+
+    #[test]
+    fn unplanned_streams_seed_fresh_random_chunks() {
+        // Two streams with no injected plan must not share a constant seed.
+        let mut chunks = Vec::new();
+        for _ in 0..8 {
+            let mut stream = FauxStream::new(
+                object! {
+                    "role": "assistant",
+                    "content": array![object! { "type": "text", "text": "a".repeat(240) }],
+                    "stopReason": "stop",
+                },
+                1,
+                5,
+                None,
+                Vec::new(),
+            );
+            stream.start_block();
+            chunks.push(stream.chunks.iter().map(Vec::len).collect::<Vec<_>>());
+        }
+        assert!(chunks.iter().all(|sizes| sizes.iter().sum::<usize>() == 240));
+        assert!(chunks.iter().all(|sizes| sizes.iter().all(|size| (1..=20).contains(size))));
+        assert!(chunks.windows(2).any(|pair| pair[0] != pair[1]));
+    }
+
+    #[test]
+    fn concurrent_streams_keep_independent_plans_and_state() {
+        let plans = [
+            vec![vec![4, 4, 4, 4]],
+            vec![vec![8, 8]],
+        ];
+        let mut streams: Vec<FauxStream> = plans
+            .into_iter()
+            .map(|plan| {
+                FauxStream::new(
+                    object! {
+                        "role": "assistant",
+                        "content": array![object! { "type": "text", "text": "abcdefghijklmnop" }],
+                        "stopReason": "stop",
+                    },
+                    1,
+                    3,
+                    None,
+                    plan,
+                )
+            })
+            .collect();
+        // Interleave reads across both streams; each keeps its own partition.
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        loop {
+            let left = streams[0].next_event();
+            let right = streams[1].next_event();
+            if let Some(event) = &left {
+                if event["type"].as_str() == Some("text_delta") {
+                    first.push(js_len(event["delta"].as_str().unwrap_or_default()));
+                }
+            }
+            if let Some(event) = &right {
+                if event["type"].as_str() == Some("text_delta") {
+                    second.push(js_len(event["delta"].as_str().unwrap_or_default()));
+                }
+            }
+            if left.is_none() && right.is_none() {
+                break;
+            }
+        }
+        assert_eq!(first, [4, 4, 4, 4]);
+        assert_eq!(second, [8, 8]);
     }
 
     #[test]

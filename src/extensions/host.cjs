@@ -927,10 +927,41 @@ export default exports_value;
             const provider = options.provider ?? "faux";
             const models = fauxModels(options, api, provider);
             const state = {callCount:0, deferredFetchCount:0, cancelledDeferred:[]};
-            const registration = "faux-core-" + (++fauxCoreSequence) + ":" + Math.random().toString(36).slice(2, 10);
+            const registration = "faux-core-" + (++fauxCoreSequence);
             const send = request => requireFauxBridge()(request);
             let pendingResponses = [];
             const deferredResponses = new Map();
+            // Pi clamps the configured token size once, then draws one size per
+            // chunk from Math.random. Drawing here keeps a stubbed Math.random
+            // deterministic and comparable with the official provider.
+            const minTokenSize = Math.max(1, Math.min(
+                options.tokenSize?.min ?? 3, options.tokenSize?.max ?? 5));
+            const maxTokenSize = Math.max(minTokenSize, options.tokenSize?.max ?? 5);
+
+            // splitStringByTokenSize draws a token size, takes four UTF-16
+            // units per token and lets JS slice truncate. Send the resulting
+            // per-chunk character counts so Rust performs the same slicing,
+            // including for fractional token sizes.
+            const chunkPlan = message => {
+                const blocks = Array.isArray(message?.content) ? message.content : [];
+                const span = maxTokenSize - minTokenSize + 1;
+                return blocks.map(block => {
+                    const text = block.type === "thinking" ? block.thinking
+                        : block.type === "text" ? block.text
+                        : JSON.stringify(block.arguments);
+                    const sizes = [];
+                    let index = 0;
+                    while (index < text.length) {
+                        const size = minTokenSize + Math.floor(Math.random() * span);
+                        const charSize = Math.max(1, size * 4);
+                        const start = Math.trunc(index);
+                        const end = Math.min(Math.trunc(index + charSize), text.length);
+                        sizes.push(end - start);
+                        index += charSize;
+                    }
+                    return sizes;
+                });
+            };
 
             // The public queue is JavaScript-owned: shift/reserve before
             // returning the event stream so callers see callCount and pending
@@ -943,16 +974,89 @@ export default exports_value;
                     ? await step(context, streamOptions, state, requestModel)
                     : step;
 
+            // Pi's streamWithDeltas pushes a {...partial} copy for every event.
+            // The spread copies the partial object but not its content array, its
+            // block objects or usage, so retained snapshots share them and
+            // mutate as the producer advances. Rebuild that aliasing here rather
+            // than forwarding independent JSON snapshots from Rust.
+            const wrapEvent = (event, message, partial) => {
+                const index = event.contentIndex;
+                switch (event.type) {
+                    case "start":
+                        event.partial = {...partial};
+                        break;
+                    case "text_start":
+                    case "thinking_start":
+                    case "toolcall_start": {
+                        const block = message.content[index];
+                        const header = block.type === "thinking" ? {type:"thinking", thinking:""}
+                            : block.type === "toolCall" ? {type:"toolCall", id:block.id,
+                                name:block.name, arguments:{}}
+                            : {type:"text", text:""};
+                        partial.content = [...partial.content, header];
+                        event.partial = {...partial};
+                        break;
+                    }
+                    case "text_delta":
+                    case "thinking_delta": {
+                        const header = partial.content[index];
+                        const key = event.type === "text_delta" ? "text" : "thinking";
+                        header[key] += event.delta;
+                        event.partial = {...partial};
+                        break;
+                    }
+                    case "toolcall_delta":
+                        event.partial = {...partial};
+                        break;
+                    case "text_end":
+                    case "thinking_end":
+                        event.partial = {...partial};
+                        break;
+                    case "toolcall_end": {
+                        const block = message.content[index];
+                        partial.content[index].arguments = block.arguments;
+                        event.toolCall = block;
+                        event.partial = {...partial};
+                        break;
+                    }
+                    case "done":
+                        event.reason = message.stopReason;
+                        event.message = message;
+                        break;
+                    case "error":
+                        if (event.reason === "aborted") {
+                            // createAbortedMessage(partial).
+                            event.error = {...partial, stopReason:"aborted",
+                                errorMessage:"Request was aborted", timestamp:event.error.timestamp};
+                        } else if (message.stopReason === "error" || message.stopReason === "aborted") {
+                            // An explicit error/aborted message is pushed as-is.
+                            event.error = message;
+                        }
+                        // A missing stop reason throws after streaming; Rust
+                        // supplies that fresh terminal error message.
+                        break;
+                }
+                return event;
+            };
+
             const runStream = async (outer, kind, fields, requestModel, context, streamOptions, signal) => {
                 const reply = fauxDecodeReply(await send({
                     op:"start", registration, kind,
                     model:fauxJsonClone(requestModel),
                     context:fauxJsonClone(context),
                     options:fauxJsonOptions(streamOptions),
+                    chunks:fields.message ? chunkPlan(fields.message) : [],
                     ...fields
                 }));
                 if (reply.error) throw Error(reply.error);
                 const seq = reply.seq;
+                const message = reply.message;
+                // Pi returns the same handle object on every pending fetch and
+                // on the finalized message; Rust only carries a JSON clone.
+                if (kind === "deferred" && fields.handle && message) message.deferred = fields.handle;
+                const partial = message
+                    ? {...message, content:[], stopReason:"pending"}
+                    : undefined;
                 let terminal;
                 // Abort must reach Rust while a paced chunk is in flight.
                 const onAbort = () => { send({op:"abort", seq}).catch(() => {}); };
@@ -964,13 +1068,7 @@ export default exports_value;
                         if (next.error) throw Error(next.error);
                         if (next.done) break;
                         const event = fauxDecodeValue(next.event);
-                        if (kind === "deferred" && fields.handle) {
-                            // Pi returns the same handle object on every pending
-                            // fetch; Rust messages carry a JSON clone.
-                            if (event.partial?.deferred) event.partial.deferred = fields.handle;
-                            if (event.message?.deferred) event.message.deferred = fields.handle;
-                            if (event.error?.deferred) event.error.deferred = fields.handle;
-                        }
+                        if (partial) wrapEvent(event, message, partial);
                         outer.push(event);
                         if (event.type === "done" || event.type === "error") {
                             terminal = event;
@@ -983,7 +1081,7 @@ export default exports_value;
                 }
                 if (terminal) outer.end(terminal.type === "done" ? terminal.message : terminal.error);
                 else outer.end();
-                return reply.message;
+                return message;
             };
 
             const stream = (requestModel, context, streamOptions) => {

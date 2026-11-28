@@ -12,18 +12,18 @@
     "{rust}"
   ],
   "command": "{python} tests/reference/faux-provider-suite.py --upstream {upstream} --pi {pi} --rust {rust}",
-  "seconds": 10.399,
+  "seconds": 7.8,
   "pi_version": "1.0.0",
   "oracle": {
     "runner": "vitest",
     "cases": 23,
-    "seconds": 5.888,
+    "seconds": 1.978,
     "skipped": []
   },
   "hosts": {
     "entry": "@earendil-works/pi-ai/compat::registerFauxProvider",
-    "official_seconds": 2.548,
-    "rust_seconds": 0.68,
+    "official_seconds": 1.984,
+    "rust_seconds": 3.328,
     "rust_impl": "src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch"
   },
   "cli_comparisons": 2,
@@ -33,15 +33,15 @@
     "The suite body is the pinned file with only its two import statements replaced by the real host module map.",
     "Both runs load the extension through the normal --extension path; no test-only shim or JSON adapter is used.",
     "Chunking now measures and slices JavaScript UTF-16 code units, including chunks that split a surrogate pair; those code units cross the JSON bridge as an explicit marker and are reconstructed in the host.",
-    "Pi draws chunk sizes from Math.random; the port uses a fixed seed, so tokenSize.min != tokenSize.max keeps the same concatenation and chunk-size bounds but not the same partition. Fixed-size chunks are exact and covered by the suite and tests/reference/faux-provider-observables.py.",
+    "Pi draws chunk sizes from Math.random. The JS facade draws the same token sizes and sends them to Rust as a per-block plan, so a stubbed Math.random produces the exact official partition across hosts; without a stub both sides draw fresh random partitions with the same clamps, concatenation and per-chunk bounds. The comparison also covers inverted, zero, fixed and fractional token sizes and the final short chunk; both modes are compared by tests/reference/faux-provider-observables.py.",
     "tokensPerSecond pacing is exercised by the abort cases; one reusable worker is created per paced stream and aborts wake its condvar immediately. Unpaced tokens stay on the host reader thread.",
     "The deferred response API (fetchDeferred/cancelDeferred, options.deferred) is ported and compared by tests/reference/faux-provider-observables.py; it is not part of the pinned suite.",
-    "tests/reference/faux-provider-observables.py also compares held/rejecting onResponse, parallel streams, same-api replacement, captured/in-flight unregister, cancellation during factory preparation, factory disposal, nonfixed chunk invariants, exact UTF-16 deltas, tool-call JSON escaping, single-api provider routing, top-level createFauxCore/fauxProvider exports and deferred fetch/cancel.",
-    "Side-by-side official/Rust values for those observables are in tests/reference/upstream-suites/Sb02b84a320-observables.json; that probe exits nonzero on any unapproved difference.",
-    "Known gap: official Pi 1.0.0 exposes historical event.partial snapshots through shallow copies whose content block is mutated by later chunks, so those snapshots lag by one or more chunks. Rust emits the intended snapshot at each event; deltas, final partial and messages match.",
+    "tests/reference/faux-provider-observables.py also compares held/rejecting onResponse, parallel streams, same-api replacement, captured/in-flight unregister, cancellation during factory preparation, factory disposal, deterministic and random chunk partitions with their bounds, exact UTF-16 deltas, partial-snapshot identity and timing, tool-call JSON escaping, single-api provider routing, top-level createFauxCore/fauxProvider exports and deferred fetch/cancel.",
+    "Side-by-side official/Rust values for those observables are in tests/reference/upstream-suites/Sb02b84a320-observables.json; that probe exits nonzero on any difference.",
+    "Official Pi 1.0.0 exposes event.partial as a shallow copy of one live partial: historical snapshots share the per-block content array, block objects and usage, so their text mutates as chunks arrive. The JS facade rebuilds that aliasing on top of Rust's events and the observables comparison asserts distinct partial envelopes, shared per-block arrays/blocks/usage, tool-call header rewiring at toolcall_end, retained snapshots reaching the final text, and the paced distinction between a synchronous read, a deep clone captured at the event, and the same retained partial after the producer finishes.",
     "registerFauxProvider().unregister removes the api-map entry only, matching Pi. Rust retains each registration's provider/prompt-cache state, because a captured core may still stream, and releases each stream's event/abort records when it ends."
   ],
-  "summary": "23/23 pinned cases verified through the real official and Rust extension hosts; oracle vitest 5.888s, official host 2.548s, Rust host 0.68s",
+  "summary": "23/23 pinned cases verified through the real official and Rust extension hosts; oracle vitest 1.978s, official host 1.984s, Rust host 3.328s",
   "cases": [
     {
       "line": 31,
@@ -49,9 +49,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxRegistry::register and with_usage_estimate)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 3.6975000000002183,
-      "official_milliseconds": 3,
-      "milliseconds": 5
+      "oracle_milliseconds": 2.6743340000000444,
+      "official_milliseconds": 19,
+      "milliseconds": 3
     },
     {
       "line": 49,
@@ -59,9 +59,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::next_event)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.46779200000037235,
-      "official_milliseconds": 2,
-      "milliseconds": 4
+      "oracle_milliseconds": 0.40162499999996726,
+      "official_milliseconds": 0,
+      "milliseconds": 2
     },
     {
       "line": 70,
@@ -69,9 +69,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxProvider::from_options and resolve_factory)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.37208300000020245,
-      "official_milliseconds": 1,
-      "milliseconds": 5
+      "oracle_milliseconds": 0.36704200000008314,
+      "official_milliseconds": 2,
+      "milliseconds": 2
     },
     {
       "line": 99,
@@ -79,9 +79,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::clone_message)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.22108400000070105,
+      "oracle_milliseconds": 0.24708399999985886,
       "official_milliseconds": 0,
-      "milliseconds": 4
+      "milliseconds": 0
     },
     {
       "line": 117,
@@ -89,9 +89,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime synchronous pendingResponses.shift and FauxRegistry::start)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.3736250000001746,
+      "oracle_milliseconds": 0.3319169999999758,
       "official_milliseconds": 0,
-      "milliseconds": 4
+      "milliseconds": 1
     },
     {
       "line": 138,
@@ -99,9 +99,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime setResponses and appendResponses)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.3973329999998896,
-      "official_milliseconds": 2,
-      "milliseconds": 9
+      "oracle_milliseconds": 0.4047089999999116,
+      "official_milliseconds": 1,
+      "milliseconds": 4
     },
     {
       "line": 161,
@@ -109,9 +109,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime resolveResponse and FauxRegistry::start)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.1365829999995185,
-      "official_milliseconds": 0,
-      "milliseconds": 2
+      "oracle_milliseconds": 0.1628330000000915,
+      "official_milliseconds": 20,
+      "milliseconds": 1
     },
     {
       "line": 175,
@@ -119,9 +119,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::createFauxRuntime factory_error and FauxRegistry::start)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.6589169999997466,
-      "official_milliseconds": 2,
-      "milliseconds": 3
+      "oracle_milliseconds": 0.644207999999935,
+      "official_milliseconds": 6,
+      "milliseconds": 1
     },
     {
       "line": 196,
@@ -129,7 +129,7 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::finish_end)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.23233299999992596,
+      "oracle_milliseconds": 0.24116600000002109,
       "official_milliseconds": 0,
       "milliseconds": 2
     },
@@ -139,9 +139,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::serialize_context and with_usage_estimate)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.38183399999979883,
-      "official_milliseconds": 2,
-      "milliseconds": 2
+      "oracle_milliseconds": 0.37458300000002964,
+      "official_milliseconds": 1,
+      "milliseconds": 1
     },
     {
       "line": 266,
@@ -149,9 +149,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::with_usage_estimate)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.20354200000019773,
+      "oracle_milliseconds": 0.1853329999999005,
       "official_milliseconds": 0,
-      "milliseconds": 4
+      "milliseconds": 1
     },
     {
       "line": 299,
@@ -159,9 +159,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::with_usage_estimate)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.17237500000010186,
+      "oracle_milliseconds": 0.16212500000006003,
       "official_milliseconds": 0,
-      "milliseconds": 4
+      "milliseconds": 1
     },
     {
       "line": 327,
@@ -169,9 +169,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::with_usage_estimate)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.10416600000007747,
-      "official_milliseconds": 1,
-      "milliseconds": 8
+      "oracle_milliseconds": 0.1062090000000353,
+      "official_milliseconds": 0,
+      "milliseconds": 1
     },
     {
       "line": 347,
@@ -179,9 +179,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::split_by_token_size and FauxStream::start_block)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.4600000000000364,
-      "official_milliseconds": 0,
-      "milliseconds": 5
+      "oracle_milliseconds": 0.4678329999999278,
+      "official_milliseconds": 1,
+      "milliseconds": 4
     },
     {
       "line": 382,
@@ -189,9 +189,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::next_event)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.4151669999992009,
+      "oracle_milliseconds": 0.40091700000016317,
       "official_milliseconds": 1,
-      "milliseconds": 8
+      "milliseconds": 2
     },
     {
       "line": 411,
@@ -199,9 +199,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::start_block)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.187207999999373,
+      "oracle_milliseconds": 0.19295900000020083,
       "official_milliseconds": 0,
-      "milliseconds": 3
+      "milliseconds": 2
     },
     {
       "line": 432,
@@ -209,9 +209,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::finish_end)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.15104100000007747,
-      "official_milliseconds": 1,
-      "milliseconds": 4
+      "oracle_milliseconds": 0.16095799999993687,
+      "official_milliseconds": 0,
+      "milliseconds": 3
     },
     {
       "line": 457,
@@ -219,9 +219,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::FauxStream::finish_end)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.13083300000016607,
-      "official_milliseconds": 1,
-      "milliseconds": 4
+      "oracle_milliseconds": 0.13483300000007148,
+      "official_milliseconds": 33,
+      "milliseconds": 12
     },
     {
       "line": 482,
@@ -229,9 +229,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::abort and FauxStream::next_event)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 0.2779579999996713,
-      "official_milliseconds": 0,
-      "milliseconds": 3
+      "oracle_milliseconds": 0.29874999999992724,
+      "official_milliseconds": 12,
+      "milliseconds": 5
     },
     {
       "line": 505,
@@ -239,9 +239,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 65.84062500000073,
-      "official_milliseconds": 132,
-      "milliseconds": 98
+      "oracle_milliseconds": 66.13808400000016,
+      "official_milliseconds": 131,
+      "milliseconds": 50
     },
     {
       "line": 533,
@@ -249,9 +249,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 72.57333299999937,
-      "official_milliseconds": 71,
-      "milliseconds": 44
+      "oracle_milliseconds": 62.33679200000006,
+      "official_milliseconds": 92,
+      "milliseconds": 38
     },
     {
       "line": 566,
@@ -259,9 +259,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::HostBridge::dispatch abort, StreamControl::wait and FauxStream::next_event)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 65.79829199999949,
-      "official_milliseconds": 63,
-      "milliseconds": 46
+      "oracle_milliseconds": 63.27658399999996,
+      "official_milliseconds": 65,
+      "milliseconds": 44
     },
     {
       "line": 607,
@@ -269,9 +269,9 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::registerFauxProvider (rust: src/faux.rs::registerFauxProvider().unregister -> unregisterApiProviders; captured cores keep Rust registration state)",
       "check": "Pinned Vitest oracle passed; the same unmodified body passed in both the official Pi 1.0.0 extension host and the Rust extension host through @earendil-works/pi-ai/compat -> src/extensions/host.cjs::registerFauxProvider -> src/faux.rs::HostBridge::dispatch",
-      "oracle_milliseconds": 1.298624999999447,
-      "official_milliseconds": 2,
-      "milliseconds": 3
+      "oracle_milliseconds": 0.834083999999848,
+      "official_milliseconds": 6,
+      "milliseconds": 0
     }
   ]
 }

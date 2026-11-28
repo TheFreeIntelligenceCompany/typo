@@ -61,11 +61,140 @@
       "pending": 0
     },
     "nonfixedChunkSizes": {
-      "joined": "abcdefghijklmnopqrstuvwxyz0123456789",
-      "count": 3,
-      "minimum": 12,
-      "maximum": 12,
-      "withinBounds": true
+      "rows": [
+        {
+          "name": "range",
+          "lengths": [
+            4,
+            12,
+            8,
+            4,
+            4,
+            4
+          ],
+          "replay": [
+            4,
+            12,
+            8,
+            4,
+            4,
+            4
+          ],
+          "draws": 6,
+          "matchesReplay": true
+        },
+        {
+          "name": "inverted",
+          "lengths": [
+            8,
+            8,
+            8,
+            8,
+            4
+          ],
+          "replay": [
+            8,
+            8,
+            8,
+            8,
+            4
+          ],
+          "draws": 5,
+          "matchesReplay": true
+        },
+        {
+          "name": "zeroMin",
+          "lengths": [
+            4,
+            8,
+            8,
+            4,
+            4,
+            8
+          ],
+          "replay": [
+            4,
+            8,
+            8,
+            4,
+            4,
+            8
+          ],
+          "draws": 6,
+          "matchesReplay": true
+        },
+        {
+          "name": "fixed",
+          "lengths": [
+            12,
+            12,
+            12
+          ],
+          "replay": [
+            12,
+            12,
+            12
+          ],
+          "draws": 3,
+          "matchesReplay": true
+        },
+        {
+          "name": "fixedShort",
+          "lengths": [
+            8,
+            6
+          ],
+          "replay": [
+            8,
+            6
+          ],
+          "draws": 2,
+          "matchesReplay": true
+        },
+        {
+          "name": "fractional",
+          "lengths": [
+            6,
+            10,
+            10,
+            6,
+            4
+          ],
+          "replay": [
+            6,
+            10,
+            10,
+            6,
+            4
+          ],
+          "draws": 5,
+          "matchesReplay": true
+        },
+        {
+          "name": "fixedFractional",
+          "lengths": [
+            10,
+            10,
+            10,
+            6
+          ],
+          "replay": [
+            10,
+            10,
+            10,
+            6
+          ],
+          "draws": 4,
+          "matchesReplay": true
+        }
+      ],
+      "separateRuns": {
+        "ranAtLeastTwice": true,
+        "everyRunCompletes": true,
+        "everyChunkWithinBounds": true,
+        "everyTailWithinBounds": true,
+        "partitionsVary": true
+      }
     },
     "utf16Boundaries": {
       "textDeltas": [
@@ -86,16 +215,38 @@
         "}"
       ],
       "textJoined": "abcdefg\ud83d\ude00hijklmnop",
-      "textPartialFinal": "abcdefg\ud83d\ude00hijklmnop",
-      "textPartialSnapshots": [
-        "abcdefg\ud83d\ude00hij",
-        "abcdefg\ud83d\ude00hijklmn",
-        "abcdefg\ud83d\ude00hijklmnop",
-        "abcdefg\ud83d\ude00hijklmnop",
-        "abcdefg\ud83d\ude00hijklmnop"
-      ],
       "toolJoined": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}",
-      "toolExpected": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}"
+      "toolExpected": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}",
+      "partialsDistinct": true,
+      "textHeaderShared": true,
+      "toolHeaderShared": true,
+      "blockArraysDistinct": true,
+      "earlierArrayUnaffected": true,
+      "retainedTextFinal": true,
+      "usageSharedWithDone": true,
+      "doneBlocksSeparate": true,
+      "toolLink": {
+        "headerIsToolCall": false,
+        "toolCallIsMessageBlock": true,
+        "headerArgumentsIsMessageArguments": true
+      }
+    },
+    "partialSnapshotTiming": {
+      "paced": {
+        "syncAtCapture": "abcd",
+        "syncIsPrefix": true,
+        "shallowAfterFinish": "abcdefgh",
+        "deepAfterFinish": "abcd",
+        "retainedAfterFinish": "abcdefgh",
+        "finalText": "abcdefgh",
+        "allDeltasFinal": true
+      },
+      "eager": {
+        "readAfterFinish": "abcdefgh",
+        "retainedAfterFinish": "abcdefgh",
+        "finalText": "abcdefgh",
+        "allDeltasFinal": true
+      }
     },
     "toolJsonEscaping": {
       "joined": "{\"slash\":\"a/b\",\"newline\":\"line\\nbreak\",\"tab\":\"\\t\",\"quote\":\"\\\"\",\"backslash\":\"\\\\\",\"unicode\":\"caf\u00e9\ud83d\ude00\",\"control\":\"\\u0001\",\"float\":1.5,\"boolean\":true,\"nothing\":null,\"array\":[1,\"x\"]}",
@@ -389,11 +540,140 @@
       "pending": 0
     },
     "nonfixedChunkSizes": {
-      "joined": "abcdefghijklmnopqrstuvwxyz0123456789",
-      "count": 5,
-      "minimum": 4,
-      "maximum": 12,
-      "withinBounds": true
+      "rows": [
+        {
+          "name": "range",
+          "lengths": [
+            4,
+            12,
+            8,
+            4,
+            4,
+            4
+          ],
+          "replay": [
+            4,
+            12,
+            8,
+            4,
+            4,
+            4
+          ],
+          "draws": 6,
+          "matchesReplay": true
+        },
+        {
+          "name": "inverted",
+          "lengths": [
+            8,
+            8,
+            8,
+            8,
+            4
+          ],
+          "replay": [
+            8,
+            8,
+            8,
+            8,
+            4
+          ],
+          "draws": 5,
+          "matchesReplay": true
+        },
+        {
+          "name": "zeroMin",
+          "lengths": [
+            4,
+            8,
+            8,
+            4,
+            4,
+            8
+          ],
+          "replay": [
+            4,
+            8,
+            8,
+            4,
+            4,
+            8
+          ],
+          "draws": 6,
+          "matchesReplay": true
+        },
+        {
+          "name": "fixed",
+          "lengths": [
+            12,
+            12,
+            12
+          ],
+          "replay": [
+            12,
+            12,
+            12
+          ],
+          "draws": 3,
+          "matchesReplay": true
+        },
+        {
+          "name": "fixedShort",
+          "lengths": [
+            8,
+            6
+          ],
+          "replay": [
+            8,
+            6
+          ],
+          "draws": 2,
+          "matchesReplay": true
+        },
+        {
+          "name": "fractional",
+          "lengths": [
+            6,
+            10,
+            10,
+            6,
+            4
+          ],
+          "replay": [
+            6,
+            10,
+            10,
+            6,
+            4
+          ],
+          "draws": 5,
+          "matchesReplay": true
+        },
+        {
+          "name": "fixedFractional",
+          "lengths": [
+            10,
+            10,
+            10,
+            6
+          ],
+          "replay": [
+            10,
+            10,
+            10,
+            6
+          ],
+          "draws": 4,
+          "matchesReplay": true
+        }
+      ],
+      "separateRuns": {
+        "ranAtLeastTwice": true,
+        "everyRunCompletes": true,
+        "everyChunkWithinBounds": true,
+        "everyTailWithinBounds": true,
+        "partitionsVary": true
+      }
     },
     "utf16Boundaries": {
       "textDeltas": [
@@ -414,16 +694,38 @@
         "}"
       ],
       "textJoined": "abcdefg\ud83d\ude00hijklmnop",
-      "textPartialFinal": "abcdefg\ud83d\ude00hijklmnop",
-      "textPartialSnapshots": [
-        "abcd",
-        "abcdefg\ud83d",
-        "abcdefg\ud83d\ude00hij",
-        "abcdefg\ud83d\ude00hijklmn",
-        "abcdefg\ud83d\ude00hijklmnop"
-      ],
       "toolJoined": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}",
-      "toolExpected": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}"
+      "toolExpected": "{\"text\":\"abcdefg\ud83d\ude00hijklmnop\"}",
+      "partialsDistinct": true,
+      "textHeaderShared": true,
+      "toolHeaderShared": true,
+      "blockArraysDistinct": true,
+      "earlierArrayUnaffected": true,
+      "retainedTextFinal": true,
+      "usageSharedWithDone": true,
+      "doneBlocksSeparate": true,
+      "toolLink": {
+        "headerIsToolCall": false,
+        "toolCallIsMessageBlock": true,
+        "headerArgumentsIsMessageArguments": true
+      }
+    },
+    "partialSnapshotTiming": {
+      "paced": {
+        "syncAtCapture": "abcd",
+        "syncIsPrefix": true,
+        "shallowAfterFinish": "abcdefgh",
+        "deepAfterFinish": "abcd",
+        "retainedAfterFinish": "abcdefgh",
+        "finalText": "abcdefgh",
+        "allDeltasFinal": true
+      },
+      "eager": {
+        "readAfterFinish": "abcdefgh",
+        "retainedAfterFinish": "abcdefgh",
+        "finalText": "abcdefgh",
+        "allDeltasFinal": true
+      }
     },
     "toolJsonEscaping": {
       "joined": "{\"slash\":\"a/b\",\"newline\":\"line\\nbreak\",\"tab\":\"\\t\",\"quote\":\"\\\"\",\"backslash\":\"\\\\\",\"unicode\":\"caf\u00e9\ud83d\ude00\",\"control\":\"\\u0001\",\"float\":1.5,\"boolean\":true,\"nothing\":null,\"array\":[1,\"x\"]}",
@@ -655,23 +957,5 @@
       "providerResult": "provider"
     }
   },
-  "ignored_paths": [
-    [
-      "nonfixedChunkSizes",
-      "count"
-    ],
-    [
-      "nonfixedChunkSizes",
-      "maximum"
-    ],
-    [
-      "nonfixedChunkSizes",
-      "minimum"
-    ],
-    [
-      "utf16Boundaries",
-      "textPartialSnapshots"
-    ]
-  ],
   "differences": []
 }

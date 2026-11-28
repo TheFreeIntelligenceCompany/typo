@@ -140,21 +140,83 @@ await run('factoryAndStreamDisposal', async () => {
 });
 
 await run('nonfixedChunkSizes', async () => {
-    const registration = registerFauxProvider({
-        api: 'probe-chunks', tokenSize: {min: 1, max: 3}, tokensPerSecond: 0,
-    });
     const text = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    registration.setResponses([fauxAssistantMessage(text)]);
-    const lengths = [];
-    for await (const event of stream(registration.getModel(), context, {}))
-        if (event.type === 'text_delta') lengths.push(event.delta.length);
+    const sequence = [0, 0.999999, 0.5, 0, 0.25, 0.75, 0, 0.999999, 0.5];
+    const original = Math.random;
+    const cases = [
+        {name: 'range', tokenSize: {min: 1, max: 3}},
+        {name: 'inverted', tokenSize: {min: 5, max: 2}},
+        {name: 'zeroMin', tokenSize: {min: 0, max: 2}},
+        {name: 'fixed', tokenSize: {min: 3, max: 3}},
+        {name: 'fixedShort', tokenSize: {min: 2, max: 2}},
+        {name: 'fractional', tokenSize: {min: 1.5, max: 2.5}},
+        {name: 'fixedFractional', tokenSize: {min: 2.5, max: 2.5}},
+    ];
+    const rows = [];
+    try {
+        for (const {name, tokenSize} of cases) {
+            const registration = registerFauxProvider({
+                api: 'probe-chunks-' + name, tokenSize, tokensPerSecond: 0,
+            });
+            const content = name === 'fixedShort' ? 'abcdefghijklmn' : text;
+            registration.setResponses([fauxAssistantMessage(content)]);
+            let draws = 0;
+            Math.random = () => sequence[draws++ % sequence.length];
+            const lengths = [];
+            for await (const event of stream(registration.getModel(), context, {}))
+                if (event.type === 'text_delta') lengths.push(event.delta.length);
+            Math.random = original;
+            const min = Math.max(1, Math.min(tokenSize.min, tokenSize.max));
+            const max = Math.max(min, tokenSize.max);
+            // Replay splitStringByTokenSize: token draw, four units per token,
+            // then JS slice truncation at both ends.
+            const replay = [];
+            let index = 0;
+            let replayDraws = 0;
+            while (index < content.length) {
+                const size = min + Math.floor(
+                    sequence[replayDraws++ % sequence.length] * (max - min + 1));
+                const charSize = Math.max(1, size * 4);
+                const start = Math.trunc(index);
+                const end = Math.min(Math.trunc(index + charSize), content.length);
+                replay.push(end - start);
+                index += charSize;
+            }
+            registration.unregister();
+            rows.push({
+                name, lengths, replay, draws,
+                matchesReplay: JSON.stringify(lengths) === JSON.stringify(replay),
+            });
+        }
+    } finally {
+        Math.random = original;
+    }
+    // Separate runs with fresh draws: every run must partition the whole text
+    // inside the configured bounds, and different runs must draw differently.
+    const registration = registerFauxProvider({
+        api: 'probe-chunk-runs', tokenSize: {min: 1, max: 3}, tokensPerSecond: 0,
+    });
+    const message = fauxAssistantMessage(text);
+    const runs = [];
+    for (let attempt = 0; attempt < 20
+        && new Set(runs.map(run => JSON.stringify(run))).size < 2; attempt++) {
+        registration.setResponses([message]);
+        const lengths = [];
+        for await (const event of stream(registration.getModel(), context, {}))
+            if (event.type === 'text_delta') lengths.push(event.delta.length);
+        runs.push(lengths);
+    }
     registration.unregister();
+    const sizes = runs.flat();
     return {
-        joined: text,
-        count: lengths.length,
-        minimum: Math.min(...lengths),
-        maximum: Math.max(...lengths),
-        withinBounds: lengths.every(length => length >= 4 && length <= 12),
+        rows,
+        separateRuns: {
+            ranAtLeastTwice: runs.length >= 2,
+            everyRunCompletes: runs.every(run => run.reduce((a, b) => a + b, 0) === text.length),
+            everyChunkWithinBounds: sizes.every(size => size >= 4 && size <= 12),
+            everyTailWithinBounds: runs.every(run => run.at(-1) <= 12),
+            partitionsVary: new Set(runs.map(run => JSON.stringify(run))).size > 1,
+        },
     };
 });
 
@@ -168,28 +230,100 @@ await run('utf16Boundaries', async () => {
         fauxAssistantMessage([fauxText(text), fauxToolCall('echo', arguments_, {id: 'tool-utf16'})],
             {stopReason: 'toolUse'}),
     ]);
-    const textDeltas = [];
-    const textPartialSnapshots = [];
-    const toolDeltas = [];
-    for await (const event of stream(registration.getModel(), context, {})) {
-        if (event.type === 'text_delta') {
-            textDeltas.push(event.delta);
-            textPartialSnapshots.push(event.partial.content[0].text);
-        }
-        if (event.type === 'toolcall_delta') toolDeltas.push(event.delta);
-    }
+    const events = [];
+    for await (const event of stream(registration.getModel(), context, {})) events.push(event);
     registration.unregister();
+    const typed = type => events.filter(event => event.type === type);
+    const textDeltas = typed('text_delta');
+    const toolDeltas = typed('toolcall_delta');
+    const textStart = typed('text_start')[0];
+    const toolStart = typed('toolcall_start')[0];
+    const textEnd = typed('text_end')[0];
+    const toolEnd = typed('toolcall_end')[0];
+    const done = typed('done')[0];
+    const partials = events.filter(event => event.partial);
     return {
-        textDeltas, toolDeltas,
-        textJoined: textDeltas.join(''),
-        // Official Pi 1.0.0's shallow `{...partial}` snapshots share the
-        // content block, so its exposed historical snapshots mutate as the
-        // producer advances by one or more chunks. Rust sends the intended
-        // immutable snapshot; only the final value is comparable.
-        textPartialFinal: textPartialSnapshots.at(-1),
-        textPartialSnapshots,
-        toolJoined: toolDeltas.join(''),
+        textDeltas: textDeltas.map(event => event.delta),
+        toolDeltas: toolDeltas.map(event => event.delta),
+        textJoined: textDeltas.map(event => event.delta).join(''),
+        toolJoined: toolDeltas.map(event => event.delta).join(''),
         toolExpected: JSON.stringify(arguments_),
+        // Shallow {...partial} snapshots: distinct envelopes, one shared
+        // content array and block per block, a fresh array per block, and
+        // shared usage including the done message.
+        partialsDistinct: new Set(partials.map(event => event.partial)).size === partials.length,
+        textHeaderShared: textDeltas.every(event =>
+            event.partial.content[0] === textStart.partial.content[0])
+            && textEnd.partial.content[0] === textStart.partial.content[0],
+        toolHeaderShared: toolDeltas.every(event =>
+            event.partial.content[1] === toolStart.partial.content[1])
+            && toolEnd.partial.content[1] === toolStart.partial.content[1],
+        blockArraysDistinct: textStart.partial.content !== toolStart.partial.content,
+        earlierArrayUnaffected: textStart.partial.content.length === 1,
+        retainedTextFinal: textDeltas.every(event => event.partial.content[0].text === text),
+        usageSharedWithDone: partials.every(event => event.partial.usage === done.message.usage),
+        doneBlocksSeparate: done.message.content[0] !== textStart.partial.content[0],
+        toolLink: {
+            headerIsToolCall: toolEnd.partial.content[1] === toolEnd.toolCall,
+            toolCallIsMessageBlock: toolEnd.toolCall === done.message.content[1],
+            headerArgumentsIsMessageArguments:
+                toolEnd.partial.content[1].arguments === done.message.content[1].arguments,
+        },
+    };
+});
+
+await run('partialSnapshotTiming', async () => {
+    const text = 'abcdefgh';
+    const registration = registerFauxProvider({
+        api: 'probe-timing', tokenSize: {min: 1, max: 1}, tokensPerSecond: 200,
+    });
+    registration.setResponses([fauxAssistantMessage([fauxText(text)])]);
+    const result = stream(registration.getModel(), context, {});
+    const events = [];
+    let capture;
+    for await (const event of result) {
+        events.push(event);
+        if (capture === undefined && event.type === 'text_delta') {
+            capture = {
+                sync: event.partial.content[0].text,
+                shallow: {...event.partial},
+                deep: structuredClone(event.partial),
+            };
+            // Deterministic gate: hold the consumer until the producer ends.
+            await result.result();
+        }
+    }
+    const first = events.find(event => event.type === 'text_delta');
+    const done = events.find(event => event.type === 'done');
+    const paced = {
+        syncAtCapture: capture.sync,
+        syncIsPrefix: text.startsWith(capture.sync),
+        shallowAfterFinish: capture.shallow.content[0].text,
+        deepAfterFinish: capture.deep.content[0].text,
+        retainedAfterFinish: first.partial.content[0].text,
+        finalText: done.message.content[0].text,
+        allDeltasFinal: events.filter(event => event.type === 'text_delta')
+            .every(event => event.partial.content[0].text === text),
+    };
+
+    // Eager producer: finish the stream before reading any event.
+    registration.setResponses([fauxAssistantMessage([fauxText(text)])]);
+    const eager = stream(registration.getModel(), context, {});
+    await eager.result();
+    const eagerEvents = [];
+    for await (const event of eager) eagerEvents.push(event);
+    registration.unregister();
+    const eagerFirst = eagerEvents.find(event => event.type === 'text_delta');
+    const eagerDone = eagerEvents.find(event => event.type === 'done');
+    return {
+        paced,
+        eager: {
+            readAfterFinish: eagerFirst.partial.content[0].text,
+            retainedAfterFinish: eagerFirst.partial.content[0].text,
+            finalText: eagerDone.message.content[0].text,
+            allDeltasFinal: eagerEvents.filter(event => event.type === 'text_delta')
+                .every(event => event.partial.content[0].text === text),
+        },
     };
 });
 
@@ -332,18 +466,6 @@ writeFileSync(process.env.PI_FAUX_RESULTS, JSON.stringify(out));
 export default () => {};
 """
 
-# Values that are intentionally allowed to vary: Pi uses Math.random for chunk
-# partitions and Date.now()+Math.random for deferred handle ids.
-IGNORED_PATHS = {
-    ("nonfixedChunkSizes", "count"),
-    ("nonfixedChunkSizes", "minimum"),
-    ("nonfixedChunkSizes", "maximum"),
-    # See the probe comment: official Pi exposes shared, timing-dependent
-    # historical `partial` snapshots that mutate after earlier events.
-    ("utf16Boundaries", "textPartialSnapshots"),
-}
-
-
 def compare(expected, actual, path=()):
     differences = []
     if isinstance(expected, dict) and isinstance(actual, dict):
@@ -352,7 +474,7 @@ def compare(expected, actual, path=()):
             if key not in expected or key not in actual:
                 differences.append({"path": list(child), "expected": expected.get(key),
                                     "actual": actual.get(key)})
-            elif child not in IGNORED_PATHS:
+            else:
                 differences.extend(compare(expected[key], actual[key], child))
     elif isinstance(expected, list) and isinstance(actual, list):
         if len(expected) != len(actual):
@@ -389,7 +511,6 @@ def main():
         report.write_text(json.dumps({
             "pi": observations["pi"],
             "rust": observations["rust"],
-            "ignored_paths": [list(path) for path in sorted(IGNORED_PATHS)],
             "differences": differences,
         }, indent=2, ensure_ascii=True) + "\n")
     print(json.dumps(observations["rust"], indent=2))

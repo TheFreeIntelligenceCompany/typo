@@ -1,0 +1,3161 @@
+{
+  "suite": "packages/tui/test/editor.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/tui-editor-sdk.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/tui-editor-sdk.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "seconds": 9.1,
+  "surface": "public new Editor() from @earendil-works/pi-tui",
+  "production_path": "vendor/pi-tui/editor.mjs (Pi 1.0.0 components/editor.ts + autocomplete.ts + components/select-list.ts) with vendor/pi-tui/text.mjs, vendor/pi-tui/keys.mjs and the host shared keybinding manager",
+  "oracle": {
+    "tests": 192,
+    "pass": 192,
+    "fail": 0,
+    "skipped": 0
+  },
+  "summary": {
+    "publicEditorCases": 192,
+    "verified": 192,
+    "divergent": 0,
+    "extraProbes": 5,
+    "comparisons": 394
+  },
+  "dependencies": {
+    "component": "vendor/pi-tui/editor.mjs::Editor (Pi 1.0.0 editor.ts)",
+    "autocomplete": "vendor/pi-tui/editor.mjs::CombinedAutocompleteProvider (Pi 1.0.0 autocomplete.ts)",
+    "select-list": "vendor/pi-tui/editor.mjs::EditorSelectList (Pi 1.0.0 select-list.ts)",
+    "wrap": "vendor/pi-tui/editor.mjs::wordWrapLine",
+    "render": "vendor/pi-tui/editor.mjs::Editor.render + vendor/pi-tui/text.mjs::visibleWidth/sliceByColumn",
+    "key-decoding": "vendor/pi-tui/keys.mjs::matchesKey/decodePrintableKey/decodeKittyPrintable",
+    "keybindings": "src/extensions/render-components.mjs::getKeybindings via globalThis[Symbol.for('pi-port.select-keybindings')]",
+    "kill-ring": "src/extensions/render-components.mjs::KillRing",
+    "undo": "src/extensions/render-components.mjs::UndoStack",
+    "word-navigation": "src/extensions/render-components.mjs::findWordBackward/findWordForward",
+    "paste": "vendor/pi-tui/editor.mjs::Editor paste tracking and bracketed paste buffering",
+    "themes": "tests/reference/tui-editor-sdk.py::identity defaultEditorTheme (real EditorTheme shape)",
+    "test-tui": "tests/reference/tui-editor-sdk.py::VirtualTerminal/TuiMainScreen shims (requestRender + terminal.rows)",
+    "timers": "tests/reference/tui-editor-sdk.py::createTimerMock (setTimeout/clearTimeout queue with tick)"
+  },
+  "cases": [
+    {
+      "title": "does nothing on Up arrow when history is empty",
+      "line": 47,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "shows most recent history entry on Up arrow when editor is empty",
+      "line": 55,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "cycles through history entries on repeated Up arrow",
+      "line": 66,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "jumps to start before entering history from a non-empty draft",
+      "line": 86,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "navigates forward through history with Down arrow",
+      "line": 106,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "exits history mode when typing a character",
+      "line": 131,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "exits history mode on setText",
+      "line": 142,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not add empty strings to history",
+      "line": 156,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not add consecutive duplicates to history",
+      "line": 171,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "allows non-consecutive duplicates in history",
+      "line": 185,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "uses cursor movement instead of history when editor has content",
+      "line": 202,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "limits history to 100 entries",
+      "line": 218,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "places cursor at start after browsing history upward",
+      "line": 239,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "places cursor at end after browsing history downward",
+      "line": 254,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "allows opposite-direction cursor movement within multi-line history entry",
+      "line": 273,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "returns cursor position",
+      "line": 292,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "returns lines as a defensive copy",
+      "line": 307,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "inserts backslash immediately (no buffering)",
+      "line": 320,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "converts standalone backslash to newline on Enter",
+      "line": 329,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "inserts backslash normally when followed by other characters",
+      "line": 338,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not trigger newline when backslash is not immediately before cursor",
+      "line": 347,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "only removes one backslash when multiple are present",
+      "line": 363,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "ignores printable CSI-u sequences with unsupported modifiers",
+      "line": 378,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "inserts shifted CSI-u letters as text",
+      "line": 386,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "inserts shifted xterm modifyOtherKeys letters as text",
+      "line": 394,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "inserts mixed ASCII, umlauts, and emojis as literal text",
+      "line": 404,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "deletes single-code-unit unicode characters (umlauts) with Backspace",
+      "line": 423,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "deletes multi-code-unit emojis with single Backspace",
+      "line": 437,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "inserts characters at the correct position after cursor movement over umlauts",
+      "line": 450,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "moves cursor across multi-code-unit emojis with single arrow key",
+      "line": 468,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "preserves umlauts across line breaks",
+      "line": 488,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "replaces the entire document with unicode text via setText (paste simulation)",
+      "line": 503,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "moves cursor to document start on Ctrl+A and inserts at the beginning",
+      "line": 513,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "deletes words correctly with Ctrl+W and Alt+Backspace",
+      "line": 525,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "navigates words correctly with Ctrl+Left/Right",
+      "line": 575,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "stops at fullwidth Chinese punctuation (issue #4972)",
+      "line": 629,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles mixed CJK and ASCII word movement",
+      "line": 661,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "centers scroll indicators on wide borders",
+      "line": 707,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "keeps truncated scroll indicators within width and preserves their color (issue #6962)",
+      "line": 720,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps lines correctly when text contains wide emojis",
+      "line": 745,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps long text with emojis at correct positions",
+      "line": 760,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "renders isolated Thai and Lao AM clusters without width drift",
+      "line": 777,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps CJK characters correctly (each is 2 columns wide)",
+      "line": 789,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles mixed ASCII and wide characters in wrapping",
+      "line": 809,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "renders cursor correctly on wide characters",
+      "line": 825,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not exceed terminal width with emoji at wrap boundary",
+      "line": 841,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "shows cursor at end of line before wrap, wraps on next char",
+      "line": 856,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps at word boundaries instead of mid-word",
+      "line": 878,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not start lines with leading whitespace after word wrap",
+      "line": 900,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "breaks long words (URLs) at character level",
+      "line": 921,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "preserves multiple spaces within words on same line",
+      "line": 935,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles empty string",
+      "line": 947,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles single word that fits exactly",
+      "line": 958,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps word to next line when it ends exactly at terminal width",
+      "line": 971,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "keeps whitespace at terminal width boundary on same line",
+      "line": 981,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles unbreakable word filling width exactly followed by space",
+      "line": 991,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps word to next line when it fits width but not remaining space",
+      "line": 999,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "keeps word with multi-space and following word together when they fit",
+      "line": 1007,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "keeps word with multi-space and following word when they fill width exactly",
+      "line": 1015,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "splits when word plus multi-space plus word exceeds width",
+      "line": 1023,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "breaks long whitespace at line boundary",
+      "line": 1032,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "breaks long whitespace at line boundary 2",
+      "line": 1041,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "breaks whitespace spanning full lines",
+      "line": 1050,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "force-breaks when wide char after word boundary wrap still overflows",
+      "line": 1059,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "splits oversized atomic segment across multiple chunks",
+      "line": 1077,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "splits oversized atomic segment at start of line",
+      "line": 1102,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "splits oversized atomic segment at end of line",
+      "line": 1122,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "splits consecutive oversized atomic segments",
+      "line": 1141,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wraps normally after oversized atomic segment",
+      "line": 1163,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it",
+      "line": 1201,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Ctrl+U saves deleted text to kill ring",
+      "line": 1214,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Ctrl+K saves deleted text to kill ring",
+      "line": 1234,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Ctrl+Y does nothing when kill ring is empty",
+      "line": 1247,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Alt+Y cycles through kill ring after Ctrl+Y",
+      "line": 1255,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Alt+Y does nothing if not preceded by yank",
+      "line": 1282,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Alt+Y does nothing if kill ring has \u22641 entry",
+      "line": 1298,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "consecutive Ctrl+W accumulates into one kill ring entry",
+      "line": 1311,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Ctrl+U accumulates multiline deletes including newlines",
+      "line": 1326,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "backward deletions prepend, forward deletions append during accumulation",
+      "line": 1358,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "non-delete actions break kill accumulation",
+      "line": 1374,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "non-yank actions break Alt+Y chain",
+      "line": 1397,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "kill ring rotation persists after cycling",
+      "line": 1416,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "consecutive deletions across lines coalesce into one entry",
+      "line": 1444,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Ctrl+K at line end deletes newline and coalesces",
+      "line": 1469,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles yank in middle of text",
+      "line": 1496,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles yank-pop in middle of text",
+      "line": 1511,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "multiline yank and yank-pop in middle of text",
+      "line": 1536,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Alt+D deletes word forward and saves to kill ring",
+      "line": 1564,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "Alt+D at end of line deletes newline",
+      "line": 1581,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does nothing when undo stack is empty",
+      "line": 1598,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "coalesces consecutive word characters into one undo unit",
+      "line": 1605,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes spaces one at a time",
+      "line": 1630,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes newlines and signals next word to capture state",
+      "line": 1652,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes backspace",
+      "line": 1678,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes forward delete",
+      "line": 1693,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes Ctrl+W (delete word backward)",
+      "line": 1710,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes Ctrl+K (delete to line end)",
+      "line": 1733,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes Ctrl+U (delete to line start)",
+      "line": 1760,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes yank",
+      "line": 1784,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo",
+        "kill-ring",
+        "word-navigation"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes single-line paste atomically",
+      "line": 1801,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not trigger autocomplete during single-line paste",
+      "line": 1820,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux popup)",
+      "line": 1840,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes multi-line paste atomically",
+      "line": 1850,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes insertTextAtCursor atomically",
+      "line": 1869,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "insertTextAtCursor handles multiline text",
+      "line": 1888,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "insertTextAtCursor normalizes CRLF and CR line endings",
+      "line": 1909,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes setText to empty string",
+      "line": 1926,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "clears undo stack on submit",
+      "line": 1949,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "exits history browsing mode on undo",
+      "line": 1971,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undo restores to pre-history state even after multiple history navigations",
+      "line": 2003,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "cursor movement starts new undo unit",
+      "line": 2042,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "no-op delete operations do not push undo snapshots",
+      "line": 2075,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undoes autocomplete",
+      "line": 2096,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "triggers and debounces symbol completion after CJK punctuation",
+      "line": 2135,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not auto-trigger after CJK letters or for unprefixed paths",
+      "line": 2178,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "requests path completion after CJK punctuation only on Tab",
+      "line": 2221,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "completes Chinese path prefixes after whitespace or CJK punctuation with Tab",
+      "line": 2242,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "ends unquoted trigger and debounce contexts at whitespace or CJK punctuation",
+      "line": 2264,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "re-triggers CJK path completion after accepting directories and deleting",
+      "line": 2297,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "auto-applies single force-file suggestion without showing menu",
+      "line": 2347,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "shows menu when force-file has multiple suggestions",
+      "line": 2388,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "keeps suggestions open when typing in force mode (Tab-triggered)",
+      "line": 2432,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "debounces @ autocomplete while typing",
+      "line": 2484,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "re-queries the autocomplete picker when the cursor moves back into the command name",
+      "line": 2517,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "debounces # autocomplete while typing",
+      "line": 2576,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "debounces custom triggerCharacters autocomplete while typing",
+      "line": 2609,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets custom triggerCharacters when provider changes",
+      "line": 2635,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "aborts active @ autocomplete when typing continues",
+      "line": 2661,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "hides autocomplete when backspacing slash command to empty",
+      "line": 2698,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "applies exact typed slash-argument value on Enter even when first item is highlighted",
+      "line": 2738,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "selects first prefix match on Enter when typed arg is not exact match",
+      "line": 2794,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "highlights unique prefix match as user types (before full exact match)",
+      "line": 2845,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "selects first prefix match when multiple items match",
+      "line": 2894,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "works for built-in-style command argument completion path (model-like)",
+      "line": 2940,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "awaits async slash command argument completions",
+      "line": 3003,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "ignores invalid slash command argument completion results",
+      "line": 3028,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not show argument completions when command has no argument completer",
+      "line": 3051,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "autocomplete",
+        "select-list",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "jumps forward to first occurrence of character on same line",
+      "line": 3079,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "jumps forward to next occurrence after cursor",
+      "line": 3092,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "jumps forward across multiple lines",
+      "line": 3107,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "jumps backward to first occurrence before cursor on same line",
+      "line": 3123,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "jumps backward across multiple lines",
+      "line": 3136,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does nothing when character is not found (forward)",
+      "line": 3149,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does nothing when character is not found (backward)",
+      "line": 3162,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "is case-sensitive",
+      "line": 3175,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "cancels jump mode when Ctrl+] is pressed again",
+      "line": 3195,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "cancels jump mode on Escape and processes the Escape",
+      "line": 3210,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "cancels backward jump mode when Ctrl+Alt+] is pressed again",
+      "line": 3228,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "searches for special characters",
+      "line": 3243,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles empty text gracefully",
+      "line": 3263,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets lastAction when jumping",
+      "line": 3275,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "preserves target column when moving up through a shorter line",
+      "line": 3311,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "preserves target column when moving down through a shorter line",
+      "line": 3334,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on horizontal movement (left arrow)",
+      "line": 3355,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on horizontal movement (right arrow)",
+      "line": 3380,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on typing",
+      "line": 3407,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on backspace",
+      "line": 3431,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on Ctrl+A (move to line start)",
+      "line": 3455,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on Ctrl+E (move to line end)",
+      "line": 3476,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on word movement (Ctrl+Left)",
+      "line": 3500,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on word movement (Ctrl+Right)",
+      "line": 3523,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "resets sticky column on undo",
+      "line": 3549,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles multiple consecutive up/down movements",
+      "line": 3587,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "moves correctly through wrapped visual lines without getting stuck",
+      "line": 3612,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles setText resetting sticky column",
+      "line": 3636,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "sets preferredVisualCol when pressing right at end of prompt (last line)",
+      "line": 3656,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles editor resizes when preferredVisualCol is on the same line",
+      "line": 3685,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles editor resizes when preferredVisualCol is on a different line",
+      "line": 3710,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "rewrapped lines: target fits current visual column",
+      "line": 3748,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "rewrapped lines: target shorter than current visual column",
+      "line": 3774,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "creates a paste marker for large pastes",
+      "line": 3815,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "treats paste marker as single unit for right arrow",
+      "line": 3821,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "treats paste marker as single unit for left arrow",
+      "line": 3846,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "treats paste marker as single unit for backspace",
+      "line": 3868,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "treats paste marker as single unit for forward delete",
+      "line": 3890,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "treats paste marker as single unit for word movement",
+      "line": 3906,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undo restores marker after backspace deletion",
+      "line": 3930,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undo after paste marker deletion restores the paste registry",
+      "line": 3952,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undo after deleting the first of two paste markers restores both registry entries",
+      "line": 3967,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "renumbers the paste registry in ascending id order when markers are out of order in text",
+      "line": 3986,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "undo after setText restores paste markers and registry",
+      "line": 4007,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste",
+        "undo"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "handles multiple paste markers in same line",
+      "line": 4022,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not treat manually typed marker-like text as atomic (no valid paste ID)",
+      "line": 4051,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not crash when paste marker is wider than terminal width",
+      "line": 4066,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not crash when text + paste marker exceeds terminal width with cursor on marker",
+      "line": 4089,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "wordWrapLine re-checks overflow after backtracking to wrap opportunity",
+      "line": 4124,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "wrap",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "expands large pasted content literally in getExpandedText",
+      "line": 4153,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "snaps to the paste marker start when navigating down into it",
+      "line": 4175,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "preserves sticky column when navigating through paste marker line",
+      "line": 4210,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "does not get stuck moving down from a multi-visual-line paste marker",
+      "line": 4252,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "skips marker continuation VLs when preferred col falls in marker tail",
+      "line": 4313,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    },
+    {
+      "title": "submits large pasted content literally",
+      "line": 4354,
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "themes",
+        "test-tui",
+        "timers",
+        "render",
+        "paste"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public Editor"
+    }
+  ],
+  "extraProbes": [
+    {
+      "title": "extra: public Editor inserts, emits change and renders the cursor",
+      "dependencies": [
+        "component",
+        "render",
+        "themes",
+        "test-tui"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public surface probe"
+    },
+    {
+      "title": "extra: public Editor uses the shared keybinding table",
+      "dependencies": [
+        "component",
+        "key-decoding",
+        "keybindings",
+        "kill-ring"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public surface probe"
+    },
+    {
+      "title": "extra: public wordWrapLine splits on the pinned boundaries",
+      "dependencies": [
+        "wrap"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public surface probe"
+    },
+    {
+      "title": "extra: public CombinedAutocompleteProvider is constructible",
+      "dependencies": [
+        "autocomplete",
+        "select-list"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public surface probe"
+    },
+    {
+      "title": "extra: public visibleWidth agrees across hosts",
+      "dependencies": [
+        "render"
+      ],
+      "status": "verified",
+      "evidence": "tests/reference/tui-editor-sdk.py::public surface probe"
+    }
+  ],
+  "notes": [
+    "The oracle is the unmodified pinned suite: node --test --test-reporter=tap reports 192 literal cases, all passing with no skips or todo entries.",
+    "All 192 cases are replayed unchanged except for import specifiers; new Editor() is the public class exported by the host's @earendil-works/pi-tui module.",
+    "The component is the Pi 1.0.0 editor, autocomplete provider and select list with TypeScript types stripped. KillRing, UndoStack, word navigation and fuzzy matching are the existing private helpers in the host bundle; width and key helpers reuse vendor/pi-tui/text.mjs and vendor/pi-tui/keys.mjs.",
+    "Pi's @earendil-works/pi-tui does not export wordWrapLine, so the Pi run resolves it from the pinned source file as an oracle. Rust exports the real public wordWrapLine port.",
+    "test-themes.ts uses chalk only for presentation. All assertions strip ANSI codes or supply their own borderColor, so the harness uses identity styling; it does not change any assertion.",
+    "The test TUI is a two-method shim because Editor only touches tui.requestRender() and tui.terminal.rows. No production TUI class is reimplemented for this receipt.",
+    "setTimeout/clearTimeout debounce is driven by a deterministic tick queue matching the two t.mock.timers calls in the upstream autocomplete cases.",
+    "This receipt is separate from S7c1a0a9c6f.json, which records the native Rust editor replay for the same suite. CustomEditor still delegates ordinary editing keys to the native editor; a plain public Editor runs the JavaScript component.",
+    "No edits to main; the vendored module, manifest order and this evidence live only on the assignment branch."
+  ],
+  "generated_cases": []
+}

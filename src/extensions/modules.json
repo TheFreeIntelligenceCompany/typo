@@ -12,8 +12,9 @@
   ],
   "renderComponents": [
     "vendor/pi-tui/text.mjs",
-    "src/extensions/render-components.mjs",
     "vendor/pi-tui/keys.mjs",
+    "vendor/pi-tui/editor.mjs",
+    "src/extensions/render-components.mjs",
     "src/extensions/terminal-image.mjs"
   ],
   "transcriptHelpers": [

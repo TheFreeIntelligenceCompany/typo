@@ -673,6 +673,19 @@ fn extension_custom_editor_factory_preserves_draft_and_native_keybindings() {
 }
 
 #[test]
+fn extension_public_editor_component_drives_the_native_tui() {
+    let status = Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/extension_public_editor.py"
+        ))
+        .arg(env!("CARGO_BIN_EXE_pi-port"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities() {
     assert!(
         Command::new("python3")

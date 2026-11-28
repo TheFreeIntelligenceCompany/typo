@@ -68,13 +68,31 @@ The Rust claim must come from the PTY battery plus unit tests below.
 
 | Upstream file (cases) | Evidence | Rust / PTY pointer | Status |
 | --- | --- | --- | --- |
-| `editor.test.ts` (194) | `TS-UNIT` → `PTY`+`UNIT` | [terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) via [editor.py](../tests/fixtures/editor.py) (~40 provider-visible cases); `PTY-NEW` 10-case battery; [editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace](../src/editor.rs), `vertical_navigation_preserves_column_through_wrapped_paste_markers`, `valid_paste_markers_are_atomic_in_both_directions`, `paste_size_uses_utf16_and_counts_trailing_lines` | PARTIAL — no case-for-case map of all 194; kill-ring, undo, sticky-column, character-jump sub-suites have no individual Rust names |
+| `editor.test.ts` (192) | `TS-UNIT` → public `Editor` import at the extension boundary + `PTY`+`UNIT` | [terminal.rs::terminal_modes_editing_and_exit_output](../tests/terminal.rs) via [editor.py](../tests/fixtures/editor.py) (~40 provider-visible cases); `PTY-NEW` 10-case battery; [terminal.rs::extension_public_editor_component_drives_the_native_tui](../tests/terminal.rs) via [extension_public_editor.py](../tests/fixtures/extension_public_editor.py); [editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace](../src/editor.rs), `vertical_navigation_preserves_column_through_wrapped_paste_markers`, `valid_paste_markers_are_atomic_in_both_directions`, `paste_size_uses_utf16_and_counts_trailing_lines` | PARTIAL — public `Editor` has a 192/192 case-for-case receipt (`S7540b12cfe.json`); native Rust names for kill-ring, undo, sticky-column, and character-jump sub-suites remain incomplete |
 | `word-navigation.test.ts` (19) | `TS-UNIT` → `UNIT` | [editor.rs::word_navigation_stops_at_punctuation_and_skips_whitespace](../src/editor.rs) (includes fullwidth-punctuation stops) | COVERED (unit level) |
 | `editor-history-keybindings.test.ts` (1) | `TS-UNIT` → `PTY` | [terminal.rs::extension_custom_editor_factory_preserves_draft_and_native_keybindings](../tests/terminal.rs) | COVERED (PTY fixture exists; not re-run, M1) |
 | `autocomplete.test.ts` (41), `autocomplete-skill-slash.test.ts` (7) | `TS-UNIT` → `PTY` | [terminal.rs::completes_discovered_slash_commands_without_losing_the_draft](../tests/terminal.rs), `native_path_attachments_and_command_arguments_complete_without_extensions`; [editor_completion.rs](../src/editor_completion.rs) | PARTIAL — CJK-trigger, debounce-abort, and async slash-argument cases have no named Rust case |
 | `fuzzy.test.ts` (14) | `TS-UNIT` → `UNIT` | [fuzzy.rs::upstream_matching_and_ranking_cases](../src/fuzzy.rs), `scores_positions_and_consecutive_matches_in_utf16_units`; upstream side re-run in V2 (14 passed) | COVERED (unit level, both sides named) |
 | `input.test.ts` (36), `stdin-buffer.test.ts` (69) | `TS-UNIT` → `PTY` | [terminal.rs::extension_custom_components_render_and_process_terminal_input](../tests/terminal.rs), `extension_terminal_listeners_chain_consume_and_unsubscribe` | PARTIAL — bracketed-paste chunking and CSI-u split-sequence cases are not individually named |
 | `keys.test.ts` (60), `keybindings.test.ts` (7) | `TS-UNIT` → `PTY` | [keybinding_config.rs::migration_keeps_explicit_names_and_orders_custom_bindings_last](../src/keybinding_config.rs); key batteries inside [editor.py](../tests/fixtures/editor.py) (Kitty CSI-u, modifyOtherKeys) | PARTIAL — non-Latin alternate-key and `parseKey` tables have no Rust unit map |
+
+**Public editor boundary (this branch).** `new Editor()` from
+`@earendil-works/pi-tui` is now the real Pi 1.0.0 component in the extension
+host: [vendor/pi-tui/editor.mjs](../vendor/pi-tui/editor.mjs) concatenates
+`components/editor.ts`, `autocomplete.ts`, and `components/select-list.ts`
+with types stripped, and reuses `vendor/pi-tui/text.mjs`,
+`vendor/pi-tui/keys.mjs` and the host keybinding table.
+[tui-editor-sdk.py](../tests/reference/tui-editor-sdk.py) replays all 192
+literal upstream cases through that public import on official Pi and on the
+Rust extension host; both report 192 verified plus five public-surface probes
+(candidate receipt
+[S7540b12cfe.json](../tests/reference/upstream-suites/S7540b12cfe.json)).
+[tests/fixtures/extension_public_editor.py](../tests/fixtures/extension_public_editor.py)
+drives the real Rust CLI with a subclass of the public `Editor`, proving the
+Rust loop feeds keystrokes to the JavaScript component and renders its lines.
+This is additive: [S7c1a0a9c6f.json](../tests/reference/upstream-suites/S7c1a0a9c6f.json)
+still records the native editor replay, and `CustomEditor` still delegates
+ordinary editing keys to the native editor.
 
 ## `packages/tui/test` — layout, width, rendering
 
@@ -339,12 +357,11 @@ not fail on their offsets:
    `native-clipboard-linux.test.ts`, `native-module-path.test.ts`,
    lazy/SEA extension loading, and `edit-tool-no-full-redraw.test.ts`
    have no Rust name at all (`GAP`).
-2. **Editor case-for-case map missing.** 194 `editor.test.ts` cases vs.
-   ~40 Rust PTY cases + 12 differential cases. Sticky column, character
-   jump, and autocomplete CJK/debounce families need individual names
-   before `editor.test.ts` can leave PARTIAL. Kill-ring rotation,
-   history Up/Down cursor placement, and CSI-u paste decode now have
-   differential batteries (unexecuted here, M1).
+2. **Editor case-for-case map.** The public JavaScript `Editor` boundary now
+   has a 192/192 case-for-case receipt (S7540b12cfe) on both hosts. The native
+   Rust editor still needs individual names for sticky column, character
+   jump, kill-ring, and autocomplete families; the public receipt does not
+   close those native names.
 3. **Native Windows** TUI/console/clipboard behavior is unverified
    (HANDOFF platform matrix); Wine results must stay labeled as Wine.
 4. **Known-failing hook ordering** (M5): `preprompt-compaction-followup.py`

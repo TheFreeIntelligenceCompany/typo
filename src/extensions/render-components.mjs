@@ -185,36 +185,18 @@ export class SelectList {
     }
 }
 
-// Default input actions are executed by the native editor so its keybindings,
-// undo stack, paste handling and completion menu also work for subclasses.
+// The public Editor is vendored from Pi 1.0.0 in vendor/pi-tui/editor.mjs,
+// which is concatenated before this module.  CustomEditor keeps the native
+// Rust editor as the owner of ordinary editing keys for subclasses, while a
+// plain `new Editor(...)` runs the pinned JavaScript component.
 export const CURSOR_MARKER="\x1b_pi:c\x07";
-export class Editor {
-    constructor(tui,theme) {
-        this.tui=tui;
-        this.theme=theme;
-        this.borderColor=theme.borderColor;
-        this.text="";
-        this.focused=false;
-        this.paddingX=0;
-    }
-    getText(){return this.text;}
-    getExpandedText(){return this.text;}
-    setText(text){this.text=text;this.tui.requestRender();}
-    insertTextAtCursor(text){this.setText(this.text+text);this.onChange?.(this.text);}
-    handleInput(){this[Symbol.for("pi-port.native-editor-input")]=true;}
-    invalidate(){}
-    setPaddingX(padding){this.paddingX=padding;}
-    getPaddingX(){return this.paddingX;}
-    setAutocompleteProvider(provider){this.autocompleteProvider=provider;}
-    setAutocompleteMaxVisible(value){this.autocompleteMaxVisible=value;}
-    getAutocompleteMaxVisible(){return this.autocompleteMaxVisible;}
-    render(width){
-        const pad=" ".repeat(this.paddingX);
-        return this.text.split("\n").map((line,i)=>truncateToWidth(pad+(i?"  ":"> ")+line,width,""));
-    }
-}
 export class CustomEditor extends Editor {
-    constructor(tui,theme,keybindings){super(tui,theme);this.keybindings=keybindings;this.actionHandlers=new Map();}
+    constructor(tui,theme,keybindings,options){
+        super(tui,theme,options);
+        this.keybindings=keybindings;
+        this.actionHandlers=new Map();
+    }
+    handleInput(){this[Symbol.for("pi-port.native-editor-input")]=true;}
     onAction(action,handler){this.actionHandlers.set(action,handler);}
 }
 
@@ -356,16 +338,25 @@ export class CancellableLoader extends Loader {
 const PUNCTUATION_REGEX = /[(){}[\]<>.,;:'"!?+\-=*/\\|&%^$#@~`]/;
 const isWhitespaceChar = char => /\s/.test(char);
 
-function findWordBackward(text, cursor) {
+// Ported from packages/tui/src/word-navigation.ts.  The optional segment and
+// atomic-segment hooks let the editor treat paste markers as one unit.
+function findWordBackward(text, cursor, options) {
     if (cursor <= 0) return 0;
-    const segments = [...wordSegmenter.segment(text.slice(0, cursor))];
+    const textBeforeCursor = text.slice(0, cursor);
+    const segmentFn = options?.segment;
+    const isAtomic = options?.isAtomicSegment;
+    const segments = segmentFn ? [...segmentFn(textBeforeCursor)] : [...wordSegmenter.segment(textBeforeCursor)];
     let newCursor = cursor;
-    while (segments.length > 0 && isWhitespaceChar(segments[segments.length - 1]?.segment || "")) {
+    while (segments.length > 0
+        && !isAtomic?.(segments[segments.length - 1]?.segment || "")
+        && isWhitespaceChar(segments[segments.length - 1]?.segment || "")) {
         newCursor -= segments.pop()?.segment.length || 0;
     }
     if (segments.length === 0) return newCursor;
     const last = segments[segments.length - 1];
-    if (last.isWordLike) {
+    if (isAtomic?.(last.segment)) {
+        newCursor -= last.segment.length;
+    } else if (last.isWordLike) {
         const segment = last.segment;
         const matches = [...segment.matchAll(new RegExp(PUNCTUATION_REGEX, "g"))];
         if (matches.length <= 0) newCursor -= segment.length;
@@ -374,7 +365,9 @@ function findWordBackward(text, cursor) {
             newCursor -= segment.length - (lastMatch.index + lastMatch[0].length);
         }
     } else {
-        while (segments.length > 0 && !segments[segments.length - 1]?.isWordLike
+        while (segments.length > 0
+            && !isAtomic?.(segments[segments.length - 1]?.segment || "")
+            && !segments[segments.length - 1]?.isWordLike
             && !isWhitespaceChar(segments[segments.length - 1]?.segment || "")) {
             newCursor -= segments.pop()?.segment.length || 0;
         }
@@ -382,21 +375,29 @@ function findWordBackward(text, cursor) {
     return newCursor;
 }
 
-function findWordForward(text, cursor) {
+function findWordForward(text, cursor, options) {
     if (cursor >= text.length) return text.length;
-    const segments = wordSegmenter.segment(text.slice(cursor));
+    const textAfterCursor = text.slice(cursor);
+    const segmentFn = options?.segment;
+    const isAtomic = options?.isAtomicSegment;
+    const segments = segmentFn ? segmentFn(textAfterCursor) : wordSegmenter.segment(textAfterCursor);
     const iterator = segments[Symbol.iterator]();
     let next = iterator.next();
     let newCursor = cursor;
-    while (!next.done && isWhitespaceChar(next.value.segment)) {
+    while (!next.done && !isAtomic?.(next.value.segment) && isWhitespaceChar(next.value.segment)) {
         newCursor += next.value.segment.length;
         next = iterator.next();
     }
     if (next.done) return newCursor;
-    if (next.value.isWordLike) {
+    if (isAtomic?.(next.value.segment)) {
+        newCursor += next.value.segment.length;
+    } else if (next.value.isWordLike) {
         newCursor += PUNCTUATION_REGEX.exec(next.value.segment)?.index ?? next.value.segment.length;
     } else {
-        while (!next.done && !next.value.isWordLike && !isWhitespaceChar(next.value.segment)) {
+        while (!next.done
+            && !isAtomic?.(next.value.segment)
+            && !next.value.isWordLike
+            && !isWhitespaceChar(next.value.segment)) {
             newCursor += next.value.segment.length;
             next = iterator.next();
         }
@@ -427,6 +428,7 @@ class UndoStack {
     constructor() { this.stack = []; }
     push(state) { this.stack.push(structuredClone(state)); }
     pop() { return this.stack.pop(); }
+    clear() { this.stack.length = 0; }
     get length() { return this.stack.length; }
 }
 

@@ -2,6 +2,14 @@
 use crate::terminal::{EditKey as Edit, EditorEvent, Key};
 use std::collections::{HashMap, HashSet};
 
+/// Pi swaps several defaults under Windows and WSL, where terminals reserve
+/// Ctrl+V for their own paste handling.
+pub(crate) fn use_windows_keybindings() -> bool {
+    cfg!(windows)
+        || std::env::var_os("WSL_DISTRO_NAME").is_some()
+        || std::env::var_os("WSL_INTEROP").is_some()
+}
+
 const EDITOR: &[(&str, Key)] = &[
     // Pi's focused editor dispatches dedicated history bindings before app actions.
     (
@@ -32,6 +40,10 @@ const EDITOR: &[(&str, Key)] = &[
     (
         "app.message.copy",
         Key::Edit(Edit::App(EditorEvent::CopyMessage)),
+    ),
+    (
+        "app.clipboard.pasteImage",
+        Key::Edit(Edit::App(EditorEvent::PasteImage)),
     ),
     (
         "app.session.tree",
@@ -490,6 +502,13 @@ impl Bindings {
             }
         };
         for &(action, defaults) in NON_RESERVED {
+            // Upstream uses Alt+V on Windows/WSL because Ctrl+V belongs to the
+            // terminal there. Everything else inherits the platform default.
+            let defaults = if action == "app.clipboard.pasteImage" && use_windows_keybindings() {
+                &["alt+v"][..]
+            } else {
+                defaults
+            };
             add_builtin(action, defaults, false);
         }
         for &(action, defaults) in RESERVED {

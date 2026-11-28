@@ -92,6 +92,21 @@ fn session_selection_on_a_pseudoterminal() {
 }
 
 #[test]
+fn clipboard_image_paste_uses_native_helpers_and_preserves_drafts_on_error() {
+    let status = Command::new("python3")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/clipboard_image.py"
+            ),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn terminal_modes_editing_and_exit_output() {
     let status = Command::new("python3")
         .args([

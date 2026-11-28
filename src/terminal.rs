@@ -1101,6 +1101,12 @@ fn decode_meta_key(byte: u8, mode: Mode) -> Key {
         b'f' | b'F' => Key::Edit(EditKey::WordRight),
         b'd' => Key::Edit(EditKey::KillWordForward),
         b'y' => Key::Edit(EditKey::YankPop),
+        b'v'
+            if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
+                && crate::keybindings::use_windows_keybindings() =>
+        {
+            Key::Edit(EditKey::App(EditorEvent::PasteImage))
+        }
         8 | 127 => Key::WordErase,
         13 if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
             Key::Edit(EditKey::FollowUp)
@@ -1301,6 +1307,9 @@ fn control_key(byte: u8, mode: Mode) -> Key {
         11 => Key::Edit(EditKey::KillEnd),
         12 if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::SelectModel)),
         24 if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::CopyMessage)),
+        22 if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::App(EditorEvent::PasteImage))
+        }
         25 => Key::Edit(EditKey::Yank),
         9 => Key::Scope,
         19 => Key::Sort,
@@ -1563,6 +1572,7 @@ pub enum EditorEvent {
     Dequeue,
     /// Escape while a turn is streaming: abort it, restoring the queue.
     AbortTurn,
+    PasteImage,
     TerminalColors,
 }
 

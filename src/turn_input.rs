@@ -723,6 +723,17 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
+                EditorEvent::PasteImage => {
+                    match crate::clipboard_image::paste_changes(&before, &after) {
+                        Ok(changes) => changes,
+                        Err(error) => {
+                            editor.show_turn_error(&format!(
+                                "Failed to paste from clipboard: {error}"
+                            ));
+                            Vec::new()
+                        }
+                    }
+                }
                 EditorEvent::Debug => {
                     commands.push("/debug".to_owned());
                     Vec::new()

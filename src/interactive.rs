@@ -1497,9 +1497,24 @@ pub fn run(
                                 printable(&error.to_string())
                             );
                         }
-                        sink.set_editor_cursor(before, after);
+                        sink.set_editor_cursor(before.clone(), after.clone());
                         match event {
                             crate::terminal::EditorEvent::Debug => {}
+                            crate::terminal::EditorEvent::PasteImage => {
+                                match crate::clipboard_image::paste_changes(&before, &after) {
+                                    Ok(changes) => {
+                                        for change in changes {
+                                            sink.edit_draft(change);
+                                        }
+                                    }
+                                    Err(error) => eprintln!(
+                                        "{}",
+                                        printable(&format!(
+                                            "Failed to paste from clipboard: {error}"
+                                        ))
+                                    ),
+                                }
+                            }
                             crate::terminal::EditorEvent::Shortcut(index) => {
                                 if let Err(error) = agent.extension_shortcut(index, &sink) {
                                     eprintln!("{}", printable(&error.to_string()));

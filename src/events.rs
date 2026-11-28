@@ -21,6 +21,7 @@ pub(crate) fn content_end(kind: &str, index: usize, block: &Value) -> Value {
     event
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorChange {
     Set(String),
     Paste(String),

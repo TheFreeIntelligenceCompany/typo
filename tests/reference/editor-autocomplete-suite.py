@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -15,6 +16,12 @@ def main():
     expected = [row["title"] for row in json.loads(REPORT.read_text())["cases"]]
     env = dict(os.environ, PI_COMPLETION_SUITE=str(suite), PI_COMPLETION_TESTS=str(binary))
     env.pop("NODE_TEST_CONTEXT", None)
+    if not shutil.which("fd"):
+        agent_dir = Path(env.get("PI_CODING_AGENT_DIR", Path.home() / ".pi" / "agent")).expanduser()
+        managed_bin = agent_dir / "bin"
+        if shutil.which("fd", path=str(managed_bin)):
+            env["PATH"] = os.pathsep.join((str(managed_bin), env.get("PATH", "")))
+
     for label, args in (("Pi", []), ("Rust", ["--import", str(HERE / "editor-autocomplete-suite.mjs")])):
         run = subprocess.run(["node", *args, "--test", "--test-reporter=tap", str(suite)],
                              cwd=suite.parents[1], env=env, capture_output=True, text=True)

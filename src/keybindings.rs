@@ -907,7 +907,10 @@ pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
 }
 
 fn encodings(key: &str) -> Vec<Vec<u8>> {
-    // Peel leading modifier segments so the literal `+` key keeps its name.
+    // Pi splits a binding on '+'. A trailing separator has no key name.
+    if key.ends_with('+') {
+        return Vec::new();
+    }
     let mut mods = 0;
     let mut name = key;
     while let Some((prefix, rest)) = name
@@ -1247,14 +1250,12 @@ mod tests {
             ("alt+down", b"\x1bn"),
             ("alt+left", b"\x1bb"),
             ("alt+right", b"\x1bf"),
-            // The literal `+` key keeps its name after the modifier strip.
-            ("+", b"\x1b[43;1u"),
-            ("+", b"+"),
-            ("alt++", b"\x1b[43;3u"),
         ] {
             assert!(has(key, bytes), "{key:?} should encode as {bytes:?}");
         }
         // Unknown names stay unbound instead of inheriting a legacy sequence.
         assert!(encodings("nonsense").is_empty());
+        assert!(encodings("+").is_empty());
+        assert!(encodings("alt++").is_empty());
     }
 }

@@ -128,12 +128,9 @@ fn upstream_keys_cases() {
         .iter()
         .filter(|name| encodings.get(*name).is_none_or(BTreeSet::is_empty))
         .collect();
-    let representable: Vec<String> = names
-        .iter()
-        .filter(|name| encodings.get(*name).is_some_and(|codes| !codes.is_empty()))
-        .cloned()
-        .collect();
-    let groups = batches(&representable, &encodings, actions.len());
+    // Feed unencodable names to the real resolver as well: a negative
+    // reference result must also be observed on the configured native action.
+    let groups = batches(&names, &encodings, actions.len());
 
     // Pi's matchesKey reports a name for Kitty release events, but its TUI
     // drops releases before the focused component unless it opts in. The port

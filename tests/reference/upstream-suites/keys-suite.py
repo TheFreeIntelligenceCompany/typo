@@ -578,12 +578,6 @@ MATRIX_NOTES = {
         "the submit check at :908, so editor-level behaviour agrees; the pinned Pi's "
         "matchesKey('\\n', 'enter') helper still reports a match"
     ),
-    "+": (
-        "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, "
-        "before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's "
-        "matchesKey reports false for that sequence even though parseKey returns '+', "
-        "because parseKeyId('+') splits the name on '+' and returns null for the empty key"
-    ),
 }
 
 LF_NOTE = (

@@ -1,0 +1,1298 @@
+{
+  "suite": "packages/ai/test/image-tool-result.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "summary": {
+    "literal_cases": 38,
+    "generated_cases": 8,
+    "registered_cases": 46,
+    "statuses": {
+      "blocked": 46
+    },
+    "wire_comparison": {
+      "cases_compared": 26,
+      "cases_matched": 26,
+      "fallback_probes": 12,
+      "fallback_probes_matched": 12
+    },
+    "catalog_parity": {
+      "models": 28,
+      "differences": []
+    },
+    "inventory_note": "`literal_cases` uses the shared reconcile_upstream_cases CASE_RE: 38 `it(...)` and `it.skip(...)` registrations.  The suite's 8 `it.skipIf(...)` registrations are multi-line, so that extractor does not classify them as literals; they appear under generated_cases with their invocation line and exact title, and the credential-free Vitest run confirms all 46 titles.",
+    "scope": "Public SDK `complete()` over isolated loopback transports.  Every open literal stays `blocked`: an image-capable case asserts what a live vision model saw, and a text-only case returns before asserting anything.  What this run does establish is the outgoing tool-result payload: the same image blocks, placeholders and synthetic bridge messages on the wire from both implementations, for every transport in the suite and for the text-only fallback probe on each of those transports.",
+    "credential_free_vitest": {
+      "suite": "packages/ai/test/image-tool-result.test.ts",
+      "registrations": 46,
+      "statuses": {
+        "skipped": 46
+      },
+      "note": "Credential-free upstream Vitest run: every registration is discovered and matches this report's literal plus generated titles; all bodies are skipped because no API keys or OAuth tokens are present."
+    }
+  },
+  "cases": [
+    {
+      "line": 213,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "google-generative-ai",
+      "model": "google/gemini-2.5-flash",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": [
+          "Tool result image:",
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 217,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "google-generative-ai",
+      "model": "google/gemini-2.5-flash",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": [
+          "Tool result image:"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 230,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-responses",
+      "model": "openai/gpt-4o-mini",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:",
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 234,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-responses",
+      "model": "openai/gpt-4o-mini",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 242,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-responses",
+      "model": "openai/gpt-5-mini",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 246,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-responses",
+      "model": "openai/gpt-5-mini",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 256,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "azure-openai-responses",
+      "model": "azure-openai-responses/gpt-4o-mini",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 260,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "azure-openai-responses",
+      "model": "azure-openai-responses/gpt-4o-mini",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 268,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "anthropic/claude-haiku-4-5",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": [
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 272,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "anthropic/claude-haiku-4-5",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 280,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "openrouter/z-ai/glm-4.5v",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:",
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 284,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "openrouter/z-ai/glm-4.5v",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 292,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "mistral-conversations",
+      "model": "mistral/pixtral-12b",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 296,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "mistral-conversations",
+      "model": "mistral/pixtral-12b",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 305,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "together/moonshotai/Kimi-K3",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:",
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 309,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "together/moonshotai/Kimi-K3",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 318,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "baseten/moonshotai/Kimi-K2.6",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:",
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 322,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "baseten/moonshotai/Kimi-K2.6",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 330,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 341,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "reason": "the pinned suite registers this case with it.skip (an upstream model-quality FIXME), so the original assertion never runs"
+    },
+    {
+      "line": 351,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi-token-plan-cn/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 357,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi-token-plan-cn/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "reason": "the pinned suite registers this case with it.skip (an upstream model-quality FIXME), so the original assertion never runs"
+    },
+    {
+      "line": 368,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi-token-plan-ams/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 374,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi-token-plan-ams/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "reason": "the pinned suite registers this case with it.skip (an upstream model-quality FIXME), so the original assertion never runs"
+    },
+    {
+      "line": 385,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi-token-plan-sgp/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 391,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "xiaomi-token-plan-sgp/mimo-v2.5-pro",
+      "model_input": [
+        "text"
+      ],
+      "reason": "the pinned suite registers this case with it.skip (an upstream model-quality FIXME), so the original assertion never runs"
+    },
+    {
+      "line": 400,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "qwen-token-plan/qwen3.7-max",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 404,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "qwen-token-plan/qwen3.7-max",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 412,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "qwen-token-plan-individual/qwen3.8-max",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:",
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 416,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "qwen-token-plan-individual/qwen3.8-max",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 2,
+        "placeholders": [
+          "Attached image(s) from tool result:"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 424,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "qwen-token-plan-cn/qwen3.7-max",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 428,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "openai-completions",
+      "model": "qwen-token-plan-cn/qwen3.7-max",
+      "model_input": [
+        "text"
+      ],
+      "payload": {
+        "tool_result_requests": 0,
+        "pi_rust_match": null,
+        "tool_declarations_match": true,
+        "images_on_wire": null,
+        "placeholders": []
+      },
+      "reason": "the model advertises text input only, so the pinned body returns before any assertion; the placeholder fallback is compared by the generated probe"
+    },
+    {
+      "line": 436,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "kimi-coding/kimi-for-coding",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": [
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 440,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "kimi-coding/kimi-for-coding",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 448,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "vercel-ai-gateway/google/gemini-2.5-flash",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": [
+          "(see attached image)"
+        ]
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 452,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "vercel-ai-gateway/google/gemini-2.5-flash",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 460,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "bedrock-converse-stream",
+      "model": "amazon-bedrock/global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    },
+    {
+      "line": 464,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "bedrock-converse-stream",
+      "model": "amazon-bedrock/global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "payload": {
+        "tool_result_requests": 1,
+        "pi_rust_match": true,
+        "tool_declarations_match": true,
+        "images_on_wire": 1,
+        "placeholders": []
+      },
+      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 476,
+      "title": "should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "anthropic/claude-sonnet-4-5",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 484,
+      "title": "should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "transport": "anthropic-messages",
+      "model": "anthropic/claude-sonnet-4-5",
+      "model_input": [
+        "text",
+        "image"
+      ],
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 494,
+      "title": "claude-haiku-4.5 - should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 503,
+      "title": "claude-haiku-4.5 - should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 512,
+      "title": "claude-sonnet-4 - should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 521,
+      "title": "claude-sonnet-4 - should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 532,
+      "title": "gpt-5.5 - should handle tool result with only image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    },
+    {
+      "line": 541,
+      "title": "gpt-5.5 - should handle tool result with text and image",
+      "status": "blocked",
+      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "reason": "the pinned suite skips this case because it needs an OAuth token from ~/.pi/agent/oauth.json; this run must not use a credential or conversation key, so no synthetic token is substituted"
+    }
+  ],
+  "fallback_probes": [
+    {
+      "api": "openai-completions",
+      "provider": "xiaomi",
+      "model": "mimo-v2.5-pro",
+      "variant": "image-only",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": "(tool image omitted: model does not support images)",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": "(tool image omitted: model does not support images)",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ]
+    },
+    {
+      "api": "openai-completions",
+      "provider": "xiaomi",
+      "model": "mimo-v2.5-pro",
+      "variant": "text-image",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ]
+    },
+    {
+      "api": "openai-responses",
+      "provider": "openai",
+      "model": "gpt-4",
+      "variant": "image-only",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "call_id": "call_1",
+          "output": "(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ],
+      "rust_payload": [
+        {
+          "call_id": "call_1",
+          "output": "(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ]
+    },
+    {
+      "api": "openai-responses",
+      "provider": "openai",
+      "model": "gpt-4",
+      "variant": "text-image",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "call_id": "call_1",
+          "output": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ],
+      "rust_payload": [
+        {
+          "call_id": "call_1",
+          "output": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ]
+    },
+    {
+      "api": "azure-openai-responses",
+      "provider": "azure-openai-responses",
+      "model": "gpt-4",
+      "variant": "image-only",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "call_id": "call_1",
+          "output": "(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ],
+      "rust_payload": [
+        {
+          "call_id": "call_1",
+          "output": "(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ]
+    },
+    {
+      "api": "azure-openai-responses",
+      "provider": "azure-openai-responses",
+      "model": "gpt-4",
+      "variant": "text-image",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "call_id": "call_1",
+          "output": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ],
+      "rust_payload": [
+        {
+          "call_id": "call_1",
+          "output": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+          "type": "function_call_output"
+        }
+      ]
+    },
+    {
+      "api": "anthropic-messages",
+      "provider": "minimax",
+      "model": "MiniMax-M2.7",
+      "variant": "image-only",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "content": "(tool image omitted: model does not support images)",
+              "is_error": false,
+              "tool_use_id": "toolu_1",
+              "type": "tool_result"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "content": "(tool image omitted: model does not support images)",
+              "is_error": false,
+              "tool_use_id": "toolu_1",
+              "type": "tool_result"
+            }
+          ],
+          "role": "user"
+        }
+      ]
+    },
+    {
+      "api": "anthropic-messages",
+      "provider": "minimax",
+      "model": "MiniMax-M2.7",
+      "variant": "text-image",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "content": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+              "is_error": false,
+              "tool_use_id": "toolu_1",
+              "type": "tool_result"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "content": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+              "is_error": false,
+              "tool_use_id": "toolu_1",
+              "type": "tool_result"
+            }
+          ],
+          "role": "user"
+        }
+      ]
+    },
+    {
+      "api": "mistral-conversations",
+      "provider": "mistral",
+      "model": "mistral-nemo",
+      "variant": "image-only",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": [
+            {
+              "text": "(tool image omitted: model does not support images)",
+              "type": "text"
+            }
+          ],
+          "name": "get_circle",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": [
+            {
+              "text": "(tool image omitted: model does not support images)",
+              "type": "text"
+            }
+          ],
+          "name": "get_circle",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ]
+    },
+    {
+      "api": "mistral-conversations",
+      "provider": "mistral",
+      "model": "mistral-nemo",
+      "variant": "text-image",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": [
+            {
+              "text": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+              "type": "text"
+            }
+          ],
+          "name": "get_circle",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": [
+            {
+              "text": "This shape has a diameter of 100 pixels.\n(tool image omitted: model does not support images)",
+              "type": "text"
+            }
+          ],
+          "name": "get_circle",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ]
+    },
+    {
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "model": "amazon.nova-micro-v1:0",
+      "variant": "image-only",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": [
+            {
+              "toolResult": {
+                "content": [
+                  {
+                    "text": "(tool image omitted: model does not support images)"
+                  }
+                ],
+                "status": "success",
+                "toolUseId": "toolu_1"
+              }
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": [
+            {
+              "toolResult": {
+                "content": [
+                  {
+                    "text": "(tool image omitted: model does not support images)"
+                  }
+                ],
+                "status": "success",
+                "toolUseId": "toolu_1"
+              }
+            }
+          ],
+          "role": "user"
+        }
+      ]
+    },
+    {
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "model": "amazon.nova-micro-v1:0",
+      "variant": "text-image",
+      "status": "verified",
+      "reason": "Pi and Rust put the same placeholder-only tool result on the wire",
+      "images_on_wire": 0,
+      "placeholders": [
+        "(tool image omitted: model does not support images)"
+      ],
+      "pi_payload": [
+        {
+          "content": [
+            {
+              "toolResult": {
+                "content": [
+                  {
+                    "text": "This shape has a diameter of 100 pixels."
+                  },
+                  {
+                    "text": "(tool image omitted: model does not support images)"
+                  }
+                ],
+                "status": "success",
+                "toolUseId": "toolu_1"
+              }
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "rust_payload": [
+        {
+          "content": [
+            {
+              "toolResult": {
+                "content": [
+                  {
+                    "text": "This shape has a diameter of 100 pixels."
+                  },
+                  {
+                    "text": "(tool image omitted: model does not support images)"
+                  }
+                ],
+                "status": "success",
+                "toolUseId": "toolu_1"
+              }
+            }
+          ],
+          "role": "user"
+        }
+      ]
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/image-tool-result-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--oracle"
+  ],
+  "seconds": 4.57
+}

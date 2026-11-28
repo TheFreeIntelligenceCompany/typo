@@ -110,12 +110,12 @@ fn message(msg: &Value, model: &Value, images: bool) -> Option<Value> {
         if body.is_empty() {
             body = match (had_images, images) {
                 (true, true) => "(see attached image)",
-                (true, false) => "(image omitted: model does not support images)",
+                (true, false) => "(tool image omitted: model does not support images)",
                 _ => "(no tool output)",
             }
             .into();
         } else if had_images && !images {
-            body.push_str("\n[tool image omitted: model does not support images]");
+            body.push_str("\n(tool image omitted: model does not support images)");
         }
         if msg["is_error"] == true {
             body.insert_str(0, "[tool error] ");
@@ -482,6 +482,32 @@ mod tests {
         assert!(body["messages"][0]["tool_calls"].is_array());
         assert_eq!(body["messages"][1]["tool_call_id"].as_str(), Some("call12345"));
         assert_eq!(body["messages"][1]["content"][0]["image_url"].as_str(), Some("u"));
+    }
+
+    #[test]
+    fn tool_result_image_fallback_matches_pi_text() {
+        // Pi downgrades a tool-result image to the tool placeholder text before
+        // the Mistral converter runs, so the converter sees plain text and emits
+        // it verbatim.  The port converts first, so it has to produce the same
+        // string itself: parens and the "tool" qualifier, with or without
+        // accompanying text.
+        let text_only = object! {input:["text"]};
+        let image = object! {type:"image_url",image_url:{url:"data:image/png;base64,AA"}};
+        let only_image = object! {role:"tool",tool_call_id:"c1",name:"get_circle",content:[image.clone()]};
+        let converted = message(&only_image, &text_only, false).expect("tool message");
+        assert_eq!(
+            converted["content"][0]["text"].as_str(),
+            Some("(tool image omitted: model does not support images)")
+        );
+
+        let with_text = object! {role:"tool",tool_call_id:"c1",name:"get_circle",content:[
+            {type:"text",text:"diameter of 100 pixels"}, image
+        ]};
+        let converted = message(&with_text, &text_only, false).expect("tool message");
+        assert_eq!(
+            converted["content"][0]["text"].as_str(),
+            Some("diameter of 100 pixels\n(tool image omitted: model does not support images)")
+        );
     }
 
     #[test]

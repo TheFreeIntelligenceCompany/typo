@@ -354,6 +354,298 @@ impl EditingState {
     }
 }
 
+#[cfg(test)]
+pub(crate) enum SuiteCommand {
+    Set(String),
+    Padding(usize),
+    Width(usize),
+    Height(usize),
+    BorderColor(Option<(String, String)>),
+    Provider(std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>),
+    Tick(u64),
+    Reset {
+        width: usize,
+        height: usize,
+        padding: usize,
+    },
+    History(String),
+    InsertText(String),
+    Observe(&'static str),
+    ReadKey(Vec<u8>),
+}
+
+#[cfg(test)]
+pub(crate) struct SuiteSnapshot {
+    pub kind: &'static str,
+    pub text: String,
+    pub cursor: usize,
+    pub expanded: String,
+    pub rows: Vec<String>,
+    pub autocomplete: bool,
+}
+
+/// Replays the provider calls recorded from the upstream editor suite. This is
+/// a harness for the `AutocompleteProvider` seam only; production extension
+/// completion still goes through the JavaScript host RPC in `Menu::update`.
+#[cfg(test)]
+struct ReplayProvider {
+    triggers: Vec<String>,
+    interactions: Vec<ReplayInteraction>,
+    consumed: std::sync::Mutex<Vec<bool>>,
+    unexpected: std::sync::Mutex<Vec<String>>,
+    pending_abort: std::sync::Mutex<Option<usize>>,
+    aborts: std::sync::atomic::AtomicUsize,
+    expected_aborts: usize,
+}
+
+#[cfg(test)]
+enum ReplayInteraction {
+    Suggest {
+        lines: Vec<String>,
+        line: usize,
+        column: usize,
+        force: bool,
+        result: Option<json::JsonValue>,
+        aborted: bool,
+    },
+    Apply {
+        lines: Vec<String>,
+        line: usize,
+        column: usize,
+        item: json::JsonValue,
+        prefix: String,
+        result: json::JsonValue,
+    },
+    Should {
+        lines: Vec<String>,
+        line: usize,
+        column: usize,
+        result: bool,
+    },
+}
+
+#[cfg(test)]
+fn replay_lines(value: &json::JsonValue) -> Vec<String> {
+    value.members().filter_map(|line| line.as_str()).map(str::to_owned).collect()
+}
+
+#[cfg(test)]
+fn replay_provider(value: &json::JsonValue) -> std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider> {
+    let triggers = value["triggers"]
+        .members()
+        .filter_map(|trigger| trigger.as_str())
+        .map(str::to_owned)
+        .collect();
+    let interactions = value["interactions"]
+        .members()
+        .filter_map(|interaction| match interaction["kind"].as_str()? {
+            "suggest" => Some(ReplayInteraction::Suggest {
+                lines: replay_lines(&interaction["lines"]),
+                line: interaction["line"].as_usize().unwrap_or(0),
+                column: interaction["column"].as_usize().unwrap_or(0),
+                force: interaction["force"] == true,
+                result: (interaction["result"].is_object()
+                    || interaction["result"].is_array())
+                .then(|| interaction["result"].clone()),
+                aborted: interaction["aborted"] == true,
+            }),
+            "apply" => Some(ReplayInteraction::Apply {
+                lines: replay_lines(&interaction["lines"]),
+                line: interaction["line"].as_usize().unwrap_or(0),
+                column: interaction["column"].as_usize().unwrap_or(0),
+                item: interaction["item"].clone(),
+                prefix: interaction["prefix"].as_str().unwrap_or("").to_owned(),
+                result: interaction["result"].clone(),
+            }),
+            "should" => Some(ReplayInteraction::Should {
+                lines: replay_lines(&interaction["lines"]),
+                line: interaction["line"].as_usize().unwrap_or(0),
+                column: interaction["column"].as_usize().unwrap_or(0),
+                result: interaction["result"] == true,
+            }),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let expected_aborts = value["aborts"].as_usize().unwrap_or(0);
+    std::sync::Arc::new(ReplayProvider {
+        triggers,
+        consumed: std::sync::Mutex::new(vec![false; interactions.len()]),
+        interactions,
+        unexpected: std::sync::Mutex::new(Vec::new()),
+        pending_abort: std::sync::Mutex::new(None),
+        aborts: std::sync::atomic::AtomicUsize::new(0),
+        expected_aborts,
+    })
+}
+
+#[cfg(test)]
+impl crate::editor_completion::AutocompleteProvider for ReplayProvider {
+    fn trigger_characters(&self) -> Vec<String> {
+        self.triggers.clone()
+    }
+    fn should_trigger_file_completion(
+        &self,
+        lines: &[String],
+        line: usize,
+        column: usize,
+    ) -> bool {
+        let mut consumed = self.consumed.lock().unwrap();
+        for (index, interaction) in self.interactions.iter().enumerate() {
+            if consumed[index] {
+                continue;
+            }
+            if let ReplayInteraction::Should {
+                lines: expected_lines,
+                line: expected_line,
+                column: expected_column,
+                result,
+            } = interaction
+                && expected_lines == lines
+                && *expected_line == line
+                && *expected_column == column
+            {
+                consumed[index] = true;
+                return *result;
+            }
+        }
+        if self
+            .interactions
+            .iter()
+            .any(|interaction| matches!(interaction, ReplayInteraction::Should { .. }))
+        {
+            self.unexpected
+                .lock()
+                .unwrap()
+                .push(format!("should_trigger_file_completion({lines:?}, {line}, {column})"));
+        }
+        true
+    }
+    fn get_suggestions(
+        &self,
+        lines: &[String],
+        line: usize,
+        column: usize,
+        force: bool,
+    ) -> Result<Option<json::JsonValue>, Error> {
+        let mut consumed = self.consumed.lock().unwrap();
+        for (index, interaction) in self.interactions.iter().enumerate() {
+            if consumed[index] {
+                continue;
+            }
+            if let ReplayInteraction::Suggest {
+                lines: expected_lines,
+                line: expected_line,
+                column: expected_column,
+                force: expected_force,
+                result,
+                aborted,
+            } = interaction
+                && expected_lines == lines
+                && *expected_line == line
+                && *expected_column == column
+                && *expected_force == force
+            {
+                if *aborted {
+                    *self.pending_abort.lock().unwrap() = Some(index);
+                    return Ok(None);
+                }
+                consumed[index] = true;
+                return Ok(result.clone());
+            }
+        }
+        self.unexpected.lock().unwrap().push(format!(
+            "get_suggestions({lines:?}, {line}, {column}, force={force})"
+        ));
+        Ok(None)
+    }
+    fn apply_completion(
+        &self,
+        lines: &[String],
+        line: usize,
+        column: usize,
+        item: &json::JsonValue,
+        prefix: &str,
+    ) -> Result<json::JsonValue, Error> {
+        let mut consumed = self.consumed.lock().unwrap();
+        for (index, interaction) in self.interactions.iter().enumerate() {
+            if consumed[index] {
+                continue;
+            }
+            if let ReplayInteraction::Apply {
+                lines: expected_lines,
+                line: expected_line,
+                column: expected_column,
+                item: expected_item,
+                prefix: expected_prefix,
+                result,
+            } = interaction
+                && expected_lines == lines
+                && *expected_line == line
+                && *expected_column == column
+                && expected_item == item
+                && expected_prefix == prefix
+            {
+                consumed[index] = true;
+                return Ok(result.clone());
+            }
+        }
+        self.unexpected.lock().unwrap().push(format!(
+            "apply_completion({lines:?}, {line}, {column}, {item}, {prefix:?})"
+        ));
+        Err("unexpected autocomplete apply".into())
+    }
+    fn awaiting_abort(&self) -> bool {
+        self.pending_abort.lock().unwrap().is_some()
+    }
+    fn cancel_current(&self) {
+        let pending = self.pending_abort.lock().unwrap().take();
+        if let Some(index) = pending {
+            self.consumed.lock().unwrap()[index] = true;
+            self.aborts
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn finish(&self) -> Result<(), String> {
+        let consumed = self.consumed.lock().unwrap();
+        let missing: Vec<_> = self
+            .interactions
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !consumed[*index])
+            .map(|(index, interaction)| match interaction {
+                ReplayInteraction::Suggest { lines, line, column, force, .. } => {
+                    format!("missing get_suggestions #{index}({lines:?}, {line}, {column}, force={force})")
+                }
+                ReplayInteraction::Apply { line, column, prefix, .. } => {
+                    format!("missing apply_completion #{index}({line}, {column}, {prefix:?})")
+                }
+                ReplayInteraction::Should { line, column, .. } => {
+                    format!("missing should_trigger #{index}({line}, {column})")
+                }
+            })
+            .collect();
+        let unexpected = self.unexpected.lock().unwrap().clone();
+        let aborts = self.aborts.load(std::sync::atomic::Ordering::Relaxed);
+        let abort_problem = (aborts != self.expected_aborts)
+            .then(|| format!("aborts {aborts} != {}", self.expected_aborts));
+        if missing.is_empty() && unexpected.is_empty() && abort_problem.is_none() {
+            Ok(())
+        } else {
+            Err(format!(
+                "missing={missing:?} unexpected={unexpected:?} abort={abort_problem:?}"
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct SuiteState {
+    pub commands: std::collections::VecDeque<SuiteCommand>,
+    pub snapshots: Vec<SuiteSnapshot>,
+    pub providers: Vec<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -386,6 +678,14 @@ pub struct Editor {
     kills: Vec<String>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
+    /// First visible layout row. Pi keeps this offset while the cursor stays in
+    /// view and only moves it when the cursor leaves the visible page.
+    scroll: usize,
+    border_color: Option<(String, String)>,
+    autocomplete_provider:
+        Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
+    #[cfg(test)]
+    suite: Option<SuiteState>,
 }
 
 impl Editor {
@@ -438,6 +738,11 @@ impl Editor {
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
+            scroll: 0,
+            border_color: None,
+            autocomplete_provider: None,
+            #[cfg(test)]
+            suite: None,
         })
     }
 
@@ -449,8 +754,61 @@ impl Editor {
         self.term.wait_for_terminal_colors()
     }
 
+    #[cfg(test)]
+    fn for_suite(term: Terminal) -> Self {
+        Self {
+            term,
+            commands: Default::default(),
+            markdown: None,
+            turn: None,
+            continued_input: None,
+            submitted_follow_up: false,
+            widget_host: None,
+            widget_revision: 0,
+            completion_pending: false,
+            header_changed: false,
+            last_display: Default::default(),
+            widget_data: json::JsonValue::Null,
+            footer: None,
+            widgets: Default::default(),
+            viewport: None,
+            viewport_pending: false,
+            scrollbar: crate::editor_viewport::Scrollbar::default(),
+            scrollbar_styles: Default::default(),
+            history: Default::default(),
+            padding_x: 0,
+            show_hardware_cursor: false,
+            copy_on_select: true,
+            wheel: crate::wheel_scroll::WheelScrollAccelerator::new(Default::default()),
+            kills: Vec::new(),
+            last_interrupt: None,
+            last_empty_escape: None,
+            scroll: 0,
+            border_color: None,
+            autocomplete_provider: None,
+            suite: Some(SuiteState::default()),
+        }
+    }
+
     pub fn set_padding_x(&mut self, padding_x: usize) {
         self.padding_x = padding_x;
+    }
+
+    /// Install the completion source used by the prompt. Passing a new
+    /// provider cancels the current request and replaces any custom trigger
+    /// characters, matching the component API.
+    pub fn set_autocomplete_provider(
+        &mut self,
+        provider: std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>,
+    ) {
+        self.autocomplete_provider = Some(provider.clone());
+        if let Some(state) = &mut self.continued_input {
+            state.menu.set_provider(provider.clone());
+        }
+        #[cfg(test)]
+        if let Some(suite) = &mut self.suite {
+            suite.providers.push(provider);
+        }
     }
 
     /// Attach (or detach) the live-turn hooks that let a running model turn
@@ -473,6 +831,7 @@ impl Editor {
             let combined = crate::turn_input::restored_editor_text(queued, &current);
             apply_changes(vec![EditorChange::Set(combined)],
                           &mut state.before, &mut state.after, &mut state.pastes, &mut state.undo);
+            self.scroll = 0;
             state.menu.dismiss();
             state.action = Action::Other;
         }
@@ -656,6 +1015,10 @@ impl Editor {
             widgets,
             self.padding_x,
             frame,
+            &mut self.scroll,
+            self.border_color
+                .as_ref()
+                .map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.term.output,
         )?;
         self.term.output.write_all(if self.show_hardware_cursor {
@@ -754,6 +1117,7 @@ impl Editor {
             &Pastes::default(),
         );
         let mut output = Vec::new();
+        let mut scroll = self.scroll;
         layout.draw_contents(
             &text,
             before.len(),
@@ -761,6 +1125,10 @@ impl Editor {
             self.term.height,
             &self.widgets,
             self.padding_x,
+            &mut scroll,
+            self.border_color
+                .as_ref()
+                .map(|(start, end)| (start.as_str(), end.as_str())),
             &mut output,
         )?;
         Ok(String::from_utf8(output)?
@@ -932,6 +1300,11 @@ impl Editor {
 
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         self.term.set_shortcuts(shortcuts);
+    }
+
+    /// Override the focused/unfocused border colors used by the editor frame.
+    pub fn set_border_color(&mut self, color: Option<(String, String)>) {
+        self.border_color = color;
     }
     pub fn print_hotkeys(&self) {
         self.term.print_hotkeys();
@@ -1126,9 +1499,19 @@ impl Editor {
             mut before, mut after, mut pastes, mut undo, mut action, mut preferred,
             mut jump_forward, history_draft: mut draft, history_index: mut index, mut menu,
         } = self.continued_input.take().unwrap_or_else(|| EditingState::new(self.history.len()));
+        #[cfg(test)]
+        if self.suite.is_some() {
+            menu.set_virtual_clock();
+        }
+        if let Some(provider) = self.autocomplete_provider.clone() {
+            menu.set_provider(provider);
+        }
         let mut frame = crate::editor_layout::Frame::default();
         let mut synced_editor_text: Option<String> = None;
         self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+        if changes.iter().any(|change| matches!(change, EditorChange::Set(_))) {
+            self.scroll = 0;
+        }
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
         self.refresh_widgets();
         let text = format!("{before}{after}");
@@ -1165,7 +1548,146 @@ impl Editor {
             self.term.editor_input = self.widgets.editor.as_ref().map(|_| Vec::new());
             // Windows console output uses buffered stdout.
             self.term.output.flush()?;
+            #[cfg(test)]
+            let suite_command = self
+                .suite
+                .as_mut()
+                .and_then(|suite| suite.commands.pop_front());
+            #[cfg(test)]
+            let mut suite_control = false;
+            #[cfg(test)]
+            let mut key = if let Some(command) = suite_command {
+                suite_control = !matches!(command, SuiteCommand::ReadKey(_));
+                match command {
+                    SuiteCommand::Set(text) => {
+                        let text = text
+                            .replace("\r\n", "\n")
+                            .replace('\r', "\n")
+                            .replace('\t', "    ");
+                        apply_changes(
+                            vec![EditorChange::Set(text)],
+                            &mut before,
+                            &mut after,
+                            &mut pastes,
+                            &mut undo,
+                        );
+                        index = self.history.len();
+                        preferred = None;
+                        jump_forward = None;
+                        action = Action::Other;
+                        self.scroll = 0;
+                        Key::Ignore
+                    }
+                    SuiteCommand::Padding(padding) => {
+                        self.padding_x = padding;
+                        Key::Ignore
+                    }
+                    SuiteCommand::Width(width) => {
+                        self.term.width = width;
+                        Key::Ignore
+                    }
+                    SuiteCommand::Height(height) => {
+                        self.term.height = height;
+                        Key::Ignore
+                    }
+                    SuiteCommand::BorderColor(color) => {
+                        self.set_border_color(color);
+                        Key::Ignore
+                    }
+                    SuiteCommand::Provider(provider) => {
+                        self.set_autocomplete_provider(provider);
+                        menu.set_provider(self.autocomplete_provider.clone().unwrap());
+                        Key::Ignore
+                    }
+                    SuiteCommand::Tick(milliseconds) => {
+                        menu.tick(milliseconds, &self.widget_data)?;
+                        if menu.should_apply() {
+                            undo.push((
+                                before.clone(),
+                                after.clone(),
+                                PasteUndo::Truncate(pastes.0.len()),
+                            ));
+                            menu.apply(&self.commands, &mut before, &mut after)?;
+                            menu.dismiss();
+                        }
+                        self.widgets.suggestions =
+                            menu.rows(&self.commands, self.term.width, self.term.height);
+                        Key::Ignore
+                    }
+                    SuiteCommand::History(text) => {
+                        self.add_history(&text);
+                        index = self.history.len();
+                        Key::Ignore
+                    }
+                    SuiteCommand::Reset {
+                        width,
+                        height,
+                        padding,
+                    } => {
+                        before.clear();
+                        after.clear();
+                        pastes = Pastes::default();
+                        undo.clear();
+                        index = 0;
+                        preferred = None;
+                        jump_forward = None;
+                        action = Action::Other;
+                        self.term.width = width;
+                        self.term.height = height;
+                        self.padding_x = padding;
+                        self.history.clear();
+                        self.kills.clear();
+                        self.scroll = 0;
+                        self.viewport = None;
+                        self.widgets = Default::default();
+                        self.widget_data = json::JsonValue::Null;
+                        self.completion_pending = false;
+                        self.autocomplete_provider = None;
+                        menu.clear_provider();
+                        Key::Ignore
+                    }
+                    SuiteCommand::Observe(kind) => {
+                        self.suite_snapshot(
+                            kind,
+                            menu.visible(),
+                            &format!("{before}{after}"),
+                            before.len(),
+                            &pastes,
+                        );
+                        Key::Ignore
+                    }
+                    SuiteCommand::InsertText(text) => {
+                        menu.dismiss();
+                        if !text.is_empty() {
+                            undo.push((
+                                before.clone(),
+                                after.clone(),
+                                PasteUndo::Truncate(pastes.0.len()),
+                            ));
+                            action = Action::Other;
+                            index = self.history.len();
+                            let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+                            before.push_str(&text);
+                        }
+                        Key::Ignore
+                    }
+                    SuiteCommand::ReadKey(bytes) => {
+                        self.term.replay_component_input(bytes);
+                        next_key(self)?
+                    }
+                }
+            } else {
+                next_key(self)?
+            };
+            #[cfg(not(test))]
             let mut key = next_key(self)?;
+            #[cfg(test)]
+            if key == Key::Ignore && suite_control {
+                // Suite bookkeeping is not an editing action. In particular an
+                // observation step must not break kill accumulation or an
+                // active yank chain.
+                continue;
+            }
             let raw = self.term.editor_input.take();
             if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
                 frame.clear(&mut self.term.output)?;
@@ -1193,6 +1715,7 @@ impl Editor {
                     if let Some(submit) = reply["submit"].as_str() {
                         self.add_history(submit);
                         self.finish_prompt(&frame, submit)?;
+                        self.scroll = 0;
                         return Ok(Some(submit.to_owned()));
                     }
                     if let Some(updated) = reply["text"].as_str()
@@ -1480,6 +2003,7 @@ impl Editor {
                         &mut pastes,
                         &mut undo,
                     );
+                    self.scroll = 0;
                     index = self.history.len();
                 }
                 Key::Interrupt => {
@@ -1497,6 +2021,7 @@ impl Editor {
                         &mut pastes,
                         &mut undo,
                     );
+                    self.scroll = 0;
                     index = self.history.len();
                 }
                 Key::Delete | Key::Edit(EditKey::DeleteForward) => {
@@ -1538,12 +2063,14 @@ impl Editor {
                         && self.widgets.editor.is_none()
                         && !self.widget_data["completionTriggers"].is_array()
                         && !before.trim_start().starts_with('/')
+                        && !menu.has_provider()
                     {
                         write!(self.term.output, "{c}")?;
                         continue;
                     }
                 }
                 Key::Paste => {
+                    menu.dismiss();
                     let mut paste = match captured_paste {
                         Some(text) => text,
                         None => self.term.paste()?,
@@ -1731,6 +2258,7 @@ impl Editor {
                         before.clear();
                         after.clone_from(&self.history[index]);
                         preferred = None;
+                        self.scroll = 0;
                     } else if !up && index < self.history.len() {
                         index += 1;
                         if let Some(saved) = self.history.get(index) {
@@ -1740,6 +2268,7 @@ impl Editor {
                             (before, after) = draft.clone();
                         }
                         preferred = None;
+                        self.scroll = 0;
                     } else if history {
                         continue;
                     } else if up {
@@ -1798,6 +2327,80 @@ impl Editor {
             }
             self.draw_draft(&text, before.len(), &pastes, &mut frame, None)?;
         }
+    }
+}
+
+#[cfg(test)]
+fn suite_rows(bytes: &[u8], count: usize) -> Vec<String> {
+    let output = String::from_utf8_lossy(bytes);
+    let output = output.strip_prefix('\r').unwrap_or(&output);
+    output
+        .split("\r\n")
+        .take(count + 2)
+        .enumerate()
+        .map(|(index, row)| {
+            // The bottom border is followed by cursor-repositioning escapes
+            // in the same segment; content rows keep their reverse-video SGR.
+            if index == count + 1 {
+                row.split("\x1b[").next().unwrap_or(row).to_owned()
+            } else {
+                row.to_owned()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+impl Editor {
+    fn suite_snapshot(
+        &mut self,
+        kind: &'static str,
+        autocomplete: bool,
+        text: &str,
+        cursor: usize,
+        pastes: &Pastes,
+    ) {
+        let rows = if kind == "render" {
+            let layout =
+                crate::editor_layout::Layout::new(text, cursor, self.layout_width(), pastes);
+            let mut output = Vec::new();
+            let mut frame = crate::editor_layout::Frame::default();
+            let count = layout
+                .row_count()
+                .min(self.term.height.saturating_sub(3).max(1));
+            let suggestions = self
+                .widgets
+                .suggestions
+                .len()
+                .min(self.term.height.saturating_sub(3));
+            layout
+                .draw(
+                    text,
+                    cursor,
+                    self.term.width,
+                    self.term.height,
+                    &self.widgets,
+                    self.padding_x,
+                    &mut frame,
+                    &mut self.scroll,
+                    self.border_color
+                        .as_ref()
+                        .map(|(start, end)| (start.as_str(), end.as_str())),
+                    &mut output,
+                )
+                .unwrap();
+            suite_rows(&output, count + suggestions)
+        } else {
+            Vec::new()
+        };
+        self.suite.as_mut().unwrap().snapshots.push(SuiteSnapshot {
+            kind,
+            text: text.to_owned(),
+            cursor,
+            expanded: pastes.expand(text),
+            rows,
+            autocomplete,
+        });
     }
 }
 
@@ -1991,4 +2594,238 @@ impl Drop for Editor {
             );
         }
     }
+}
+
+#[cfg(test)]
+fn suite_json_strings(values: Vec<String>) -> json::JsonValue {
+    json::JsonValue::Array(values.into_iter().map(json::JsonValue::from).collect())
+}
+
+#[cfg(test)]
+fn suite_case(case: &json::JsonValue) -> json::JsonValue {
+    use std::collections::VecDeque;
+    use std::fs::File;
+    use std::io::Read;
+
+    let width = case["width"].as_usize().unwrap_or(80);
+    let padding = case["padding"].as_usize().unwrap_or(0);
+    let directory = std::env::temp_dir().join(format!(
+        "pi-editor-suite-{}",
+        crate::session::uuid().unwrap()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let input_path = directory.join("keys");
+    let output_path = directory.join("screen");
+    let bytes = Vec::new();
+    let mut commands = VecDeque::new();
+    for command in case["commands"].members() {
+        match command["op"].as_str().unwrap_or("") {
+            "key" => {
+                let data = command["data"].as_str().unwrap_or("").as_bytes().to_vec();
+                commands.push_back(SuiteCommand::ReadKey(data));
+            }
+            "set" => commands.push_back(SuiteCommand::Set(
+                command["text"].as_str().unwrap_or("").to_owned(),
+            )),
+            "insert" => commands.push_back(SuiteCommand::InsertText(
+                command["text"].as_str().unwrap_or("").to_owned(),
+            )),
+            "padding" => commands.push_back(SuiteCommand::Padding(
+                command["value"].as_usize().unwrap_or(padding),
+            )),
+            "height" => commands.push_back(SuiteCommand::Height(
+                command["value"].as_usize().unwrap_or(24),
+            )),
+            "border_color" => commands.push_back(SuiteCommand::BorderColor(Some((
+                command["start"].as_str().unwrap_or("").to_owned(),
+                command["end"].as_str().unwrap_or("").to_owned(),
+            )))),
+            "provider" => commands.push_back(SuiteCommand::Provider(replay_provider(command))),
+            "tick" => commands.push_back(SuiteCommand::Tick(
+                command["milliseconds"].as_u64().unwrap_or(0),
+            )),
+            "autocomplete" => commands.push_back(SuiteCommand::Observe("autocomplete")),
+            "history" => commands.push_back(SuiteCommand::History(
+                command["text"].as_str().unwrap_or("").to_owned(),
+            )),
+            "reset" => commands.push_back(SuiteCommand::Reset {
+                width: command["width"].as_usize().unwrap_or(width),
+                height: command["height"].as_usize().unwrap_or(24),
+                padding: command["padding"].as_usize().unwrap_or(0),
+            }),
+            "render" => {
+                commands.push_back(SuiteCommand::Width(
+                    command["width"].as_usize().unwrap_or(width),
+                ));
+                commands.push_back(SuiteCommand::Height(
+                    command["height"].as_usize().unwrap_or(24),
+                ));
+                commands.push_back(SuiteCommand::Observe("render"));
+            }
+            "text" => commands.push_back(SuiteCommand::Observe("text")),
+            "cursor" => commands.push_back(SuiteCommand::Observe("cursor")),
+            "lines" => commands.push_back(SuiteCommand::Observe("lines")),
+            "expanded" => commands.push_back(SuiteCommand::Observe("expanded")),
+            other => panic!("unsupported suite command {other}"),
+        }
+    }
+    std::fs::write(&input_path, bytes).unwrap();
+    let input = File::open(&input_path).unwrap();
+    let output = File::create(&output_path).unwrap();
+    let mut editor = Editor::for_suite(Terminal::for_suite(input, output, width, 10));
+    editor.set_padding_x(padding);
+    for entry in case["history"].members() {
+        if let Some(text) = entry.as_str() {
+            editor.add_history(text);
+        }
+    }
+    editor.suite.as_mut().unwrap().commands = commands;
+
+    let mut submitted = Vec::new();
+    loop {
+        match editor
+            .read_with(
+                Vec::new(),
+                "",
+                false,
+                |_, _, _, _| Ok(Vec::new()),
+                |editor| editor.term.key(),
+            )
+            .unwrap()
+        {
+            Some(text) => submitted.push(text),
+            None => break,
+        }
+    }
+    if let Some(suite) = &editor.suite {
+        for provider in &suite.providers {
+            if let Err(problem) = provider.finish() {
+                panic!("autocomplete replay: {problem}");
+            }
+        }
+    }
+    let snapshots = editor
+        .suite
+        .take()
+        .unwrap()
+        .snapshots
+        .into_iter()
+        .map(|snapshot| {
+            let before = &snapshot.text[..snapshot.cursor];
+            let line = before.matches('\n').count();
+            let col = before
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .encode_utf16()
+                .count();
+            json::object! {
+                kind: snapshot.kind,
+                text: snapshot.text,
+                cursor: { line: line, col: col },
+                cursor_byte: snapshot.cursor,
+                expanded: snapshot.expanded,
+                rows: suite_json_strings(snapshot.rows),
+                autocomplete: snapshot.autocomplete,
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut screen = String::new();
+    File::open(&output_path)
+        .unwrap()
+        .read_to_string(&mut screen)
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&directory);
+    json::object! {
+        title: case["title"].as_str().unwrap_or("").to_owned(),
+        snapshots: json::JsonValue::Array(snapshots),
+        submitted: json::JsonValue::Array(submitted.into_iter().map(json::JsonValue::from).collect()),
+        screen: screen,
+    }
+}
+
+#[cfg(test)]
+fn suite_word_wrap(case: &json::JsonValue) -> (bool, String) {
+    let args = case["args"].members().collect::<Vec<_>>();
+    let line = args.first().and_then(|value| value.as_str()).unwrap_or("");
+    let width = args.get(1).and_then(|value| value.as_usize()).unwrap_or(0);
+    let expected = case["result"]
+        .members()
+        .filter_map(|chunk| chunk["text"].as_str())
+        .collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    let mut units: Vec<(usize, &str)> = Vec::new();
+    if let Some(segments) = args.get(2).filter(|value| value.is_array()) {
+        let mut byte = 0;
+        for segment in segments.members() {
+            let text = segment["segment"].as_str().unwrap_or("");
+            units.push((byte, text));
+            byte += text.len();
+        }
+    } else {
+        units.extend(line.grapheme_indices(true));
+    }
+    crate::display_rows::wrap_line(&mut rows, line, 0, width, &mut units.into_iter());
+    let chunks = rows
+        .iter()
+        .map(|row| line[row.clone()].to_owned())
+        .collect::<Vec<_>>();
+    let reconstructed = chunks.concat();
+    let mut problems = Vec::new();
+    if chunks != expected {
+        problems.push(format!("chunks {chunks:?} != {expected:?}"));
+    }
+    for chunk in &chunks {
+        let chunk_width = crate::width::visible_width(chunk);
+        if chunk_width > width {
+            problems.push(format!("chunk {chunk:?} width {chunk_width} > {width}"));
+        }
+    }
+    if reconstructed != line {
+        problems.push(format!("reconstructed {reconstructed:?} != {line:?}"));
+    }
+    (problems.is_empty(), problems.join("; "))
+}
+
+#[cfg(test)]
+#[test]
+fn editor_suite_adapter() {
+    // The parity driver supplies the exported cases. A normal `cargo test` run
+    // has no case file and should not fail this driver entry point.
+    let Ok(path) = std::env::var("PI_EDITOR_SUITE_CASES") else {
+        return;
+    };
+    let cases = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut results = Vec::new();
+    let mut failures = Vec::new();
+    for case in cases["cases"].members() {
+        let title = case["title"].as_str().unwrap_or("").to_owned();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| suite_case(case)));
+        match result {
+            Ok(value) => results.push(value),
+            Err(error) => {
+                let message = error
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| error.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+                    .unwrap_or_else(|| "panic".into());
+                failures.push(format!("{title}: {message}"));
+                results.push(json::object! { title: title, error: message });
+            }
+        }
+    }
+    for case in cases["wrap_cases"].members() {
+        let title = case["title"].as_str().unwrap_or("").to_owned();
+        let (ok, reason) = suite_word_wrap(case);
+        results.push(json::object! { title: title.clone(), ok: ok, error: reason.clone() });
+        if !ok {
+            failures.push(format!("{title}: {reason}"));
+        }
+    }
+    let output = cases["output"].as_str().unwrap_or("editor-suite-rust.json");
+    std::fs::write(output, json::stringify(json::JsonValue::Array(results))).unwrap();
+    for failure in &failures {
+        eprintln!("MISMATCH {failure}");
+    }
+    assert!(failures.is_empty(), "{} mismatches", failures.len());
 }

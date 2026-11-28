@@ -112,6 +112,15 @@ pub(crate) fn metrics(width: usize, padding_x: usize) -> (usize, usize, usize) {
     (padding, content, layout)
 }
 
+fn paint(color: Option<(&str, &str)>, text: &str) -> String {
+    match color {
+        Some((prefix, suffix)) if !prefix.is_empty() || !suffix.is_empty() => {
+            format!("{prefix}{text}{suffix}")
+        }
+        _ => text.to_owned(),
+    }
+}
+
 fn scroll_border(direction: char, hidden: usize, width: usize) -> String {
     let label = format!(" {direction} {hidden} more ");
     let label_width = crate::width::visible_width(&label);
@@ -289,6 +298,7 @@ impl Layout {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         text: &str,
@@ -298,11 +308,22 @@ impl Layout {
         widgets: &Widgets,
         padding_x: usize,
         frame: &mut Frame,
+        scroll: &mut usize,
+        border_color: Option<(&str, &str)>,
         out: &mut impl Write,
     ) -> io::Result<()> {
         frame.clear(out)?;
-        let (next, col) =
-            self.draw_contents(text, cursor, width, height, widgets, padding_x, out)?;
+        let (next, col) = self.draw_contents(
+            text,
+            cursor,
+            width,
+            height,
+            widgets,
+            padding_x,
+            scroll,
+            border_color,
+            out,
+        )?;
         *frame = next;
         let up = frame.rows.saturating_sub(frame.cursor_row + 1);
         if up > 0 {
@@ -325,6 +346,8 @@ impl Layout {
         height: usize,
         widgets: &Widgets,
         padding_x: usize,
+        scroll: &mut usize,
+        border_color: Option<(&str, &str)>,
         out: &mut impl Write,
     ) -> io::Result<(Frame, Option<usize>)> {
         let (above, below) = widgets.visible(height);
@@ -365,10 +388,15 @@ impl Layout {
             .saturating_sub(3 + above.len() + below.len() + suggestions.len())
             .max(1)
             .min(self.rows.len());
-        let first = self
-            .cursor_row
-            .saturating_sub(count - 1)
-            .min(self.rows.len() - count);
+        // Keep the existing scroll offset while the cursor stays in view, then
+        // move it just enough to bring the cursor back to the nearest edge.
+        *scroll = (*scroll).min(self.rows.len() - count);
+        if self.cursor_row < *scroll {
+            *scroll = self.cursor_row;
+        } else if self.cursor_row >= *scroll + count {
+            *scroll = self.cursor_row + 1 - count;
+        }
+        let first = *scroll;
         let local = self.cursor_row - first;
         let (padding, content_width, _) = metrics(width, padding_x);
         for line in above {
@@ -379,6 +407,7 @@ impl Layout {
         } else {
             "─".repeat(width)
         };
+        let top = paint(border_color, &top);
         write!(out, "{top}\r\n")?;
         for (i, row) in self.rows[first..first + count].iter().enumerate() {
             if i > 0 {
@@ -428,6 +457,7 @@ impl Layout {
         } else {
             "─".repeat(width)
         };
+        let bottom = paint(border_color, &bottom);
         write!(out, "\r\n{bottom}")?;
         for line in suggestions {
             let text = line.graphemes(true).collect::<String>();

@@ -1,10 +1,10 @@
 // Public DefaultPackageManager API for extensions. Ported from Pi 1.0.0 and
 // backed by the same on-disk layout and npm/Git commands as the CLI.
 import {spawn, spawnSync} from "node:child_process";
-import {chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync} from "node:fs";
+import {chmodSync, existsSync, globSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {homedir} from "node:os";
-import {basename, dirname, isAbsolute, join, relative, resolve, sep} from "node:path";
+import {basename, dirname, isAbsolute, join, posix, relative, resolve, sep} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const CONFIG_DIR_NAME = ".pi";
@@ -324,61 +324,12 @@ function isOverridePattern(value) {
     return value.startsWith("!") || value.startsWith("+") || value.startsWith("-");
 }
 
-function globToRegExp(pattern) {
-    let source = "^";
-    const normalized = pattern.replaceAll("\\", "/");
-    for (let index = 0; index < normalized.length; index += 1) {
-        const character = normalized[index];
-        if (character === "*") {
-            if (normalized[index + 1] === "*") {
-                source += ".*";
-                index += 1;
-            } else source += "[^/]*";
-        } else if (character === "?") source += "[^/]";
-        else if (character === "[") {
-            const end = normalized.indexOf("]", index + 1);
-            if (end === -1) source += "\\[";
-            else {
-                let cls = normalized.slice(index + 1, end);
-                if (cls.startsWith("!")) cls = "^" + cls.slice(1);
-                source += `[${cls}]`;
-                index = end;
-            }
-        } else source += character.replace(/[|\\{}()[\]^$+.]/g, "\\$&");
-    }
-    return new RegExp(`${source}$`);
-}
-
 function expandGlob(pattern, root) {
-    const normalized = pattern.replaceAll("\\", "/");
-    const wantsDirectory = normalized.endsWith("/");
-    const matcher = globToRegExp(wantsDirectory ? normalized.slice(0, -1) : normalized);
-    const results = [];
-    const walk = (dir, prefix) => {
-        let entries;
-        try {
-            entries = readdirSync(dir, {withFileTypes: true});
-        } catch {
-            return;
-        }
-        for (const entry of entries) {
-            if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-            const path = join(dir, entry.name);
-            const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
-            let stats;
-            try {
-                stats = entry.isSymbolicLink() ? statSync(path) : entry;
-            } catch {
-                continue;
-            }
-            if (stats.isDirectory()) {
-                if ((wantsDirectory || !normalized.includes("**")) && matcher.test(relPath)) results.push(path);
-                walk(path, relPath);
-            } else if (!wantsDirectory && matcher.test(relPath)) results.push(path);
-        }
-    };
-    walk(root, "");
-    return results.sort();
+    return globSync(pattern, {cwd: root})
+        .map(match => resolve(root, match))
+        .filter(path => relative(root, path).split(sep)
+            .every(segment => segment === ".." || !segment.startsWith(".")))
+        .sort();
 }
 
 function parseIgnoreRule(line, base) {
@@ -700,10 +651,10 @@ function matchesPattern(filePath, pattern, baseDir) {
     const parentName = isSkillFile ? basename(parentDir) : undefined;
     const parentDirPosix = isSkillFile ? toPosixPath(parentDir) : undefined;
     const normalizedPattern = toPosixPath(pattern);
-    const matcher = globToRegExp(normalizedPattern);
-    if (matcher.test(rel) || matcher.test(name) || matcher.test(filePathPosix)) return true;
+    const matches = candidate => posix.matchesGlob(candidate, normalizedPattern);
+    if (matches(rel) || matches(name) || matches(filePathPosix)) return true;
     if (!isSkillFile) return false;
-    return matcher.test(parentRel) || matcher.test(parentName) || matcher.test(parentDirPosix);
+    return matches(parentRel) || matches(parentName) || matches(parentDirPosix);
 }
 
 function normalizeExactPattern(pattern) {

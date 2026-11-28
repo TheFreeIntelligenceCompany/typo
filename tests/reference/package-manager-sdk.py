@@ -413,6 +413,19 @@ export default function (pi) {
     }
 
     {
+      const pkg = path.join(root, "sdk-manifest-globs");
+      const files = ["core/leaf.md", "core/omit.md", "extra/sub/deep.md",
+        "extra/sub/skip.md", "other/unmatched.md", "core/.hidden/secret.md"];
+      for (const name of files) writeResource(path.join(pkg, "prompts", name), name);
+      writeResource(path.join(pkg, "package.json"), JSON.stringify({
+        name: "sdk-manifest-globs",
+        pi: {prompts: ["prompts/{core,extra}/**/*.md", "!**/@(omit|skip).md"]},
+      }));
+      const resolved = await manager(makeSettings()).resolveExtensionSources([pkg]);
+      record("sdkManifestGlobs", resolved.prompts.map(entry => relativePath(entry.path, pkg)).sort());
+    }
+
+    {
       const pkg = path.join(root, "sdk-manifest-force");
       writeResource(path.join(pkg, "extensions", "one.ts"), "export default function() {}\n");
       writeResource(path.join(pkg, "extensions", "two.ts"), "export default function() {}\n");
@@ -643,6 +656,9 @@ def validate(records):
     checks["closure waits for stream close"] = closure.get("updates") == [
         {"source": "npm:closure", "displayName": "closure", "type": "npm", "scope": "project"}]
     checks["closure grandchild completed"] = closure.get("grandchild") is True
+    checks["manifest braces, zero-depth globstar, extglob exclusion and dot paths"] = (
+        records.get("sdkManifestGlobs") == ["prompts/core/leaf.md", "prompts/extra/sub/deep.md"]
+    )
     def rows(key, resource_type):
         return (records.get(key) or {}).get(resource_type) or []
 

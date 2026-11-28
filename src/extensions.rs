@@ -3015,6 +3015,16 @@ impl Extensions {
         self.patch_runtime(|| object! {mcpToolInfo:mcp.tool_info()})
     }
 
+    /// A publisher for servers that finish connecting while the agent is
+    /// blocked in an extension hook. The full catalog is sent first, so these
+    /// patches only add entries that the host has not seen yet.
+    pub(crate) fn mcp_catalog_publisher(&self) -> Option<crate::mcp::CatalogPublisher> {
+        let host = std::sync::Arc::clone(self.host.as_ref()?);
+        Some(std::sync::Arc::new(move |info| {
+            let _ = host.send(&object! {op:"mcp_catalog_patch",mcpToolInfo:info});
+        }))
+    }
+
     pub fn update_tools(&self, definitions: &Value) -> Result<(), Error> {
         self.patch_runtime(|| object! {activeTools:Self::active_tool_names(definitions)})
     }

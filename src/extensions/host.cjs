@@ -4012,6 +4012,25 @@ async function handle(request) {
     }
     if (request.op === "tools_expanded") {updateToolsExpanded(request.expanded);return;}
     if (request.op === "runtime_state") { runtimeState = Object.assign(runtimeState ?? {}, request.fields); return; }
+    if (request.op === "mcp_catalog_patch") {
+        // Only add a server the full catalog has not seen yet. If it has, the
+        // registry's catalog is authoritative (it may already include a newer
+        // list_changed update), so an in-flight handshake patch must not
+        // overwrite it.
+        runtimeState = runtimeState ?? {};
+        runtimeState.mcpToolInfo = runtimeState.mcpToolInfo ?? {};
+        const known = new Set(Object.values(runtimeState.mcpToolInfo)
+            .map((info) => info?.namespace?.name).filter(Boolean));
+        const knownNames = new Set(Object.keys(runtimeState.mcpToolInfo));
+        for (const [name, info] of Object.entries(request.mcpToolInfo)) {
+            const namespace = info?.namespace?.name;
+            // A server namespace and an exact resource-helper name are both
+            // authoritative once the full catalog has installed them.
+            if (knownNames.has(name) || (namespace && known.has(namespace))) continue;
+            runtimeState.mcpToolInfo[name] = info;
+        }
+        return;
+    }
     if (request.op === "release_context") { requestContexts.delete(request.contextId); return; }
     if (request.op === "assistant_partial") {
         const context = requestContexts.get(request.contextId);

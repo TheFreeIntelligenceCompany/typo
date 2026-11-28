@@ -15,6 +15,7 @@ mod registry;
 mod resources;
 mod result;
 pub(crate) mod search;
+pub(crate) use registry::CatalogPublisher;
 pub use registry::Registry;
 mod stdio;
 use crate::{Error, resources as config_resources};

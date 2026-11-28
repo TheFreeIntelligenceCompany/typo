@@ -105,7 +105,8 @@ def scenario(name, exposure="direct", *, requests=((),), timeout=10, args=(), ex
              description=None, instructions=None, resources=False, init_delay=None,
              server_name="docs", settings=None, prompts=("hello",), phase_steps=(),
              configured=True, env_extra=None, turn_delay=None, init_gate=False,
-             release_after_request=None, wait_ready=False):
+             release_after_request=None, wait_ready=False, wait_tool=None,
+             wait_timeout=15000, release_file=False, idle=False):
     cfg = {"command": sys.executable, "args": [str(FIXTURE)]}
     env = {"FIXTURE_MODE": exposure}
     if resources:
@@ -128,7 +129,9 @@ def scenario(name, exposure="direct", *, requests=((),), timeout=10, args=(), ex
             "prompts": list(prompts), "phase_steps": list(phase_steps),
             "configured": configured, "env_extra": env_extra or {},
             "turn_delay": turn_delay, "init_gate": init_gate,
-            "release_after_request": release_after_request, "wait_ready": wait_ready}
+            "release_after_request": release_after_request, "wait_ready": wait_ready,
+            "wait_tool": wait_tool, "wait_timeout": wait_timeout,
+            "release_file": release_file, "idle": idle}
 
 
 def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
@@ -209,6 +212,13 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
             init_gate.write_text("hold")
         if spec["wait_ready"]:
             env["MCP_WAIT_READY"] = str(ready)
+        if spec["release_file"]:
+            # The observe extension writes "release" into the same gate the
+            # fixture reads, at the start of the first agent_end hook.
+            env["MCP_RELEASE_FILE"] = str(init_gate)
+        if spec["wait_tool"]:
+            env["MCP_WAIT_TIMEOUT"] = str(spec["wait_timeout"])
+            env["MCP_IDLE_WAIT_TOOL" if spec["idle"] else "MCP_WAIT_TOOL"] = spec["wait_tool"]
         env["MCP_FIXTURE_URL"] = f"http://127.0.0.1:{server.server_port}/unavailable"
         env.update(spec["env_extra"])
         session = root / "session.jsonl"
@@ -250,6 +260,13 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
                             if event.get("id") == "ready" and event.get("success"):
                                 submit_prompt()
                             elif event["type"] == "agent_end":
+                                if spec["idle"]:
+                                    deadline = time.monotonic() + spec["timeout"]
+                                    while time.monotonic() < deadline:
+                                        seen = observe.read_text() if observe.exists() else ""
+                                        if '"label":"idle_wait"' in seen:
+                                            break
+                                        time.sleep(0.02)
                                 process.stdin.close()
             reader = threading.Thread(target=collect_stdout)
             reader.start()
@@ -591,7 +608,7 @@ export default pi => pi.registerTool({
 """)
     nested = scenario("auto-false-callable", "codemode", extra={"autoEnableCodemode": False},
                       extensions=(OBSERVE, probe), settings={"defaultTools": ["probe"]},
-                      prompts=("wait", "call"), wait_ready=True,
+                      prompts=("wait", "call"), wait_ready=True, turn_delay=250,
                       requests=((), (("p", "probe", {}),), ()))
     for o in pair("auto_false_callable", nested):
         result = next(r for r in o["results"] if r["id"] == "p")

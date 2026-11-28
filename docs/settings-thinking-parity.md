@@ -26,7 +26,7 @@ provider or credential is used.
 | Description | `Override the default thinking level for specific models. Shift+Tab cycles in-session.` |
 | Summary | `none` when the effective map is absent or empty; otherwise `N configured` |
 
-The summary is read from the effective (global + project) settings. Writes
+The description displays the configured thinking-cycle shortcut. The comparison remaps it to F4. The summary uses the session’s merged global and project settings. Writes
 always target the global user `settings.json`, matching Pi's
 `setModelThinkingLevel` and `removeModelThinkingLevel`.
 

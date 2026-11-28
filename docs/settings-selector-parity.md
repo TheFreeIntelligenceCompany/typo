@@ -84,11 +84,7 @@ These Pi controls still require implementation and verification.
 
 ## Per-model thinking submenu
 
-Enter on **Default thinking level per model** opens Pi's two-step stepped
-submenu: a searchable model list, then the model's supported thinking levels
-plus a clear row. The model key is the exact `provider/modelId` reference. The
-submenu and its request-level effects are covered by
-[settings-thinking-parity.md](settings-thinking-parity.md).
+Select **Default thinking level per model** to choose a model, then choose one of its supported levels or clear its override. Pi saves the override under the exact `provider/modelId` key. The paired tests check the resulting provider requests. [Per-model thinking comparison](settings-thinking-parity.md).
 
 ## Theme navigation
 

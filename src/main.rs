@@ -78,6 +78,8 @@ mod startup_session;
 mod turn_input;
 #[cfg(test)]
 mod upstream_test_adapter;
+mod system_theme;
+mod terminal_palette;
 mod xai_oauth;
 #[cfg(not(any(unix, windows)))]
 mod session_picker {

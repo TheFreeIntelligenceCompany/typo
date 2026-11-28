@@ -301,7 +301,11 @@ class Pty:
         self.master,self.slave=pty.openpty()
         self.size(width,height)
         self.proc=subprocess.Popen([exe,*args],cwd=cwd,env=env,stdin=self.slave,stdout=self.slave,stderr=self.slave,close_fds=True)
+        # Keep a slave handle when replies must be delivered in separate reads:
+        # FIONREAD on the slave reports bytes the child has not read yet.
+        self.slave_reader=os.dup(self.slave) if getattr(self,'separate_replies',False) else None
         os.close(self.slave)
+        self.slave=self.slave_reader
         self.width=width; self.height=height
         self.screen=Screen(width,height)
         self.raw=bytearray()
@@ -312,36 +316,73 @@ class Pty:
             self.width=width; self.height=height; self.screen.resize(width,height)
 
     def respond(self,data):
-        out=b''
-        if b'\x1b[c' in data:
-            out+=b'\x1b[?1;2c'
+        # Queries can be split across PTY reads. Keep only a trailing prefix of
+        # a known query so a split sequence is answered once it is complete.
+        patterns=[b'\x1b]10;?',b'\x1b]11;?',*[f'\x1b]4;{n};?'.encode() for n in range(16)],b'\x1b[c',b'\x1b[16t',b'\x1b[?u']
+        data=getattr(self,'query_tail',b'')+data
+        self.query_tail=b''
+        for length in range(min(len(data),max(map(len,patterns))-1),0,-1):
+            suffix=data[-length:]
+            if any(pattern.startswith(suffix) and len(suffix)<len(pattern) for pattern in patterns):
+                self.query_tail=suffix
+                break
+        out=[]
         if b'\x1b[16t' in data:
-            out+=b'\x1b[6;20;10t'
-        if b'\x1b]10;?' in data:
-            out+=b'\x1b]10;rgb:ffff/ffff/ffff\x07'
-        if b'\x1b]11;?' in data:
-            out+=b'\x1b]11;rgb:0000/0000/0000\x07'
-        for m in re.finditer(rb'\x1b\]4;(\d+);\?',data):
-            n=int(m.group(1)); c=(0,0,0) if n==0 else (255,255,255)
-            out+=f'\x1b]4;{n};rgb:{c[0]:02x}{c[0]:02x}/{c[1]:02x}{c[1]:02x}/{c[2]:02x}{c[2]:02x}\x07'.encode()
+            out.append(b'\x1b[6;20;10t')
+        color_query = any(pattern in data for pattern in (b'\x1b]10;?', b'\x1b]11;?', b'\x1b]4;'))
+        if not getattr(self,'withhold_osc',False):
+            if b'\x1b]10;?' in data:
+                out.append(b'\x1b]10;rgb:ffff/ffff/ffff\x07')
+            if b'\x1b]11;?' in data:
+                out.append(b'\x1b]11;rgb:0000/0000/0000\x07')
+            for m in re.finditer(rb'\x1b\]4;(\d+);\?',data):
+                n=int(m.group(1)); c=(0,0,0) if n==0 else (255,255,255)
+                out.append(f'\x1b]4;{n};rgb:{c[0]:02x}{c[0]:02x}/{c[1]:02x}{c[1]:02x}/{c[2]:02x}{c[2]:02x}\x07'.encode())
         if b'\x1b[?u' in data:
-            out+=b'\x1b[?0u'
-        if out:
-            try: os.write(self.master,out)
-            except OSError: pass
+            out.append(b'\x1b[?0u')
+        # Answer DA1 last: it terminates the terminal-color query, so a DA1
+        # written before the OSC replies makes Pi complete the query empty.
+        # Pi also sends a DA1 for keyboard detection just before the color
+        # query; a slow reply can be consumed by the color query. Terminals
+        # that opt into delay_initial_da1 ignore that first DA1; the color
+        # query has its own trailing DA1.
+        if b'\x1b[c' in data and (color_query or not getattr(self,'delay_initial_da1',False)):
+            out.append(b'\x1b[?1;2c')
+        # Pi parses one terminal reply per input chunk (its patterns are
+        # anchored), so writing all replies in one chunk loses them. When
+        # requested, write each reply and wait for the child to consume it.
+        if self.slave is None:
+            if out:
+                try: os.write(self.master,b''.join(out))
+                except OSError: pass
+        else:
+            for index, reply in enumerate(out):
+                try: os.write(self.master,reply)
+                except OSError: break
+                if index + 1 < len(out):
+                    pending=struct.pack('i',1)
+                    deadline=time.monotonic()+0.08
+                    while time.monotonic()<deadline:
+                        fcntl.ioctl(self.slave,termios.FIONREAD,pending)
+                        if struct.unpack('i',pending)[0]==0: break
+                        time.sleep(0.0005)
     def read_some(self,timeout=0.1):
         if select.select([self.master],[],[],timeout)[0]:
             try: data=os.read(self.master,65536)
             except OSError: return False
             if not data: return False
-            self.raw.extend(data); self.chunks.append((time.time(),data)); self.screen.feed(data)
+            self.raw.extend(data); self.chunks.append((time.time(),data))
+            # Answer queries before spending time parsing the output into the
+            # screen model; the color query's 100 ms timeout starts as soon as
+            # Pi writes it.
             self.respond(data)
+            self.screen.feed(data)
             return True
         return False
     def settle(self,quiet=0.35,timeout=15):
         start=time.time(); last=None
         while time.time()-start<timeout:
-            if self.read_some(0.05):
+            if self.read_some(0.01):
                 last=time.time()
             elif last is not None and time.time()-last>=quiet:
                 return True
@@ -356,6 +397,10 @@ class Pty:
         except OSError: pass
         return self.settle()
     def close(self):
+        if getattr(self,'slave',None) is not None:
+            try: os.close(self.slave)
+            except Exception: pass
+            self.slave=None
         try: self.proc.terminate(); self.proc.wait(timeout=2)
         except Exception:
             try: self.proc.kill(); self.proc.wait()

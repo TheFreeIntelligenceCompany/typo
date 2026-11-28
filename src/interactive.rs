@@ -1285,6 +1285,8 @@ pub fn run(
     } else {
         crate::terminal::Mode::InlineEditor
     })?;
+    editor.query_terminal_colors()?;
+    editor.wait_for_terminal_colors()?;
     let theme_markdown = markdown::Markdown::for_agent(&agent);
     editor.set_scrollbar(
         agent.settings.fullscreen_scrollbar,
@@ -1553,6 +1555,21 @@ pub fn run(
                             }
                             crate::terminal::EditorEvent::RefreshHeader => {
                                 if let Err(e) = editor.update_header(viewport_messages(&agent, fullscreen)) {
+                                    eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::TerminalColors => {
+                                let markdown = markdown::Markdown::for_agent(&agent);
+                                editor.set_scrollbar(
+                                    agent.settings.fullscreen_scrollbar,
+                                    markdown.scrollbar_styles(),
+                                );
+                                editor.markdown = Some(markdown);
+                                editor.set_footer(crate::footer::Footer::from_agent(&agent));
+                                if fullscreen
+                                    && let Err(e) =
+                                        editor.redraw_transcript(viewport_messages(&agent))
+                                {
                                     eprintln!("{}", printable(&e.to_string()));
                                 }
                             }

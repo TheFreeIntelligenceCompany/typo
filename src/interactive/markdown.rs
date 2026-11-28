@@ -80,24 +80,36 @@ impl Markdown {
     fn palette(css: &str) -> Self {
         let mut colors = HashMap::new();
         for line in css.lines() {
-            let Some((key, hex)) = line.strip_prefix("--").and_then(|l| l.split_once(": #")) else {
+            let Some((key, value)) = line
+                .strip_prefix("--")
+                .and_then(|line| line.split_once(':'))
+            else {
                 continue;
             };
-            let hex = hex.trim_end_matches(';');
-            if hex.len() == 6
+            let value = value.trim().trim_end_matches(';').trim();
+            let sequence = if value.is_empty() {
+                if crate::system_theme::is_background_token(key) {
+                    "\x1b[49m".to_owned()
+                } else {
+                    "\x1b[39m".to_owned()
+                }
+            } else if let Some(hex) = value.strip_prefix('#')
+                && hex.len() == 6
                 && let Ok(rgb) = u32::from_str_radix(hex, 16)
             {
-                let sequence = format!(
+                format!(
                     "\x1b[38;2;{};{};{}m",
                     rgb >> 16,
                     (rgb >> 8) & 255,
                     rgb & 255
-                );
-                if let Some(key) = key.strip_prefix("md") {
-                    colors.insert(key.to_owned(), sequence.clone());
-                }
-                colors.insert(key.to_owned(), sequence);
+                )
+            } else {
+                continue;
+            };
+            if let Some(key) = key.strip_prefix("md") {
+                colors.insert(key.to_owned(), sequence.clone());
             }
+            colors.insert(key.to_owned(), sequence);
         }
         Self {
             output_pad: 1,
@@ -117,7 +129,7 @@ impl Markdown {
         let selected = agent.settings.theme_preview.clone().or_else(|| agent.extension_commands().active_theme());
         let setting = selected.as_deref().or(agent.settings.theme.as_deref());
         let colorfgbg = env::var("COLORFGBG").ok();
-        let palette = crate::export::theme_vars(
+        let palette = crate::export::terminal_theme_vars(
             setting,
             colorfgbg.as_deref(),
             &agent.settings.theme_files,
@@ -130,7 +142,10 @@ impl Markdown {
         }
         theme.output_pad = agent.settings.output_pad;
         theme.transformer = agent.extension_commands().markdown_transformer();
-        theme.faint_dim = matches!(crate::export::resolve_theme(setting, colorfgbg.as_deref()).0, None | Some("system"));
+        theme.faint_dim = matches!(
+            crate::export::resolve_theme(setting, colorfgbg.as_deref()).0,
+            None | Some("system")
+        ) && !crate::terminal_palette::has_background();
         theme
     }
     pub(crate) fn scrollbar_styles(&self) -> crate::editor_viewport::ScrollbarStyles {
@@ -1181,6 +1196,13 @@ mod tests {
             narrow.lines().collect::<Vec<_>>(),
             ["| Word", "| N |", "| --- |", "--- |", "| a", "long", "row |", "界 |"]
         );
+    }
+
+    #[test]
+    fn empty_palette_slots_use_the_matching_terminal_default() {
+        let theme = Markdown::palette("--selectedBg: ;\n--text: ;");
+        assert_eq!(theme.colors.get("selectedBg").map(String::as_str), Some("\x1b[49m"));
+        assert_eq!(theme.colors.get("text").map(String::as_str), Some("\x1b[39m"));
     }
 
     #[test]

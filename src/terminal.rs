@@ -319,6 +319,7 @@ pub(crate) struct BashInput {
 enum NextInput {
     Raw(InputEvent),
     Handled(InputEvent),
+    Colors,
     Resize,
     Idle,
     Eof,
@@ -678,6 +679,61 @@ impl Terminal {
             }
         }
     }
+    /// Ask the terminal for its default foreground/background and ANSI palette.
+    /// The reply is consumed by the input reader, never by the editor.
+    pub(crate) fn query_terminal_colors(&mut self) -> Result<(), Error> {
+        crate::terminal_palette::start_query();
+        self.output.write_all(crate::terminal_palette::query_bytes().as_bytes())?;
+        self.output.flush()?;
+        Ok(())
+    }
+
+    /// Wait for the color query to complete or time out. Keys typed in the
+    /// meantime are kept for the editor rather than consumed by this wait.
+    pub(crate) fn wait_for_terminal_colors(&mut self) -> Result<(), Error> {
+        let Some(deadline) = crate::terminal_palette::query_deadline() else {
+            return Ok(());
+        };
+        let mut held = Vec::new();
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                crate::terminal_palette::timeout_query(now);
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            match self.next_input_unit(Some(remaining))? {
+                NextInput::Colors => {
+                    if !crate::terminal_palette::is_pending() {
+                        break;
+                    }
+                }
+                NextInput::Idle => {
+                    crate::terminal_palette::timeout_query(Instant::now());
+                    break;
+                }
+                NextInput::Eof => {
+                    crate::terminal_palette::timeout_query(Instant::now());
+                    break;
+                }
+                NextInput::Resize => {}
+                NextInput::Raw(event) => held.push((false, event)),
+                NextInput::Handled(event) => held.push((true, event)),
+            }
+        }
+        if !crate::terminal_palette::is_pending() {
+            crate::terminal_palette::timeout_query(Instant::now());
+        }
+        let mut input = self.input.lock().unwrap();
+        for (handled, event) in held.into_iter().rev() {
+            if handled {
+                input.handled.push_front(event);
+            } else {
+                input.decoded.push_front(event);
+            }
+        }
+        Ok(())
+    }
     fn read_input(&mut self, deadline: Option<Instant>) -> Result<Option<Key>, Error> {
         self.menu_action = None;
         loop {
@@ -686,6 +742,9 @@ impl Terminal {
                 NextInput::Resize => return Ok(Some(Key::Resize)),
                 NextInput::Idle => return Ok(None),
                 NextInput::Eof => return Ok(Some(Key::Eof)),
+                NextInput::Colors => {
+                    return Ok(Some(Key::Edit(EditKey::App(EditorEvent::TerminalColors))));
+                }
                 NextInput::Handled(event) => event,
                 NextInput::Raw(event) => {
                     let host = INPUT_HOST
@@ -863,6 +922,12 @@ impl Terminal {
                 }
                 let mut input = self.input.lock().unwrap();
                 if let Some(event) = input.next(now) {
+                    if let NextInput::Raw(InputEvent::Data(data))
+                    | NextInput::Handled(InputEvent::Data(data)) = &event
+                        && crate::terminal_palette::consume(data)
+                    {
+                        return Ok(NextInput::Colors);
+                    }
                     return Ok(event);
                 }
                 (input.deadline(), focus.map(|generation| *generation))
@@ -1410,6 +1475,7 @@ pub enum EditorEvent {
     Dequeue,
     /// Escape while a turn is streaming: abort it, restoring the queue.
     AbortTurn,
+    TerminalColors,
 }
 
 #[derive(Clone, Copy, PartialEq)]

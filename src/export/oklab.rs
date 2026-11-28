@@ -139,6 +139,100 @@ impl Hue {
     }
 }
 
+fn srgb_to_linear(value: f64) -> f64 {
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f64) -> f64 {
+    if value > 0.0031308 {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    } else {
+        12.92 * value
+    }
+}
+
+fn encode(linear: Triple) -> [u8; 3] {
+    linear.map(|value| (linear_to_srgb(value).clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+pub(crate) fn oklab_lightness(rgb: [u8; 3]) -> f64 {
+    let [r, g, b] = rgb.map(|channel| srgb_to_linear(f64::from(channel) / 255.0));
+    let l = (0.4122214694707629 * r + 0.5363325372617349 * g + 0.0514459932675022 * b)
+        .cbrt();
+    let m = (0.2119034958178251 * r + 0.6806995506452344 * g + 0.1073969535369405 * b)
+        .cbrt();
+    let s = (0.0883024591900564 * r + 0.2817188391361215 * g + 0.6299787016738222 * b)
+        .cbrt();
+    0.210454268309314 * l + 0.793617774702305 * m - 0.0040720430116193 * s
+}
+
+pub(crate) fn oklab_to_okhsl_lightness(value: f64) -> f64 {
+    const K1: f64 = 0.206;
+    const K2: f64 = 0.03;
+    const K3: f64 = (1.0 + K1) / (1.0 + K2);
+    let base = K3 * value - K1;
+    0.5 * (base + (base * base + 4.0 * K2 * K3 * value).sqrt())
+}
+
+fn rgb_to_oklab(rgb: [u8; 3]) -> Triple {
+    let [r, g, b] = rgb.map(|channel| srgb_to_linear(f64::from(channel) / 255.0));
+    let l = (0.4122214694707629 * r + 0.5363325372617349 * g + 0.0514459932675022 * b)
+        .cbrt();
+    let m = (0.2119034958178251 * r + 0.6806995506452344 * g + 0.1073969535369405 * b)
+        .cbrt();
+    let s = (0.0883024591900564 * r + 0.2817188391361215 * g + 0.6299787016738222 * b)
+        .cbrt();
+    [
+        0.210454268309314 * l + 0.793617774702305 * m - 0.0040720430116193 * s,
+        1.9779985324311684 * l - 2.42859224204858 * m + 0.450593709617411 * s,
+        0.0259040424655478 * l + 0.7827717124575296 * m - 0.8086757549230774 * s,
+    ]
+}
+
+/// OKHSL hue, saturation and lightness for an sRGB color.
+pub(crate) fn rgb_to_okhsl(rgb: [u8; 3]) -> (f64, f64, f64) {
+    let [l, a, b] = rgb_to_oklab(rgb);
+    let chroma = a.hypot(b);
+    let lightness = oklab_to_okhsl_lightness(l);
+    if chroma < 1e-9 || !(0.0..1.0).contains(&lightness) || lightness == 0.0 || lightness == 1.0 {
+        return (0.0, 0.0, lightness);
+    }
+    let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+    let [c0, c_mid, c_max] = Hue::new(hue).chroma_stops(l);
+    let saturation = if chroma < c_mid {
+        let k1 = 0.8 * c0;
+        0.8 * (chroma / (k1 + (1.0 - k1 / c_mid) * chroma))
+    } else {
+        let k1 = 0.2 * c_mid * c_mid * 1.25 * 1.25 / c0;
+        let offset = chroma - c_mid;
+        0.8 + 0.2 * (offset / (k1 + (1.0 - k1 / (c_max - c_mid)) * offset))
+    };
+    (hue, saturation.clamp(0.0, 1.0), lightness)
+}
+
+/// OKLCH lightness and chroma for an sRGB color.
+pub(crate) fn rgb_oklch(rgb: [u8; 3]) -> (f64, f64) {
+    let [l, a, b] = rgb_to_oklab(rgb);
+    (l, a.hypot(b))
+}
+
+/// OKLCH chroma for an sRGB color.
+pub(crate) fn rgb_chroma(rgb: [u8; 3]) -> f64 {
+    rgb_oklch(rgb).1
+}
+
+pub(crate) fn okhsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> [u8; 3] {
+    encode(Hue::new(hue).hsl(saturation, lightness))
+}
+
+pub(crate) fn oklch_to_rgb(lightness: f64, chroma: f64, hue: f64) -> [u8; 3] {
+    encode(Hue::new(hue).lch(lightness, chroma))
+}
+
 fn fraction(s: &str) -> Option<f64> {
     let value = if let Some(percent) = s.strip_suffix('%') {
         percent.parse::<f64>().ok()? / 100.0
@@ -173,12 +267,5 @@ pub(super) fn parse(input: &str) -> Option<[u8; 3]> {
         "okhsl" => Hue::new(degrees(a)?).hsl(fraction(b)?, fraction(c)?),
         _ => return None,
     };
-    Some(linear.map(|v| {
-        let encoded = if v > 0.0031308 {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        } else {
-            12.92 * v
-        };
-        (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
-    }))
+    Some(encode(linear))
 }

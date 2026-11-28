@@ -101,7 +101,7 @@ fn linear(value: u8) -> f64 {
     }
 }
 
-fn backgrounds(base: Rgb) -> [String; 3] {
+pub(super) fn backgrounds(base: Rgb) -> [String; 3] {
     let [r, g, b] = base;
     let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
     let adjust = |factor: f64| rgb(base.map(|c| (f64::from(c) * factor).round() as u8));
@@ -134,7 +134,12 @@ fn fallback(token: &str) -> &str {
     }
 }
 
-pub(super) fn load(path: &std::path::Path, terminal_light: bool) -> Result<String, Error> {
+pub(super) fn load(
+    path: &std::path::Path,
+    terminal_light: bool,
+    terminal: &crate::terminal_palette::TerminalColors,
+    resolve_defaults: bool,
+) -> Result<String, Error> {
     let source = fs::read_to_string(path)?;
     let theme = json::parse(source.trim_start_matches('\u{feff}'))?;
     let colors = &theme["colors"];
@@ -185,15 +190,26 @@ pub(super) fn load(path: &std::path::Path, terminal_light: bool) -> Result<Strin
         },
     };
     for (token, background, concrete) in pending {
-        let c = concrete.unwrap_or(match (light, background) {
-            (true, true) => [255; 3],
-            (false, false) => [229, 229, 231],
-            _ => [0; 3],
-        });
+        let terminal_default = if background {
+            terminal.background
+        } else {
+            terminal.foreground
+        };
+        let c = concrete
+            .or_else(|| terminal_default.map(crate::terminal_palette::Rgb::array))
+            .unwrap_or(match (light, background) {
+                (true, true) => [255; 3],
+                (false, false) => [229, 229, 231],
+                _ => [0; 3],
+            });
         if token == "userMessageBg" {
             base = c;
         }
-        writeln!(sheet, "--{token}: {};", hex(c))?;
+        if resolve_defaults || concrete.is_some() {
+            writeln!(sheet, "--{token}: {};", hex(c))?;
+        } else {
+            writeln!(sheet, "--{token}: ;")?;
+        }
     }
     for ((key, token), derived) in [
         ("pageBg", "PageBg"),
@@ -221,4 +237,30 @@ pub(super) fn load(path: &std::path::Path, terminal_light: bool) -> Result<Strin
         writeln!(sheet, "--export{token}: {css};")?;
     }
     Ok(sheet)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_keeps_empty_tokens_but_export_resolves_them() {
+        let source = include_str!("../../assets/themes/dark.json")
+            .replace(r#""text": "text""#, r#""text": """#)
+            .replace(r#""selectedBg": "blueBg""#, r#""selectedBg": """#);
+        let path = std::env::temp_dir().join(format!("pi-port-theme-{}.json", std::process::id()));
+        fs::write(&path, source).unwrap();
+        let terminal = crate::terminal_palette::TerminalColors {
+            foreground: Some(crate::terminal_palette::Rgb::new(1, 2, 3)),
+            background: Some(crate::terminal_palette::Rgb::new(4, 5, 6)),
+            palette: None,
+        };
+        let terminal_css = load(&path, false, &terminal, false).unwrap();
+        let export_css = load(&path, false, &terminal, true).unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(terminal_css.contains("--text: ;"));
+        assert!(terminal_css.contains("--selectedBg: ;"));
+        assert!(export_css.contains("--text: #010203;"));
+        assert!(export_css.contains("--selectedBg: #040506;"));
+    }
 }

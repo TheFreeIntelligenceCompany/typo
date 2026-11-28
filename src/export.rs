@@ -1,5 +1,5 @@
 //! Self-contained transcript exports. The bundled viewer is from Pi v1.0.0.
-mod oklab;
+pub(crate) mod oklab;
 mod theme;
 use crate::{Error, session::Session};
 use base64::{engine::general_purpose::STANDARD, write::EncoderWriter};
@@ -258,12 +258,7 @@ impl<'a> From<&'a Session> for Snapshot<'a> {
     }
 }
 pub(crate) fn terminal_is_light(colorfgbg: Option<&str>) -> bool {
-    colorfgbg
-        .and_then(|s| s.rsplit(';').next())
-        .map(str::trim)
-        .filter(|s| s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|s| s.parse::<u8>().ok())
-        .is_some_and(|n| matches!(n, 7 | 9..=15))
+    crate::terminal_palette::terminal_theme(colorfgbg) == crate::terminal_palette::Appearance::Light
 }
 
 pub(crate) fn resolve_theme<'a>(
@@ -285,8 +280,74 @@ pub(crate) fn resolve_theme<'a>(
     (selected, light)
 }
 
-// System palettes are generated from Pi v1.0.0's indexed-color fallback for
-// terminals that have not reported RGB colors. COLORFGBG chooses the background.
+fn default_system_color(appearance: crate::terminal_palette::Appearance) -> &'static str {
+    match appearance {
+        crate::terminal_palette::Appearance::Dark => "#e5e5e7",
+        crate::terminal_palette::Appearance::Light => "#000000",
+    }
+}
+
+fn default_system_background(appearance: crate::terminal_palette::Appearance) -> &'static str {
+    match appearance {
+        crate::terminal_palette::Appearance::Dark => "#000000",
+        crate::terminal_palette::Appearance::Light => "#ffffff",
+    }
+}
+
+fn parse_css_hex(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some([(rgb >> 16) as u8, ((rgb >> 8) & 255) as u8, (rgb & 255) as u8])
+}
+
+/// CSS for the generated system theme. Terminal CSS keeps empty foreground
+/// tokens so the terminal's own default color is used. Export CSS resolves
+/// them to concrete colors because a browser has no terminal defaults.
+fn system_css(
+    colors: &crate::terminal_palette::TerminalColors,
+    appearance: crate::terminal_palette::Appearance,
+    resolve_defaults: bool,
+) -> String {
+    let generated = crate::system_theme::generate(colors, appearance);
+    let mut css = String::new();
+    for (token, color) in &generated.colors {
+        let color = if color.is_empty() && resolve_defaults {
+            if crate::system_theme::is_background_token(token) {
+                colors
+                    .background
+                    .map(crate::terminal_palette::Rgb::hex)
+                    .unwrap_or_else(|| default_system_background(appearance).to_owned())
+            } else {
+                colors
+                    .foreground
+                    .map(crate::terminal_palette::Rgb::hex)
+                    .unwrap_or_else(|| default_system_color(appearance).to_owned())
+            }
+        } else {
+            color.clone()
+        };
+        css.push_str(&crate::system_theme::css_line(token, &color));
+        css.push('\n');
+    }
+    let base = generated
+        .colors
+        .iter()
+        .find(|(token, _)| *token == "userMessageBg")
+        .and_then(|(_, value)| parse_css_hex(value))
+        .or(colors.background.map(crate::terminal_palette::Rgb::array))
+        .unwrap_or([0, 0, 0]);
+    let [page, card, info] = theme::backgrounds(base);
+    css.push_str(&format!("--exportPageBg: {page};\n"));
+    css.push_str(&format!("--exportCardBg: {card};\n"));
+    css.push_str(&format!("--exportInfoBg: {info};\n"));
+    css
+}
+
+// System palettes are generated from the colors the terminal reports. Without
+// a reported background, use Pi's indexed-color fallback and COLORFGBG.
 pub(crate) fn theme_vars(
     theme: Option<&str>,
     colorfgbg: Option<&str>,
@@ -294,21 +355,72 @@ pub(crate) fn theme_vars(
 ) -> Result<std::borrow::Cow<'static, str>, Error> {
     let (selected, light) = resolve_theme(theme, colorfgbg);
     Ok(match selected {
-        Some("light") => include_str!("../assets/export/light.css"),
-        None | Some("system") if light => include_str!("../assets/export/system-light.css"),
-        None | Some("system") => include_str!("../assets/export/system-dark.css"),
-        Some("dark") => include_str!("../assets/export/dark.css"),
+        Some("light") => std::borrow::Cow::Borrowed(include_str!("../assets/export/light.css")),
+        None | Some("system") if crate::terminal_palette::has_background() => {
+            let colors = crate::terminal_palette::colors();
+            std::borrow::Cow::Owned(system_css(
+                &colors,
+                if light {
+                    crate::terminal_palette::Appearance::Light
+                } else {
+                    crate::terminal_palette::Appearance::Dark
+                },
+                true,
+            ))
+        }
+        None | Some("system") if light => {
+            std::borrow::Cow::Borrowed(include_str!("../assets/export/system-light.css"))
+        }
+        None | Some("system") => {
+            std::borrow::Cow::Borrowed(include_str!("../assets/export/system-dark.css"))
+        }
+        Some("dark") => std::borrow::Cow::Borrowed(include_str!("../assets/export/dark.css")),
         Some(name) => {
             return Ok(theme::load(
                 files
                     .get(name)
                     .ok_or_else(|| format!("Theme not found: {name}"))?,
                 light,
+                &crate::terminal_palette::colors(),
+                true,
             )?
             .into());
         }
+    })
+}
+
+/// Markdown's terminal palette keeps empty foreground tokens as `SGR 39` so
+/// body text follows the terminal default, as Pi's generated system theme does.
+pub(crate) fn terminal_theme_vars(
+    theme: Option<&str>,
+    colorfgbg: Option<&str>,
+    files: &ThemeFiles,
+) -> Result<std::borrow::Cow<'static, str>, Error> {
+    let (selected, light) = resolve_theme(theme, colorfgbg);
+    if matches!(selected, None | Some("system")) && crate::terminal_palette::has_background() {
+        return Ok(system_css(
+            &crate::terminal_palette::colors(),
+            if light {
+                crate::terminal_palette::Appearance::Light
+            } else {
+                crate::terminal_palette::Appearance::Dark
+            },
+            false,
+        )
+        .into());
     }
-    .into())
+    match selected {
+        Some(name) if !matches!(name, "light" | "dark" | "system") => Ok(theme::load(
+            files
+                .get(name)
+                .ok_or_else(|| format!("Theme not found: {name}"))?,
+            light,
+            &crate::terminal_palette::colors(),
+            false,
+        )?
+        .into()),
+        _ => theme_vars(theme, colorfgbg, files),
+    }
 }
 
 pub fn html(
@@ -482,4 +594,59 @@ pub(crate) fn branch_jsonl(
         Ok(())
     })?;
     Ok(output)
+}
+
+#[cfg(test)]
+mod system_css_tests {
+    use super::*;
+    use crate::terminal_palette::{Appearance, Rgb, TerminalColors};
+
+    fn sample() -> TerminalColors {
+        let palette = [
+            0x45475a, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xca9ee6, 0x81c8be,
+            0xbabfc6, 0x515467, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xca9ee6,
+            0x81c8be, 0xbabfc6,
+        ];
+        TerminalColors {
+            foreground: Some(Rgb::new(0xcd, 0xd6, 0xf4)),
+            background: Some(Rgb::new(0x1e, 0x1e, 0x2e)),
+            palette: Some(
+                palette
+                    .into_iter()
+                    .map(|color| {
+                        Rgb::new((color >> 16) as u8, ((color >> 8) & 255) as u8, color as u8)
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    #[test]
+    fn export_resolves_defaults_and_derives_export_backgrounds() {
+        let css = system_css(&sample(), Appearance::Dark, true);
+        for line in [
+            "--text: #cdd6f4;",
+            "--userMessageText: #cdd6f4;",
+            "--toolTitle: #cdd6f4;",
+            "--userMessageBg: #203056;",
+            "--exportPageBg: rgb(22, 34, 60);",
+            "--exportCardBg: rgb(27, 41, 73);",
+            "--exportInfoBg: rgb(52, 63, 86);",
+        ] {
+            assert!(css.lines().any(|candidate| candidate == line), "{line}\n{css}");
+        }
+    }
+
+    #[test]
+    fn terminal_css_keeps_default_foregrounds() {
+        let css = system_css(&sample(), Appearance::Dark, false);
+        for line in [
+            "--text: ;",
+            "--userMessageText: ;",
+            "--toolTitle: ;",
+            "--userMessageBg: #203056;",
+        ] {
+            assert!(css.lines().any(|candidate| candidate == line), "{line}\n{css}");
+        }
+    }
 }

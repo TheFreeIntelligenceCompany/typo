@@ -33,9 +33,13 @@ HEIGHT = 30
 
 class IndexedPalettePty(Pty):
     """Terminal that exposes indexed colors and does not implement OSC color queries."""
-    def respond(self, data):
-        # Keep keyboard and size negotiation while withholding palette replies.
-        super().respond(data.replace(b"\x1b]", b""))
+    withhold_osc = True
+
+
+class ReportedPalettePty(Pty):
+    """Terminal that implements OSC color queries; delays the keyboard DA1 reply."""
+    delay_initial_da1 = True
+    separate_replies = True
 
 
 class Mock(BaseHTTPRequestHandler):
@@ -317,7 +321,7 @@ def compare(ref_bin, cand_bin, root):
 
     failures = checks = 0
     if "--reported-palette" in sys.argv:
-        failures, _ = simple_case("reported-palette", ref_bin, cand_bin, root, project, terminal=Pty, expected=("echo-a",))
+        failures, _ = simple_case("reported-palette", ref_bin, cand_bin, root, project, terminal=ReportedPalettePty, expected=("echo-a",))
         return failures
     for mode in ("regular", "fullscreen"):
         f, c = run_case(f"{mode}-lifecycle", ref_bin, cand_bin, root, project, mode=mode, config={"theme": "dark"} if mode == "fullscreen" else None)

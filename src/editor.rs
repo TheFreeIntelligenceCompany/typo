@@ -441,6 +441,14 @@ impl Editor {
         })
     }
 
+    pub fn query_terminal_colors(&mut self) -> Result<(), Error> {
+        self.term.query_terminal_colors()
+    }
+
+    pub fn wait_for_terminal_colors(&mut self) -> Result<(), Error> {
+        self.term.wait_for_terminal_colors()
+    }
+
     pub fn set_padding_x(&mut self, padding_x: usize) {
         self.padding_x = padding_x;
     }

@@ -75,6 +75,7 @@ mod session_picker;
 mod session_tree;
 mod startup_session;
 #[cfg(any(unix, windows))]
+mod transcript_search;
 mod turn_input;
 #[cfg(test)]
 mod upstream_test_adapter;

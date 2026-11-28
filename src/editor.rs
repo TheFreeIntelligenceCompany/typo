@@ -682,6 +682,7 @@ pub struct Editor {
     viewport_pending: bool,
     scrollbar: crate::editor_viewport::Scrollbar,
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
+    search_styles: crate::editor_viewport::SearchStyles,
     history: std::collections::VecDeque<String>,
     padding_x: usize,
     show_hardware_cursor: bool,
@@ -742,6 +743,7 @@ impl Editor {
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
+            search_styles: Default::default(),
             history: Default::default(),
             padding_x: 0,
             show_hardware_cursor: false,
@@ -1033,6 +1035,13 @@ impl Editor {
                 .map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.term.output,
         )?;
+        if let Some((row, column)) = self
+            .viewport
+            .as_ref()
+            .and_then(crate::editor_viewport::Viewport::search_cursor)
+        {
+            write!(self.term.output, "\x1b[{};{}H", row + 1, column + 1)?;
+        }
         self.term.output.write_all(if self.show_hardware_cursor {
             b"\x1b[?25h"
         } else {
@@ -1066,8 +1075,141 @@ impl Editor {
         self.wheel.set_lines(lines);
     }
 
+    fn set_search_key(&mut self, key: &mut Key, raw: Option<&[u8]>) -> Result<bool, Error> {
+        if self.viewport.is_none() || !self.term.is_fullscreen() {
+            return Ok(false);
+        }
+        let binding = |action: &str| raw.is_some_and(|raw| self.term.matches_binding(raw, action));
+        let open = self.viewport.as_ref().is_some_and(|viewport| viewport.search_open());
+        let toggle = binding("tui.altScreen.search") || *key == Key::Edit(EditKey::Search);
+        if !open {
+            if !toggle {
+                return Ok(false);
+            }
+            let (previous, next) = self.term.search_binding_labels();
+            if let Some(viewport) = &mut self.viewport {
+                viewport.set_search_labels(previous, next);
+                viewport.open_search();
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+            return Ok(true);
+        }
+        if toggle {
+            if let Some(viewport) = &mut self.viewport {
+                viewport.close_search();
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+            return Ok(true);
+        }
+        if binding("tui.altScreen.searchClose") || *key == Key::Cancel {
+            if let Some(viewport) = &mut self.viewport {
+                viewport.close_search();
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+            return Ok(true);
+        }
+        if binding("tui.altScreen.searchNext") || *key == Key::Enter {
+            if let Some(viewport) = &mut self.viewport {
+                viewport.search_navigate(true);
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+            return Ok(true);
+        }
+        if binding("tui.altScreen.searchPrevious") || matches!(key, Key::Edit(EditKey::FollowUp)) {
+            if let Some(viewport) = &mut self.viewport {
+                viewport.search_navigate(false);
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+            return Ok(true);
+        }
+        if matches!(key, Key::PageUp | Key::PageDown) {
+            let forward = *key == Key::PageDown;
+            if let Some(viewport) = &mut self.viewport {
+                viewport.search_page(forward);
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+            return Ok(true);
+        }
+        let Some(viewport) = &mut self.viewport else {
+            return Ok(false);
+        };
+        let handled = match key {
+            Key::Paste => {
+                let bytes = self.term.paste_bytes()?;
+                viewport.search_insert(&Terminal::normalize_paste(&bytes));
+                true
+            }
+            Key::Text(character) => {
+                viewport.search_insert(&character.to_string());
+                true
+            }
+            Key::Erase => {
+                viewport.search_backspace();
+                true
+            }
+            Key::Delete => {
+                viewport.search_delete_forward();
+                true
+            }
+            Key::WordErase => {
+                viewport.search_erase_word();
+                true
+            }
+            Key::Clear => {
+                viewport.search_clear();
+                true
+            }
+            Key::Edit(EditKey::KillEnd) => {
+                viewport.search_kill_end();
+                true
+            }
+            Key::Edit(EditKey::DeleteForward) => {
+                viewport.search_delete_forward();
+                true
+            }
+            Key::Edit(EditKey::WordLeft) => {
+                viewport.search_word_left();
+                true
+            }
+            Key::Edit(EditKey::WordRight) => {
+                viewport.search_word_right();
+                true
+            }
+            Key::Left => {
+                viewport.search_move_left();
+                true
+            }
+            Key::Right => {
+                viewport.search_move_right();
+                true
+            }
+            Key::Home => {
+                viewport.search_home();
+                true
+            }
+            Key::End => {
+                viewport.search_end();
+                true
+            }
+            Key::Interrupt
+            | Key::Resize
+            | Key::Release
+            | Key::Eof
+            | Key::Mouse(_)
+            | Key::Edit(EditKey::RefreshWidgets) => false,
+            _ => true,
+        };
+        if handled {
+            if let Some(viewport) = &mut self.viewport {
+                viewport.search_touch();
+            }
+            *key = Key::Edit(EditKey::RefreshWidgets);
+        }
+        Ok(handled)
+    }
+
     /// Upstream `pendingSelectionAutoScroll`-free subset of the fullscreen mouse
-    /// handling: wheel scrolling and drag selection inside the transcript.
+    /// handling: wheel scrolling, search navigation and drag selection.
     fn handle_mouse(&mut self, mouse: crate::terminal::Mouse) -> Result<(), Error> {
         let Some(viewport) = &mut self.viewport else {
             return Ok(());
@@ -1076,6 +1218,10 @@ impl Editor {
             let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
             let lines = if mouse.alt() { lines * 5 } else { lines };
             viewport.scroll_lines(i64::from(direction) * lines);
+            return Ok(());
+        }
+        if viewport.search_pointer(mouse.x, mouse.y, mouse.button, mouse.release) {
+            viewport.search_touch();
             return Ok(());
         }
         // Selection only starts on the primary button, like upstream. Other
@@ -1093,6 +1239,9 @@ impl Editor {
             } else if mouse.drag() && mouse.button & 3 == 0 {
                 viewport.extend_selection(row, column);
             }
+        }
+        if viewport.search_open() {
+            viewport.search_touch();
         }
         Ok(())
     }
@@ -1236,6 +1385,16 @@ impl Editor {
             viewport.set_styles(self.scrollbar_styles.clone());
         }
     }
+    pub fn set_search_styles(&mut self, styles: crate::editor_viewport::SearchStyles) {
+        self.search_styles = styles;
+        if let Some(viewport) = &mut self.viewport {
+            viewport.set_search_styles(self.search_styles.clone());
+        }
+    }
+    fn sync_search_labels(&self, viewport: &mut crate::editor_viewport::Viewport) {
+        let (previous, next) = self.term.search_binding_labels();
+        viewport.set_search_labels(previous, next);
+    }
     pub fn viewport_hide_pending(&self) -> Option<std::time::Duration> {
         self.viewport.as_ref().and_then(|v| v.pending_hide())
     }
@@ -1270,15 +1429,16 @@ impl Editor {
         } else {
             self.term.height.saturating_sub(1)
         };
-        self.viewport = Some(
-            crate::editor_viewport::Viewport::new(
-                messages,
-                self.scrollbar,
-                self.scrollbar_styles.clone(),
-                self.term.is_fullscreen(),
-            )
-            .show_initial(self.term.width, initial_height, &mut self.term.output)?,
-        );
+        let mut viewport = crate::editor_viewport::Viewport::new(
+            messages,
+            self.scrollbar,
+            self.scrollbar_styles.clone(),
+            self.term.is_fullscreen(),
+        )
+        .show_initial(self.term.width, initial_height, &mut self.term.output)?;
+        viewport.set_search_styles(self.search_styles.clone());
+        self.sync_search_labels(&mut viewport);
+        self.viewport = Some(viewport);
         self.viewport_pending = self.term.is_fullscreen();
         Ok(())
     }
@@ -1301,12 +1461,15 @@ impl Editor {
         if let Some(viewport) = &mut self.viewport {
             viewport.replace_messages(messages);
         } else {
-            self.viewport = Some(crate::editor_viewport::Viewport::new(
+            let mut viewport = crate::editor_viewport::Viewport::new(
                 messages,
                 self.scrollbar,
                 self.scrollbar_styles.clone(),
                 self.term.is_fullscreen(),
-            ));
+            );
+            viewport.set_search_styles(self.search_styles.clone());
+            self.sync_search_labels(&mut viewport);
+            self.viewport = Some(viewport);
         }
     }
 
@@ -1323,6 +1486,10 @@ impl Editor {
     }
     pub fn reload_bindings(&mut self) {
         self.term.reload_bindings();
+        if let Some(viewport) = &mut self.viewport {
+            let (previous, next) = self.term.search_binding_labels();
+            viewport.set_search_labels(previous, next);
+        }
     }
 
     pub fn add_history(&mut self, text: &str) {
@@ -1560,6 +1727,7 @@ impl Editor {
             self.term.editor_input = self.widgets.editor.as_ref().map(|_| Vec::new());
             // Windows console output uses buffered stdout.
             self.term.output.flush()?;
+            let _ = self.term.take_last_raw();
             #[cfg(test)]
             let suite_command = self
                 .suite
@@ -1695,6 +1863,7 @@ impl Editor {
                 // active yank chain.
                 continue;
             }
+            let last_raw = self.term.take_last_raw();
             let raw = self.term.editor_input.take();
             if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
                 frame.clear(&mut self.term.output)?;
@@ -1704,7 +1873,9 @@ impl Editor {
                 });
                 return Ok(None);
             }
-            if let Some(host) = self.widget_host.clone()
+            let search_handled = self.set_search_key(&mut key, last_raw.as_deref())?;
+            if !search_handled
+                && let Some(host) = self.widget_host.clone()
                 && self.widgets.editor.is_some()
             {
                 let text = pastes.expand(&format!("{before}{after}"));
@@ -2308,7 +2479,8 @@ impl Editor {
                 menu.dismiss();
             }
             let text = format!("{before}{after}");
-            if let Some(host) = self.widget_host.clone()
+            if !search_handled
+                && let Some(host) = self.widget_host.clone()
                 && self.widgets.editor.is_some()
             {
                 let expanded = pastes.expand(&text);

@@ -283,6 +283,9 @@ pub(crate) struct Terminal {
     pub menu_action: Option<Key>,
     key_bytes: Option<Vec<u8>>,
     pub(crate) editor_input: Option<Vec<u8>>,
+    /// Raw bytes for the most recently returned key, used by fullscreen
+    /// overlays that interpret the same bytes contextually (transcript search).
+    last_raw: Option<Vec<u8>>,
     input: Arc<Mutex<TerminalInput>>,
     /// Content of the last [`InputEvent::Paste`], handed to `paste_bytes`.
     pending_paste: Option<Vec<u8>>,
@@ -513,6 +516,7 @@ impl Terminal {
             menu_action: None,
             key_bytes: None,
             editor_input: None,
+            last_raw: None,
             input: CONSOLE_INPUT.clone(),
             pending_paste: None,
             mode,
@@ -537,6 +541,7 @@ impl Terminal {
             menu_action: None,
             key_bytes: None,
             editor_input: None,
+            last_raw: None,
             input: CONSOLE_INPUT.clone(),
             pending_paste: None,
             readiness,
@@ -764,6 +769,7 @@ impl Terminal {
     }
     fn read_input(&mut self, deadline: Option<Instant>) -> Result<Option<Key>, Error> {
         self.menu_action = None;
+        self.last_raw = None;
         loop {
             let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
             let event = match self.next_input_unit(remaining)? {
@@ -822,6 +828,20 @@ impl Terminal {
             }
             return Ok(Some(key));
         }
+    }
+    /// Raw bytes consumed by the last [`Self::key`] result. Synthetic events
+    /// (resize, EOF) return `None`.
+    pub(crate) fn take_last_raw(&mut self) -> Option<Vec<u8>> {
+        self.last_raw.take()
+    }
+    pub(crate) fn search_binding_labels(&self) -> (String, String) {
+        (
+            self.bindings.action_label("tui.altScreen.searchPrevious"),
+            self.bindings.action_label("tui.altScreen.searchNext"),
+        )
+    }
+    pub(crate) fn matches_binding(&self, raw: &[u8], action: &str) -> bool {
+        self.bindings.matches_action(raw, action)
     }
     pub(crate) fn component_input(&mut self) -> Result<Option<(Key, Vec<u8>)>, Error> {
         self.key_bytes = Some(Vec::new());
@@ -994,12 +1014,14 @@ impl Terminal {
         match event {
             InputEvent::Paste(content) => {
                 self.record_bytes(b"\x1b[200~");
+                self.last_raw = Some(b"\x1b[200~".to_vec());
                 self.pending_paste = Some(content.into_bytes());
                 Key::Paste
             }
             InputEvent::Data(data) => {
                 let bytes = data.as_bytes();
                 self.record_bytes(bytes);
+                self.last_raw = Some(bytes.to_vec());
                 let Some(&first) = bytes.first() else {
                     return Key::Ignore;
                 };
@@ -1355,6 +1377,9 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
         let key = KittyKey::parse_modify_other_keys(sequence)?;
         (key.code, None, key.modifiers)
     };
+    if mode == Mode::FullscreenEditor && modifiers == 5 && matches!(code, 70 | 102) {
+        return Some(Key::Edit(EditKey::Search));
+    }
     if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
         && modifiers == 5
         && matches!(code, 68 | 100)
@@ -1512,6 +1537,7 @@ pub enum EditorEvent {
 pub(crate) enum EditKey {
     RefreshWidgets,
     Scroll(crate::editor_viewport::Scroll),
+    Search,
     App(EditorEvent),
     HistoryPrevious,
     HistoryNext,
@@ -1694,6 +1720,18 @@ mod tests {
 
     fn decode(bytes: &[u8], mode: Mode) -> Key {
         decode_escape_sequence(bytes, mode)
+    }
+
+    #[test]
+    fn ctrl_shift_f_is_search_in_fullscreen() {
+        assert!(matches!(
+            decode(b"\x1b[102;6u", Mode::FullscreenEditor),
+            Key::Edit(EditKey::Search)
+        ));
+        assert!(matches!(
+            decode(b"\x1b[70;6u", Mode::FullscreenEditor),
+            Key::Edit(EditKey::Search)
+        ));
     }
 
     fn mouse_report(bytes: &[u8]) -> Mouse {

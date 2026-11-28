@@ -558,6 +558,32 @@ impl Bindings {
             .map(String::as_str)
             .unwrap_or(fallback)
     }
+    /// Keys configured for an action, including actions that are only active
+    /// while an overlay (such as transcript search) owns input.
+    pub(crate) fn action_keys(&self, action: &str) -> Vec<String> {
+        let defaults = NON_RESERVED
+            .iter()
+            .find(|(name, _)| *name == action)
+            .map(|(_, defaults)| *defaults)
+            .unwrap_or(&[]);
+        binding_keys(&self.config, action, defaults)
+    }
+    /// First configured key for an action, formatted like Pi's search panel
+    /// (`Shift+Enter`, `Option+G`, or `Unbound`).
+    pub(crate) fn action_label(&self, action: &str) -> String {
+        self.action_keys(action)
+            .first()
+            .map(|key| format_keys(key, true))
+            .unwrap_or_else(|| "Unbound".to_owned())
+    }
+    pub(crate) fn matches_action(&self, raw: &[u8], action: &str) -> bool {
+        !raw.is_empty()
+            && self
+                .action_keys(action)
+                .into_iter()
+                .flat_map(|key| encodings(&key))
+                .any(|encoding| encoding == raw)
+    }
     pub fn print_hotkeys(&self) {
         use crate::model_scope::Direction;
         println!("Keyboard Shortcuts");

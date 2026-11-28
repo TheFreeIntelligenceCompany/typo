@@ -33,6 +33,17 @@ fn prompt_field(
     secret: bool,
     allow_blank: bool,
 ) -> Result<Option<String>, Error> {
+    prompt_field_validated(title, subtitle, placeholder, secret, allow_blank, |_| Ok(()))
+}
+
+fn prompt_field_validated(
+    title: &str,
+    subtitle: &str,
+    placeholder: &str,
+    secret: bool,
+    allow_blank: bool,
+    validate: impl Fn(&str) -> Result<(), String>,
+) -> Result<Option<String>, Error> {
     let mut term = Terminal::open(Mode::DialogInput)?;
     let mut value = String::new();
     let mut error_note: Option<String> = None;
@@ -79,9 +90,15 @@ fn prompt_field(
             Key::Enter => {
                 let trimmed = value.trim();
                 if allow_blank || !trimmed.is_empty() {
-                    return Ok(Some(trimmed.to_owned()));
+                    match validate(trimmed) {
+                        Ok(()) => return Ok(Some(trimmed.to_owned())),
+                        Err(msg) => {
+                            error_note = Some(msg);
+                        }
+                    }
+                } else {
+                    error_note = Some("Please enter a value, or press Esc to cancel.".into());
                 }
-                error_note = Some("Please enter a value, or press Esc to cancel.".into());
             }
             Key::Text(ch) if !ch.is_control() => {
                 value.push(ch);
@@ -222,19 +239,19 @@ pub(super) fn add_api_key(agent: &mut Agent, args: &Args, sink: &Events) -> Resu
     let default_id = catalog::default_model(id).unwrap_or("");
     let switched = activate_model(agent, id, default_id, sink)?;
     if switched && let Some(conn) = &agent.connection {
-        println!(
-            "{}",
+        super::emit_notice(
+            agent.settings.fullscreen,
             crate::canvas::success(&format!(
                 "✓ Saved API key for {name} and selected {}/{}.",
                 conn.provider, conn.model
-            ))
+            )),
         );
     } else {
-        println!(
-            "{}",
+        super::emit_notice(
+            agent.settings.fullscreen,
             crate::canvas::success(&format!(
                 "✓ Saved API key for {name}. Run /model or /provider model to select a model."
-            ))
+            )),
         );
     }
     Ok(true)
@@ -243,23 +260,32 @@ pub(super) fn add_api_key(agent: &mut Agent, args: &Args, sink: &Events) -> Resu
 /// Guided wizard to add a custom OpenAI/Anthropic-compatible provider + model.
 pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
-    let Some(raw_id) = prompt_field(
+    let sanitize_id = |raw: &str| {
+        raw.trim()
+            .to_lowercase()
+            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-")
+            .trim_matches('-')
+            .to_owned()
+    };
+    let Some(raw_id) = prompt_field_validated(
         "Custom provider — Step 1/5: Provider ID",
         "Short identifier used in --provider and /model (e.g. ollama, lmstudio, deepseek, my-proxy)",
         "ollama",
         false,
         false,
+        |input| {
+            let id = sanitize_id(input);
+            if id.chars().any(|c| c.is_ascii_alphanumeric()) {
+                Ok(())
+            } else {
+                Err("Provider ID must contain at least one letter or digit.".into())
+            }
+        },
     )?
     else {
         return Ok(false);
     };
-    let provider_id = raw_id
-        .trim()
-        .to_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-");
-    if provider_id.is_empty() {
-        return Err("Provider ID must contain at least one letter or digit.".into());
-    }
+    let provider_id = sanitize_id(&raw_id);
     let default_url = if provider_id.contains("ollama") {
         "http://localhost:11434/v1"
     } else if provider_id.contains("lmstudio") {
@@ -267,12 +293,22 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
     } else {
         "https://api.example.com/v1"
     };
-    let Some(entered_url) = prompt_field(
+    let Some(entered_url) = prompt_field_validated(
         &format!("Custom provider ({provider_id}) — Step 2/5: Base URL"),
         "API base URL (leave blank to use placeholder)",
         default_url,
         false,
         true,
+        |input| {
+            if input.is_empty()
+                || input.starts_with("http://")
+                || input.starts_with("https://")
+            {
+                Ok(())
+            } else {
+                Err("Base URL must start with http:// or https://".into())
+            }
+        },
     )?
     else {
         return Ok(false);
@@ -282,9 +318,6 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
     } else {
         entered_url
     };
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        return Err("Base URL must start with http:// or https://".into());
-    }
     let api_choices = [
         "openai-completions  — OpenAI Chat Completions (Ollama, vLLM, LM Studio, DeepSeek, Groq)".to_owned(),
         "openai-responses    — OpenAI Responses API".to_owned(),
@@ -365,19 +398,19 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
     let _ = crate::model_config::load(&dir.join("models.json"))?;
     let switched = activate_model(agent, &provider_id, &model_id, sink)?;
     if switched {
-        println!(
-            "{}",
+        super::emit_notice(
+            agent.settings.fullscreen,
             crate::canvas::success(&format!(
                 "✓ Added custom provider \"{provider_id}\" ({base_url}) and switched to {provider_id}/{model_id}."
-            ))
+            )),
         );
     } else {
-        println!(
-            "{}",
+        super::emit_notice(
+            agent.settings.fullscreen,
             crate::canvas::success(&format!(
                 "✓ Saved custom provider \"{provider_id}\" in {}.",
                 dir.join("models.json").display()
-            ))
+            )),
         );
     }
     Ok(true)
@@ -444,12 +477,21 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
     } else {
         display_name
     };
-    let Some(ctx_str) = prompt_field(
+    let Some(ctx_str) = prompt_field_validated(
         &format!("Add model ({model_id}) — Context window tokens (optional)"),
         "Press Enter for default 200000",
         "200000",
         false,
         true,
+        |input| {
+            if input.is_empty() {
+                return Ok(());
+            }
+            match input.replace([',', '_'], "").parse::<u64>() {
+                Ok(n) if n > 0 => Ok(()),
+                _ => Err("Context window must be a positive integer (e.g. 200000).".into()),
+            }
+        },
     )?
     else {
         return Ok(false);
@@ -457,10 +499,7 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
     let context_window: u64 = if ctx_str.is_empty() {
         200_000
     } else {
-        ctx_str
-            .replace([',', '_'], "")
-            .parse::<u64>()
-            .map_err(|_| "Context window must be a positive integer")?
+        ctx_str.replace([',', '_'], "").parse::<u64>().unwrap_or(200_000)
     };
 
     resources::update_json(&dir, "models.json", |doc| {
@@ -492,18 +531,18 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
     let _ = crate::model_config::load(&dir.join("models.json"))?;
     let switched = activate_model(agent, provider_id, &model_id, sink)?;
     if switched {
-        println!(
-            "{}",
+        super::emit_notice(
+            agent.settings.fullscreen,
             crate::canvas::success(&format!(
                 "✓ Added model \"{model_id}\" to {provider_name} and selected {provider_id}/{model_id}."
-            ))
+            )),
         );
     } else {
-        println!(
-            "{}",
+        super::emit_notice(
+            agent.settings.fullscreen,
             crate::canvas::warning(&format!(
                 "✓ Added model \"{model_id}\" to {provider_name}. Add an API key with /provider key to use it."
-            ))
+            )),
         );
     }
     Ok(true)

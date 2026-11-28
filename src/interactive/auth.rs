@@ -426,15 +426,21 @@ pub(super) fn login(
     } else {
         "Saved API key for"
     };
-    println!(
-        "{success} {}.{selection} Credentials saved to {}",
-        provider.name,
-        dir.join("auth.json").display()
+    super::emit_notice(
+        agent.settings.fullscreen,
+        format!(
+            "{success} {}.{selection} Credentials saved to {}",
+            provider.name,
+            dir.join("auth.json").display()
+        ),
     );
     if let Some(reason) = guidance {
-        println!(
-            "{success} {}, but {reason}. Use /model to select a model.",
-            provider.name
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!(
+                "{success} {}, but {reason}. Use /model to select a model.",
+                provider.name
+            ),
         );
     }
     Ok(())
@@ -460,8 +466,9 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         .collect();
     stored.sort_by_cached_key(|p| p.1.to_lowercase());
     if stored.is_empty() {
-        println!(
-            "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged."
+        super::emit_notice(
+            agent.settings.fullscreen,
+            "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.",
         );
         return Ok(());
     }
@@ -479,11 +486,17 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
     })?;
     refresh_current(agent, id)?;
     if oauth {
-        println!("Logged out of {}", printable(name))
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!("Logged out of {}", printable(name)),
+        );
     } else {
-        println!(
-            "Removed stored API key for {}. Environment variables and models.json config are unchanged.",
-            printable(name)
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!(
+                "Removed stored API key for {}. Environment variables and models.json config are unchanged.",
+                printable(name)
+            ),
         );
     }
     Ok(())

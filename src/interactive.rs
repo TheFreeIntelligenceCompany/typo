@@ -33,6 +33,33 @@ pub(crate) fn printable(text: &str) -> String {
         .collect()
 }
 
+thread_local! {
+    static PENDING_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Emit a slash-command confirmation or warning notice.
+///
+/// In regular mode this writes directly to stdout scrollback. In fullscreen
+/// mode it queues the notice so the main loop renders it via
+/// `editor.show_status(...)` *after* redrawing the fullscreen transcript,
+/// preventing repaints from wiping confirmation banners.
+pub(super) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
+    let text = text.into();
+    if fullscreen {
+        PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
+    } else {
+        println!("{text}");
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn flush_notices(editor: &mut crate::editor::Editor) {
+    let notices = PENDING_NOTICES.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    for notice in notices {
+        editor.show_status(&notice);
+    }
+}
+
 fn script_preview(out: &mut impl Write, text: &str, limit: usize, width: usize) -> io::Result<()> {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
@@ -490,8 +517,8 @@ fn select_model(
         });
         let scoped: Vec<_> = models.iter().map(|m| scope.contains(&key(m))).collect();
         let selected = crate::session_picker::select_model(&labels, &scoped, query, current)?;
-        if fullscreen {
-            show_document(agent);
+        if !fullscreen {
+            // Regular mode scrolls directly; fullscreen redraws via viewport below.
         }
         selected.map(|(i, persist)| (&models[i], persist))
     };
@@ -528,13 +555,19 @@ fn select_model(
             agent
                 .extension_commands()
                 .settings_changed(settings, &changed)?;
-            println!(
-                "Default model: {}/{}",
-                printable(&model["provider"].to_string()),
-                printable(&model["id"].to_string())
+            emit_notice(
+                fullscreen,
+                format!(
+                    "Default model: {}/{}",
+                    printable(&model["provider"].to_string()),
+                    printable(&model["id"].to_string())
+                ),
             );
         } else {
-            println!("Model: {}", printable(&agent.selected()?.model));
+            emit_notice(
+                fullscreen,
+                format!("Model: {}", printable(&agent.selected()?.model)),
+            );
         }
         agent.warn_anthropic_extra_usage(sink)?;
     }
@@ -600,9 +633,12 @@ fn command(
                 crate::session_picker::select_trust(&agent.settings.shell.cwd, Some(current))?
             {
                 decisions.insert(agent.settings.shell.cwd.clone(), current);
-                println!(
-                    "Saved trust decision: {}. Restart typo for this to take effect.",
-                    if trusted { "trusted" } else { "untrusted" }
+                emit_notice(
+                    fullscreen,
+                    format!(
+                        "Saved trust decision: {}. Restart typo for this to take effect.",
+                        if trusted { "trusted" } else { "untrusted" }
+                    ),
                 );
             }
         }
@@ -614,9 +650,9 @@ fn command(
             } else {
                 agent.export_html(path, args.use_theme.as_deref())?
             };
-            println!(
-                "Session exported to: {}",
-                printable(&file.to_string_lossy())
+            emit_notice(
+                fullscreen,
+                format!("Session exported to: {}", printable(&file.to_string_lossy())),
             );
         }
         "/import" => {
@@ -634,7 +670,7 @@ fn command(
             #[cfg(not(any(unix, windows)))]
             let confirmed = crate::session_picker::confirm(&message)?;
             if !confirmed {
-                println!("Import cancelled");
+                emit_notice(fullscreen, "Import cancelled");
                 return Ok(true);
             }
             let cwd = std::env::current_dir()?;
@@ -654,16 +690,21 @@ fn command(
                 },
             )?
             else {
-                println!("Import cancelled");
+                emit_notice(fullscreen, "Import cancelled");
                 return Ok(true);
             };
             let Some((imported, _)) = reopen(startup_args, session, decisions)? else {
-                println!("Import cancelled");
+                emit_notice(fullscreen, "Import cancelled");
                 return Ok(true);
             };
             agent.replace_session(imported, "resume", sink)?;
-            show_document(agent);
-            println!("Session imported from: {}", printable(input));
+            if !fullscreen {
+                show_document(agent);
+            }
+            emit_notice(
+                fullscreen,
+                format!("Session imported from: {}", printable(input)),
+            );
         }
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
@@ -673,29 +714,26 @@ fn command(
                 if agent.session_event_result(Agent::before_switch(Some(&path)), sink)?["cancel"]
                     == true
                 {
-                    println!("Resume cancelled");
+                    emit_notice(fullscreen, "Resume cancelled");
                     return Ok(true);
                 }
                 let Some((resumed, directory)) =
                     reopen(startup_args, Session::load(path)?, decisions)?
                 else {
-                    if fullscreen {
-                        show_document(agent);
-                    }
-                    println!("Resume cancelled");
+                    emit_notice(fullscreen, "Resume cancelled");
                     return Ok(true);
                 };
                 agent.replace_session(resumed, "resume", sink)?;
-                show_document(agent);
-                println!(
-                    "{}",
+                if !fullscreen {
+                    show_document(agent);
+                }
+                emit_notice(
+                    fullscreen,
                     match directory {
                         SessionDirectory::Stored => "Resumed session",
                         SessionDirectory::Fallback => "Resumed session in current cwd",
-                    }
+                    },
                 );
-            } else if fullscreen {
-                show_document(agent);
             }
         }
         "/thinking" => {
@@ -731,9 +769,6 @@ fn command(
                     .collect::<Vec<_>>();
                 let current = levels.iter().position(|&level| level == agent.thinking());
                 let selected = crate::session_picker::select_thinking(&labels, current)?;
-                if fullscreen {
-                    show_document(agent);
-                }
                 selected.map(|(i, persist)| (levels[i], persist))
             } else {
                 let level = levels
@@ -758,9 +793,9 @@ fn command(
                     agent
                         .extension_commands()
                         .settings_changed(settings, &[&["defaultThinkingLevel"]])?;
-                    println!("Default thinking level: {level}");
+                    emit_notice(fullscreen, format!("Default thinking level: {level}"));
                 } else {
-                    println!("Thinking level: {level}");
+                    emit_notice(fullscreen, format!("Thinking level: {level}"));
                 }
             }
         }
@@ -774,9 +809,9 @@ fn command(
         #[cfg(any(unix, windows))]
         "/theme" => {
             if let Some(theme) = settings::theme_command(agent, sink, arg)? {
-                println!(
-                    "{}",
-                    crate::canvas::success(&format!("Theme: {theme}"))
+                emit_notice(
+                    fullscreen,
+                    crate::canvas::success(&format!("Theme: {theme}")),
                 );
             }
         }
@@ -805,7 +840,16 @@ fn command(
         }
         "/reload" if arg.trim().is_empty() => {
             agent.reload(args, sink)?;
-            show_model_config_error()?;
+            if let Err(error) = crate::resources::config(&crate::resources::agent_dir()?, "models.json") {
+                if fullscreen {
+                    emit_notice(
+                        true,
+                        crate::canvas::error(&format!("models.json error: {error}")),
+                    );
+                } else {
+                    eprintln!("models.json error: {error}");
+                }
+            }
             // Fullscreen prints the notice into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
@@ -833,12 +877,12 @@ fn command(
             let session = agent.session.as_ref().ok_or("Missing session")?;
             let messages = crate::session_message::fork_messages(&session.transcript);
             if messages.is_empty() {
-                println!("No messages to fork from");
+                emit_notice(fullscreen, "No messages to fork from");
             } else if let Some(index) = crate::session_picker::select_fork(&messages)? {
                 if agent.session_event_result(Agent::before_fork(messages[index].0, false), sink)?["cancel"]
                     == true
                 {
-                    println!("Fork cancelled");
+                    emit_notice(fullscreen, "Fork cancelled");
                     return Ok(true);
                 }
                 let (target, text) =
@@ -855,12 +899,7 @@ fn command(
                     .replace('\t', "    ");
                 draft.retain(|c| c == '\n' || !c.is_control());
                 sink.edit_draft(crate::events::EditorChange::Set(draft));
-                if fullscreen {
-                    show_document(agent);
-                }
-                println!("Forked to new session");
-            } else if fullscreen {
-                show_document(agent);
+                emit_notice(fullscreen, "Forked to new session");
             }
         }
         "/clone" if arg.is_empty() => {
@@ -868,7 +907,7 @@ fn command(
             if let Some(id) = session.leaf_id().as_str() {
                 if agent.session_event_result(Agent::before_fork(id, true), sink)?["cancel"] == true
                 {
-                    println!("Clone cancelled");
+                    emit_notice(fullscreen, "Clone cancelled");
                     return Ok(true);
                 }
                 let branch = session.branch(Some(id), &agent.settings.shell.cwd)?;
@@ -877,14 +916,14 @@ fn command(
                 cloned.model = None;
                 cloned.thinking = None;
                 agent.replace_session(Agent::load(&cloned, Some(branch))?, "fork", sink)?;
-                println!("Cloned to new session");
+                emit_notice(fullscreen, "Cloned to new session");
             } else {
-                println!("Nothing to clone yet");
+                emit_notice(fullscreen, "Nothing to clone yet");
             }
         }
         "/new" if arg.is_empty() => {
             if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
-                println!("New session cancelled");
+                emit_notice(fullscreen, "New session cancelled");
                 return Ok(true);
             }
             let mut new_args = args.clone();
@@ -912,11 +951,11 @@ fn command(
                 None => Session::memory(None)?,
             };
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
-            println!("New session");
+            emit_notice(fullscreen, "New session");
         }
         "/clear" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
             if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
-                println!("New session cancelled");
+                emit_notice(fullscreen, "New session cancelled");
                 return Ok(true);
             }
             let mut new_args = args.clone();
@@ -944,7 +983,7 @@ fn command(
                 None => Session::memory(None)?,
             };
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
-            println!("Started new session");
+            emit_notice(fullscreen, "Started new session");
         }
         "/name" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
@@ -1002,7 +1041,15 @@ fn command(
             };
             let script = script.trim();
             if script.is_empty() {
-                return Ok(false);
+                if !line.starts_with("!!") && line.trim() == "!" {
+                    // Preserve upstream Pi behavior when a prompt sends bare "!"
+                    return Ok(false);
+                }
+                emit_notice(
+                    fullscreen,
+                    "Usage: !<command> (or !!<command> to exclude output from context)",
+                );
+                return Ok(true);
             }
             let hook = if agent.listens("user_bash") {
                 Some(crate::user_bash::Hook::new(
@@ -1227,6 +1274,7 @@ fn print_slash_help() {
     row("/export, /import", "Export HTML/JSONL or import a session");
     section("Utilities");
     row("/thinking [lvl]", "Set reasoning effort level");
+    row("/copy", "Copy last assistant message to clipboard");
     row("/hotkeys", "Show keyboard shortcuts");
     row("/reload", "Reload config, skills, prompts, themes, extensions");
     row("/exit, /quit, /q", "Exit typo");
@@ -1258,7 +1306,7 @@ fn builtin_header(agent: &Agent) -> String {
         .active_theme()
         .or_else(|| agent.settings.theme.clone())
         .unwrap_or_else(|| {
-            if agent.settings.fullscreen {
+            if agent.settings.default_obsidian {
                 "obsidian".into()
             } else {
                 "system".into()
@@ -1789,7 +1837,15 @@ pub fn run(
                                     )
                                 };
                                 if let Err(error) = result {
-                                    eprintln!("{}", printable(&error.to_string()));
+                                    if fullscreen {
+                                        let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                        editor.show_status(&crate::canvas::error(&printable(&error.to_string())));
+                                    } else {
+                                        eprintln!("{}", printable(&error.to_string()));
+                                    }
+                                } else if fullscreen {
+                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    flush_notices(editor);
                                 }
                                 if agent.session.as_ref().map(|s| &s.header["id"])
                                     != previous_id.as_ref()
@@ -1838,7 +1894,11 @@ pub fn run(
                                         }
                                     };
                                     editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
-                                    println!("{status}");
+                                    if fullscreen {
+                                        editor.show_status(status);
+                                    } else {
+                                        println!("{status}");
+                                    }
                                     Ok(())
                                 })();
                                 if let Err(e) = changed {
@@ -1894,7 +1954,15 @@ pub fn run(
                                 if let Err(error) =
                                     select_model(&mut agent, args, fullscreen, "", &sink)
                                 {
-                                    eprintln!("{}", printable(&error.to_string()));
+                                    if fullscreen {
+                                        let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                        editor.show_status(&crate::canvas::error(&printable(&error.to_string())));
+                                    } else {
+                                        eprintln!("{}", printable(&error.to_string()));
+                                    }
+                                } else if fullscreen {
+                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    flush_notices(editor);
                                 }
                             }
                             crate::terminal::EditorEvent::CycleThinking => {
@@ -1970,12 +2038,24 @@ pub fn run(
                         *signal_cancel.lock().unwrap() = sink.cancel.clone();
                     }
                 }
+                if crate::terminal::process_signal() != 0 {
+                    break;
+                }
                 match handled {
                     Ok(true) => {
                         #[cfg(any(unix, windows))]
                         if line.trim() == "/settings" {
                             if agent.settings.fullscreen != fullscreen {
                                 fullscreen = agent.settings.fullscreen;
+                                if fullscreen
+                                    && agent.settings.theme.is_none()
+                                    && std::env::var_os("PI_CODING_AGENT_DIR").is_none()
+                                {
+                                    agent.settings.default_obsidian = true;
+                                } else if !fullscreen {
+                                    agent.settings.default_obsidian = false;
+                                }
+                                let _ = markdown::Markdown::for_agent(&agent);
                                 sink.set_fullscreen(fullscreen);
                                 let capabilities = crate::terminal_image::effective_capabilities(fullscreen);
                                 if let Err(error) = agent.extension_commands()
@@ -2002,12 +2082,13 @@ pub fn run(
                                 }
                             } else if fullscreen {
                                 editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                flush_notices(&mut editor);
                             }
                         }
                         #[cfg(any(unix, windows))]
                         {
                             let cmd_name = line.trim().split_whitespace().next().unwrap_or("");
-                            if matches!(
+                            let sync_theme = matches!(
                                 cmd_name,
                                 "/theme"
                                     | "/provider"
@@ -2017,7 +2098,8 @@ pub fn run(
                                     | "/model"
                                     | "/new"
                                     | "/clear"
-                            ) {
+                            );
+                            if sync_theme {
                                 let md = markdown::Markdown::for_agent(&agent);
                                 editor.set_scrollbar(
                                     agent.settings.fullscreen_scrollbar,
@@ -2026,9 +2108,29 @@ pub fn run(
                                 editor.set_search_styles(md.search_styles());
                                 editor.set_border_color(crate::canvas::border_pair());
                                 editor.markdown = Some(md);
-                                if fullscreen {
-                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
-                                }
+                            }
+                            let needs_redraw = sync_theme
+                                || line.trim().starts_with('!')
+                                || matches!(
+                                    cmd_name,
+                                    "/scoped-models"
+                                        | "/thinking"
+                                        | "/resume"
+                                        | "/tree"
+                                        | "/fork"
+                                        | "/clone"
+                                        | "/import"
+                                        | "/export"
+                                        | "/share"
+                                        | "/trust"
+                                        | "/bug"
+                                        | "/llama"
+                                );
+                            if fullscreen && needs_redraw {
+                                editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                flush_notices(&mut editor);
+                            } else if fullscreen {
+                                flush_notices(&mut editor);
                             }
                         }
                         #[cfg(any(unix, windows))]
@@ -2038,6 +2140,7 @@ pub fn run(
                             // which is why earlier messages stay on screen.
                             if fullscreen {
                                 editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                flush_notices(&mut editor);
                                 editor.show_status(&reload_notice(&agent));
                             }
                         }
@@ -2048,23 +2151,65 @@ pub fn run(
                         continue;
                     }
                     Err(e) => {
+                        #[cfg(any(unix, windows))]
+                        {
+                            let cmd_name = line.trim().split_whitespace().next().unwrap_or("");
+                            let had_overlay = matches!(
+                                cmd_name,
+                                "/settings"
+                                    | "/theme"
+                                    | "/provider"
+                                    | "/setup"
+                                    | "/login"
+                                    | "/logout"
+                                    | "/model"
+                                    | "/scoped-models"
+                                    | "/resume"
+                                    | "/tree"
+                                    | "/fork"
+                                    | "/import"
+                                    | "/trust"
+                                    | "/bug"
+                                    | "/llama"
+                            );
+                            if fullscreen && had_overlay {
+                                let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                flush_notices(&mut editor);
+                                editor.show_status(&crate::canvas::error(&printable(&e.to_string())));
+                            } else {
+                                eprintln!("{}", printable(&e.to_string()));
+                            }
+                        }
+                        #[cfg(not(any(unix, windows)))]
                         eprintln!("{}", printable(&e.to_string()));
                         continue;
                     }
                     Ok(false) => {
                         let trimmed = line.trim();
+                        let cmd_word = trimmed.split_whitespace().next().unwrap_or(trimmed);
+                        let bare = cmd_word.strip_prefix('/').unwrap_or("");
+                        let known_command = bare == "mcp"
+                            || agent
+                                .commands()
+                                .iter()
+                                .any(|c| c["name"].as_str() == Some(bare));
                         if agent.connection.is_none()
                             && trimmed.starts_with('/')
                             && !trimmed.starts_with("//")
+                            && !known_command
                             && agent.extension_commands().resolve(trimmed).is_none()
                         {
-                            let cmd = trimmed.split_whitespace().next().unwrap_or(trimmed);
-                            eprintln!(
-                                "{}",
-                                crate::canvas::warning(&format!(
-                                    "Unknown command \"{cmd}\". Type /help to see commands, /provider to add a model, or /exit to quit."
-                                ))
-                            );
+                            let warning = crate::canvas::warning(&format!(
+                                "Unknown command \"{cmd_word}\". Type /help to see commands, /provider to add a model, or /exit to quit."
+                            ));
+                            #[cfg(any(unix, windows))]
+                            if fullscreen {
+                                editor.show_status(&warning);
+                            } else {
+                                eprintln!("{warning}");
+                            }
+                            #[cfg(not(any(unix, windows)))]
+                            eprintln!("{warning}");
                             continue;
                         }
                         line.to_string()
@@ -2085,9 +2230,22 @@ pub fn run(
         let images = std::mem::take(&mut images);
         #[cfg(any(unix, windows))]
         let result = match agent.handle_prompt_command(&line, &mut sink) {
-            // Local commands can open selectors and use the terminal on the current thread.
-            Ok(true) => Ok(String::new()),
-            Err(error) => Err(error),
+            // Local commands (e.g. /mcp, extension commands with custom UI) can open
+            // selectors and clear the alternate screen; redraw fullscreen cleanly on return.
+            Ok(true) => {
+                if fullscreen {
+                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                Ok(String::new())
+            }
+            Err(error) => {
+                if fullscreen {
+                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                Err(error)
+            }
             Ok(false) => crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, images)
                 .and_then(|turn| {
                     pending_commands.extend(turn.commands);

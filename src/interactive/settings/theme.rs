@@ -204,7 +204,7 @@ fn draw_theme_list(
         buf.push_str("\r\n");
     };
     for (index, line) in header.iter().enumerate() {
-        let line = clipped(line, term.width);
+        let line = crate::footer::truncate(line, term.width, "…");
         let painted = if index == 0 {
             md.bold(&md.paint("accent", &line))
         } else {
@@ -214,13 +214,13 @@ fn draw_theme_list(
     }
     push_row(
         &mut screen,
-        &md.bold(&md.paint("accent", &clipped(title, term.width))),
+        &md.bold(&md.paint("accent", &crate::footer::truncate(title, term.width, "…"))),
     );
     if !description.is_empty() {
         push_row(&mut screen, "");
         push_row(
             &mut screen,
-            &md.paint("muted", &clipped(description, term.width)),
+            &md.paint("muted", &crate::footer::truncate(description, term.width, "…")),
         );
     }
     push_row(&mut screen, "");
@@ -275,7 +275,10 @@ fn draw_theme_list(
         );
     }
     push_row(&mut screen, "");
-    push_row(&mut screen, &md.paint("dim", &clipped(hint, term.width)));
+    push_row(
+        &mut screen,
+        &md.paint("dim", &crate::footer::truncate(hint, term.width, "…")),
+    );
     term.output.write_all(screen.as_bytes())?;
     term.output.flush()?;
     Ok(())
@@ -306,34 +309,45 @@ fn draw_automatic(
         ),
     ];
     let md = Markdown::for_agent(agent);
-    let mut screen = String::from("\x1b[H\x1b[2J");
+    let mut screen = crate::canvas::clear_screen_seq();
+    let push_row = |buf: &mut String, row: &str| {
+        buf.push_str(&crate::canvas::paint_line(row));
+        buf.push_str("\r\n");
+    };
     for (index, line) in automatic_header().iter().enumerate() {
-        let line = clipped(line, term.width);
-        screen.push_str(&if index == 0 {
+        let line = crate::footer::truncate(line, term.width, "…");
+        let painted = if index == 0 {
             md.bold(&md.paint("accent", &line))
         } else {
             md.paint("muted", &line)
-        });
-        screen.push_str("\r\n");
+        };
+        push_row(&mut screen, &painted);
     }
     for (index, (label, value, _)) in items.iter().enumerate() {
         let marker = if index == selected { "→ " } else { "  " };
-        let line = clipped(&format!("{marker}{label:<11}  {value}"), term.width);
-        screen.push_str(&if index == selected {
-            md.paint("accent", &line)
+        let line = crate::footer::truncate(&format!("{marker}{label:<11}  {value}"), term.width, "…");
+        let painted = if index == selected {
+            crate::canvas::selected_row(&line)
         } else {
             line
-        });
-        screen.push_str("\r\n");
+        };
+        push_row(&mut screen, &painted);
     }
-    screen.push_str("\r\n");
-    screen.push_str(&md.paint(
-        "dim",
-        &clipped(&format!("  {}", items[selected].2), term.width),
-    ));
-    screen.push_str("\r\n");
-    screen.push_str(&md.paint("dim", &clipped(&change_hint(term), term.width)));
-    screen.push_str("\r\n");
+    push_row(&mut screen, "");
+    push_row(
+        &mut screen,
+        &md.paint(
+            "dim",
+            &crate::footer::truncate(&format!("  {}", items[selected].2), term.width, "…"),
+        ),
+    );
+    push_row(
+        &mut screen,
+        &md.paint(
+            "dim",
+            &crate::footer::truncate(&change_hint(term), term.width, "…"),
+        ),
+    );
     term.output.write_all(screen.as_bytes())?;
     term.output.flush()?;
     Ok(())
@@ -376,7 +390,7 @@ fn nested_theme_menu(
             &select_hint(term),
         )?;
         match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
             Key::Up => {
                 selected = (selected + state.available.len() - 1) % state.available.len();
                 let preview = state.available[selected].clone();
@@ -451,7 +465,7 @@ pub(super) fn select(
                     &select_hint(term),
                 )?;
                 match term.key()? {
-                    Key::Cancel | Key::Interrupt | Key::Eof => {
+                    Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                         agent.settings.theme_preview = None;
                         return Ok(None);
                     }
@@ -494,7 +508,7 @@ pub(super) fn select(
             loop {
                 draw_automatic(agent, term, &state, selected)?;
                 match term.key()? {
-                    Key::Cancel | Key::Interrupt | Key::Eof => {
+                    Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                         agent.settings.theme_preview = None;
                         return Ok(None);
                     }
@@ -615,7 +629,7 @@ pub(super) fn onboarding_picker(
             &hint,
         )?;
         match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof => {
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                 agent.settings.theme_preview = None;
                 let _ = Markdown::for_agent(agent);
                 return Ok(());

@@ -166,12 +166,13 @@ fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<Strin
 pub(super) fn run(agent: &mut Agent, hint: &str, offline: bool) -> Result<(), Error> {
     let outcome = collect_and_deliver(agent, hint, offline)?;
     if outcome.is_none() {
-        println!("Bug report cancelled");
+        super::emit_notice(agent.settings.fullscreen, "Bug report cancelled");
     }
     Ok(())
 }
 
 fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<Option<()>, Error> {
+    let is_offline = offline || std::env::var_os("PI_OFFLINE").is_some_and(|v| !v.is_empty());
     let request = object! {method:"editor",title:"Report a bug",description:DISCLOSURE,prefill:hint.trim(),externalEditor:agent.settings.external_editor.as_str()};
     let Some(description) = Editor::read_dialog(&request, Terminal::key)? else {
         return Ok(None);
@@ -189,7 +190,7 @@ fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<O
     let model = agent.model_description();
     let name = model["name"].as_str().unwrap_or("the current model");
     let mut include_summary = false;
-    if !include {
+    if !include && agent.connection.is_some() {
         let provider = model["provider"].as_str().unwrap_or("your provider");
         let Some(answer) = choose(
             &format!("Attach a summary written by {name} instead?"),
@@ -227,7 +228,7 @@ fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<O
         return Ok(None);
     }
     let upload = delivery == "Upload Report";
-    if upload && (offline || std::env::var_os("PI_OFFLINE").is_some_and(|v| !v.is_empty())) {
+    if upload && is_offline {
         return Err(
             "Uploading bug reports requires online mode. Use Export as Zip instead.".into(),
         );
@@ -248,7 +249,10 @@ fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<O
         match report.upload(agent) {
             Ok(Some(id)) => {
                 report.record(agent, None)?;
-                println!("Bug report uploaded. Report ID: {}", super::printable(&id));
+                super::emit_notice(
+                    agent.settings.fullscreen,
+                    format!("Bug report uploaded. Report ID: {}", super::printable(&id)),
+                );
                 return Ok(Some(()));
             }
             Ok(None) => return Ok(None),
@@ -268,10 +272,13 @@ fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<O
         .write_zip()
         .map_err(|e| format!("Failed to write bug report: {e}"))?;
     report.record(agent, Some(&path))?;
-    println!(
-        "Bug report exported to: {}\nReport ID: {}",
-        super::printable(&path.display().to_string()),
-        report.id()
+    super::emit_notice(
+        agent.settings.fullscreen,
+        format!(
+            "Bug report exported to: {}\nReport ID: {}",
+            super::printable(&path.display().to_string()),
+            report.id()
+        ),
     );
     Ok(Some(()))
 }

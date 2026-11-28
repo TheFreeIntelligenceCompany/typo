@@ -728,6 +728,15 @@ impl Bindings {
                         "Ctrl+X",
                         "Copy last assistant message",
                     ),
+                    (
+                        Key::Edit(Edit::App(EditorEvent::PasteImage)),
+                        if use_windows_keybindings() {
+                            "Alt+V"
+                        } else {
+                            "Ctrl+V"
+                        },
+                        "Paste image from clipboard",
+                    ),
                 ],
             ),
         ];

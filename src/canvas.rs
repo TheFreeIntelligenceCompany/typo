@@ -204,9 +204,9 @@ pub(crate) fn reset() {
 pub(crate) fn clear_screen_seq() -> String {
     let theme = current();
     if theme.has_canvas() {
-        format!("{}\x1b[H\x1b[2J", theme.base_seq())
+        format!("\x1b[0m{}\x1b[H\x1b[2J", theme.base_seq())
     } else {
-        "\x1b[H\x1b[2J".to_owned()
+        "\x1b[0m\x1b[H\x1b[2J".to_owned()
     }
 }
 

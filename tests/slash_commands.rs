@@ -183,3 +183,184 @@ with tempfile.TemporaryDirectory() as tmp:
         .expect("run python3 slash command PTY suite");
     assert!(status.success(), "slash command PTY suite failed");
 }
+
+#[cfg(unix)]
+#[test]
+fn ux_walker_regressions_fixed_under_kitty_protocol() {
+    use std::process::Command;
+
+    let script = r#"
+import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
+from pathlib import Path
+
+exe = sys.argv[1]
+
+def spawn(agent_dir, work_dir, extra_args=()):
+    m, s = pty.openpty()
+    fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120, 0, 0))
+    env = dict(os.environ, HOME=str(work_dir.parent), TYPO_AGENT_DIR=str(agent_dir),
+               COLORTERM="truecolor", TERM="xterm-256color")
+    for k in list(env):
+        if k.endswith("_API_KEY") or k.startswith("PI_"):
+            env.pop(k, None)
+    p = subprocess.Popen([exe, "--no-extensions", *extra_args], cwd=str(work_dir), env=env,
+                         stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    buf = bytearray()
+    replied = [False]
+
+    def wait_for(needle, timeout=10.0):
+        end = time.monotonic() + timeout
+        while needle not in buf:
+            assert time.monotonic() < end, (needle, p.poll(), bytes(buf[-1600:]))
+            if select.select([m], [], [], 0.05)[0]:
+                try:
+                    chunk = os.read(m, 32768)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if not replied[0] and b"\x1b[?u" in buf:
+                    replied[0] = True
+                    os.write(m, b"\x1b[?7u\x1b[?1;2c")
+
+    def drain_exit(timeout=5.0):
+        end = time.monotonic() + timeout
+        while p.poll() is None and time.monotonic() < end:
+            if select.select([m], [], [], 0.05)[0]:
+                try:
+                    if not os.read(m, 32768):
+                        break
+                except OSError:
+                    break
+        rc = p.wait(timeout=2)
+        os.close(m)
+        return rc
+
+    return p, m, buf, wait_for, drain_exit
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    work = root / "work"
+    agent = root / "agent"
+    work.mkdir()
+    agent.mkdir()
+
+    # 1. Onboarding: Paper -> System emits \x1b[0m\x1b[H\x1b[2J (no BCE leak), Ctrl+D dismisses cleanly
+    p, m, buf, wait_for, drain_exit = spawn(agent, work)
+    try:
+        wait_for(b"Color Mode")
+        buf.clear()
+        os.write(m, b"4")  # Paper
+        wait_for(b"\x1b[48;2;248;246;241m")
+        buf.clear()
+        os.write(m, b"5")  # System
+        wait_for(b"\x1b[0m\x1b[H\x1b[2J")
+        buf.clear()
+        os.write(m, b"\x1b[100;5:1u")  # Kitty Ctrl+D dismisses onboarding
+        wait_for(b"Welcome to Typo!")
+
+        # /logout with empty auth.json shows visible notice (not wiped by redraw)
+        buf.clear()
+        os.write(m, b"/logout\r")
+        wait_for(b"No stored credentials to remove")
+
+        # /tree on empty session prints inline notice without opening empty modal
+        buf.clear()
+        os.write(m, b"/tree\r")
+        wait_for(b"No entries in session")
+
+        # /theme paper/ is rejected instead of silently autocompleting to /theme paper
+        buf.clear()
+        os.write(m, b"/theme paper/\r")
+        wait_for(b'Unknown theme "paper/"')
+
+        # /help includes /copy, /hotkeys includes Paste image
+        buf.clear()
+        os.write(m, b"/help\r")
+        wait_for(b"/copy")
+        buf.clear()
+        os.write(m, b"/hotkeys\r")
+        wait_for(b"Paste image from clipboard")
+
+        # /provider custom: trailing hyphen trimmed + inline URL validation retry + surviving confirmation
+        buf.clear()
+        os.write(m, b"/provider custom\r")
+        wait_for(b"Step 1/5: Provider ID")
+        os.write(m, b"My Proxy!\r")
+        wait_for(b"Custom provider (my-proxy)")
+        buf.clear()
+        os.write(m, b"localhost:11434/v1\r")  # invalid scheme -> inline error, does NOT abort wizard
+        wait_for(b"Base URL must start with http:// or https://")
+        os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
+        os.write(m, b"http://127.0.0.1:9999/v1\r")
+        wait_for(b"Step 3/5: API Protocol")
+        os.write(m, b"\x1b[13;1:1u")
+        wait_for(b"Step 4/5: API key")
+        os.write(m, b"\x1b[13;1:1u")
+        wait_for(b"Step 5/5: Model ID")
+        buf.clear()
+        os.write(m, b"proxy-m1\r")
+        wait_for(b'Added custom provider "my-proxy"')
+
+        # /model add is NOT hijacked by fuzzy model autocomplete + inline context window validation
+        buf.clear()
+        os.write(m, b"/model add\r")
+        wait_for(b"Add model")
+        os.write(m, b"\x1b[13;1:1u")  # select active provider my-proxy
+        wait_for(b"Model ID")
+        os.write(m, b"proxy-m2\r")
+        wait_for(b"Display name")
+        os.write(m, b"\x1b[13;1:1u")
+        wait_for(b"Context window")
+        buf.clear()
+        os.write(m, b"1M\r")  # invalid -> inline error, does NOT abort
+        wait_for(b"Context window must be a positive integer")
+        os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
+        buf.clear()
+        os.write(m, b"128000\r")
+        wait_for(b'Added model "proxy-m2"')
+
+        # /model picker shows "Enter select" and Ctrl+U clears Search:
+        buf.clear()
+        os.write(m, b"/model\r")
+        wait_for(b"Select model")
+        wait_for(b"select")
+        os.write(m, b"zzzzzz")
+        wait_for(b"No matching models")
+        buf.clear()
+        os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clears search
+        wait_for(b"my-proxy/proxy-m2")
+        os.write(m, b"\x1b[27;1:1u")  # Esc
+
+        # /trust save redraws Welcome Card cleanly + shows confirmation
+        buf.clear()
+        os.write(m, b"/trust\r")
+        wait_for(b"Project trust")
+        buf.clear()
+        os.write(m, b"\x1b[13;1:1u")
+        wait_for(b"Welcome to Typo!")
+        wait_for(b"Saved trust decision: trusted")
+
+        os.write(m, b"/exit\r")
+        assert drain_exit() == 0
+    except Exception:
+        if p.poll() is None:
+            p.kill()
+        raise
+
+    models = json.loads((agent / "models.json").read_text())
+    assert "my-proxy" in models["providers"], models
+    ids = [m["id"] for m in models["providers"]["my-proxy"]["models"]]
+    assert ids == ["proxy-m1", "proxy-m2"], ids
+"#;
+
+    let status = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_typo"))
+        .status()
+        .expect("run ux walker regression suite");
+    assert!(status.success(), "ux walker regression suite failed");
+}

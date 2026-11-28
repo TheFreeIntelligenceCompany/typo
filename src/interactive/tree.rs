@@ -422,8 +422,10 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
     let mut selected: Option<String> = None;
     loop {
         let session = agent.session.as_mut().ok_or("Missing session")?;
-        if session.transcript.is_empty() {
-            println!("No entries in session");
+        if session.transcript.is_empty()
+            || (filter_mode != "all" && rows(session).iter().all(|r| r.settings))
+        {
+            super::emit_notice(agent.settings.fullscreen, "No entries in session");
             return Ok(());
         }
         let Some(index) = select(
@@ -436,7 +438,7 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
         };
         let entry = &session.transcript[index];
         if &entry["id"] == session.leaf_id() {
-            println!("Already at this point");
+            super::emit_notice(agent.settings.fullscreen, "Already at this point");
             return Ok(());
         }
         selected = entry["id"].as_str().map(str::to_owned);
@@ -617,7 +619,7 @@ fn navigate(
             })?;
             drop(terminal);
             if cancel.aborted() {
-                println!("Branch summarization cancelled");
+                super::emit_notice(agent.settings.fullscreen, "Branch summarization cancelled");
                 return Ok(false);
             }
             result?
@@ -649,7 +651,9 @@ fn navigate(
     if !has_draft && !draft.trim().is_empty() {
         sink.edit_draft(crate::events::EditorChange::Set(super::printable(&draft)));
     }
-    super::show_history(agent, agent.settings.fullscreen);
-    println!("Navigated to selected point");
+    if !agent.settings.fullscreen {
+        super::show_history(agent, false);
+    }
+    super::emit_notice(agent.settings.fullscreen, "Navigated to selected point");
     Ok(true)
 }

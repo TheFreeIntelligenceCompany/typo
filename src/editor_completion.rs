@@ -88,6 +88,7 @@ pub trait AutocompleteProvider: Send + Sync {
         false
     }
     /// Verify that every interaction expected by a replay was consumed.
+    #[allow(dead_code)]
     fn finish(&self) -> Result<(), String> {
         Ok(())
     }
@@ -199,7 +200,7 @@ impl Catalog {
         };
         if let Some((name, prefix)) = command.split_once(' ') {
             let items = match name {
-                "theme" => ranked(
+                "theme" if !prefix.contains('/') => ranked(
                     crate::canvas::CURATED_THEMES
                         .iter()
                         .map(|&(id, _, desc)| (id, desc))
@@ -225,7 +226,7 @@ impl Catalog {
                     } else {
                         &self.scoped
                     };
-                    ranked(
+                    let mut items = ranked(
                         models,
                         prefix,
                         |m| {
@@ -237,7 +238,21 @@ impl Catalog {
                             )
                         },
                         |m| object! {value:format!("{}/{}",m["provider"],m["id"]),label:m["id"].clone(),description:m["provider"].clone()},
-                    )
+                    );
+                    let trimmed = prefix.trim();
+                    if trimmed.is_empty() || "add".starts_with(&trimmed.to_ascii_lowercase()) {
+                        let add_item = object! {
+                            value: "add",
+                            label: "add",
+                            description: "Add a custom model to a provider"
+                        };
+                        if trimmed.eq_ignore_ascii_case("add") {
+                            items.insert(0, add_item);
+                        } else {
+                            items.push(add_item);
+                        }
+                    }
+                    items
                 }
                 #[cfg(any(unix, windows))]
                 "login" => {
@@ -353,6 +368,7 @@ struct ProviderRequest {
 
 enum Clock {
     Real(Instant),
+    #[allow(dead_code)]
     Virtual(u64),
 }
 

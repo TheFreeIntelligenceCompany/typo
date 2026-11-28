@@ -32,6 +32,49 @@ pub(crate) fn clipped(text: &str, width: usize) -> String {
         .collect()
 }
 
+/// Middle-truncate a long path so both the leading directory prefix and trailing
+/// filename/ID remain visible without clipping off `.jsonl`.
+pub(crate) fn clipped_middle(text: &str, width: usize) -> String {
+    let cleaned = clean(text);
+    if cleaned.width() <= width {
+        return cleaned;
+    }
+    if width <= 1 {
+        return "…".repeat(width);
+    }
+    let budget = width - 1;
+    let head_budget = (budget * 55 / 100).max(1);
+    let tail_budget = budget.saturating_sub(head_budget);
+    let mut head = String::new();
+    let mut used = 0;
+    for g in cleaned.graphemes(true) {
+        let w = g.width();
+        if used + w > head_budget {
+            break;
+        }
+        head.push_str(g);
+        used += w;
+    }
+    let mut tail_parts = Vec::new();
+    let mut tail_used = 0;
+    for g in cleaned.graphemes(true).rev() {
+        let w = g.width();
+        if tail_used + w > tail_budget {
+            break;
+        }
+        tail_parts.push(g);
+        tail_used += w;
+    }
+    tail_parts.reverse();
+    let mut out = String::with_capacity(width + 4);
+    out.push_str(&head);
+    out.push('…');
+    for g in tail_parts {
+        out.push_str(g);
+    }
+    out
+}
+
 #[derive(Default)]
 struct Filter {
     query: String,
@@ -750,7 +793,7 @@ fn select_preference(
             push_row(&mut screen, &crate::canvas::muted(empty));
         }
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped(
-            &term.selection_hint("open", true),
+            &term.selection_hint("select", true),
             term.width,
         ))));
         term.output.write_all(screen.as_bytes())?;
@@ -781,6 +824,13 @@ fn select_preference(
                     retain_selection = rows.get(cursor).map(|r| r.0);
                 }
                 query.pop();
+                cursor = 0;
+            }
+            Key::Clear => {
+                if thinking {
+                    retain_selection = rows.get(cursor).map(|r| r.0);
+                }
+                query.clear();
                 cursor = 0;
             }
             _ => {}
@@ -874,7 +924,12 @@ fn delete_session(
         return Err("Cannot delete the currently active session".into());
     }
     let hint = term.selection_hint("confirm", false);
-    let question = format!("Delete {}? {hint}", clean(&path.to_string_lossy()));
+    let max_path = term
+        .width
+        .saturating_sub(hint.width() + 10)
+        .max(16);
+    let display_path = clipped_middle(&path.to_string_lossy(), max_path);
+    let question = format!("Delete {display_path}? {hint}");
     write!(term.output, "\r\n{question}")?;
     loop {
         match term.key()? {
@@ -937,10 +992,15 @@ pub fn select(
                 "(no messages)".into()
             };
             let indent = "  ".repeat(depth.min(8));
+            let max_title = term.width.saturating_sub(3 + indent.len());
+            let display_title = if filter.paths {
+                clipped_middle(&title, max_title)
+            } else {
+                clipped(&title, max_title)
+            };
             screen.push_str(&format!(
-                "{} {indent}{}\r\n",
+                "{} {indent}{display_title}\r\n",
                 if n == selected { ">" } else { " " },
-                clipped(&title, term.width.saturating_sub(3 + indent.len()))
             ));
         }
         if list.is_empty() {

@@ -1567,7 +1567,13 @@ impl KittyKey {
 
     fn text_code(&self) -> u32 {
         if self.modifiers == 1 {
-            self.shifted.unwrap_or(self.code)
+            self.shifted.unwrap_or_else(|| {
+                if (97..=122).contains(&self.code) {
+                    self.code - 32
+                } else {
+                    self.code
+                }
+            })
         } else {
             self.code
         }
@@ -1792,6 +1798,7 @@ pub enum EditorEvent {
     DoubleEscape,
     SelectModel,
     CycleThinking,
+    #[allow(dead_code)]
     Redraw,
     CycleModel(crate::model_scope::Direction),
     /// Alt+Up: move queued messages back into the prompt.

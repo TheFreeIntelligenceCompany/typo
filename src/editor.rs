@@ -895,6 +895,7 @@ impl Editor {
     /// Install the completion source used by the prompt. Passing a new
     /// provider cancels the current request and replaces any custom trigger
     /// characters, matching the component API.
+    #[allow(dead_code)]
     pub fn set_autocomplete_provider(
         &mut self,
         provider: std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>,
@@ -1047,10 +1048,13 @@ impl Editor {
             println!("{text}");
             return;
         };
-        let line = self
-            .markdown
-            .as_ref()
-            .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text));
+        let line = if text.contains('\x1b') {
+            text.to_owned()
+        } else {
+            self.markdown
+                .as_ref()
+                .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
+        };
         viewport.append(&format!("\n {line}\n"));
         self.viewport_pending = true;
     }
@@ -2194,7 +2198,7 @@ impl Editor {
                         .foreground(|| external_edit(external_editor, &original))?;
                     on_event(
                         self,
-                        EditorEvent::Redraw,
+                        EditorEvent::RefreshTranscript,
                         pastes.expand(&before),
                         pastes.expand(&after),
                     )?;
@@ -2212,7 +2216,11 @@ impl Editor {
                             after.clear();
                         }
                         Err(error) => {
-                            writeln!(self.term.output, "External editor failed: {error}")?
+                            if self.viewport.is_some() {
+                                self.show_status(&format!("External editor failed: {error}"));
+                            } else {
+                                writeln!(self.term.output, "External editor failed: {error}")?;
+                            }
                         }
                     }
                     frame = crate::editor_layout::Frame::default();

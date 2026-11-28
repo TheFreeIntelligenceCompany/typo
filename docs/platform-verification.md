@@ -6,6 +6,12 @@ plan: native platforms and migrations. It records what was actually run,
 where, and whether the run was native or emulated. Historical results from
 `HANDOFF.md` are labelled as such and are not re-claimed as fresh evidence.
 
+## Terminal rendering verification at `31f588e`
+
+All 68 reviewed upstream suites passed together on macOS arm64, covering 1,754 literal cases. An earlier run at `2e91270` saw the official CLI return an empty key once for the shell-command credential fixture. That case passed on its own, the repeated 87-case registry suite passed, and the complete run at `31f588e` passed.
+
+The default Rust suite passed 1,174 tests on macOS arm64 at `31f588e` and 1,175 on Linux arm64 at `fb6403b`, with 14 ignored on each. Only documentation and the named-theme comparison changed between those revisions. All 82 mock dogfood checks passed at `fb6403b`. In a real macOS PTY with `NO_COLOR=1`, both executables rendered the dark user-message foreground as RGB (222, 224, 225) and the light foreground as (59, 63, 65). [Named-theme comparison](../tests/reference/named-theme-parity.py)
+
 ## Native arm64 and provider verification at `bbe205e`
 
 The complete default Rust suite passed on macOS arm64 (1,170 tests) and Linux arm64 (1,171 tests), with 14 ignored on each. The separate live OpenRouter run passed both tests for text, streamed tool use and resumed sessions. All 68 reviewed upstream suites passed together on macOS, covering 1,754 literal cases in that run. The broader ledger records 2,023 of 5,044 cases reviewed.

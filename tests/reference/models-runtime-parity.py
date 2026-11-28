@@ -146,8 +146,7 @@ def main():
     titles = [title for title, _ in inventory]
     expected_pending = {title for (suite_name, title) in PENDING if suite_name == args.suite}
     with tempfile.TemporaryDirectory(prefix="pi-sdk-vitest-") as home:
-        oracle = sdk["oracle"](upstream, source, env={"PATH": os.environ["PATH"], "HOME": home},
-                               allow_skips=bool(expected_pending))
+        oracle = sdk["oracle"](upstream, source, env={"PATH": os.environ["PATH"], "HOME": home})
     oracle_pending = {row["title"] for row in oracle if row["status"] != "passed"}
     oracle_titles = [row["title"] for row in oracle]
     if (not titles or [title for title in oracle_titles if title in titles] != titles

@@ -143,14 +143,12 @@ def execute(binary, source, timeout):
         return json.loads(output.read_text()), result
 
 
-def oracle(upstream, suite, env=None, allow_skips=False):
+def oracle(upstream, suite, env=None):
     with tempfile.TemporaryDirectory(prefix="pi-agent-vitest-") as directory:
         output = Path(directory) / "vitest.json"
-        result = subprocess.run(["node", upstream / "node_modules/vitest/vitest.mjs", "run",
+        subprocess.run(["node", upstream / "node_modules/vitest/vitest.mjs", "run",
                         str(suite), "--reporter=json", f"--outputFile={output}"],
-                       cwd=upstream, env=env, check=False)
-        if result.returncode and not allow_skips:
-            result.check_returncode()
+                       cwd=upstream, env=env, check=True)
         files = json.loads(output.read_text())["testResults"]
     if len(files) != 1 or Path(files[0]["name"]).resolve() != suite.resolve():
         raise SystemExit("Vitest did not execute exactly the assigned suite")

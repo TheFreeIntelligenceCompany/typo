@@ -19,7 +19,8 @@ What this script can and cannot prove:
   happens to contain "red", "circle" and "100 pixel", so the pinned assertions
   would pass here even if no model ever saw the image.  Every case that asserts
   what the model *saw* therefore stays `blocked` until a credentialed run
-  against the real endpoint produces equivalent evidence.
+  against the real endpoint produces equivalent evidence. The two OpenRouter
+  cases have a separate live result and can be repeated with --live in the reviewed-suite runner.
 
 Usage:
   python3 tests/reference/image-tool-result-suite.py \
@@ -1152,7 +1153,34 @@ def build_report(suite: Path, source: str, observations, wire, catalog):
             "--oracle",
         ],
     }
+    include_live_vision_results(report)
     return report
+
+
+def include_live_vision_results(report):
+    receipt = json.loads((HERE / "openrouter-tool-images-live.json").read_text())
+    if receipt["upstream"] != PIN or receipt["model"] != "openrouter/z-ai/glm-4.5v":
+        raise ValueError("unexpected live vision fixture")
+    for row in report["cases"]:
+        if row["line"] not in (280, 284):
+            continue
+        title = row["title"]
+        expected = 8 if row["line"] == 280 else 9
+        if (title not in receipt["oracle"] or receipt["pi"].get(title) != expected
+                or receipt["rust"].get(title) != expected):
+            raise ValueError(f"missing live vision assertions at line {row['line']}")
+        if row["status"] != "blocked" or row.get("payload", {}).get("pi_rust_match") is not True:
+            raise ValueError(f"OpenRouter wire comparison changed at line {row['line']}")
+        row.update(status="verified", requires_live=True,
+                   evidence="tests/reference/live-openrouter-tool-images.py::run_host",
+                   reason=f"Both public hosts passed {expected} original assertions with the live GLM-4.5V model.")
+    report["summary"]["statuses"] = dict(Counter(row["status"] for row in report["cases"] + report["generated_cases"]))
+    report["summary"]["live_receipt"] = "tests/reference/openrouter-tool-images-live.json"
+    report["summary"]["scope"] = ("The standard comparison exercises isolated loopback transports. The two "
+                                  "OpenRouter cases additionally have a credentialed original and public-host comparison. "
+                                  "Use run-reviewed-suites.py --live to repeat those two cases.")
+    report["live_argv"] = ["{python}", "tests/reference/live-openrouter-tool-images.py",
+                           "--upstream", "{upstream}", "--pi", "{pi}", "--rust", "{rust}"]
 
 
 def catalog_diffs(pi_models: dict, rust_models: dict):

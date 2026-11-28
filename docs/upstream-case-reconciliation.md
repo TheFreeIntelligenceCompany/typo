@@ -4384,7 +4384,49 @@ Cases in `packages/ai/test/image-model-data.test.ts`:
 - L71 `ignores listed models that neither support tools nor emit images` → **UNVERIFIED** —
 - L82 `emits decision models as System One classifier models` → **UNVERIFIED** —
 
-| `image-tool-result.test.ts` | 38 | PARTIAL | 0/0/0/0/38 |
+| `image-tool-result.test.ts` | 38 | PARTIAL | 2/0/0/0/36 |
+
+Cases in `packages/ai/test/image-tool-result.test.ts`:
+
+- L213 `should handle tool result with only image` → **UNVERIFIED** —
+- L217 `should handle tool result with text and image` → **UNVERIFIED** —
+- L230 `should handle tool result with only image` → **UNVERIFIED** —
+- L234 `should handle tool result with text and image` → **UNVERIFIED** —
+- L242 `should handle tool result with only image` → **UNVERIFIED** —
+- L246 `should handle tool result with text and image` → **UNVERIFIED** —
+- L256 `should handle tool result with only image` → **UNVERIFIED** —
+- L260 `should handle tool result with text and image` → **UNVERIFIED** —
+- L268 `should handle tool result with only image` → **UNVERIFIED** —
+- L272 `should handle tool result with text and image` → **UNVERIFIED** —
+- L280 `should handle tool result with only image` → **REVIEWED** tests/reference/live-openrouter-tool-images.py::run_host
+- L284 `should handle tool result with text and image` → **REVIEWED** tests/reference/live-openrouter-tool-images.py::run_host
+- L292 `should handle tool result with only image` → **UNVERIFIED** —
+- L296 `should handle tool result with text and image` → **UNVERIFIED** —
+- L305 `should handle tool result with only image` → **UNVERIFIED** —
+- L309 `should handle tool result with text and image` → **UNVERIFIED** —
+- L318 `should handle tool result with only image` → **UNVERIFIED** —
+- L322 `should handle tool result with text and image` → **UNVERIFIED** —
+- L330 `should handle tool result with only image` → **UNVERIFIED** —
+- L341 `should handle tool result with text and image` → **UNVERIFIED** —
+- L351 `should handle tool result with only image` → **UNVERIFIED** —
+- L357 `should handle tool result with text and image` → **UNVERIFIED** —
+- L368 `should handle tool result with only image` → **UNVERIFIED** —
+- L374 `should handle tool result with text and image` → **UNVERIFIED** —
+- L385 `should handle tool result with only image` → **UNVERIFIED** —
+- L391 `should handle tool result with text and image` → **UNVERIFIED** —
+- L400 `should handle tool result with only image` → **UNVERIFIED** —
+- L404 `should handle tool result with text and image` → **UNVERIFIED** —
+- L412 `should handle tool result with only image` → **UNVERIFIED** —
+- L416 `should handle tool result with text and image` → **UNVERIFIED** —
+- L424 `should handle tool result with only image` → **UNVERIFIED** —
+- L428 `should handle tool result with text and image` → **UNVERIFIED** —
+- L436 `should handle tool result with only image` → **UNVERIFIED** —
+- L440 `should handle tool result with text and image` → **UNVERIFIED** —
+- L448 `should handle tool result with only image` → **UNVERIFIED** —
+- L452 `should handle tool result with text and image` → **UNVERIFIED** —
+- L460 `should handle tool result with only image` → **UNVERIFIED** —
+- L464 `should handle tool result with text and image` → **UNVERIFIED** —
+
 | `images-models.test.ts` | 13 | PARTIAL | 13/0/0/0/0 |
 
 Cases in `packages/ai/test/images-models.test.ts`:
@@ -6698,10 +6740,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2570
+- REVIEWED: 2572
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2244
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2474 entries)
+- UNVERIFIED: 2242
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2472 entries)
 

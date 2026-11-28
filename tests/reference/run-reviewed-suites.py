@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--pi", required=True, type=Path, help="official Pi executable")
     parser.add_argument("--output", required=True, type=Path, help="directory for logs and summary.json")
     parser.add_argument("--candidate", action="store_true", help="test explicitly named reports in the worker checkout before coordinator review")
+    parser.add_argument("--live", action="store_true", help="also run the selected suites' credentialed comparisons")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("suites", nargs="*", help="reviewed IDs (default: all)")
     args = parser.parse_args()
@@ -66,7 +67,7 @@ def main():
         parser.error("upstream suite files differ from their pinned sources")
     args.output.mkdir(exist_ok=True, parents=True)
     values = {"upstream": str(upstream), "pi": str(args.pi.resolve(strict=True)), "python": sys.executable}
-    commands = [arg for r in reports.values() for arg in r["argv"]]
+    commands = [arg for r in reports.values() for arg in (r["argv"] + (r.get("live_argv", []) if args.live else []))]
     for name, command in [("rust", ["build"]), ("rust_tests", ["test", "--no-run"])]:
         if "{" + name + "}" in commands:
             values[name] = cargo_binary(command, repo)
@@ -129,9 +130,21 @@ def main():
                 with log.open("a") as output:
                     print(f"Cannot confirm Vitest registrations: {error}", file=output)
                 code = 1
-        count = sum(c["status"] == "verified" for c in report["cases"]) if code == 0 else 0
-        return {"id": label, "suite": report["suite"], "exit": code, count_key: count,
-                "seconds": round(time.monotonic() - began, 3), "log": log.name}
+        verified = [case for case in report["cases"] if case["status"] == "verified"]
+        live_count = sum(case.get("requires_live") is True for case in verified)
+        if live_count and not report.get("live_argv"):
+            raise ValueError(f"{label}: live cases require a live comparison command")
+        if args.live and report.get("live_argv") and code == 0:
+            live = [part.format(**values, suite=str(upstream / report["suite"])) for part in report["live_argv"]]
+            with log.open("a") as output:
+                code = subprocess.run(live, cwd=repo, stdout=output, stderr=subprocess.STDOUT).returncode
+        skipped = 0 if args.live else live_count
+        count = len(verified) - skipped if code == 0 else 0
+        result = {"id": label, "suite": report["suite"], "exit": code, count_key: count,
+                  "seconds": round(time.monotonic() - began, 3), "log": log.name}
+        if skipped:
+            result["live_literals_skipped"] = skipped
+        return result
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(run, ids))

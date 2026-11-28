@@ -1,0 +1,18 @@
+{
+  "upstream": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "model": "openrouter/z-ai/glm-4.5v",
+  "oracle": [
+    "should handle tool result with only image",
+    "should handle tool result with text and image"
+  ],
+  "pi": {
+    "should handle tool result with only image": 8,
+    "should handle tool result with text and image": 9
+  },
+  "rust": {
+    "should handle tool result with only image": 8,
+    "should handle tool result with text and image": 9
+  },
+  "rust_revision": "60607e992c4dd1e7ea4b23eeec11416636842dbe",
+  "date": "2026-11-28"
+}

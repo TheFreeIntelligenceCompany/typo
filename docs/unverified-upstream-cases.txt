@@ -1826,8 +1826,6 @@ packages/ai/test/image-tool-result.test.ts:256 :: should handle tool result with
 packages/ai/test/image-tool-result.test.ts:260 :: should handle tool result with text and image
 packages/ai/test/image-tool-result.test.ts:268 :: should handle tool result with only image
 packages/ai/test/image-tool-result.test.ts:272 :: should handle tool result with text and image
-packages/ai/test/image-tool-result.test.ts:280 :: should handle tool result with only image
-packages/ai/test/image-tool-result.test.ts:284 :: should handle tool result with text and image
 packages/ai/test/image-tool-result.test.ts:292 :: should handle tool result with only image
 packages/ai/test/image-tool-result.test.ts:296 :: should handle tool result with text and image
 packages/ai/test/image-tool-result.test.ts:305 :: should handle tool result with only image

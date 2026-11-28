@@ -6,7 +6,8 @@
     "generated_cases": 8,
     "registered_cases": 46,
     "statuses": {
-      "blocked": 46
+      "blocked": 44,
+      "verified": 2
     },
     "wire_comparison": {
       "cases_compared": 26,
@@ -19,7 +20,7 @@
       "differences": []
     },
     "inventory_note": "`literal_cases` uses the shared reconcile_upstream_cases CASE_RE: 38 `it(...)` and `it.skip(...)` registrations.  The suite's 8 `it.skipIf(...)` registrations are multi-line, so that extractor does not classify them as literals; they appear under generated_cases with their invocation line and exact title, and the credential-free Vitest run confirms all 46 titles.",
-    "scope": "Public SDK `complete()` over isolated loopback transports.  Every open literal stays `blocked`: an image-capable case asserts what a live vision model saw, and a text-only case returns before asserting anything.  What this run does establish is the outgoing tool-result payload: the same image blocks, placeholders and synthetic bridge messages on the wire from both implementations, for every transport in the suite and for the text-only fallback probe on each of those transports.",
+    "scope": "The standard comparison exercises isolated loopback transports. The two OpenRouter cases additionally have a credentialed original and public-host comparison. Use run-reviewed-suites.py --live to repeat those two cases.",
     "credential_free_vitest": {
       "suite": "packages/ai/test/image-tool-result.test.ts",
       "registrations": 46,
@@ -27,7 +28,8 @@
         "skipped": 46
       },
       "note": "Credential-free upstream Vitest run: every registration is discovered and matches this report's literal plus generated titles; all bodies are skipped because no API keys or OAuth tokens are present."
-    }
+    },
+    "live_receipt": "tests/reference/openrouter-tool-images-live.json"
   },
   "cases": [
     {
@@ -245,8 +247,8 @@
     {
       "line": 280,
       "title": "should handle tool result with only image",
-      "status": "blocked",
-      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "status": "verified",
+      "evidence": "tests/reference/live-openrouter-tool-images.py::run_host",
       "transport": "openai-completions",
       "model": "openrouter/z-ai/glm-4.5v",
       "model_input": [
@@ -263,13 +265,14 @@
           "(see attached image)"
         ]
       },
-      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+      "reason": "Both public hosts passed 8 original assertions with the live GLM-4.5V model.",
+      "requires_live": true
     },
     {
       "line": 284,
       "title": "should handle tool result with text and image",
-      "status": "blocked",
-      "evidence": "tests/reference/image-tool-result-suite.py::main",
+      "status": "verified",
+      "evidence": "tests/reference/live-openrouter-tool-images.py::run_host",
       "transport": "openai-completions",
       "model": "openrouter/z-ai/glm-4.5v",
       "model_input": [
@@ -285,7 +288,8 @@
           "Attached image(s) from tool result:"
         ]
       },
-      "reason": "the pinned assertions require a real vision model to describe the image; the loopback verifies the outgoing payload only, and a canned answer is not vision evidence"
+      "reason": "Both public hosts passed 9 original assertions with the live GLM-4.5V model.",
+      "requires_live": true
     },
     {
       "line": 292,
@@ -1294,5 +1298,15 @@
     "{rust}",
     "--oracle"
   ],
-  "seconds": 4.57
+  "seconds": 4.57,
+  "live_argv": [
+    "{python}",
+    "tests/reference/live-openrouter-tool-images.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}"
+  ]
 }

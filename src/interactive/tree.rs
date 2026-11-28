@@ -533,7 +533,7 @@ fn navigate(
     let mut summary = None;
     let mut from_hook = false;
     if let Some(text) = instructions {
-        let mut value = if hook["summary"]["summary"].is_string() {
+        let value = if hook["summary"]["summary"].is_string() {
             from_hook = true;
             hook["summary"].clone()
         } else if !abandoned.is_empty() {
@@ -542,6 +542,8 @@ fn navigate(
             let instructions = hook["customInstructions"].as_str().unwrap_or(&text);
             let replace = hook["replaceInstructions"] == true;
             let router = agent.branch_summary_router(sink, cancel.clone())?;
+            let policy = agent.settings.retry.clone();
+            let (retries, retry_events) = std::sync::mpsc::channel();
             let result = std::thread::scope(|scope| -> Result<_, Error> {
                 let worker_cancel = cancel.clone();
                 let worker = scope.spawn(move || {
@@ -553,10 +555,21 @@ fn navigate(
                         reserve,
                         &worker_cancel,
                         router,
+                        crate::compaction::SummaryRetry {
+                            policy: &policy,
+                            source: json::object! {source:"branchSummary"},
+                            notify: &mut |event| {
+                                // The receiver outlives the worker's scope.
+                                let _ = retries.send(event);
+                            },
+                        },
                     )
                     .map_err(|e| e.to_string())
                 });
                 while !worker.is_finished() {
+                    for event in retry_events.try_iter() {
+                        sink.emit(event)?;
+                    }
                     match terminal.summary_cancelled() {
                         Ok(false) if !sink.cancel.aborted() => {}
                         Ok(_) => {
@@ -570,9 +583,13 @@ fn navigate(
                     }
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
-                worker
+                let outcome = worker
                     .join()
-                    .map_err(|_| Error::from("Branch summary worker stopped"))
+                    .map_err(|_| Error::from("Branch summary worker stopped"))?;
+                for event in retry_events.try_iter() {
+                    sink.emit(event)?;
+                }
+                Ok(outcome)
             })?;
             drop(terminal);
             if cancel.aborted() {
@@ -583,12 +600,7 @@ fn navigate(
         } else {
             Value::Null
         };
-        if value["summary"].as_str().is_some_and(|s| !s.is_empty()) {
-            value["type"] = "branch_summary".into();
-            value["fromId"] = old.as_str().unwrap_or("root").into();
-            value["fromHook"] = from_hook.into();
-            summary = Some(value);
-        }
+        summary = crate::compaction::branch_summary_entry(&value, &old, from_hook);
     }
     let session = agent.session.as_mut().unwrap();
     let summarized = summary.is_some();

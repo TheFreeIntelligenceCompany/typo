@@ -86,17 +86,8 @@ fn summarize(
     limit: u64,
     cancel: &provider::Cancellation,
     route: &impl Fn(&Connection, &Value) -> Result<Connection, Error>,
-) -> Result<(String, Value), Error> {
-    summarize_labeled(connection, prompt, limit, cancel, route, "Summarization")
-}
-
-fn summarize_labeled(
-    connection: &Connection,
-    prompt: String,
-    limit: u64,
-    cancel: &provider::Cancellation,
-    route: &impl Fn(&Connection, &Value) -> Result<Connection, Error>,
     label: &str,
+    mut retry: Option<&mut SummaryRetry>,
 ) -> Result<(String, Value), Error> {
     let messages = json::array![
         object! {role:"system",content:include_str!("../assets/compaction/system.txt").trim_end()},
@@ -112,23 +103,62 @@ fn summarize_labeled(
             .unwrap_or(16384)
             .max(1),
     );
-    let (reply, reason) = provider::complete(
-        &connection,
-        &messages,
-        &Value::new_array(),
-        &provider::RequestOptions {
-            observer: None,
-            message_start: None,
-            output_limit: limit,
-            block_images: true,
-            cache_retention: Some("none"),
-            cache_session: None,
-            payload_hook: None,
-            request_metadata: None,
-        },
-        &mut stream,
-        &mut events,
-    )?;
+    let options = provider::RequestOptions {
+        observer: None,
+        message_start: None,
+        output_limit: limit,
+        block_images: true,
+        cache_retention: Some("none"),
+        cache_session: None,
+        payload_hook: None,
+        request_metadata: None,
+    };
+    let mut attempt = 0;
+    let (reply, reason) = loop {
+        let error = match provider::complete(
+            &connection,
+            &messages,
+            &Value::new_array(),
+            &options,
+            &mut stream,
+            &mut events,
+        ) {
+            Ok(done) => {
+                if attempt > 0
+                    && let Some(retry) = retry.as_deref_mut()
+                {
+                    (retry.notify)(object! {"type":"summarization_retry_finished"});
+                }
+                break done;
+            }
+            Err(error) => error.to_string(),
+        };
+        let Some(retry) = retry.as_deref_mut() else {
+            return Err(error.into());
+        };
+        let delay = (!cancel.aborted())
+            .then(|| retry.policy.delay(attempt, &error))
+            .flatten();
+        let proceed = delay.is_some_and(|delay| {
+            attempt += 1;
+            cancel.begin_retry();
+            (retry.notify)(
+                object! {"type":"summarization_retry_scheduled",attempt:attempt,
+                maxAttempts:retry.policy.max,delayMs:delay,errorMessage:error.as_str()},
+            );
+            cancel.wait_for_retry(delay)
+        });
+        if !proceed {
+            if attempt > 0 {
+                (retry.notify)(object! {"type":"summarization_retry_finished"});
+            }
+            return Err(format!("{label} failed: {error}").into());
+        }
+        let mut started = retry.source.clone();
+        started["type"] = "summarization_retry_attempt_start".into();
+        (retry.notify)(started);
+        stream = Stream::default();
+    };
     if reason == "length" {
         return Err(format!(
             "{label} failed: generation hit the token cap and the summary is incomplete"
@@ -141,10 +171,8 @@ fn summarize_labeled(
     if !matches!(reason.as_str(), "stop" | "end") {
         return Err(format!("{label} failed: {reason}").into());
     }
-    let text = reply["content"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or("Empty compaction summary")?;
+    // Pi accepts a successful summary reply that carries no text.
+    let text = reply["content"].as_str().unwrap_or("");
     let mut msg =
         object! {usage:session_message::normalized_usage(&Value::Null,&connection.descriptor)};
     stream.finish_message(&mut msg, &connection.descriptor);
@@ -210,8 +238,32 @@ pub(crate) fn serialize_conversation<'a>(
     Ok(parts.join("\n\n"))
 }
 
+/// The configured retry policy and a receiver for `summarization_retry_*` events.
+/// `source` holds the fields that identify the summary in attempt-start events.
+pub(crate) struct SummaryRetry<'a> {
+    pub policy: &'a crate::retry::Retry,
+    pub source: Value,
+    pub notify: &'a mut dyn FnMut(Value),
+}
+
+/// Turn a successful summary reply into the entry appended to the session.
+/// Only the summary, its details and its usage are persisted, as in Pi.
+pub(crate) fn branch_summary_entry(value: &Value, from: &Value, from_hook: bool) -> Option<Value> {
+    value["summary"].as_str().filter(|s| !s.is_empty())?;
+    let mut entry = object! {type:"branch_summary",fromId:from.as_str().unwrap_or("root"),
+    summary:value["summary"].clone()};
+    for key in ["details", "usage"] {
+        if value.has_key(key) {
+            entry[key] = value[key].clone();
+        }
+    }
+    entry["fromHook"] = from_hook.into();
+    Some(entry)
+}
+
 #[cfg(any(unix, windows))]
-pub fn branch_summary(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn branch_summary(
     entries: &[&Value],
     connection: &Connection,
     instructions: &str,
@@ -219,6 +271,7 @@ pub fn branch_summary(
     reserve: u64,
     cancel: &provider::Cancellation,
     route: impl Fn(&Connection, &Value) -> Result<Connection, Error>,
+    retry: SummaryRetry,
 ) -> Result<Value, Error> {
     let mut rows = Vec::new();
     let mut read = BTreeSet::new();
@@ -293,8 +346,16 @@ pub fn branch_summary(
             prompt.push_str(&format!("\n\nAdditional focus: {instructions}"));
         }
     }
-    let (summary, usage) =
-        summarize_labeled(connection, prompt, 4096, cancel, &route, "Branch summarization")?;
+    let mut retry = retry;
+    let (summary, usage) = summarize(
+        connection,
+        prompt,
+        4096,
+        cancel,
+        &route,
+        "Branch summarization",
+        Some(&mut retry),
+    )?;
     let mut summary = format!(
         "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n{summary}"
     );
@@ -309,7 +370,8 @@ pub fn branch_summary(
     Ok(object! {summary:summary,usage:usage,details:{readFiles:read,modifiedFiles:modified}})
 }
 
-pub(crate) struct Hooks<Start, Before, Route> {
+pub(crate) struct Hooks<'a, Start, Before, Route> {
+    pub retry: Option<SummaryRetry<'a>>,
     pub on_start: Start,
     pub before: Option<Before>,
     pub route: Route,
@@ -322,12 +384,14 @@ pub fn checkpoint(
     instructions: &str,
     cancel: &provider::Cancellation,
     hooks: Hooks<
+        '_,
         impl FnOnce() -> Result<(), Error>,
         impl FnOnce(Value, &[&Value]) -> Result<Option<Value>, Error>,
         impl Fn(&Connection, &Value) -> Result<Connection, Error>,
     >,
 ) -> Result<Value, Error> {
     let Hooks {
+        mut retry,
         on_start,
         before,
         route,
@@ -602,6 +666,8 @@ pub fn checkpoint(
             reserve.saturating_mul(4) / 5,
             cancel,
             &route,
+            "Summarization",
+            retry.as_mut(),
         )?;
     }
     if prefix < cut {
@@ -610,7 +676,15 @@ pub fn checkpoint(
             conversation(&rows[prefix..cut])?,
             include_str!("../assets/compaction/prefix.txt").trim_end()
         );
-        let (text, extra) = summarize(connection, prompt, reserve / 2, cancel, &route)?;
+        let (text, extra) = summarize(
+            connection,
+            prompt,
+            reserve / 2,
+            cancel,
+            &route,
+            "Turn prefix summarization",
+            retry.as_mut(),
+        )?;
         summary.push_str(&format!(
             "\n\n---\n\n**Turn Context (split turn):**\n\n{text}"
         ));
@@ -732,6 +806,7 @@ mod tests {
             "",
             &cancel,
             Hooks {
+                retry: None,
                 on_start: || {
                     cancel.abort();
                     Ok(())
@@ -777,6 +852,7 @@ mod tests {
             "",
             &cancel,
             Hooks {
+                retry: None,
                 on_start: || Ok(()),
                 before: Some(|preparation: Value, _: &[&Value]| {
                     *captured.borrow_mut() = Some(preparation.clone());
@@ -968,6 +1044,7 @@ mod tests {
             "",
             &cancel,
             Hooks {
+                retry: None,
                 on_start: || Ok(()),
                 before: Some(|_: Value, _: &[&Value]| {
                     panic!("called hook with nothing to compact")

@@ -159,7 +159,7 @@ pub fn router_message(message: &Value) -> Result<Option<Value>, Error> {
             let Some(decoded) = decode(message)? else {
                 return Ok(None);
             };
-            json::array![object! { "type":"text",text:decoded["content"].clone() }]
+            decoded["content"].clone()
         }
         _ => return Ok(None),
     };
@@ -180,14 +180,12 @@ pub fn decode(message: &Value) -> Result<Option<Value>, Error> {
     if let Some(s) = message["content"].as_str() {
         text.push_str(s)
     }
-    let mut multimodal = false;
     let mut reasoning = String::new();
     for block in message["content"].members() {
         match block["type"].as_str(){
             Some("thinking")=>reasoning.push_str(block["thinking"].as_str().unwrap_or("")),
             Some("text")=>{text.push_str(block["text"].as_str().unwrap_or_default()); parts.push(block.clone())?;}
             Some("image")=>{
-                multimodal=true;
                 parts.push(object!{"type":"image_url",image_url:object!{url:format!("data:{};base64,{}",block["mimeType"],block["data"])}})?;
             }
             Some("toolCall")=>calls.push(object!{"type":"function",id:block["id"].clone(),function:object!{name:block["name"].clone(),arguments:block["arguments"].dump()}})?,
@@ -195,12 +193,11 @@ pub fn decode(message: &Value) -> Result<Option<Value>, Error> {
         }
     }
     Ok(Some(match message["role"].as_str() {
-        Some("user") if message["content"].is_array() => {
+        Some("user" | "custom") if message["content"].is_array() => {
             object! {role:"user",content:parts}
         }
-        Some("user" | "custom") => {
-            object! {role:"user",content:if multimodal{parts}else{text.into()}}
-        }
+        Some("user") => object! {role:"user",content:text},
+        Some("custom") => object! {role:"user",content:[{"type":"text","text":text.as_str()}]},
         Some("branchSummary" | "compactionSummary") => {
             let summary = message["summary"].as_str().unwrap_or("");
             let text = if message["role"] == "branchSummary" {
@@ -212,7 +209,7 @@ pub fn decode(message: &Value) -> Result<Option<Value>, Error> {
                     "The conversation history before this point was compacted into the following summary:\n\n<summary>\n{summary}\n</summary>"
                 )
             };
-            object! {role:"user",content:text}
+            object! {role:"user",content:[{"type":"text","text":text.as_str()}]}
         }
         Some("bashExecution") => {
             if message["excludeFromContext"] == true {
@@ -235,7 +232,7 @@ pub fn decode(message: &Value) -> Result<Option<Value>, Error> {
             {
                 body.push_str(&format!("\n\n[Output truncated. Full output: {path}]"))
             }
-            object! {role:"user",content:body}
+            object! {role:"user",content:[{"type":"text","text":body.as_str()}]}
         }
         Some("system") => {
             let content = system_content(message);
@@ -558,6 +555,28 @@ pub fn price_usage(usage: &mut Value, cost: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn injected_user_messages_keep_text_blocks_in_both_projections() {
+        for raw in [
+            r#"{"role":"custom","content":"notice"}"#,
+            r#"{"role":"custom","content":[{"type":"text","text":"one"},{"type":"text","text":"two"}]}"#,
+            r#"{"role":"compactionSummary","summary":"prior context"}"#,
+            r#"{"role":"branchSummary","summary":"other branch"}"#,
+            r#"{"role":"bashExecution","command":"pwd","output":"/work","exitCode":0}"#,
+        ] {
+            let msg = json::parse(raw).unwrap();
+            let wire = decode(&msg).unwrap().unwrap();
+            let routed = router_message(&msg).unwrap().unwrap();
+            assert_eq!(wire["role"], "user");
+            assert!(wire["content"].is_array());
+            assert_eq!(wire["content"][0]["type"], "text");
+            assert_eq!(wire["content"], routed["content"]);
+            if msg["content"].is_array() {
+                assert_eq!(wire["content"], msg["content"]);
+            }
+        }
+    }
 
     #[test]
     fn explicit_null_leaf_keeps_the_context_empty() {

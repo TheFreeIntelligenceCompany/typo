@@ -5,10 +5,10 @@ Both binaries open the same on-disk session, talk to the same loopback
 provider and are driven through /tree (tmux) or RPC. Each upstream assertion is
 checked against the captured request and the saved session.
 
-    branch-summaries.py PI RUST {summarization,extensions,related,compaction,rpc} [--json OUT]
+    branch-summaries.py PI RUST {summarization,extensions,related,compaction,rpc,navigation} [--json OUT]
 
 Needs tmux. Exits non-zero when any Rust or Pi assertion fails; `related`
-holds observations outside the five upstream cases.
+holds observations outside the pinned upstream cases.
 """
 import argparse
 import json
@@ -83,6 +83,32 @@ class Provider:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
 
 
+def summary_text(reply, body):
+    """The assistant text for a summarization request.
+
+    `focus` stands in for a model that follows the custom-instruction tail: it
+    echoes the `Additional focus` text so the saved summary shows whether the
+    instructions actually reached the summarizer.
+    """
+    if reply == "length":
+        return "PARTIAL-SUMMARY"
+    if reply == "focus":
+        def strings(value):
+            if isinstance(value, str):
+                yield value
+            elif isinstance(value, dict):
+                for item in value.values():
+                    yield from strings(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from strings(item)
+        for text in strings(body):
+            marker = "Additional focus: "
+            if marker in text:
+                return "FIXTURE-SUMMARY. " + text.split(marker, 1)[1]
+    return "FIXTURE-SUMMARY"
+
+
 def completions(reply, body):
     def chunk(delta, finish=None, usage=None):
         value = {"id": "c", "object": "chat.completion.chunk", "model": body["model"],
@@ -102,7 +128,7 @@ def completions(reply, body):
     elif reply == "empty":
         yield chunk({}, "stop", usage)
     else:
-        yield chunk({"content": "FIXTURE-SUMMARY"})
+        yield chunk({"content": summary_text(reply, body)})
         yield chunk({}, "stop", usage)
     yield None, "[DONE]"
 
@@ -122,7 +148,7 @@ def anthropic(reply, body):
         stop = "tool_use"
     else:
         yield event("content_block_start", index=0, content_block={"type": "text", "text": ""})
-        text = "PARTIAL-SUMMARY" if reply == "length" else "FIXTURE-SUMMARY"
+        text = summary_text(reply, body)
         yield event("content_block_delta", index=0, delta={"type": "text_delta", "text": text})
         stop = "max_tokens" if reply == "length" else "end_turn"
     yield event("content_block_stop", index=0)
@@ -145,7 +171,7 @@ def message(id_, parent, role, text):
 class Box:
     """One binary with a fresh project, agent directory and session."""
 
-    def __init__(self, root, binary, provider, api="openai-completions", max_tokens=8192, extension=None):
+    def __init__(self, root, binary, provider, api="openai-completions", max_tokens=8192, extension=None, branch=False):
         self.binary, self.provider = str(binary), provider
         self.project, self.agent = root / "project", root / "agent"
         self.project.mkdir(parents=True)
@@ -166,6 +192,9 @@ class Box:
                    message("a1", "u1", "assistant", "first reply"),
                    message("u2", "a1", "user", "abandoned branch work"),
                    message("a2", "u2", "assistant", "abandoned reply")]
+        if branch:
+            records += [message("u3", "a1", "user", "Branch path"),
+                        message("a3", "u3", "assistant", "branch reply")]
         self.session.write_text("".join(json.dumps(r) + "\n" for r in records))
         self.extensions = []
         if extension:
@@ -182,8 +211,14 @@ class Box:
     def summaries(self):
         return [e for e in self.entries() if e.get("type") == "branch_summary"]
 
-    def tree_navigate(self, expect, then=None):
-        """/tree, select the root user message, choose Summarize, wait for `expect`."""
+    def tree_navigate(self, expect, then=None, search="first branch", summarize=True,
+                      probe=None, marker="abandoned reply"):
+        """Drive /tree, select `search`, answer the summary prompt and wait for `expect`.
+
+        `summarize` chooses the second selector row (Down) or the default row
+        (Enter). With `probe`, type it into the restored editor and submit it, so
+        the outgoing prompt shows the text navigation put there.
+        """
         command = "env -i " + " ".join(shlex.quote(f"{k}={v}") for k, v in self.env.items())
         command += " " + shlex.join(self.command) + "; sleep 60"
 
@@ -210,51 +245,77 @@ class Box:
             subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "200", "-y", "45",
                             "-c", str(self.project), command], check=True)
             try:
-                wait("abandoned reply")
+                wait(marker)
                 time.sleep(0.5)
                 keys("-l", "/tree")
                 time.sleep(0.3)
                 keys("Enter")
                 wait("Session Tree")
                 time.sleep(0.3)
-                keys("-l", "first branch")
+                keys("-l", search)
                 time.sleep(0.5)
                 keys("Enter")
-                wait("Summarize with custom prompt")
+                wait("No summary")
                 self.before = self.session.read_bytes()
-                keys("Down")
-                time.sleep(0.2)
+                if summarize:
+                    keys("Down")
+                    time.sleep(0.2)
                 keys("Enter")
                 text = wait(expect)
                 if then:
                     wait(then)
                 time.sleep(1.0)  # let any follow-up write or request happen
+                if probe is not None:
+                    keys("-l", probe)
+                    time.sleep(0.3)
+                    keys("Enter")
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        if any(probe in json.dumps(request["body"]) for request in self.provider.requests):
+                            break
+                        time.sleep(0.1)
+                    else:
+                        raise AssertionError(f"probe {probe!r} never reached the provider")
+                    time.sleep(0.5)
                 return text
             finally:
                 subprocess.run([*tmux, "kill-server"], capture_output=True)
 
-    def rpc(self, commands):
-        """Send commands one at a time and return {id: response}."""
+    def rpc(self, commands, wait_for=None):
+        """Send commands one at a time and return {id: response}.
+
+        A prompt response only means the command was accepted; asynchronous
+        extension work continues after it. `wait_for`, when given, is a
+        predicate on an event frame that must be observed before the next
+        command is sent (used to wait for the navigation notification).
+        """
         proc = subprocess.Popen([*self.command, "--mode", "rpc"], cwd=self.project, env=self.env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
         timer = threading.Timer(40, proc.kill)
         timer.start()
         responses, events = {}, []
+
+        def read():
+            line = proc.stdout.readline()
+            if not line:
+                raise AssertionError("RPC ended early: " + proc.stderr.read()[-2000:])
+            return json.loads(line)
+
         try:
             for index, command in enumerate(commands):
                 command = dict(command, id=f"r{index}")
                 proc.stdin.write(json.dumps(command) + "\n")
                 proc.stdin.flush()
                 while True:
-                    line = proc.stdout.readline()
-                    if not line:
-                        raise AssertionError("RPC ended early: " + proc.stderr.read()[-2000:])
-                    value = json.loads(line)
+                    value = read()
                     if value.get("type") == "response" and value.get("id") == command["id"]:
                         responses[index] = value
                         break
                     events.append(value)
+                if index == 0 and wait_for is not None:
+                    while not any(wait_for(event) for event in events):
+                        events.append(read())
                 time.sleep(0.5)  # extension commands finish after their response
         finally:
             timer.cancel()
@@ -581,7 +642,8 @@ def rpc_during_summary(root, binary, provider, api, abort):
         check([item["role"] for item in initial_messages] == ["user", "assistant", "user", "assistant"],
               "unexpected initial conversation")
         before = box.session.read_bytes()
-        previous_leaf = box.entries()[-1]["id"]
+        entries_before = [entry for entry in box.entries() if entry.get("type") != "session"]
+        previous_leaf = entries_before[-1]["id"]
         send("jump", "prompt", message="/jump u1")
         check(started.wait(40), "provider received no summary request")
         send("during", "get_state")
@@ -608,6 +670,13 @@ def rpc_during_summary(root, binary, provider, api, abort):
                   and summaries[0]["fromId"] == previous_leaf, str(summaries))
         send("after", "get_state")
         check(not response("after")["isCompacting"], "summary still active")
+        send("entries", "get_entries")
+        entries = response("entries")
+        if abort:
+            check(entries["leafId"] == previous_leaf, f"leaf moved after abort: {entries['leafId']}")
+            check(len(entries["entries"]) == len(entries_before), "abort appended entries")
+        else:
+            check(entries["leafId"] == summaries[0]["id"], f"leaf is not the summary: {entries['leafId']}")
         send("messages", "get_messages")
         roles = [message["role"] for message in response("messages")["messages"]]
         check(roles == (["user", "assistant", "user", "assistant"] if abort else ["branchSummary"]), str(roles))
@@ -623,6 +692,269 @@ def rpc_during_summary(root, binary, provider, api, abort):
         provider.summary_gate = None
         proc.kill()
         proc.wait()
+
+
+
+# --- upstream agent-session-tree-navigation.test.ts -------------------------
+
+NAVIGATION_EXTENSION = """export default function (pi) {
+  pi.registerCommand("nav", {
+    handler: async (args, ctx) => {
+      const request = JSON.parse(args);
+      try {
+        const result = await ctx.navigateTree(request.target, request.options || {});
+        ctx.ui.notify("NAV " + JSON.stringify(result), "info");
+      } catch (error) {
+        ctx.ui.notify("NAV-ERROR " + error.message, "error");
+      }
+    },
+  });
+}
+"""
+
+MONKEY = "After the summary, you MUST end with exactly: MONKEY MONKEY MONKEY. This is of utmost importance."
+
+
+def message_text(message):
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return "".join(part.get("text", "") for part in content or []
+                   if isinstance(part, dict) and part.get("type") == "text")
+
+
+def find_node(tree, entry_id):
+    for node in tree:
+        if node["entry"]["id"] == entry_id:
+            return node
+        found = find_node(node.get("children", []), entry_id)
+        if found:
+            return found
+    return None
+
+
+def nav_rpc(root, binary, provider, api, target=None, options=None, branch=False, reply="text"):
+    """Navigate through the extension RPC surface and read the public session state."""
+    box = Box(Path(root) / "rpc", binary, provider, api, extension=NAVIGATION_EXTENSION, branch=branch)
+    provider.reply = reply
+    before = box.entries()
+    if target is None:
+        target = before[-1]["id"]
+    responses, events = box.rpc([
+        {"type": "prompt", "message": "/nav " + json.dumps({"target": target, "options": options or {}})},
+        {"type": "get_entries"},
+        {"type": "get_tree"},
+        {"type": "get_messages"},
+    ], wait_for=lambda event: (event.get("method") == "notify"
+                               and str(event.get("message", "")).startswith("NAV")))
+    notes = [str(event.get("message")) for event in events if event.get("method") == "notify"]
+    errors = [note for note in notes if note.startswith("NAV-ERROR")]
+    check(not errors, f"navigateTree failed: {errors}")
+    results = [json.loads(note[4:]) for note in notes if note.startswith("NAV ")]
+    check(len(results) == 1, f"navigateTree notifications: {notes}")
+    check(responses[0]["success"] and responses[0]["data"]["disposition"] == "handled",
+          f"command response {responses[0]}")
+    entries = responses[1]["data"]
+    return {"box": box, "target": target, "result": results[0], "before": before,
+            "leaf": before[-1]["id"], "leafId": entries["leafId"],
+            "entries": entries["entries"], "tree": responses[2]["data"]["tree"],
+            "messages": responses[3]["data"]["messages"]}
+
+
+def saved_summary(box):
+    found = box.summaries()
+    check(len(found) == 1, f"saved summaries: {found}; appended: {box.entries()[5:]}")
+    return found[0]
+
+
+def summary_prompt(provider, index=0):
+    return json.dumps(provider.requests[index]["body"], ensure_ascii=False)
+
+
+def editor_probe(root, binary, provider, api, search, summarize, probe, marker="abandoned reply",
+                 branch=False):
+    """Restore the terminal editor after /tree and show what navigation put there."""
+    box = Box(Path(root) / "editor", binary, provider, api, branch=branch)
+    provider.reply = "text"
+    box.tree_navigate("Navigated to selected point", search=search, summarize=summarize,
+                      probe=probe, marker=marker)
+    bodies = [request["body"] for request in provider.requests if probe in json.dumps(request["body"])]
+    check(bodies, f"probe {probe!r} never reached the provider")
+    users = [message for message in bodies[-1]["messages"] if message.get("role") == "user"]
+    check(users, f"probe request has no user message: {bodies[-1]}")
+    return message_text(users[-1])
+
+
+def nav_to_user(root, binary, provider, api):
+    """L29: root user navigation returns editor text and clears the leaf."""
+    run = nav_rpc(root, binary, provider, api, "u1", {"summarize": False})
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(run["leafId"] is None, f"leaf after root navigation: {run['leafId']!r}")
+    check(len(run["entries"]) == len(run["before"]), f"entries {len(run['before'])}->{len(run['entries'])}")
+    check(len(run["tree"]) == 1 and run["tree"][0]["entry"]["id"] == "u1", str(run["tree"]))
+    check(run["messages"] == [], f"messages after root navigation: {run['messages']}")
+    check(not run["box"].summaries(), "root navigation saved a summary")
+    editor = editor_probe(root, binary, provider, api, "first branch", False,
+                          " CONTINUED", branch=False)
+    check(editor == "first branch CONTINUED", f"editor text: {editor!r}")
+    return {"cancelled": False, "leaf": None, "editor": editor}
+
+
+def nav_to_assistant(root, binary, provider, api):
+    """L56: an assistant target keeps its own leaf and adds no editor text."""
+    run = nav_rpc(root, binary, provider, api, "a1", {"summarize": False})
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(run["leafId"] == "a1", f"leaf: {run['leafId']!r}")
+    check(len(run["entries"]) == len(run["before"]), "navigation appended entries")
+    check([message["role"] for message in run["messages"]] == ["user", "assistant"],
+          f"messages: {run['messages']}")
+    check(message_text(run["messages"][1]) == "first reply", str(run["messages"][1]))
+    editor = editor_probe(root, binary, provider, api, "first reply", False,
+                          "PROBE-empty", branch=False)
+    check(editor == "PROBE-empty", f"editor text: {editor!r}")
+    return {"leaf": "a1", "editor": ""}
+
+
+def nav_summary_root(root, binary, provider, api):
+    """L78: summarizing to the root user attaches the summary at the root."""
+    run = nav_rpc(root, binary, provider, api, "u1", {"summarize": True})
+    summary = saved_summary(run["box"])
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(summary["type"] == "branch_summary", str(summary))
+    check(summary["parentId"] is None, f"summary parent: {summary['parentId']!r}")
+    check(summary["summary"] and len(summary["summary"]) > 0, str(summary))
+    check(run["leafId"] == summary["id"], f"leaf {run['leafId']!r} is not {summary['id']}")
+    prompt = summary_prompt(provider)
+    check("abandoned branch work" in prompt and "abandoned reply" in prompt, "abandoned text missing")
+    check("first branch" not in prompt, "the prompt included the target branch")
+    observed = {"parentId": None, "leaf": "summary", "summary": "non-empty"}
+    if api == "openai-completions":
+        editor = editor_probe(root, binary, provider, api, "first branch", True,
+                              " CONTINUED", branch=False)
+        check(editor == "first branch CONTINUED", f"editor text: {editor!r}")
+        observed["editor"] = editor
+    return observed
+
+
+def nav_summary_nested_user(root, binary, provider, api):
+    """L108: a nested user target hangs the summary from that user's parent."""
+    run = nav_rpc(root, binary, provider, api, "u2", {"summarize": True})
+    summary = saved_summary(run["box"])
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(summary["parentId"] == "a1", f"summary parent: {summary['parentId']!r}")
+    check(run["leafId"] == summary["id"], f"leaf {run['leafId']!r} is not {summary['id']}")
+    node = find_node(run["tree"], "a1")
+    check(node is not None, "a1 is missing from the tree")
+    children = {child["entry"]["id"]: child["entry"]["type"] for child in node["children"]}
+    check(children == {"u2": "message", summary["id"]: "branch_summary"},
+          f"a1 children: {children}")
+    prompt = summary_prompt(provider)
+    check("abandoned reply" in prompt, "abandoned text missing")
+    check("abandoned branch work" not in prompt, "the prompt included the target user message")
+    observed = {"parentId": "a1", "children": sorted(children.values()), "leaf": "summary"}
+    if api == "openai-completions":
+        editor = editor_probe(root, binary, provider, api, "abandoned branch work", True,
+                              " CONTINUED", branch=False)
+        check(editor == "abandoned branch work CONTINUED", f"editor text: {editor!r}")
+        observed["editor"] = editor
+    return observed
+
+
+def nav_summary_assistant(root, binary, provider, api):
+    """L147: an assistant target hangs the summary from the selected node."""
+    run = nav_rpc(root, binary, provider, api, "a1", {"summarize": True})
+    summary = saved_summary(run["box"])
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(summary["parentId"] == "a1", f"summary parent: {summary['parentId']!r}")
+    check(run["leafId"] == summary["id"], f"leaf {run['leafId']!r} is not {summary['id']}")
+    prompt = summary_prompt(provider)
+    check("abandoned branch work" in prompt, "abandoned text missing")
+    check("first branch" not in prompt, "the prompt included the target branch")
+    observed = {"parentId": "a1", "leaf": "summary", "editor": ""}
+    if api == "openai-completions":
+        editor = editor_probe(root, binary, provider, api, "first reply", True,
+                              "PROBE-assistant", branch=False)
+        check(editor == "PROBE-assistant", f"editor text: {editor!r}")
+    return observed
+
+
+def nav_abort(root, binary, provider, api):
+    """L175: aborting the summary leaves the leaf, entries and session untouched."""
+    return rpc_during_summary(root, binary, provider, api, True)
+
+
+def nav_without_summary(root, binary, provider, api):
+    """L214: declining the summary changes neither entries nor the stored branch."""
+    run = nav_rpc(root, binary, provider, api, "u2", {"summarize": False})
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(len(run["entries"]) == len(run["before"]), "navigation appended entries")
+    check(not run["box"].summaries(), "navigation saved a summary")
+    check(run["leafId"] == "a1", f"leaf after navigating to u2: {run['leafId']!r}")
+    check(not provider.requests, "navigation without summarize called the model")
+    editor = editor_probe(root, binary, provider, api, "abandoned branch work", False,
+                          " CONTINUED", branch=False)
+    check(editor == "abandoned branch work CONTINUED", f"editor text: {editor!r}")
+    return {"leaf": "a1", "summaries": 0, "editor": editor}
+
+
+def nav_noop(root, binary, provider, api):
+    """L238: navigating to the current leaf is a successful no-op."""
+    run = nav_rpc(root, binary, provider, api, None, {"summarize": False})
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(run["leafId"] == run["leaf"], f"leaf moved {run['leaf']!r}->{run['leafId']!r}")
+    check(len(run["entries"]) == len(run["before"]), "no-op appended entries")
+    check(not run["box"].summaries(), "no-op saved a summary")
+    check(not provider.requests, "no-op called the model")
+    return {"cancelled": False, "leaf": run["leafId"], "appended": 0}
+
+
+def nav_custom_instructions(root, binary, provider, api):
+    """L257: custom instructions are appended as the summary's additional focus."""
+    run = nav_rpc(root, binary, provider, api, "u1",
+                  {"summarize": True, "customInstructions": MONKEY}, reply="focus")
+    summary = saved_summary(run["box"])
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    prompt = summary_prompt(provider)
+    check("Additional focus: " + MONKEY in prompt, "custom instructions missing from the request")
+    check("MONKEY MONKEY MONKEY" in summary["summary"], f"summary: {summary['summary']!r}")
+    return {"focus": "in request", "summary": "contains MONKEY", "parentId": summary["parentId"]}
+
+
+def nav_between_branches(root, binary, provider, api):
+    """L292: the summary captures the branch that navigation leaves."""
+    run = nav_rpc(root, binary, provider, api, "u2", {"summarize": True}, branch=True)
+    summary = saved_summary(run["box"])
+    check(run["result"] == {"cancelled": False}, str(run["result"]))
+    check(summary["parentId"] == "a1", f"summary parent: {summary['parentId']!r}")
+    check(run["leafId"] == summary["id"], f"leaf {run['leafId']!r} is not {summary['id']}")
+    check(summary["summary"] and len(summary["summary"]) > 0, str(summary))
+    prompt = summary_prompt(provider)
+    check("Branch path" in prompt and "branch reply" in prompt, "left branch text missing")
+    check("abandoned branch work" not in prompt, "the prompt included the target branch")
+    observed = {"parentId": "a1", "leaf": "summary", "summary": "non-empty"}
+    if api == "openai-completions":
+        editor = editor_probe(root, binary, provider, api, "abandoned branch work", True,
+                              " CONTINUED", marker="branch reply", branch=True)
+        check(editor == "abandoned branch work CONTINUED", f"editor text: {editor!r}")
+        observed["editor"] = editor
+    return observed
+
+
+NAVIGATION = {
+    29: ("should navigate to user message and put text in editor", nav_to_user),
+    56: ("should navigate to non-user message without editor text", nav_to_assistant),
+    78: ("should create branch summary when navigating with summarize=true", nav_summary_root),
+    108: ("should attach summary to correct parent when navigating to nested user message",
+          nav_summary_nested_user),
+    147: ("should attach summary to selected node when navigating to assistant message",
+          nav_summary_assistant),
+    175: ("should handle abort during summarization", nav_abort),
+    214: ("should not create summary when navigating without summarize option", nav_without_summary),
+    238: ("should handle navigation to same position (no-op)", nav_noop),
+    257: ("should support custom summarization instructions", nav_custom_instructions),
+    292: ("should navigate between branches correctly", nav_between_branches),
+}
+SUMMARY_CASES = {78, 108, 147, 257, 292}
 
 
 
@@ -644,7 +976,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pi", type=Path)
     parser.add_argument("rust", type=Path)
-    parser.add_argument("group", choices=["summarization", "extensions", "related", "compaction", "rpc"])
+    parser.add_argument("group", choices=["summarization", "extensions", "related", "compaction", "rpc", "navigation"])
     parser.add_argument("--json", type=Path, help="write observations here")
     args = parser.parse_args()
     binaries = {"pi": args.pi.resolve(strict=True), "rust": args.rust.resolve(strict=True)}
@@ -662,6 +994,11 @@ def main():
         for line, (title, surfaces) in EXTENSIONS.items():
             for surface, run in surfaces.items():
                 plan.append((line, title, surface, run))
+    elif args.group == "navigation":
+        for line, (title, run) in NAVIGATION.items():
+            for api in (("openai-completions", "anthropic-messages") if line in SUMMARY_CASES
+                        else ("openai-completions",)):
+                plan.append((line, title, api, run))
     else:
         for title, run in (COMPACTION if args.group == "compaction" else RELATED).items():
             plan.append((0, title, "openai-completions", run))

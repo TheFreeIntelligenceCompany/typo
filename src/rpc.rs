@@ -330,6 +330,9 @@ struct Server {
     state: Value,
     messages: Vec<Value>,
     entries: Vec<Value>,
+    /// The active branch position. `entries` also holds abandoned branches, so
+    /// the last entry is only the leaf while no navigation has occurred.
+    leaf: Value,
     commands: Vec<Value>,
     mcp_status: Option<String>,
     extension_commands: crate::extensions::Commands,
@@ -387,13 +390,15 @@ impl Server {
             let writer = journal.writer.lock().unwrap();
             self.entries
                 .extend_from_slice(&writer.transcript[self.entries.len() - journal.start..]);
+            self.leaf = writer.leaf_id().clone();
         } else if let Some(session) = self.agent.as_ref().and_then(|a| a.session.as_ref()) {
             self.entries
                 .extend_from_slice(&session.transcript[self.entries.len()..]);
+            self.leaf = session.leaf_id().clone();
         }
     }
     fn reproject_messages(&mut self) -> Result<(), Error> {
-        let leaf = self.entries.last().map(|entry| entry["id"].clone());
+        let leaf = (!self.leaf.is_null()).then(|| self.leaf.clone());
         let mut branch: Vec<_> =
             crate::session::branch_entries_value(&self.entries, leaf).collect();
         branch.reverse();
@@ -458,6 +463,7 @@ impl Server {
         self.retry = agent.settings.retry.clone();
         self.auto_compaction = agent.settings.auto_compaction.clone();
         self.entries = s.transcript.clone();
+        self.leaf = s.leaf_id().clone();
         self.messages = s.projected_messages()?;
         self.state = object! {sessionId:s.header["id"].clone(),thinkingLevel:agent.thinking(),isCompacting:false,isStreaming:false,autoCompactionEnabled:self.auto_compaction.get()};
         self.state["model"] = agent.model_description();
@@ -978,6 +984,7 @@ impl Server {
                 let agent = self.agent.as_ref().ok_or("Missing agent")?;
                 let session = agent.session.as_ref().ok_or("Missing session")?;
                 self.entries = session.transcript.clone();
+                self.leaf = session.leaf_id().clone();
                 self.messages = session.projected_messages()?;
                 result["__piSessionContext"] = self.command_context();
                 return Ok(result);
@@ -1072,11 +1079,7 @@ impl Server {
                     header: &self.header,
                     entries: &self.entries,
                     renderers: Some((&self.extension_commands, &self.shell.cwd)),
-                    leaf: self
-                        .entries
-                        .last()
-                        .map(|e| &e["id"])
-                        .unwrap_or(&Value::Null),
+                    leaf: &self.leaf,
                 };
                 let path = crate::export::html(
                     snapshot,
@@ -1645,8 +1648,8 @@ impl Server {
             .as_ref()
             .and_then(|agent| agent.session.as_ref())
             .map(Session::leaf_id)
-            .or_else(|| self.entries.last().map(|entry| &entry["id"]));
-        object! {mode:"rpc",header:self.header.clone(),entries:self.entries.clone(),leafId:leaf.cloned(),
+            .or_else(|| (!self.leaf.is_null()).then_some(&self.leaf));
+        object! {mode:"rpc",header:self.header.clone(),entries:self.entries.clone(),leafId:leaf.cloned().unwrap_or(Value::Null),
         projection:crate::session_message::extension_projection(&self.entries,leaf,self.context_window()),labels:crate::session::resolved_labels(&self.entries),
         file:self.state["sessionFile"].clone(),sessionName:self.state["sessionName"].clone(),
         model:self.state["model"].clone(),thinkingLevel:self.state["thinkingLevel"].clone(),systemPrompt:self.system_prompt.clone(),busy:self.state["isStreaming"] == true || self.state["isCompacting"] == true,pending:self.state()["pendingMessageCount"].as_usize().unwrap_or(0)>0,trusted:self.prompt_resources.trusted,
@@ -1958,10 +1961,7 @@ impl Server {
         out.write_all(br#","data":{"#)?;
         if kind != "get_messages" {
             out.write_all(br#""leafId":"#)?;
-            self.entries
-                .last()
-                .map_or(&Value::Null, |e| &e["id"])
-                .write(&mut *out)?;
+            self.leaf.write(&mut *out)?;
             out.write_all(b",")?;
         }
         if kind == "get_tree" {
@@ -2094,6 +2094,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         state: Value::Null,
         messages: vec![],
         entries: vec![],
+        leaf: Value::Null,
         commands: vec![],
         mcp_status: None,
         extension_commands: Default::default(),
@@ -2389,6 +2390,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     }
                     let session = agent.session.as_ref().ok_or("Missing session")?;
                     s.entries = session.transcript.clone();
+                    s.leaf = session.leaf_id().clone();
                     s.messages = session.projected_messages()?;
                     let mut result = result?;
                     result["__piSessionContext"] = s.command_context();

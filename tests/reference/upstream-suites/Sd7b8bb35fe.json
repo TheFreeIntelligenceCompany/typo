@@ -1,0 +1,175 @@
+{
+  "suite": "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "cases": [
+    {
+      "line": 29,
+      "title": "should navigate to user message and put text in editor",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_to_user (ctx.navigateTree over RPC plus /tree editor-text probe)",
+      "check": "cancelled:false, leaf:null, tree rooted at u1, get_messages empty, no summary; after /tree the editor holds 'first branch', submitting it sends 'first branch CONTINUED' in both binaries",
+      "variants": [
+        "openai-completions"
+      ]
+    },
+    {
+      "line": 56,
+      "title": "should navigate to non-user message without editor text",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_to_assistant (ctx.navigateTree over RPC plus /tree editor-text probe)",
+      "check": "leaf:a1, entries unchanged, projected [user,assistant]; after /tree the editor is empty and the probe text is sent alone in both binaries",
+      "variants": [
+        "openai-completions"
+      ]
+    },
+    {
+      "line": 78,
+      "title": "should create branch summary when navigating with summarize=true",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_summary_root (ctx.navigateTree over RPC plus /tree editor-text probe)",
+      "check": "one branch_summary saved with parentId:null and non-empty text, leaf:summary, abandoned u2/a2 reachable from the prompt while the target u1 is excluded; after /tree the editor holds 'first branch'",
+      "variants": [
+        "openai-completions",
+        "anthropic-messages"
+      ]
+    },
+    {
+      "line": 108,
+      "title": "should attach summary to correct parent when navigating to nested user message",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_summary_nested_user",
+      "check": "summary parentId:a1, leaf:summary, a1 children exactly [u2 message, branch_summary], prompt contains the a2 reply and excludes the target u2 text; editor holds 'abandoned branch work'",
+      "variants": [
+        "openai-completions",
+        "anthropic-messages"
+      ]
+    },
+    {
+      "line": 147,
+      "title": "should attach summary to selected node when navigating to assistant message",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_summary_assistant",
+      "check": "summary parentId:a1, leaf:summary, prompt contains abandoned u2/a2 and excludes the target a1 branch; editor stays empty",
+      "variants": [
+        "openai-completions",
+        "anthropic-messages"
+      ]
+    },
+    {
+      "line": 175,
+      "title": "should handle abort during summarization",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_abort -> rpc_during_summary(abort=True)",
+      "check": "cancelled:true, saved summaries:0, session bytes unchanged, leafId unchanged, entry count unchanged, isCompacting cleared, messages still user/assistant/user/assistant; a later navigation still saves its summary",
+      "variants": [
+        "openai-completions"
+      ]
+    },
+    {
+      "line": 214,
+      "title": "should not create summary when navigating without summarize option",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_without_summary",
+      "check": "entries unchanged, no branch_summary, no provider request, leaf:a1, editor holds 'abandoned branch work'",
+      "variants": [
+        "openai-completions"
+      ]
+    },
+    {
+      "line": 238,
+      "title": "should handle navigation to same position (no-op)",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_noop",
+      "check": "cancelled:false, leaf unchanged, no entries appended, no summary, no provider request",
+      "variants": [
+        "openai-completions"
+      ]
+    },
+    {
+      "line": 257,
+      "title": "should support custom summarization instructions",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_custom_instructions with branch-summaries.py::summary_text",
+      "check": "the fixture echoes the trailing 'Additional focus: <instructions>' field, and the saved summary contains MONKEY MONKEY MONKEY in both binaries",
+      "variants": [
+        "openai-completions",
+        "anthropic-messages"
+      ]
+    },
+    {
+      "line": 292,
+      "title": "should navigate between branches correctly",
+      "status": "verified",
+      "evidence": "tests/reference/branch-summaries.py::nav_between_branches",
+      "check": "from branch u3/a3 back to u2: summary parentId:a1, leaf:summary, prompt contains 'Branch path'/'branch reply' and excludes the target u2/a2 branch; editor holds 'abandoned branch work'",
+      "variants": [
+        "openai-completions",
+        "anthropic-messages"
+      ]
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 78,
+      "title": "should create branch summary when navigating with summarize=true",
+      "fullName": "should create branch summary when navigating with summarize=true [anthropic-messages]",
+      "status": "verified",
+      "reason": "Local provider-API variant: the same public navigation assertion is replayed against the Anthropic messages wire format; the pinned suite has no it.each and runs only against a live Anthropic model."
+    },
+    {
+      "line": 108,
+      "title": "should attach summary to correct parent when navigating to nested user message",
+      "fullName": "should attach summary to correct parent when navigating to nested user message [anthropic-messages]",
+      "status": "verified",
+      "reason": "Local provider-API variant: the same public navigation assertion is replayed against the Anthropic messages wire format; the pinned suite has no it.each and runs only against a live Anthropic model."
+    },
+    {
+      "line": 147,
+      "title": "should attach summary to selected node when navigating to assistant message",
+      "fullName": "should attach summary to selected node when navigating to assistant message [anthropic-messages]",
+      "status": "verified",
+      "reason": "Local provider-API variant: the same public navigation assertion is replayed against the Anthropic messages wire format; the pinned suite has no it.each and runs only against a live Anthropic model."
+    },
+    {
+      "line": 257,
+      "title": "should support custom summarization instructions",
+      "fullName": "should support custom summarization instructions [anthropic-messages]",
+      "status": "verified",
+      "reason": "Local provider-API variant: the same public navigation assertion is replayed against the Anthropic messages wire format; the pinned suite has no it.each and runs only against a live Anthropic model."
+    },
+    {
+      "line": 292,
+      "title": "should navigate between branches correctly",
+      "fullName": "should navigate between branches correctly [anthropic-messages]",
+      "status": "verified",
+      "reason": "Local provider-API variant: the same public navigation assertion is replayed against the Anthropic messages wire format; the pinned suite has no it.each and runs only against a live Anthropic model."
+    }
+  ],
+  "skips": [],
+  "conditional_skips": [],
+  "argv": [
+    "{python}",
+    "tests/reference/branch-summaries.py",
+    "{pi}",
+    "{rust}",
+    "navigation"
+  ],
+  "notes": [
+    "The pinned suite is gated by describe.skipIf(!API_KEY) and sends live Anthropic prompts. No API key or live provider was used; both binaries talk to the loopback fixture provider in tests/reference/branch-summaries.py, which stands in for the model and returns deterministic summary text.",
+    "Public navigation surfaces exercised: extension ctx.navigateTree over RPC (cancelled result, get_tree/get_entries leafId and entries, get_messages, saved branch_summary), and the interactive /tree selector followed by typing into the restored editor (editor text proven by the next provider request).",
+    "RPC strips editorText and extension ctx.navigateTree returns only {cancelled}. The pinned editorText assertions are therefore compared through the resulting interactive editor content instead of the discarded return field; undefined editorText is compared as an empty editor that sends the probe text unchanged.",
+    "The aborted:true return field is likewise not exposed by extension ctx.navigateTree; L175 is compared through cancelled:true, unchanged leaf/entries/session bytes and a cleared isCompacting state, matching the observable behaviour Pi exposes.",
+    "L257 proves that custom instructions reach the summarizer request (fixture echoes 'Additional focus: <instructions>' into the saved summary). It does not claim that a real model obeys the instruction.",
+    "Upstream L108 creates three user entries; the fixture uses u1/a1/u2/a2, which preserves the nested-user shape and the asserted parent/child relation. Upstream L292 also builds its branch from a1; the fixture appends u3/a3 from a1.",
+    "Rust regression coverage: tests/rpc.rs::extension_tree_navigation_updates_rpc_leaf switches to a fixture session, navigates through an extension to a1, the root and a2, verifies the no-op, then summarizes and checks the tree leaf, summary parent/fromId and projected branchSummary.",
+    "The RPC leaf fix is src/rpc.rs: Server now tracks leafId explicitly instead of using the last transcript entry, because settings entries and abandoned branches make the last entry an invalid leaf after navigation."
+  ],
+  "summary": {
+    "literal_cases": 10,
+    "literal_statuses": {
+      "verified": 10
+    },
+    "generated_cases": 5,
+    "scope": "All 10 pinned cases replayed against official Pi 1.0.0 and the Rust CLI on macOS arm64 through a loopback provider; 30 differential runs (10 cases, 5 extra anthropic-messages variants), terminal /tree editor probes and RPC leaf/entries/messages comparisons. No live model calls."
+  }
+}

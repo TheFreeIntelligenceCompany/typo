@@ -1395,6 +1395,124 @@ fn rpc_replays_numeric_session_parents() {
 }
 
 #[test]
+fn extension_tree_navigation_updates_rpc_leaf() {
+    let mut c = Client::configured("tree-nav-leaf", ANSWER, |dir| {
+        command_test_node(dir);
+        fs::write(
+            dir.join("extensions/nav.ts"),
+            r#"
+export default pi => {
+    pi.registerCommand("nav", {
+        handler: async (args, ctx) => {
+            const request = JSON.parse(args);
+            const result = await ctx.navigateTree(request.target, request.options || {});
+            ctx.ui.notify("NAV " + JSON.stringify(result), "info");
+        },
+    });
+};"#,
+        )
+        .unwrap();
+        let header =
+            object! {"type":"session",version:3,id:"tree-nav",cwd:dir.to_str().unwrap()};
+        let entries = [
+            object! {"type":"message",id:"u1",parentId:Value::Null,
+            timestamp:"2026-01-01T00:00:00.000Z",message:{role:"user",content:[{type:"text",text:"first branch"}]}},
+            object! {"type":"message",id:"a1",parentId:"u1",
+            timestamp:"2026-01-01T00:00:01.000Z",message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"first reply"}]}},
+            object! {"type":"message",id:"u2",parentId:"a1",
+            timestamp:"2026-01-01T00:00:02.000Z",message:{role:"user",content:[{type:"text",text:"abandoned branch work"}]}},
+            object! {"type":"message",id:"a2",parentId:"u2",
+            timestamp:"2026-01-01T00:00:03.000Z",message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"abandoned reply"}]}},
+        ];
+        let body: Vec<_> = entries.iter().map(Value::dump).collect();
+        fs::write(
+            dir.join("fixture-sessions/tree-nav.jsonl"),
+            format!("{header}\n{}\n", body.join("\n")),
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"switch_session",sessionPath:"fixture-sessions/tree-nav.jsonl",id:"open"});
+    assert_eq!(c.until("id", "open")["success"], true);
+    let initial = c.cmd("get_tree")["data"]["leafId"].clone();
+    assert!(
+        initial.is_string(),
+        "opening the session should place the leaf on its settings entry: {initial}"
+    );
+    let navigate = |c: &mut Client, target: &str, options: Value| {
+        let request = object! {target:target,options:options}.dump();
+        c.send(object! {"type":"prompt",message:format!("/nav {request}")});
+        let notice = c.until("type", "extension_ui_request");
+        assert_eq!(notice["method"], "notify");
+        assert_eq!(notice["notifyType"], "info");
+        let message = notice["message"].as_str().unwrap();
+        assert!(message.starts_with("NAV "), "{message}");
+        json::parse(&message[4..]).unwrap()
+    };
+
+    assert_eq!(navigate(&mut c, "a1", object! {}), object! {cancelled:false});
+    assert_eq!(c.cmd("get_tree")["data"]["leafId"], "a1");
+    let roles: Vec<_> = c.cmd("get_messages")["data"]["messages"]
+        .members()
+        .map(|message| message["role"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(roles, vec!["user", "assistant"]);
+
+    assert_eq!(navigate(&mut c, "u1", object! {}), object! {cancelled:false});
+    assert_eq!(c.cmd("get_tree")["data"]["leafId"], Value::Null);
+    assert_eq!(c.cmd("get_entries")["data"]["leafId"], Value::Null);
+    assert!(
+        c.cmd("get_messages")["data"]["messages"]
+            .members()
+            .next()
+            .is_none(),
+        "the root user message is restored as a draft, not as history"
+    );
+
+    assert_eq!(navigate(&mut c, "a2", object! {}), object! {cancelled:false});
+    assert_eq!(c.cmd("get_tree")["data"]["leafId"], "a2");
+    let entries = c.cmd("get_entries")["data"]["entries"].clone();
+    let count = entries.members().count();
+    assert_eq!(
+        navigate(&mut c, "a2", object! {summarize:false}),
+        object! {cancelled:false}
+    );
+    assert_eq!(c.cmd("get_entries")["data"]["leafId"], "a2");
+    assert_eq!(
+        c.cmd("get_entries")["data"]["entries"].members().count(),
+        count,
+        "navigating to the current leaf must not append entries"
+    );
+
+    assert_eq!(
+        navigate(&mut c, "a1", object! {summarize:true}),
+        object! {cancelled:false}
+    );
+    let tree = c.cmd("get_tree")["data"].clone();
+    let leaf = tree["leafId"].as_str().unwrap().to_owned();
+    assert_ne!(leaf, "a1", "a summarised navigation selects the summary entry");
+    let mut pending: Vec<Value> = tree["tree"].members().cloned().collect();
+    let mut summary = None;
+    while let Some(node) = pending.pop() {
+        pending.extend(node["children"].members().cloned());
+        if node["entry"]["id"].as_str() == Some(leaf.as_str()) {
+            summary = Some(node);
+            break;
+        }
+    }
+    let summary = summary.unwrap_or_else(|| panic!("summary {leaf} is absent from the tree: {tree}"));
+    assert_eq!(summary["entry"]["type"], "branch_summary");
+    assert_eq!(summary["entry"]["parentId"], "a1");
+    assert_eq!(summary["entry"]["fromId"], "a2");
+    assert_eq!(
+        c.cmd("get_messages")["data"]["messages"]
+            .members()
+            .last()
+            .unwrap()["role"],
+        "branchSummary"
+    );
+}
+
+#[test]
 fn rpc_loads_sessions_with_idless_entries() {
     let mut c = Client::configured("idless-session", ANSWER, |dir| {
         let header = object! {"type":"session",version:3,id:"source",cwd:dir.to_str().unwrap()};

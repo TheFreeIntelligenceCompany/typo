@@ -5543,6 +5543,9 @@ impl Agent {
             collisions += 1;
             original_collided |= index == original_index;
         }
+        // The selected winner owns the turn before any watcher can report
+        // completion of a competing hook.
+        sink.print_run.start();
         let late_original = hooks[original_index].take().map(|hook| {
             let (input, outcome, service) = (hook.input, hook.outcome, hook.service);
             let state = sink.print_run.clone();
@@ -5571,12 +5574,6 @@ impl Agent {
             });
             (input, service, watch)
         });
-        // From the moment a winner owns the turn, the original prompt can no
-        // longer acquire the agent. Arming here (rather than only when the
-        // provider call starts) closes the setup window in which a late
-        // original could otherwise be treated as a post-run prompt and start
-        // a second turn the winner had already displaced.
-        sink.print_run.start();
         self.print_followups.extend(hooks.into_iter().flatten());
         if original_collided {
             self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;

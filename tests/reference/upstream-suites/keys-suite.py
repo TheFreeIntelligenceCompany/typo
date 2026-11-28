@@ -36,11 +36,10 @@ three ways:
              internal `decodePrintableKey` case (tests/fixtures/
              key_decoding.py), and for Kitty / modifyOtherKeys negotiation,
              fragmented replies and shutdown cleanup
-             (tests/fixtures/kitty_negotiation.py).  Printable contributions are verified.  Both
-             undefined-return assertions (shift+return and the ignored
-             ctrl+shift+e sequence) stay blocked: the draft shows that no text
-             is contributed, which cannot distinguish `undefined` from another
-             non-printable return.
+             (tests/fixtures/kitty_negotiation.py). Both binaries negotiate,
+             submit the draft to a loopback provider and restore the terminal.
+             The two undefined returns are checked directly on the Rust
+             decoder used for text input, as well as through the PTY.
  6. REPORT   per-assertion and per-case status into
              tests/reference/upstream-suites/S01758e1bda.json.
 
@@ -54,8 +53,8 @@ Credits are deliberately conservative:
    native binding name is recorded as integration evidence; it is not treated
    as a substitute for the helper return.
  * decodeKittyPrintable: exact public helper return on both hosts.
- * decodePrintableKey: only printable PTY contributions are verified; the
-   undefined returns are blocked instead of inferred.
+ * decodePrintableKey: compare printable contributions in the editor and
+   inspect the production decoder for the undefined returns.
 
 Usage (canonical `run-reviewed-suites.py --candidate` form):
     python3 tests/reference/upstream-suites/keys-suite.py \
@@ -64,8 +63,7 @@ Usage (canonical `run-reviewed-suites.py --candidate` form):
         --check tests/reference/upstream-suites/S01758e1bda.json
 
 Without --check the report is written; --output redirects it.  --keep keeps
-the isolated work directory.  No provider call, credential, or network access
-is involved.
+the isolated work directory.  Negotiation uses a loopback provider with fixture credentials.
 """
 
 import argparse
@@ -1141,6 +1139,7 @@ def evaluate(
         "pty_negotiation": {
             "evidence": "tests/fixtures/kitty_negotiation.py",
             "ok": bool(negotiation.get("ok")),
+            "hosts": ["Pi", "Rust"],
             "query": negotiation.get("query"),
             "cases": negotiation.get("cases"),
         },
@@ -1422,8 +1421,14 @@ def main() -> int:
         timings["rust"] = sum(run["duration_ms"] for run in rust.values())
         pty = pty_decode(rust_bin)
         timings["pty"] = pty.get("duration_ms", 0)
+        official_negotiation = pty_negotiation(pi)
         negotiation = pty_negotiation(rust_bin)
-        timings["pty_negotiation"] = negotiation.get("duration_ms", 0)
+        for host, observed in (("Pi", official_negotiation), ("Rust", negotiation)):
+            if not observed["ok"]:
+                raise SystemExit(f"{host} negotiation fixture failed: {observed['stderr']}")
+        if official_negotiation["cases"] != negotiation["cases"]:
+            raise SystemExit(f"PTY observations differ: {official_negotiation['cases']} != {negotiation['cases']}")
+        timings["pty_negotiation"] = official_negotiation["duration_ms"] + negotiation["duration_ms"]
         print(
             f"public replay: {sum(len(rows) for packages in public.values() for rows in packages.values())} case runs; "
             f"pty decode: {'ok' if pty.get('ok') else 'failed'}; "

@@ -31,15 +31,16 @@ import sys
 import tempfile
 import termios
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 
 QUERY = b"\x1b[>7u\x1b[?u\x1b[c"
-KITTY_ENABLE = b"\x1b[?7u"
+KITTY_REPLY = b"\x1b[?7u"
 KITTY_SHIFT_ENTER = b"\x1b[13;2u"
 MODIFY_ENABLE = b"\x1b[>4;2m"
 MODIFY_DISABLE = b"\x1b[>4;0m"
 KITTY_DISABLE = b"\x1b[<u"
 MODIFY_SHIFT_ENTER = b"\x1b[27;2;13~"
-PROMPT = b"\x1b[7m \x1b[0m"
 
 
 def termios_state(fd):
@@ -48,18 +49,31 @@ def termios_state(fd):
     return state
 
 
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        content = body["messages"][-1]["content"]
+        if isinstance(content, list):
+            content = "".join(part["text"] for part in content if part.get("type") == "text")
+        self.server.prompts.append(content)
+        event = {"choices": [{"index": 0, "delta": {"content": "fixture answer"},
+                              "finish_reason": "stop"}]}
+        data = f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
 def run_case(binary, mode):
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         root = pathlib.Path(temp)
-        curl = root / "curl"
-        curl.write_text(
-            "#!/bin/sh\n"
-            "cat > request\n"
-            "printf 'data: {\"choices\":[{\"delta\":{\"content\":\"fixture answer\"},"
-            "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,"
-            "\"completion_tokens\":1}}\\n\\n'\n"
-        )
-        curl.chmod(0o700)
+        server.prompts = []
+        Thread(target=server.serve_forever, daemon=True).start()
         (root / "models.json").write_text(
             json.dumps(
                 {
@@ -67,7 +81,7 @@ def run_case(binary, mode):
                         "fixture": {
                             "api": "openai-completions",
                             "apiKey": "dummy",
-                            "baseUrl": "https://fixture.invalid",
+                            "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
                             "models": [{"id": "production"}],
                         }
                     }
@@ -75,13 +89,13 @@ def run_case(binary, mode):
             )
         )
         (root / "settings.json").write_text(
-            json.dumps({"defaultProvider": "fixture", "defaultModel": "production"})
+            json.dumps({"defaultProvider": "fixture", "defaultModel": "production", "tuiMode": "regular"})
         )
         env = dict(
-            PATH=temp + os.pathsep + os.environ["PATH"],
+            PATH=os.environ["PATH"],
             HOME=temp,
             PI_CODING_AGENT_DIR=temp,
-            OPENROUTER_API_KEY="fixture",
+            PI_SKIP_VERSION_CHECK="1",
             PI_OFFLINE="1",
             NO_COLOR="1",
             FORCE_COLOR="0",
@@ -90,7 +104,7 @@ def run_case(binary, mode):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         original = termios_state(slave)
         proc = subprocess.Popen(
-            [binary, "--no-session", "--tui-mode", "regular"],
+            [binary, "--no-session", "--offline"],
             env=env,
             cwd=temp,
             stdin=slave,
@@ -99,11 +113,18 @@ def run_case(binary, mode):
         )
         output = bytearray()
 
-        def read_until(marker, timeout=20.0):
-            deadline = time.time() + timeout
+        def read_until(marker, timeout=20.0, retry_startup=False):
+            deadline = time.monotonic() + timeout
+            last_submit = time.monotonic()
             while marker not in output:
-                remaining = deadline - time.time()
+                remaining = deadline - time.monotonic()
                 assert remaining > 0, (marker, bytes(output).decode("utf-8", "replace"))
+                # Official Pi restores the submitted draft if startup is still running.
+                if retry_startup and b"Startup is still in progress" in output and not server.prompts:
+                    if time.monotonic() - last_submit >= 0.5:
+                        os.write(master, b"\r")
+                        last_submit = time.monotonic()
+                    remaining = min(remaining, 0.5)
                 if select.select([master], [], [], remaining)[0]:
                     output.extend(os.read(master, 16384))
             return bytes(output)
@@ -116,7 +137,7 @@ def run_case(binary, mode):
                 output.extend(chunk)
 
         try:
-            initial = read_until(PROMPT)
+            initial = read_until(QUERY)
             assert initial.count(QUERY) == 1, bytes(output[-2000:])
             if mode == "kitty":
                 # Deliver the reply in two reads so it exercises the
@@ -125,7 +146,7 @@ def run_case(binary, mode):
                 time.sleep(0.05)
                 os.write(master, b"u")
                 time.sleep(0.3)
-                reply = KITTY_ENABLE
+                reply = KITTY_REPLY
                 shift_enter = KITTY_SHIFT_ENTER
                 assert MODIFY_ENABLE not in output
             else:
@@ -136,11 +157,11 @@ def run_case(binary, mode):
                 read_until(MODIFY_ENABLE)
                 reply = b"\x1b[?1;2c"
                 shift_enter = MODIFY_SHIFT_ENTER
+            read_until(b"production")
             os.write(master, b"a" + shift_enter + b"b\r")
-            read_until(b"fixture answer")
-            line = (root / "request").read_text().splitlines()[-1]
-            payload = json.loads(json.loads(line.removeprefix("data-binary = ")))
-            observed = payload["messages"][-1]["content"][0]["text"]
+            read_until(b"fixture answer", retry_startup=True)
+            assert len(server.prompts) == 1, server.prompts
+            observed = server.prompts[0]
             assert observed == "a\nb", {
                 "mode": mode,
                 "expected": "a\\nb",
@@ -150,8 +171,13 @@ def run_case(binary, mode):
             for fragment in (b"[?7", b"u", b"[13;2u", b"[27;2;13~"):
                 assert fragment.decode("ascii") not in observed, (fragment, observed)
 
-            os.write(master, b"\x04")  # Ctrl+D exits the empty editor
-            assert proc.wait(timeout=10) == 0
+            os.write(master, b"/quit\r")
+            deadline = time.monotonic() + 15
+            while proc.poll() is None:
+                assert time.monotonic() < deadline, bytes(output[-2000:])
+                if select.select([master], [], [], 0.1)[0]:
+                    output.extend(os.read(master, 16384))
+            assert proc.returncode == 0
             drain()
             assert KITTY_DISABLE in output, bytes(output[-2000:])
             if mode == "modify":
@@ -183,6 +209,7 @@ def run_case(binary, mode):
             proc.wait()
             os.close(slave)
             os.close(master)
+            server.shutdown()
 
 
 def main(binary):

@@ -4,8 +4,7 @@
 Each case gets a fresh temporary agent directory and profile, then loads one
 small extension through the official Pi executable and the Rust port.  The
 extension uses only ``ctx.modelRegistry`` and public ``@earendil-works/pi-ai``
-helpers.  Provider traffic is captured by a caller-supplied ``fetch`` stub;
-nothing leaves the process or contacts a provider.
+helpers. Request-routing cases use a local HTTP server.
 
 The case table below records, for every expectation, the exact assertion text
 from ``packages/coding-agent/test/model-registry.test.ts`` at the pinned
@@ -1310,17 +1309,23 @@ def run_case(binary: Path, case, timeout: int, keep: bool):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pi", type=Path, default=Path("/tmp/pi-v100-darwin-reference/pi/pi"))
-    parser.add_argument("--rust", type=Path, default=Path("/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/debug/pi-port"))
+    parser.add_argument("--rust", type=Path, default=REPO / "target/debug/pi-port")
     parser.add_argument("--upstream", type=Path, default=Path("/tmp/pi-v100-tag-current"))
     parser.add_argument("--report-json", type=Path, help="write observed case dispositions to this path")
     parser.add_argument("--case", help="only cases whose title contains this text")
     parser.add_argument("--line", type=int, action="append", help="only this upstream line")
     parser.add_argument("--audit", action="store_true", help="only audit the case table against upstream")
-    parser.add_argument("--official-only", action="store_true")
-    parser.add_argument("--rust-only", action="store_true")
+    hosts = parser.add_mutually_exclusive_group()
+    hosts.add_argument("--official-only", action="store_true")
+    hosts.add_argument("--rust-only", action="store_true")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+
+    tracked_report = HERE.parent / "upstream-suites/S8d8833bcc0.json"
+    if args.report_json and args.report_json.resolve() == tracked_report.resolve():
+        if args.case or args.line or args.official_only or args.rust_only:
+            parser.error("the tracked report requires all cases on both hosts")
 
     problems = audit_cases(args.upstream)
     if problems:
@@ -1380,6 +1385,8 @@ def main():
             status = case["kind"]
         if status == "divergent" and case["gap"]:
             reason = f"{reason} -- {case['gap']}"
+        if status == "verified" and (args.rust_only or args.official_only):
+            status = "passed-rust-only" if args.rust_only else "passed-official-only"
         results.append({
             "line": case["line"],
             "title": case["title"],
@@ -1412,7 +1419,7 @@ def main():
     print(f"\nsummary: {summary}")
     if args.report_json:
         print(f"report: {args.report_json}")
-    return 0 if summary.get("verified", 0) + summary.get("verified-adapted", 0) == len(selected) else 1
+    return int(any(row["status"] not in ("verified", "verified-adapted", "passed-rust-only", "passed-official-only") for row in results))
 
 
 if __name__ == "__main__":

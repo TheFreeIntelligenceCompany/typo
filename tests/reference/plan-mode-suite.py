@@ -1175,27 +1175,9 @@ def build_report(pin, evidence, expected_cases, helper, stay, execute, distribut
             "src/plan_mode.rs is not built, imported, or called by this adapter. The host adapter is the shipped src/extensions/host.cjs (Rust host) or the official Pi binary's Bun loader.",
             "The interactive checks use a local loopback mock provider and a fake bash tool that never executes a shell command.",
             "The distribution check runs scripts/package_distribution.py and hash-compares the staged/extracted plan-mode assets with the pinned checkout.",
-            "A timed-out interactive host session is retried up to three times; any retry error is retained in runtime_checks.",
         ],
         "cases": rows,
     }
-
-
-def run_with_retry(run, label, attempts=3):
-    """Retry a timed-out interactive session and retain the timeout errors."""
-    failures = []
-    for attempt in range(1, attempts + 1):
-        tag = label if attempt == 1 else f"{label}-retry{attempt}"
-        try:
-            result = run(tag)
-            if failures:
-                result["retries"] = failures
-            return result
-        except TimeoutError as error:
-            failures.append(str(error))
-            print(f"   retry {label}: {error}", flush=True)
-            time.sleep(1)
-    raise TimeoutError(f"{label}: timed out after {attempts} attempts: " + " | ".join(failures))
 
 
 def main():
@@ -1211,10 +1193,11 @@ def main():
     upstream = args.upstream.resolve(strict=True)
     pi_binary = args.pi.resolve(strict=True)
     rust_binary = args.rust.resolve(strict=True)
-    work = args.work or Path(tempfile.mkdtemp(prefix="pi-plan-mode-suite-"))
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
+    if args.work:
+        args.work.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="pi-plan-mode-suite-", dir=args.work))
+    if args.work or args.keep:
+        print(f"Work directory: {work}", flush=True)
 
     started = time.monotonic()
     try:
@@ -1241,9 +1224,9 @@ def main():
         execute = {}
         for label, binary in (("official", pi_binary), ("rust", rust_binary)):
             print(f"== interactive stay: {label} ==", flush=True)
-            stay[label] = run_with_retry(lambda tag: run_stay(binary, tag, work), label)
+            stay[label] = run_stay(binary, label, work)
             print(f"== interactive execute: {label} ==", flush=True)
-            execute[label] = run_with_retry(lambda tag: run_execute(binary, tag, work), label)
+            execute[label] = run_execute(binary, label, work)
 
         print("== distribution ==", flush=True)
         distribution = run_distribution(upstream, rust_binary, work)

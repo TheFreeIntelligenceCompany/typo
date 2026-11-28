@@ -1,5 +1,10 @@
 //! Scrollable transcript rows for the fullscreen editor.
 use crate::display_rows::{DisplayRow, display_rows};
+use crate::terminal_image::{
+    delete_all_kitty_images, delete_all_kitty_placements, delete_kitty_image,
+    get_kitty_image_metadata, get_kitty_image_placement, is_image_line,
+};
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
@@ -88,6 +93,90 @@ struct Flash {
     expires: Instant,
 }
 
+#[derive(Clone, Copy)]
+struct CachedKittyImage {
+    transmission_generation: u64,
+    transmission_bytes: usize,
+    estimated_decoded_bytes: f64,
+}
+
+/// Pi `AltScreenTui`'s uploaded-image cache: placement-only repaints reuse an
+/// existing transmission, and old offscreen images are freed by ID.
+#[derive(Default)]
+struct KittyCache {
+    uploaded: HashMap<u64, CachedKittyImage>,
+    order: Vec<u64>,
+}
+
+impl KittyCache {
+    fn prepare(&mut self, lines: Vec<String>) -> (Vec<String>, String) {
+        let mut visible = std::collections::HashSet::new();
+        let lines = lines
+            .into_iter()
+            .map(|line| {
+                let Some(placement) = get_kitty_image_placement(&line) else {
+                    return line;
+                };
+                let image_id = placement.image_id;
+                visible.insert(image_id);
+                let cached = self.uploaded.remove(&image_id);
+                self.order.retain(|id| *id != image_id);
+                self.uploaded.insert(
+                    image_id,
+                    CachedKittyImage {
+                        transmission_generation: placement.transmission_generation,
+                        transmission_bytes: placement.transmission_bytes,
+                        estimated_decoded_bytes: placement.estimated_decoded_bytes,
+                    },
+                );
+                self.order.push(image_id);
+                if cached.is_some_and(|cached| {
+                    cached.transmission_generation == placement.transmission_generation
+                }) {
+                    placement.replacement_line
+                } else {
+                    line
+                }
+            })
+            .collect();
+
+        let mut offscreen_count = 0;
+        let mut offscreen_transmission_bytes = 0;
+        let mut offscreen_decoded_bytes = 0.0;
+        for (image_id, cached) in &self.uploaded {
+            if visible.contains(image_id) {
+                continue;
+            }
+            offscreen_count += 1;
+            offscreen_transmission_bytes += cached.transmission_bytes;
+            offscreen_decoded_bytes += cached.estimated_decoded_bytes;
+        }
+
+        let mut deletion = String::new();
+        for image_id in self.order.clone() {
+            if offscreen_count <= 16
+                && offscreen_transmission_bytes <= 32 * 1024 * 1024
+                && offscreen_decoded_bytes <= 64.0 * 1024.0 * 1024.0
+            {
+                break;
+            }
+            if visible.contains(&image_id) {
+                continue;
+            }
+            let Some(cached) = self.uploaded.remove(&image_id) else {
+                continue;
+            };
+            self.order.retain(|id| *id != image_id);
+            deletion.push_str(&delete_kitty_image(image_id));
+            offscreen_count -= 1;
+            offscreen_transmission_bytes =
+                offscreen_transmission_bytes.saturating_sub(cached.transmission_bytes);
+            offscreen_decoded_bytes -= cached.estimated_decoded_bytes;
+        }
+        (lines, deletion)
+    }
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
     rows: Vec<Row>,
@@ -107,6 +196,9 @@ pub struct Viewport {
     selection_press_active: bool,
     flashes: Vec<Flash>,
     dirty: bool,
+    fullscreen: bool,
+    kitty: KittyCache,
+    kitty_started: bool,
 }
 
 impl Viewport {
@@ -114,6 +206,7 @@ impl Viewport {
         messages: Vec<(bool, String)>,
         scrollbar: Scrollbar,
         styles: ScrollbarStyles,
+        fullscreen: bool,
     ) -> Self {
         Self {
             messages,
@@ -132,6 +225,9 @@ impl Viewport {
             selection_press_active: false,
             flashes: Vec::new(),
             dirty: true,
+            fullscreen,
+            kitty: KittyCache::default(),
+            kitty_started: false,
         }
     }
 
@@ -452,7 +548,7 @@ impl Viewport {
         self.width = width;
         self.height = height;
         self.reflow(self.scrollbar.content_width(width));
-        if self.scrollbar == Scrollbar::Always || self.rows.len() > height {
+        if self.fullscreen || self.scrollbar == Scrollbar::Always || self.rows.len() > height {
             self.draw(width, height, None, out)?;
         } else {
             self.dirty = false;
@@ -493,6 +589,7 @@ impl Viewport {
         };
         let page = height.saturating_sub(4).max(1);
         let half = (height / 2).max(1);
+        let mut top_changed = false;
         if let Some(scroll) = movement {
             let previous = self.top;
             self.top = match scroll {
@@ -519,23 +616,47 @@ impl Viewport {
                     .unwrap_or(self.top),
             }
             .min(bottom);
-            if self.top != previous {
+            top_changed = self.top != previous;
+            if top_changed {
                 self.mark_scrollbar_activity();
             }
         }
+        if movement.is_some() && !top_changed && !self.dirty {
+            return Ok(false);
+        }
         self.follow = self.top == bottom;
 
-        write!(out, "\x1b[H\x1b[2J")?;
         let selection = self.selection.and_then(Selection::bounds);
-        for (index, row) in self.rows.iter().skip(self.top).take(height).enumerate() {
-            let content_row = self.top + index;
-            let text = row.content.text(&self.messages[row.message].1);
-            write!(
-                out,
-                "\x1b[{};1H{}",
-                index + 1,
-                highlight_selection(text, content_row, selection, layout_width)
-            )?;
+        let mut screen = self.visible_screen(height, selection, layout_width);
+
+        let kitty = self.fullscreen
+            && crate::terminal_image::get_capabilities().images
+                == Some(crate::terminal_image::ImageProtocol::Kitty);
+        let has_images = screen.iter().any(|line| is_image_line(line));
+        let mut clear = String::new();
+        if kitty {
+            if !self.kitty_started || (self.kitty.uploaded.is_empty() && has_images) {
+                clear = delete_all_kitty_images();
+            } else if !self.kitty.uploaded.is_empty() {
+                clear = delete_all_kitty_placements();
+            }
+        }
+        let deletion = if kitty && (has_images || !self.kitty.uploaded.is_empty()) {
+            let (prepared, deletion) = self.kitty.prepare(screen);
+            screen = prepared;
+            deletion
+        } else {
+            String::new()
+        };
+        self.kitty_started = true;
+
+        if kitty {
+            write!(out, "{clear}\x1b[H\x1b[2J{deletion}")?;
+        } else {
+            write!(out, "\x1b[H\x1b[2J")?;
+        }
+        for (index, text) in screen.into_iter().enumerate() {
+            write!(out, "\x1b[{};1H{}", index + 1, text)?;
         }
         if !self.follow && self.rows.len() > height {
             self.paint_indicator(width, height, out)?;
@@ -547,6 +668,75 @@ impl Viewport {
         self.dirty = false;
         write!(out, "\x1b[{};1H", height + 1)?;
         Ok(true)
+    }
+
+    /// Visible transcript rows, including Pi's partial-scroll Kitty crops.
+    fn visible_screen(
+        &self,
+        height: usize,
+        selection: Option<(usize, usize, usize, usize)>,
+        layout_width: usize,
+    ) -> Vec<String> {
+        let mut screen: Vec<String> = self
+            .rows
+            .iter()
+            .skip(self.top)
+            .take(height)
+            .enumerate()
+            .map(|(index, row)| {
+                let content_row = self.top + index;
+                highlight_selection(
+                    row.content.text(&self.messages[row.message].1),
+                    content_row,
+                    selection,
+                    layout_width,
+                )
+            })
+            .collect();
+
+        // A Kitty image taller than the visible area is cropped at the bottom.
+        for (index, line) in screen.iter_mut().enumerate() {
+            let Some(metadata) = get_kitty_image_metadata(line) else {
+                continue;
+            };
+            let visible_rows = (height - index).min(metadata.rows as usize);
+            if visible_rows < metadata.rows as usize {
+                *line = crate::terminal_image::crop_kitty_image_line(
+                    line,
+                    0,
+                    visible_rows as i64,
+                );
+            }
+        }
+
+        // When the scroll view starts inside an image, Pi paints the nearest
+        // image line from above at the first visible row with its top clipped.
+        if self.top > 0 && height > 0 {
+            let mut row = self.top;
+            while row > 0 {
+                row -= 1;
+                let line = self.row_text(row);
+                if get_kitty_image_metadata(line).is_some() {
+                    let hidden_rows = self.top - row;
+                    if let Some(metadata) = get_kitty_image_metadata(line)
+                        && hidden_rows < metadata.rows as usize
+                    {
+                        let visible_rows =
+                            height.min(metadata.rows as usize - hidden_rows);
+                        screen[0] = crate::terminal_image::crop_kitty_image_line(
+                            line,
+                            hidden_rows as i64,
+                            visible_rows as i64,
+                        );
+                    }
+                    break;
+                }
+                if !line.is_empty() {
+                    break;
+                }
+            }
+        }
+        screen
     }
 
     /// Upstream composites flashes top-right, one row each, reverse video with
@@ -638,6 +828,13 @@ impl Viewport {
             (self.top * max_thumb_top + max_scroll_top / 2) / max_scroll_top
         };
         for row in 0..track_height {
+            if self
+                .rows
+                .get(self.top + row)
+                .is_some_and(|row| is_image_line(row.content.text(&self.messages[row.message].1)))
+            {
+                continue;
+            }
             let column = width.saturating_sub(1);
             let is_thumb = row >= thumb_offset && row < thumb_offset + thumb_height;
             let style = if is_thumb {
@@ -963,7 +1160,7 @@ mod tests {
     }
 
     fn viewport(messages: Vec<(bool, String)>, scrollbar: Scrollbar) -> Viewport {
-        Viewport::new(messages, scrollbar, styles())
+        Viewport::new(messages, scrollbar, styles(), true)
     }
 
     #[test]
@@ -1059,7 +1256,7 @@ mod tests {
         assert!(viewport.follow);
         // A short transcript cannot scroll at all.
         let mut short_output = Vec::new();
-        let mut short = Viewport::new(messages(2), Scrollbar::Hidden, styles())
+        let mut short = Viewport::new(messages(2), Scrollbar::Hidden, styles(), true)
             .show_initial(20, 10, &mut short_output)
             .unwrap();
         short.scroll_lines(-5);
@@ -1119,6 +1316,89 @@ mod tests {
             .unwrap();
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("\x1b[48;2;10;20;30m\x1b[38;2;72;78;82m│"));
+    }
+
+    fn tall_kitty_lines(identity: &str) -> Vec<String> {
+        let pixels = image_codec::RgbaImage::from_pixel(20, 200, image_codec::Rgba([20, 40, 60, 255]));
+        let png = crate::image::encode_png(&pixels).expect("encode PNG");
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(png);
+        crate::terminal_image::render_tool_image(
+            identity,
+            &data,
+            "image/png",
+            20,
+            Some(20.0),
+            crate::terminal_image::ImageProtocol::Kitty,
+        )
+    }
+
+    #[test]
+    fn kitty_images_crop_at_viewport_edges() {
+        use crate::terminal_image::get_kitty_image_metadata;
+
+        let lines = tall_kitty_lines("viewport-crop");
+        let line = lines[0].clone();
+        let metadata = get_kitty_image_metadata(&line).expect("image metadata");
+        assert!(metadata.rows > 2.0, "fixture spans several rows");
+        let mut output = Vec::new();
+        let mut viewport =
+            Viewport::new(vec![(false, lines.join("\n"))], Scrollbar::Hidden, styles(), true)
+                .show_initial(20, 5, &mut output)
+                .unwrap();
+
+        viewport.top = 0;
+        let bottom = viewport.visible_screen(2, None, 20);
+        let bottom_controls = crate::terminal_image::get_kitty_image_placement(&bottom[0])
+            .expect("bottom crop placement")
+            .sequence;
+        assert!(bottom_controls.contains("r=2"), "{bottom_controls:?}");
+        assert!(bottom_controls.contains("y=0"), "{bottom_controls:?}");
+
+        viewport.top = 1;
+        let top = viewport.visible_screen(2, None, 20);
+        let top_controls = crate::terminal_image::get_kitty_image_placement(&top[0])
+            .expect("top crop placement")
+            .sequence;
+        let expected_y = (metadata.height_px / metadata.rows).floor();
+        let expected_end = (metadata.height_px * 3.0 / metadata.rows).ceil();
+        assert!(
+            top_controls.contains(&format!("y={expected_y}")),
+            "{top_controls:?}"
+        );
+        assert!(
+            top_controls.contains(&format!("h={}", expected_end - expected_y)),
+            "{top_controls:?}"
+        );
+        assert!(top_controls.contains("r=2"), "{top_controls:?}");
+    }
+
+    #[test]
+    fn kitty_cache_replaces_uploads_and_evicts_offscreen_images() {
+        let line = tall_kitty_lines("kitty-cache").remove(0);
+        let mut cache = KittyCache::default();
+        let (first, deletion) = cache.prepare(vec![line.clone()]);
+        assert!(deletion.is_empty());
+        assert!(first[0].contains("a=T"), "first paint transmits: {:?}", first[0]);
+        assert!(!first[0].contains("a=p"), "first paint has no placement-only line");
+
+        let (repaint, deletion) = cache.prepare(vec![line.clone()]);
+        assert!(deletion.is_empty());
+        assert!(
+            repaint[0].contains("a=p"),
+            "a repaint reuses the upload: {:?}",
+            repaint[0]
+        );
+        assert!(!repaint[0].contains("a=T"));
+
+        for index in 0..16 {
+            cache.prepare(vec![tall_kitty_lines(&format!("evict-{index}")).remove(0)]);
+        }
+        let (_, evicted) = cache.prepare(Vec::new());
+        assert!(
+            evicted.starts_with("\x1b_Ga=d,d=I,i="),
+            "offscreen images over the limit are deleted: {evicted:?}"
+        );
     }
 
     #[test]

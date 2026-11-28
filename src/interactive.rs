@@ -1650,6 +1650,7 @@ pub fn run(
                                     eprintln!("{}", printable(&error.to_string()));
                                 }
                                 drop(editor);
+                                crate::terminal_image::reset_image_lifecycle();
                                 println!(
                                     " TUI mode: {}",
                                     if fullscreen { "fullscreen" } else { "regular" }
@@ -1746,8 +1747,13 @@ pub fn run(
     // Upstream signal shutdown exits after terminal restore without the
     // resume hint or exit transcript printed by an interactive quit.
     let signalled = crate::terminal::process_signal() != 0;
-    if fullscreen && agent.settings.exit_transcript && !signalled {
-        show_history(&agent, fullscreen);
+    if fullscreen {
+        // The regular-screen copy is a fresh component tree in Pi, so it gets
+        // fresh image IDs after the alternate screen's images are deleted.
+        crate::terminal_image::reset_image_lifecycle();
+        if agent.settings.exit_transcript && !signalled {
+            show_history(&agent, fullscreen);
+        }
     }
     if !signalled
         && let Some(session) = &agent.session

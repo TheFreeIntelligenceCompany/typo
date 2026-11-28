@@ -87,7 +87,7 @@ fn webp_exif(mut chunks: &[u8]) -> Option<&[u8]> {
     None
 }
 
-fn exif_orientation(bytes: &[u8]) -> Option<u16> {
+pub(crate) fn exif_orientation(bytes: &[u8]) -> Option<u16> {
     let tiff = if bytes.starts_with(b"\xff\xd8") {
         jpeg_segments(bytes)
             .filter(|(marker, _)| *marker == 0xe1)
@@ -121,7 +121,7 @@ fn exif_orientation(bytes: &[u8]) -> Option<u16> {
         .map(|entry| short(&entry[8..]))
 }
 
-fn orient(mut image: image_codec::RgbaImage, orientation: u16) -> image_codec::RgbaImage {
+pub(crate) fn orient(mut image: image_codec::RgbaImage, orientation: u16) -> image_codec::RgbaImage {
     use image_codec::imageops;
     image = match orientation {
         3 => imageops::rotate180(&image),
@@ -137,7 +137,7 @@ fn orient(mut image: image_codec::RgbaImage, orientation: u16) -> image_codec::R
     image
 }
 
-fn encode_png(image: &image_codec::RgbaImage) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(image: &image_codec::RgbaImage) -> Option<Vec<u8>> {
     use image_codec::{ColorType, ImageEncoder, codecs::png::PngEncoder};
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes)

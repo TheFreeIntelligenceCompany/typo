@@ -46,8 +46,8 @@ Credits are deliberately conservative:
 
  * matchesKey: verified only when the exact public helper boolean matches on
    Pi and the Rust host AND the native binding pipeline agrees.  A public pass
-   with a native binding disagreement is reported as divergent (or ts-only for
-   an unreachable kitty-active interpretation).
+   with a native binding disagreement is reported as divergent, including protocol
+   states a real Pi terminal can negotiate.
  * parseKey: the exact public helper return is asserted on both hosts.  The
    native binding name is recorded as integration evidence; it is not treated
    as a substitute for the helper return.
@@ -791,12 +791,12 @@ def evaluate(
                         if function == "matchesKey"
                         else (key, data) in flag_dependent
                     )
-                    status = "ts-only" if flag_matters else "divergent"
-                    if status == "ts-only":
+                    status = "divergent"
+                    if flag_matters:
                         reason = (
-                            "kitty-active interpretation only: the port never negotiates the "
-                            "Kitty keyboard protocol, so this flag state is unreachable; "
-                            "the kitty-inactive assertion for the same bytes is verified"
+                            "Pi negotiates the Kitty keyboard protocol with the terminal. "
+                            "The Rust terminal lacks negotiation and uses its inactive binding "
+                            "for bytes whose meaning changes after negotiation."
                         )
                 else:
                     status = "divergent"
@@ -906,7 +906,8 @@ def evaluate(
                 "title": case["title"],
                 "status": worst,
                 "upstream": f"{SUITE}:{case['line']}",
-                "evidence": "; ".join(checks)
+                "evidence": f"tests/reference/upstream-suites/keys-suite.py::{case['title']}",
+                "checks": "; ".join(checks)
                 + f" ({len(rows)} assertion(s), {len({row['env'] for row in rows})} env context(s))",
                 "evidence_paths": sorted(set(evidence_paths)),
                 "reason": "; ".join(reasons),
@@ -1233,7 +1234,7 @@ def compare_report(previous: dict, current: dict) -> list[str]:
         problems.append(f"extra case {key}")
     for key in sorted(set(old_by_key) & set(new_by_key)):
         old, new = old_by_key[key], new_by_key[key]
-        for field in ("status", "describe", "evidence_paths", "reason"):
+        for field in ("status", "describe", "evidence", "checks", "evidence_paths", "reason"):
             if old.get(field) != new.get(field):
                 problems.append(f"{key} {field}: {old.get(field)!r} -> {new.get(field)!r}")
         problems.extend(

@@ -4,22 +4,22 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1333 normalized keys
+- Rust tests indexed: 1346 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
 | Upstream file | Cases | File verdict | Reviewed / Rust name / differential lead / TS-only lead / no lead |
 | --- | ---: | --- | --- |
-| `agent-session-auto-compaction-queue.test.ts` | 6 | RUST | 0/0/6/0/0 |
+| `agent-session-auto-compaction-queue.test.ts` | 6 | RUST | 6/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts`:
 
-- L59 `should resume after threshold compaction when only agent-level queued messages exist` → **DIFF** [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion
-- L135 `should not compact repeatedly after overflow recovery already attempted` → **DIFF** [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion
-- L190 `should ignore stale pre-compaction assistant usage on pre-prompt compaction checks` → **DIFF** [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion
-- L247 `should trigger threshold compaction for error messages using last successful usage` → **DIFF** [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion
-- L320 `should not trigger threshold compaction for error messages when no prior usage exists` → **DIFF** [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion
-- L368 `should not trigger threshold compaction for error messages when only kept pre-compaction usage exists` → **DIFF** [tests/rpc.rs::upstream_auto_compaction_queue](../tests/rpc.rs) + DIFF: [agent-session-auto-compaction-queue.py](../tests/reference/agent-session-auto-compaction-queue.py); suite report [S796664dc99](upstream-suites/S796664dc99.json), pending `reviewed.txt` promotion
+- L59 `should resume after threshold compaction when only agent-level queued messages exist` → **REVIEWED** tests/reference/agent-session-auto-compaction-queue.py::threshold_resume + tests/rpc.rs::upstream_auto_compaction_queue::runs_custom_followup_sent_by_session_compact_after_threshold
+- L135 `should not compact repeatedly after overflow recovery already attempted` → **REVIEWED** tests/reference/agent-session-auto-compaction-queue.py::overflow_guard + tests/rpc.rs::upstream_auto_compaction_queue::compacts_only_once_after_overflow_recovery_already_attempted
+- L190 `should ignore stale pre-compaction assistant usage on pre-prompt compaction checks` → **REVIEWED** tests/reference/agent-session-auto-compaction-queue.py::stale_pre_prompt + tests/rpc.rs::upstream_auto_compaction_queue::ignores_stale_pre_compaction_assistant_usage_on_pre_prompt_checks
+- L247 `should trigger threshold compaction for error messages using last successful usage` → **REVIEWED** tests/reference/agent-session-auto-compaction-queue.py::error_last_usage + tests/rpc.rs::upstream_auto_compaction_queue::triggers_threshold_compaction_for_error_messages_using_last_successful_usage
+- L320 `should not trigger threshold compaction for error messages when no prior usage exists` → **REVIEWED** tests/reference/agent-session-auto-compaction-queue.py::error_no_usage + tests/rpc.rs::upstream_auto_compaction_queue::does_not_trigger_threshold_compaction_for_error_messages_without_prior_usage
+- L368 `should not trigger threshold compaction for error messages when only kept pre-compaction usage exists` → **REVIEWED** tests/reference/agent-session-auto-compaction-queue.py::error_kept_stale + tests/rpc.rs::upstream_auto_compaction_queue::does_not_trigger_threshold_compaction_for_errors_when_only_kept_pre_compaction_usage_exists
 
 | `agent-session-branching.test.ts` | 3 | RUST | 0/0/0/0/3 |
 
@@ -5766,7 +5766,71 @@ Cases in `packages/tui/test/keybindings.test.ts`:
 - L58 `does not evict cursor bindings when another action reuses the same key` → **UNVERIFIED** —
 - L67 `still reports direct user binding conflicts without evicting defaults` → **UNVERIFIED** —
 
-| `keys.test.ts` | 60 | PARTIAL | 0/0/0/0/60 |
+| `keys.test.ts` | 60 | PARTIAL | 55/0/0/0/5 |
+
+Cases in `packages/tui/test/keys.test.ts`:
+
+- L47 `should match Ctrl+c when pressing Ctrl+С (Cyrillic) with base layout key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match Ctrl+c when pressing Ctrl+С (Cyrillic) with base layout key
+- L56 `should match Ctrl+d when pressing Ctrl+В (Cyrillic) with base layout key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match Ctrl+d when pressing Ctrl+В (Cyrillic) with base layout key
+- L64 `should match Ctrl+z when pressing Ctrl+Я (Cyrillic) with base layout key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match Ctrl+z when pressing Ctrl+Я (Cyrillic) with base layout key
+- L72 `should match Ctrl+Shift+p with base layout key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match Ctrl+Shift+p with base layout key
+- L81 `should still match direct codepoint when no base layout key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should still match direct codepoint when no base layout key
+- L89 `should match super-modified Kitty bindings, including combined modifiers` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match super-modified Kitty bindings, including combined modifiers
+- L104 `should match digit bindings via Kitty CSI-u` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match digit bindings via Kitty CSI-u
+- L114 `should normalize Kitty keypad functional keys to logical digits, symbols, and navigation` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should normalize Kitty keypad functional keys to logical digits, symbols, and navigation
+- L137 `should handle shifted key in format` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should handle shifted key in format
+- L146 `should handle event type in format` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should handle event type in format
+- L155 `should handle full format with shifted key, base key, and event type` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should handle full format with shifted key, base key, and event type
+- L166 `should prefer codepoint for Latin letters even when base layout differs` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for Latin letters even when base layout differs
+- L175 `should prefer codepoint for symbol keys even when base layout differs` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for symbol keys even when base layout differs
+- L184 `should not match wrong key even with base layout` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should not match wrong key even with base layout
+- L192 `should not match wrong modifiers even with base layout` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should not match wrong modifiers even with base layout
+- L202 `should match xterm modifyOtherKeys Ctrl+c` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Ctrl+c
+- L208 `should match xterm modifyOtherKeys Ctrl+d` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Ctrl+d
+- L214 `should match xterm modifyOtherKeys Ctrl+z` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Ctrl+z
+- L220 `should match xterm modifyOtherKeys Enter variants` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Enter variants
+- L230 `should match xterm modifyOtherKeys Tab variants` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Tab variants
+- L240 `should match xterm modifyOtherKeys Backspace variants` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Backspace variants
+- L250 `should match xterm modifyOtherKeys Escape` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Escape
+- L256 `should match xterm modifyOtherKeys Space variants` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Space variants
+- L264 `should match xterm modifyOtherKeys symbol combos` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys symbol combos
+- L270 `should match xterm modifyOtherKeys digit combos` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys digit combos
+- L278 `should match xterm modifyOtherKeys shifted uppercase letters` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys shifted uppercase letters
+- L286 `should match Ctrl+Alt+letter via CSI-u when kitty inactive` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match Ctrl+Alt+letter via CSI-u when kitty inactive
+- L292 `should match Ctrl+Alt+letter via xterm modifyOtherKeys` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match Ctrl+Alt+letter via xterm modifyOtherKeys
+- L300 `should match legacy Ctrl+c` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+c
+- L306 `should match legacy Ctrl+d` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+d
+- L312 `should match escape key` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match escape key
+- L316 `should match legacy linefeed as enter` → **UNVERIFIED** —
+- L322 `should treat linefeed as shift+enter when kitty active` → **UNVERIFIED** —
+- L330 `should parse ctrl+space` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse ctrl+space
+- L336 `should match legacy Ctrl+symbol` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+symbol
+- L351 `should match legacy Ctrl+Alt+symbol` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+Alt+symbol
+- L369 `should treat raw 0x08 as plain backspace outside Windows Terminal` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as plain backspace outside Windows Terminal
+- L382 `should treat raw 0x08 as ctrl+backspace in local Windows Terminal` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as ctrl+backspace in local Windows Terminal
+- L400 `should treat raw 0x08 as plain backspace in Windows Terminal over SSH` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as plain backspace in Windows Terminal over SSH
+- L418 `should parse legacy alt-prefixed sequences when kitty inactive` → **UNVERIFIED** —
+- L467 `should match arrow keys` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match arrow keys
+- L474 `should match SS3 arrows and home/end` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match SS3 arrows and home/end
+- L483 `should match xterm Ctrl-modified viewport navigation` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match xterm Ctrl-modified viewport navigation
+- L494 `should match legacy function keys and clear` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match legacy function keys and clear
+- L500 `should match alt+arrows` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match alt+arrows
+- L505 `should match rxvt modifier sequences` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should match rxvt modifier sequences
+- L516 `should decode Kitty keypad functional keys to printable characters` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should decode Kitty keypad functional keys to printable characters
+- L531 `should decode printable xterm modifyOtherKeys sequences` → **UNVERIFIED** —
+- L542 `should return Latin key name when base layout key is present` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should return Latin key name when base layout key is present
+- L550 `should prefer codepoint for Latin letters when base layout differs` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for Latin letters when base layout differs
+- L558 `should prefer codepoint for symbol keys when base layout differs` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for symbol keys when base layout differs
+- L566 `should return key name from codepoint when no base layout` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should return key name from codepoint when no base layout
+- L573 `should parse shifted uppercase CSI-u letters as shift+letter` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse shifted uppercase CSI-u letters as shift+letter
+- L580 `should ignore Kitty CSI-u with unsupported modifiers` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should ignore Kitty CSI-u with unsupported modifiers
+- L588 `should parse legacy Ctrl+letter` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse legacy Ctrl+letter
+- L594 `should parse special keys` → **UNVERIFIED** —
+- L605 `should parse arrow keys` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse arrow keys
+- L612 `should parse SS3 arrows and home/end` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse SS3 arrows and home/end
+- L621 `should parse legacy function and modifier sequences` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse legacy function and modifier sequences
+- L629 `should parse double bracket pageUp` → **REVIEWED** tests/reference/upstream-suites/keys-suite.py::should parse double bracket pageUp
+
 | `latex.test.ts` | 20 | PARTIAL | 0/0/0/0/20 |
 | `layout.test.ts` | 15 | PARTIAL | 0/0/0/0/15 |
 | `markdown.test.ts` | 81 | PARTIAL | 80/0/0/0/1 |
@@ -6285,10 +6349,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2179
+- REVIEWED: 2240
 - RUST: 2
-- DIFF: 204
+- DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2630
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2865 entries)
+- UNVERIFIED: 2575
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2804 entries)
 

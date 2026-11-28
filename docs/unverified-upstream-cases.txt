@@ -1,9 +1,3 @@
-packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:59 :: should resume after threshold compaction when only agent-level queued messages exist
-packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:135 :: should not compact repeatedly after overflow recovery already attempted
-packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:190 :: should ignore stale pre-compaction assistant usage on pre-prompt compaction checks
-packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:247 :: should trigger threshold compaction for error messages using last successful usage
-packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:320 :: should not trigger threshold compaction for error messages when no prior usage exists
-packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts:368 :: should not trigger threshold compaction for error messages when only kept pre-compaction usage exists
 packages/coding-agent/test/agent-session-branching.test.ts:90 :: should allow forking from single message
 packages/coding-agent/test/agent-session-branching.test.ts:110 :: should support in-memory forking in --no-session mode
 packages/coding-agent/test/agent-session-branching.test.ts:131 :: should fork from middle of conversation
@@ -2558,66 +2552,11 @@ packages/tui/test/keybindings.test.ts:30 :: binds unmodified terminal viewport s
 packages/tui/test/keybindings.test.ts:49 :: does not evict selector confirm when input submit is rebound
 packages/tui/test/keybindings.test.ts:58 :: does not evict cursor bindings when another action reuses the same key
 packages/tui/test/keybindings.test.ts:67 :: still reports direct user binding conflicts without evicting defaults
-packages/tui/test/keys.test.ts:47 :: should match Ctrl+c when pressing Ctrl+С (Cyrillic) with base layout key
-packages/tui/test/keys.test.ts:56 :: should match Ctrl+d when pressing Ctrl+В (Cyrillic) with base layout key
-packages/tui/test/keys.test.ts:64 :: should match Ctrl+z when pressing Ctrl+Я (Cyrillic) with base layout key
-packages/tui/test/keys.test.ts:72 :: should match Ctrl+Shift+p with base layout key
-packages/tui/test/keys.test.ts:81 :: should still match direct codepoint when no base layout key
-packages/tui/test/keys.test.ts:89 :: should match super-modified Kitty bindings, including combined modifiers
-packages/tui/test/keys.test.ts:104 :: should match digit bindings via Kitty CSI-u
-packages/tui/test/keys.test.ts:114 :: should normalize Kitty keypad functional keys to logical digits, symbols, and navigation
-packages/tui/test/keys.test.ts:137 :: should handle shifted key in format
-packages/tui/test/keys.test.ts:146 :: should handle event type in format
-packages/tui/test/keys.test.ts:155 :: should handle full format with shifted key, base key, and event type
-packages/tui/test/keys.test.ts:166 :: should prefer codepoint for Latin letters even when base layout differs
-packages/tui/test/keys.test.ts:175 :: should prefer codepoint for symbol keys even when base layout differs
-packages/tui/test/keys.test.ts:184 :: should not match wrong key even with base layout
-packages/tui/test/keys.test.ts:192 :: should not match wrong modifiers even with base layout
-packages/tui/test/keys.test.ts:202 :: should match xterm modifyOtherKeys Ctrl+c
-packages/tui/test/keys.test.ts:208 :: should match xterm modifyOtherKeys Ctrl+d
-packages/tui/test/keys.test.ts:214 :: should match xterm modifyOtherKeys Ctrl+z
-packages/tui/test/keys.test.ts:220 :: should match xterm modifyOtherKeys Enter variants
-packages/tui/test/keys.test.ts:230 :: should match xterm modifyOtherKeys Tab variants
-packages/tui/test/keys.test.ts:240 :: should match xterm modifyOtherKeys Backspace variants
-packages/tui/test/keys.test.ts:250 :: should match xterm modifyOtherKeys Escape
-packages/tui/test/keys.test.ts:256 :: should match xterm modifyOtherKeys Space variants
-packages/tui/test/keys.test.ts:264 :: should match xterm modifyOtherKeys symbol combos
-packages/tui/test/keys.test.ts:270 :: should match xterm modifyOtherKeys digit combos
-packages/tui/test/keys.test.ts:278 :: should match xterm modifyOtherKeys shifted uppercase letters
-packages/tui/test/keys.test.ts:286 :: should match Ctrl+Alt+letter via CSI-u when kitty inactive
-packages/tui/test/keys.test.ts:292 :: should match Ctrl+Alt+letter via xterm modifyOtherKeys
-packages/tui/test/keys.test.ts:300 :: should match legacy Ctrl+c
-packages/tui/test/keys.test.ts:306 :: should match legacy Ctrl+d
-packages/tui/test/keys.test.ts:312 :: should match escape key
 packages/tui/test/keys.test.ts:316 :: should match legacy linefeed as enter
 packages/tui/test/keys.test.ts:322 :: should treat linefeed as shift+enter when kitty active
-packages/tui/test/keys.test.ts:330 :: should parse ctrl+space
-packages/tui/test/keys.test.ts:336 :: should match legacy Ctrl+symbol
-packages/tui/test/keys.test.ts:351 :: should match legacy Ctrl+Alt+symbol
-packages/tui/test/keys.test.ts:369 :: should treat raw 0x08 as plain backspace outside Windows Terminal
-packages/tui/test/keys.test.ts:382 :: should treat raw 0x08 as ctrl+backspace in local Windows Terminal
-packages/tui/test/keys.test.ts:400 :: should treat raw 0x08 as plain backspace in Windows Terminal over SSH
 packages/tui/test/keys.test.ts:418 :: should parse legacy alt-prefixed sequences when kitty inactive
-packages/tui/test/keys.test.ts:467 :: should match arrow keys
-packages/tui/test/keys.test.ts:474 :: should match SS3 arrows and home/end
-packages/tui/test/keys.test.ts:483 :: should match xterm Ctrl-modified viewport navigation
-packages/tui/test/keys.test.ts:494 :: should match legacy function keys and clear
-packages/tui/test/keys.test.ts:500 :: should match alt+arrows
-packages/tui/test/keys.test.ts:505 :: should match rxvt modifier sequences
-packages/tui/test/keys.test.ts:516 :: should decode Kitty keypad functional keys to printable characters
 packages/tui/test/keys.test.ts:531 :: should decode printable xterm modifyOtherKeys sequences
-packages/tui/test/keys.test.ts:542 :: should return Latin key name when base layout key is present
-packages/tui/test/keys.test.ts:550 :: should prefer codepoint for Latin letters when base layout differs
-packages/tui/test/keys.test.ts:558 :: should prefer codepoint for symbol keys when base layout differs
-packages/tui/test/keys.test.ts:566 :: should return key name from codepoint when no base layout
-packages/tui/test/keys.test.ts:573 :: should parse shifted uppercase CSI-u letters as shift+letter
-packages/tui/test/keys.test.ts:580 :: should ignore Kitty CSI-u with unsupported modifiers
-packages/tui/test/keys.test.ts:588 :: should parse legacy Ctrl+letter
 packages/tui/test/keys.test.ts:594 :: should parse special keys
-packages/tui/test/keys.test.ts:605 :: should parse arrow keys
-packages/tui/test/keys.test.ts:612 :: should parse SS3 arrows and home/end
-packages/tui/test/keys.test.ts:621 :: should parse legacy function and modifier sequences
-packages/tui/test/keys.test.ts:629 :: should parse double bracket pageUp
 packages/tui/test/latex.test.ts:9 :: renders ${JSON.stringify(source)}
 packages/tui/test/latex.test.ts:295 :: renders common symbols, roots, sums, and integrals
 packages/tui/test/latex.test.ts:302 :: renders common accents and binomial notation

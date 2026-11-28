@@ -17,8 +17,8 @@
  "summary": {
   "cases": 60,
   "verified": 55,
-  "divergent": 2,
-  "ts-only": 2,
+  "divergent": 4,
+  "ts-only": 0,
   "blocked": 1,
   "assertions": 250,
   "public_helper_assertions": 245,
@@ -48,7 +48,7 @@
   "pass": 60,
   "fail": 0,
   "skipped": 0,
-  "duration_ms": 560.3
+  "duration_ms": 957.0
  },
  "rust_runs": {
   "base": {
@@ -56,7 +56,7 @@
    "wt_session": false,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 616.4,
+   "duration_ms": 733.4,
    "binary": "pinned test binary"
   },
   "wt": {
@@ -64,7 +64,7 @@
    "wt_session": true,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 523.7,
+   "duration_ms": 235.4,
    "binary": "pinned test binary"
   },
   "wt_ssh": {
@@ -72,16 +72,16 @@
    "wt_session": true,
    "ssh": true,
    "batches": 3,
-   "duration_ms": 429.9,
+   "duration_ms": 170.0,
    "binary": "pinned test binary"
   }
  },
  "timing_ms": {
-  "oracle": 560.3,
-  "export": 627.9,
-  "public": 7720.8,
-  "rust": 1570.0,
-  "pty": 1401.3
+  "oracle": 957.0,
+  "export": 821.2,
+  "public": 8742.6,
+  "rust": 1138.9,
+  "pty": 2431.0
  },
  "public_replay": {
   "evidence": "tests/reference/tui-text-sdk.py",
@@ -247,14 +247,14 @@
    {
     "line": 322,
     "title": "should treat linefeed as shift+enter when kitty active",
-    "status": "ts-only",
-    "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified; documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908"
+    "status": "divergent",
+    "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation.; documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908"
    },
    {
     "line": 418,
     "title": "should parse legacy alt-prefixed sequences when kitty inactive",
-    "status": "ts-only",
-    "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+    "status": "divergent",
+    "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
    },
    {
     "line": 531,
@@ -295,7 +295,8 @@
    "title": "should match Ctrl+c when pressing Ctrl+\u0421 (Cyrillic) with base layout key",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:47",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match Ctrl+c when pressing Ctrl+\u0421 (Cyrillic) with base layout key",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -330,7 +331,8 @@
    "title": "should match Ctrl+d when pressing Ctrl+\u0412 (Cyrillic) with base layout key",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:56",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match Ctrl+d when pressing Ctrl+\u0412 (Cyrillic) with base layout key",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -365,7 +367,8 @@
    "title": "should match Ctrl+z when pressing Ctrl+\u042f (Cyrillic) with base layout key",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:64",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match Ctrl+z when pressing Ctrl+\u042f (Cyrillic) with base layout key",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -400,7 +403,8 @@
    "title": "should match Ctrl+Shift+p with base layout key",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:72",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match Ctrl+Shift+p with base layout key",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -435,7 +439,8 @@
    "title": "should still match direct codepoint when no base layout key",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:81",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should still match direct codepoint when no base layout key",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -470,7 +475,8 @@
    "title": "should match super-modified Kitty bindings, including combined modifiers",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:89",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+super+k'; public parseKey + native binding name 'shift+ctrl+super+k'; public parseKey + native binding name 'super+enter'; public parseKey + native binding name 'super+k' (10 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match super-modified Kitty bindings, including combined modifiers",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+super+k'; public parseKey + native binding name 'shift+ctrl+super+k'; public parseKey + native binding name 'super+enter'; public parseKey + native binding name 'super+k' (10 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -657,7 +663,8 @@
    "title": "should match digit bindings via Kitty CSI-u",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:104",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '1'; public parseKey + native binding name 'ctrl+1' (5 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match digit bindings via Kitty CSI-u",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '1'; public parseKey + native binding name 'ctrl+1' (5 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -760,7 +767,8 @@
    "title": "should normalize Kitty keypad functional keys to logical digits, symbols, and navigation",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:114",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '+'; public parseKey + native binding name ','; public parseKey + native binding name '.'; public parseKey + native binding name '0'; public parseKey + native binding name 'delete'; public parseKey + native binding name 'down'; public parseKey + native binding name 'end'; public parseKey + native binding name 'home'; public parseKey + native binding name 'insert'; public parseKey + native binding name 'left'; public parseKey + native binding name 'pageDown'; public parseKey + native binding name 'pageUp'; public parseKey + native binding name 'right'; public parseKey + native binding name 'up' (18 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should normalize Kitty keypad functional keys to logical digits, symbols, and navigation",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '+'; public parseKey + native binding name ','; public parseKey + native binding name '.'; public parseKey + native binding name '0'; public parseKey + native binding name 'delete'; public parseKey + native binding name 'down'; public parseKey + native binding name 'end'; public parseKey + native binding name 'home'; public parseKey + native binding name 'insert'; public parseKey + native binding name 'left'; public parseKey + native binding name 'pageDown'; public parseKey + native binding name 'pageUp'; public parseKey + native binding name 'right'; public parseKey + native binding name 'up' (18 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1106,7 +1114,8 @@
    "title": "should handle shifted key in format",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:137",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should handle shifted key in format",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1141,7 +1150,8 @@
    "title": "should handle event type in format",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:146",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should handle event type in format",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1176,7 +1186,8 @@
    "title": "should handle full format with shifted key, base key, and event type",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:155",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should handle full format with shifted key, base key, and event type",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1211,7 +1222,8 @@
    "title": "should prefer codepoint for Latin letters even when base layout differs",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:166",
-   "evidence": "public matchesKey + native Bindings::resolve (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for Latin letters even when base layout differs",
+   "checks": "public matchesKey + native Bindings::resolve (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1261,7 +1273,8 @@
    "title": "should prefer codepoint for symbol keys even when base layout differs",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:175",
-   "evidence": "public matchesKey + native Bindings::resolve (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for symbol keys even when base layout differs",
+   "checks": "public matchesKey + native Bindings::resolve (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1311,7 +1324,8 @@
    "title": "should not match wrong key even with base layout",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:184",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should not match wrong key even with base layout",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1346,7 +1360,8 @@
    "title": "should not match wrong modifiers even with base layout",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:192",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should not match wrong modifiers even with base layout",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1381,7 +1396,8 @@
    "title": "should match xterm modifyOtherKeys Ctrl+c",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:202",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+c' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Ctrl+c",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+c' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1435,7 +1451,8 @@
    "title": "should match xterm modifyOtherKeys Ctrl+d",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:208",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+d' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Ctrl+d",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+d' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1489,7 +1506,8 @@
    "title": "should match xterm modifyOtherKeys Ctrl+z",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:214",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+z' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Ctrl+z",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+z' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1543,7 +1561,8 @@
    "title": "should match xterm modifyOtherKeys Enter variants",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:220",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+enter'; public parseKey + native binding name 'ctrl+enter'; public parseKey + native binding name 'shift+enter' (6 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Enter variants",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+enter'; public parseKey + native binding name 'ctrl+enter'; public parseKey + native binding name 'shift+enter' (6 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1665,7 +1684,8 @@
    "title": "should match xterm modifyOtherKeys Tab variants",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:230",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+tab'; public parseKey + native binding name 'ctrl+tab'; public parseKey + native binding name 'shift+tab' (6 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Tab variants",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+tab'; public parseKey + native binding name 'ctrl+tab'; public parseKey + native binding name 'shift+tab' (6 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1787,7 +1807,8 @@
    "title": "should match xterm modifyOtherKeys Backspace variants",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:240",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+backspace'; public parseKey + native binding name 'backspace'; public parseKey + native binding name 'ctrl+backspace' (6 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Backspace variants",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+backspace'; public parseKey + native binding name 'backspace'; public parseKey + native binding name 'ctrl+backspace' (6 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1909,7 +1930,8 @@
    "title": "should match xterm modifyOtherKeys Escape",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:250",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'escape' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Escape",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'escape' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -1963,7 +1985,8 @@
    "title": "should match xterm modifyOtherKeys Space variants",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:256",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+space'; public parseKey + native binding name 'space' (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys Space variants",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+space'; public parseKey + native binding name 'space' (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2051,7 +2074,8 @@
    "title": "should match xterm modifyOtherKeys symbol combos",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:264",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+/' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys symbol combos",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+/' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2105,7 +2129,8 @@
    "title": "should match xterm modifyOtherKeys digit combos",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:270",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+1'; public parseKey + native binding name 'shift+1' (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys digit combos",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+1'; public parseKey + native binding name 'shift+1' (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2193,7 +2218,8 @@
    "title": "should match xterm modifyOtherKeys shifted uppercase letters",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:278",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+ctrl+e'; public parseKey + native binding name 'shift+e' (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm modifyOtherKeys shifted uppercase letters",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+ctrl+e'; public parseKey + native binding name 'shift+e' (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2282,7 +2308,8 @@
    "title": "should match Ctrl+Alt+letter via CSI-u when kitty inactive",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:286",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+alt+h' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match Ctrl+Alt+letter via CSI-u when kitty inactive",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+alt+h' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2336,7 +2363,8 @@
    "title": "should match Ctrl+Alt+letter via xterm modifyOtherKeys",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:292",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+alt+h' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match Ctrl+Alt+letter via xterm modifyOtherKeys",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+alt+h' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2390,7 +2418,8 @@
    "title": "should match legacy Ctrl+c",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:300",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+c",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2425,7 +2454,8 @@
    "title": "should match legacy Ctrl+d",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:306",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+d",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2460,7 +2490,8 @@
    "title": "should match escape key",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:312",
-   "evidence": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match escape key",
+   "checks": "public matchesKey + native Bindings::resolve (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2495,7 +2526,8 @@
    "title": "should match legacy linefeed as enter",
    "status": "divergent",
    "upstream": "packages/tui/test/keys.test.ts:316",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'enter' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy linefeed as enter",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'enter' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2547,16 +2579,17 @@
     "Legacy key matching"
    ],
    "title": "should treat linefeed as shift+enter when kitty active",
-   "status": "ts-only",
+   "status": "divergent",
    "upstream": "packages/tui/test/keys.test.ts:322",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+enter' (3 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should treat linefeed as shift+enter when kitty active",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+enter' (3 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
    ],
-   "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified; documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908",
+   "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation.; documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908",
    "assertions": [
     {
      "assertion": "matchesKey('\\\\x0a', 'shift+enter')",
@@ -2564,7 +2597,7 @@
      "actual": true,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": false,
      "checks": {
@@ -2572,7 +2605,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x0a', 'enter')",
@@ -2595,7 +2628,7 @@
      "actual": "shift+enter",
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + native binding name 'shift+enter'",
      "binding": null,
      "checks": {
@@ -2605,7 +2638,7 @@
      },
      "expected_name": "shift+enter",
      "observed_names": [],
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     }
    ]
   },
@@ -2618,7 +2651,8 @@
    "title": "should parse ctrl+space",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:330",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+space' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse ctrl+space",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+space' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2672,7 +2706,8 @@
    "title": "should match legacy Ctrl+symbol",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:336",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+-'; public parseKey + native binding name 'ctrl+\\\\'; public parseKey + native binding name 'ctrl+]' (7 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+symbol",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+-'; public parseKey + native binding name 'ctrl+\\\\'; public parseKey + native binding name 'ctrl+]' (7 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2810,7 +2845,8 @@
    "title": "should match legacy Ctrl+Alt+symbol",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:351",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+alt+-'; public parseKey + native binding name 'ctrl+alt+['; public parseKey + native binding name 'ctrl+alt+\\\\'; public parseKey + native binding name 'ctrl+alt+]' (9 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy Ctrl+Alt+symbol",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+alt+-'; public parseKey + native binding name 'ctrl+alt+['; public parseKey + native binding name 'ctrl+alt+\\\\'; public parseKey + native binding name 'ctrl+alt+]' (9 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -2982,7 +3018,8 @@
    "title": "should treat raw 0x08 as plain backspace outside Windows Terminal",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:369",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'backspace' (7 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as plain backspace outside Windows Terminal",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'backspace' (7 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -3116,7 +3153,8 @@
    "title": "should treat raw 0x08 as ctrl+backspace in local Windows Terminal",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:382",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+backspace' (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as ctrl+backspace in local Windows Terminal",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+backspace' (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -3201,7 +3239,8 @@
    "title": "should treat raw 0x08 as plain backspace in Windows Terminal over SSH",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:400",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'backspace' (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should treat raw 0x08 as plain backspace in Windows Terminal over SSH",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'backspace' (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -3284,16 +3323,17 @@
     "Legacy key matching"
    ],
    "title": "should parse legacy alt-prefixed sequences when kitty inactive",
-   "status": "ts-only",
+   "status": "divergent",
    "upstream": "packages/tui/test/keys.test.ts:418",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+,'; public parseKey + native binding name 'alt+.'; public parseKey + native binding name 'alt+1'; public parseKey + native binding name 'alt+a'; public parseKey + native binding name 'alt+backspace'; public parseKey + native binding name 'alt+left'; public parseKey + native binding name 'alt+right'; public parseKey + native binding name 'alt+space'; public parseKey + native binding name 'alt+y'; public parseKey + native binding name 'alt+z'; public parseKey + native binding name 'ctrl+alt+c'; public parseKey + no known native binding name (42 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse legacy alt-prefixed sequences when kitty inactive",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'alt+,'; public parseKey + native binding name 'alt+.'; public parseKey + native binding name 'alt+1'; public parseKey + native binding name 'alt+a'; public parseKey + native binding name 'alt+backspace'; public parseKey + native binding name 'alt+left'; public parseKey + native binding name 'alt+right'; public parseKey + native binding name 'alt+space'; public parseKey + native binding name 'alt+y'; public parseKey + native binding name 'alt+z'; public parseKey + native binding name 'ctrl+alt+c'; public parseKey + no known native binding name (42 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
    ],
-   "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified",
+   "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation.",
    "assertions": [
     {
      "assertion": "matchesKey('\\\\x1b ', 'alt+space')",
@@ -3676,7 +3716,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3684,7 +3724,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1b ')",
@@ -3692,7 +3732,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+space"
@@ -3702,7 +3742,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x08', 'alt+backspace')",
@@ -3745,7 +3785,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3753,7 +3793,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x03')",
@@ -3761,7 +3801,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "ctrl+alt+c"
@@ -3771,7 +3811,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1bB', 'alt+left')",
@@ -3779,7 +3819,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3787,7 +3827,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1bB')",
@@ -3795,7 +3835,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+left"
@@ -3805,7 +3845,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1bF', 'alt+right')",
@@ -3813,7 +3853,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3821,7 +3861,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1bF')",
@@ -3829,7 +3869,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+right"
@@ -3839,7 +3879,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1ba', 'alt+a')",
@@ -3847,7 +3887,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3855,7 +3895,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1ba')",
@@ -3863,7 +3903,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+a"
@@ -3873,7 +3913,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1b1', 'alt+1')",
@@ -3881,7 +3921,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3889,7 +3929,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1b1')",
@@ -3897,7 +3937,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+1"
@@ -3907,7 +3947,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1b,', 'alt+,')",
@@ -3915,7 +3955,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3923,7 +3963,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1b,')",
@@ -3931,7 +3971,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+,"
@@ -3941,7 +3981,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1b.', 'alt+.')",
@@ -3949,7 +3989,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3957,7 +3997,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1b.')",
@@ -3965,7 +4005,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+."
@@ -3975,7 +4015,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "matchesKey('\\\\x1by', 'alt+y')",
@@ -3983,7 +4023,7 @@
      "actual": false,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public matchesKey + native Bindings::resolve",
      "binding": true,
      "checks": {
@@ -3991,7 +4031,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     },
     {
      "assertion": "parseKey('\\\\x1by')",
@@ -3999,7 +4039,7 @@
      "actual": null,
      "env": "base",
      "kitty_protocol": true,
-     "status": "ts-only",
+     "status": "divergent",
      "check": "public parseKey + no known native binding name",
      "binding": [
       "alt+y"
@@ -4009,7 +4049,7 @@
       "upstream_pi": true,
       "native_binding": false
      },
-     "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
+     "reason": "Pi negotiates the Kitty keyboard protocol with the terminal. The Rust terminal lacks negotiation and uses its inactive binding for bytes whose meaning changes after negotiation."
     }
    ]
   },
@@ -4022,7 +4062,8 @@
    "title": "should match arrow keys",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:467",
-   "evidence": "public matchesKey + native Bindings::resolve (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match arrow keys",
+   "checks": "public matchesKey + native Bindings::resolve (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4102,7 +4143,8 @@
    "title": "should match SS3 arrows and home/end",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:474",
-   "evidence": "public matchesKey + native Bindings::resolve (6 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match SS3 arrows and home/end",
+   "checks": "public matchesKey + native Bindings::resolve (6 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4212,7 +4254,8 @@
    "title": "should match xterm Ctrl-modified viewport navigation",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:483",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+end'; public parseKey + native binding name 'ctrl+home'; public parseKey + native binding name 'ctrl+pageDown'; public parseKey + native binding name 'ctrl+pageUp' (8 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match xterm Ctrl-modified viewport navigation",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'ctrl+end'; public parseKey + native binding name 'ctrl+home'; public parseKey + native binding name 'ctrl+pageDown'; public parseKey + native binding name 'ctrl+pageUp' (8 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4368,7 +4411,8 @@
    "title": "should match legacy function keys and clear",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:494",
-   "evidence": "public matchesKey + native Bindings::resolve (3 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match legacy function keys and clear",
+   "checks": "public matchesKey + native Bindings::resolve (3 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4433,7 +4477,8 @@
    "title": "should match alt+arrows",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:500",
-   "evidence": "public matchesKey + native Bindings::resolve (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match alt+arrows",
+   "checks": "public matchesKey + native Bindings::resolve (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4483,7 +4528,8 @@
    "title": "should match rxvt modifier sequences",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:505",
-   "evidence": "public matchesKey + native Bindings::resolve (5 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should match rxvt modifier sequences",
+   "checks": "public matchesKey + native Bindings::resolve (5 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4577,7 +4623,8 @@
    "title": "should decode Kitty keypad functional keys to printable characters",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:516",
-   "evidence": "public decodeKittyPrintable (10 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should decode Kitty keypad functional keys to printable characters",
+   "checks": "public decodeKittyPrintable (10 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "tests/reference/tui-text-sdk.py",
     "vendor/pi-tui/keys.mjs"
@@ -4724,7 +4771,8 @@
    "title": "should decode printable xterm modifyOtherKeys sequences",
    "status": "blocked",
    "upstream": "packages/tui/test/keys.test.ts:531",
-   "evidence": "real PTY prompt draft (production decoder) (5 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should decode printable xterm modifyOtherKeys sequences",
+   "checks": "real PTY prompt draft (production decoder) (5 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/terminal.rs",
     "tests/fixtures/key_decoding.py"
@@ -4809,7 +4857,8 @@
    "title": "should return Latin key name when base layout key is present",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:542",
-   "evidence": "public parseKey + native binding name 'ctrl+c' (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should return Latin key name when base layout key is present",
+   "checks": "public parseKey + native binding name 'ctrl+c' (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4848,7 +4897,8 @@
    "title": "should prefer codepoint for Latin letters when base layout differs",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:550",
-   "evidence": "public parseKey + native binding name 'ctrl+k' (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for Latin letters when base layout differs",
+   "checks": "public parseKey + native binding name 'ctrl+k' (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4887,7 +4937,8 @@
    "title": "should prefer codepoint for symbol keys when base layout differs",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:558",
-   "evidence": "public parseKey + native binding name 'ctrl+/' (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should prefer codepoint for symbol keys when base layout differs",
+   "checks": "public parseKey + native binding name 'ctrl+/' (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4926,7 +4977,8 @@
    "title": "should return key name from codepoint when no base layout",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:566",
-   "evidence": "public parseKey + native binding name 'ctrl+c' (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should return key name from codepoint when no base layout",
+   "checks": "public parseKey + native binding name 'ctrl+c' (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -4965,7 +5017,8 @@
    "title": "should parse shifted uppercase CSI-u letters as shift+letter",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:573",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+e' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse shifted uppercase CSI-u letters as shift+letter",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name 'shift+e' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5019,7 +5072,8 @@
    "title": "should ignore Kitty CSI-u with unsupported modifiers",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:580",
-   "evidence": "public parseKey + no known native binding name (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should ignore Kitty CSI-u with unsupported modifiers",
+   "checks": "public parseKey + no known native binding name (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5054,7 +5108,8 @@
    "title": "should parse legacy Ctrl+letter",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:588",
-   "evidence": "public parseKey + native binding name 'ctrl+c'; public parseKey + native binding name 'ctrl+d' (2 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse legacy Ctrl+letter",
+   "checks": "public parseKey + native binding name 'ctrl+c'; public parseKey + native binding name 'ctrl+d' (2 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5112,7 +5167,8 @@
    "title": "should parse special keys",
    "status": "divergent",
    "upstream": "packages/tui/test/keys.test.ts:594",
-   "evidence": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '1'; public parseKey + native binding name 'ctrl+space'; public parseKey + native binding name 'enter'; public parseKey + native binding name 'escape'; public parseKey + native binding name 'space'; public parseKey + native binding name 'tab' (8 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse special keys",
+   "checks": "public matchesKey + native Bindings::resolve; public parseKey + native binding name '1'; public parseKey + native binding name 'ctrl+space'; public parseKey + native binding name 'enter'; public parseKey + native binding name 'escape'; public parseKey + native binding name 'space'; public parseKey + native binding name 'tab' (8 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5280,7 +5336,8 @@
    "title": "should parse arrow keys",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:605",
-   "evidence": "public parseKey + native binding name 'down'; public parseKey + native binding name 'left'; public parseKey + native binding name 'right'; public parseKey + native binding name 'up' (4 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse arrow keys",
+   "checks": "public parseKey + native binding name 'down'; public parseKey + native binding name 'left'; public parseKey + native binding name 'right'; public parseKey + native binding name 'up' (4 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5376,7 +5433,8 @@
    "title": "should parse SS3 arrows and home/end",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:612",
-   "evidence": "public parseKey + native binding name 'down'; public parseKey + native binding name 'end'; public parseKey + native binding name 'home'; public parseKey + native binding name 'left'; public parseKey + native binding name 'right'; public parseKey + native binding name 'up' (6 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse SS3 arrows and home/end",
+   "checks": "public parseKey + native binding name 'down'; public parseKey + native binding name 'end'; public parseKey + native binding name 'home'; public parseKey + native binding name 'left'; public parseKey + native binding name 'right'; public parseKey + native binding name 'up' (6 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5510,7 +5568,8 @@
    "title": "should parse legacy function and modifier sequences",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:621",
-   "evidence": "public parseKey + native binding name 'alt+up'; public parseKey + native binding name 'clear'; public parseKey + native binding name 'ctrl+insert'; public parseKey + native binding name 'f1'; public parseKey + native binding name 'f12' (5 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse legacy function and modifier sequences",
+   "checks": "public parseKey + native binding name 'alt+up'; public parseKey + native binding name 'clear'; public parseKey + native binding name 'ctrl+insert'; public parseKey + native binding name 'f1'; public parseKey + native binding name 'f12' (5 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5625,7 +5684,8 @@
    "title": "should parse double bracket pageUp",
    "status": "verified",
    "upstream": "packages/tui/test/keys.test.ts:629",
-   "evidence": "public parseKey + native binding name 'pageUp' (1 assertion(s), 1 env context(s))",
+   "evidence": "tests/reference/upstream-suites/keys-suite.py::should parse double bracket pageUp",
+   "checks": "public parseKey + native binding name 'pageUp' (1 assertion(s), 1 env context(s))",
    "evidence_paths": [
     "src/keybindings.rs",
     "src/upstream_keys_cases.rs",
@@ -5656,5 +5716,5 @@
    ]
   }
  ],
- "fingerprint": "3aa9ca6b5f48f5667a4992a12608331342f602db616d882078e59adc5f7f0611"
+ "fingerprint": "56d8c09083c1fb868060fb3b689413f4018f012491548ae79fdf4be0d10e6fb4"
 }

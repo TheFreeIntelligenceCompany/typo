@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1209 normalized keys
+- Rust tests indexed: 1214 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -362,12 +362,12 @@ Cases in `packages/coding-agent/test/cache-warmer.test.ts`:
 - L310 `formats status and usage entries` → **UNVERIFIED** —
 - L339 `uses the last extension override` → **UNVERIFIED** —
 
-| `changelog.test.ts` | 2 | UNRESOLVED | 0/0/0/0/2 |
+| `changelog.test.ts` | 2 | UNRESOLVED | 2/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/changelog.test.ts`:
 
-- L12 `rewrites package-relative changelog links to tag-pinned GitHub source links` → **UNVERIFIED** —
-- L30 `canonicalizes old repository URLs without changing external links` → **UNVERIFIED** —
+- L12 `rewrites package-relative changelog links to tag-pinned GitHub source links` → **REVIEWED** src/interactive/changelog.rs::rewrites_package_relative_links_to_tag_pinned_github_source_links
+- L30 `canonicalizes old repository URLs without changing external links` → **REVIEWED** src/interactive/changelog.rs::canonicalizes_old_repository_urls_without_changing_external_links
 
 | `chat-viewport.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
 
@@ -5760,10 +5760,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1606
+- REVIEWED: 1608
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3196
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3438 entries)
+- UNVERIFIED: 3194
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3436 entries)
 

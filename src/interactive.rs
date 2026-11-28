@@ -1052,6 +1052,13 @@ fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
         .into_iter()
         .map(|line| (false, line))
         .chain(startup::details(agent))
+        .chain(
+            agent
+                .settings
+                .startup_changelog
+                .iter()
+                .map(|text| (false, text.clone())),
+        )
         .chain(history_text(agent, fullscreen))
         .map(|(prompt, text)| (prompt, text.replace('\t', "    ")))
         .collect()
@@ -1133,7 +1140,39 @@ fn show_document(agent: &Agent) {
     for (_, section) in startup::details(agent) {
         println!("{section}");
     }
+    if let Some(notice) = &agent.settings.startup_changelog {
+        println!("{notice}");
+    }
     show_history(agent, false);
+}
+
+fn prepare_startup_changelog(agent: &mut Agent) {
+    let resumed = agent.session.as_ref().is_some_and(|session| {
+        session.branch_entries().any(|entry| entry["type"] == "message")
+    });
+    match changelog::startup_outcome(
+        agent.settings.last_changelog_version.as_deref(),
+        resumed,
+        changelog::installed_entries,
+    ) {
+        changelog::Startup::UpToDate => return,
+        changelog::Startup::Record => {}
+        changelog::Startup::Display { notes, latest } => {
+            agent.settings.startup_changelog = Some(changelog::render_startup(
+                &notes,
+                &latest,
+                agent.settings.collapse_changelog,
+                terminal_width(),
+            ));
+        }
+    }
+    let version = changelog::current_version();
+    agent.settings.last_changelog_version = Some(version.to_owned());
+    // Pi continues interactive startup when its settings store cannot save.
+    let _ = crate::resources::update_global_settings(|settings| {
+        settings["lastChangelogVersion"] = version.into();
+        Ok(())
+    });
 }
 
 fn show_history(agent: &Agent, fullscreen: bool) {
@@ -1266,6 +1305,10 @@ pub fn run(
         for (_, section) in startup::details(&agent) {
             println!("{section}");
         }
+    }
+    prepare_startup_changelog(&mut agent);
+    if !fullscreen && let Some(notice) = &agent.settings.startup_changelog {
+        println!("{notice}");
     }
     if agent.session.is_none() {
         agent.session = Some(Session::memory(args.session_id.as_deref())?);

@@ -126,8 +126,6 @@ packages/coding-agent/test/cache-warmer.test.ts:255 :: stops for unsupported req
 packages/coding-agent/test/cache-warmer.test.ts:285 :: aborts replaced requests and does not record failed refreshes
 packages/coding-agent/test/cache-warmer.test.ts:310 :: formats status and usage entries
 packages/coding-agent/test/cache-warmer.test.ts:339 :: uses the last extension override
-packages/coding-agent/test/changelog.test.ts:12 :: rewrites package-relative changelog links to tag-pinned GitHub source links
-packages/coding-agent/test/changelog.test.ts:30 :: canonicalizes old repository URLs without changing external links
 packages/coding-agent/test/chat-viewport.test.ts:6 :: defaults the transcript scrollbar to auto and accepts overrides
 packages/coding-agent/test/clipboard-command.test.ts:5 :: preserves binary output and distinguishes empty success from failure
 packages/coding-agent/test/clipboard-command.test.ts:13 :: sends Unicode input to clipboard writers

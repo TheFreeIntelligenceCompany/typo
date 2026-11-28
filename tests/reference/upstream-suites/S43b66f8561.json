@@ -1,0 +1,40 @@
+{
+  "suite": "packages/coding-agent/test/changelog.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S43b66f8561.json",
+    "{rust_tests}",
+    "interactive::changelog::upstream_tests"
+  ],
+  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/S43b66f8561.json {rust_tests} interactive::changelog::upstream_tests",
+  "summary": {
+    "literal_cases": 2,
+    "generated_cases": 0,
+    "registered_cases": 2,
+    "scope": "Original Vitest assertions and native release-note URL normalization.",
+    "statuses": {
+      "verified": 2
+    }
+  },
+  "cases": [
+    {
+      "line": 12,
+      "title": "rewrites package-relative changelog links to tag-pinned GitHub source links",
+      "status": "verified",
+      "evidence": "src/interactive/changelog.rs::rewrites_package_relative_links_to_tag_pinned_github_source_links",
+      "reason": "Exact normalized Markdown for package and repository-relative links."
+    },
+    {
+      "line": 30,
+      "title": "canonicalizes old repository URLs without changing external links",
+      "status": "verified",
+      "evidence": "src/interactive/changelog.rs::canonicalizes_old_repository_urls_without_changing_external_links",
+      "reason": "Exact normalized Markdown for legacy repositories, external URLs and anchors."
+    }
+  ],
+  "generated_cases": [],
+  "rust_test_count": 2
+}

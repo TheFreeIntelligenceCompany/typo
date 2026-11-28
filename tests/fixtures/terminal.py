@@ -72,7 +72,7 @@ module.exports = pi => {
     (project_extensions / "trusted.js").write_text(
         'import fs from "node:fs"; export default () => { fs.writeFileSync("trusted-loaded","yes"); };')
     master, slave = pty.openpty()
-    env = dict(os.environ, PI_CODING_AGENT_DIR=temp, OPENROUTER_API_KEY="dummy",
+    env = dict(os.environ, PI_CODING_AGENT_DIR=temp, PI_PACKAGE_DIR=temp, OPENROUTER_API_KEY="dummy",
                PI_OFFLINE="1", WAYLAND_DISPLAY="clipboard-fixture", PATH=temp + os.pathsep + os.environ["PATH"])
     proc = subprocess.Popen([sys.argv[1], "--no-session", "-e", str(extension), "first question"], env=env,
                             cwd=temp, stdin=slave, stdout=slave, stderr=slave)
@@ -141,9 +141,13 @@ module.exports = pi => {
         send("/copy", b"Copied last agent message to clipboard")
         assert (root / "copied").read_text() == "terminal answer"
         assert (root / "requests").read_bytes() == before_copy
-        notes = send("/changelog", b"What's New")
-        assert b"0.1.0 (in development)" in notes and b"owned by dennisonbertram" in notes
-        assert b"compatibility target is Pi 1.0.0" in notes and (root / "requests").read_bytes() == before_copy
+        changelog = root / "CHANGELOG.md"
+        changelog.write_text("## 1.0.0\n\n- Local package release note\n")
+        notes = send("/changelog", b"Local package release note")
+        assert b"What's New" in notes and b"1.0.0" in notes
+        changelog.unlink()
+        send("/changelog", b"No changelog entries found.")
+        assert (root / "requests").read_bytes() == before_copy
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
         assert all(label in hotkeys for label in (b"Keyboard Shortcuts", b"Navigation", b"Editing", b"Ctrl+X"))
         copy_shortcut(b"\x18")

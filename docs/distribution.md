@@ -6,6 +6,18 @@ Pi contributors; reference tag `v1.0.0`, pinned commit
 installable artifacts, staged docs/examples and notices, and clean-install
 verification. Start revision: `74acea4a22954981a0ab93d840508980b963b27d`.
 
+The `/changelog` command reads `CHANGELOG.md` from the same package directory
+as the bundled docs. A standalone binary without release notes displays
+“No changelog entries found.” The archive ships the Rust project's own
+release notes as `CHANGELOG.pi-port.md`.
+
+On interactive startup the compatibility marker in `lastChangelogVersion`
+tracks the pinned Pi release (1.0.0). The Rust binary and archive retain
+their own version. Fresh installs record the marker silently. Upgrades show
+new release notes in regular and fullscreen layouts. Resumed sessions and
+noninteractive commands leave the marker alone. Read-only settings allow the
+editor to open. The install telemetry preference is stored locally.
+
 ## Supported matrix and artifacts
 
 | Target | Runner (native) | Archive |
@@ -28,6 +40,7 @@ pi-port-<version>-<target>/
   examples/ (Pi 1.0.0, whole)                   LICENSE (this project)
   LICENSE.pi (Pi 1.0.0 MIT)                     NOTICE
   README.pi-port.md (this project)              CHANGELOG.pi-port.md
+  CHANGELOG.md (Pi 1.0.0 release notes)
 ```
 
 Payload is copied only from the pinned tag (version-checked `1.0.0` in

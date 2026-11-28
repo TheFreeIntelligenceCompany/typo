@@ -56,6 +56,9 @@ sys.exit(int(text == "retain"))
 """)
     editor.chmod(0o700)
     env["VISUAL"] = "test-editor --wait"
+    # Startup records the release marker on first run; seed it so each fresh
+    # settings comparison below isolates the setting under test.
+    version = "1.0.0"
     for config, flag, fullscreen in [
         ({}, [], True),
         ({"tuiMode": "fullscreen"}, ["--tui-mode", "regular"], False),
@@ -68,6 +71,7 @@ sys.exit(int(text == "retain"))
                           enabledModels=["fixture/production", "fixture/staging:low", "fixture/preview:high"])
         if not fullscreen and flag:
             config["enabledModels"] = ["fixture/production"]
+        config = {"lastChangelogVersion": version, **config}
         (root / "settings.json").write_text(json.dumps(config))
         bindings = root / "keybindings.json"
         key_config = {"tui.editor.historyPrevious": ["alt+p", "ctrl+o"],

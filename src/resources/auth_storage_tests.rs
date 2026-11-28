@@ -292,7 +292,7 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
     let lock = lock_path(&auth);
     fs::create_dir(&lock).unwrap();
     fs::write(lock.join("unexpected"), b"x").unwrap();
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
@@ -406,7 +406,7 @@ fn reclaims_a_stale_lock_directory_and_removes_it() {
     write_auth_json(&dir, object! {anthropic: api_key("stored")});
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
@@ -561,12 +561,12 @@ fn held_lock_stays_empty_and_heartbeat_refreshes_its_mtime() {
     let dir = temp_dir("heartbeat");
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
 
-    let guard = JsonLock::acquire(lock.clone()).unwrap();
+    let guard = JsonLock::acquire(lock.clone(), ASYNC_STALE).unwrap();
     assert_eq!(fs::read_dir(&lock).unwrap().count(), 0);
     assert!(guard.held.heartbeat());
 
@@ -590,7 +590,7 @@ fn drop_does_not_remove_a_replacement_lock() {
     let dir = temp_dir("drop-replacement");
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
-    let guard = JsonLock::acquire(lock.clone()).unwrap();
+    let guard = JsonLock::acquire(lock.clone(), ASYNC_STALE).unwrap();
 
     fs::remove_dir(&lock).unwrap();
     fs::create_dir(&lock).unwrap();
@@ -666,22 +666,39 @@ fn deleted_lock_refuses_write_and_is_not_recreated() {
 }
 
 #[test]
+fn legacy_reclaim_preserves_a_replacement_file() {
+    let dir = temp_dir("legacy-lock-replaced");
+    let lock = dir.join("auth.json.lock");
+    fs::write(&lock, b"legacy").unwrap();
+    let old = fs::File::open(&lock).unwrap();
+    old.try_lock().unwrap();
+    let observed = snapshot_of(&old).unwrap();
+    fs::rename(&lock, dir.join("old")).unwrap();
+    fs::write(&lock, b"replacement").unwrap();
+
+    assert!(!reclaim_observed_lock(&lock, &observed).unwrap());
+    assert_eq!(fs::read(&lock).unwrap(), b"replacement");
+    drop(old);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn stale_reclaim_restores_a_lock_touched_after_the_snapshot() {
     let dir = temp_dir("reclaim-touched");
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
     let snapshot = lock_snapshot(&lock).unwrap();
 
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now())
         .unwrap();
     let before = fs::metadata(&lock).unwrap().modified().unwrap();
-    assert!(!reclaim_stale_lock(&lock, &snapshot).unwrap());
+    assert!(!reclaim_observed_lock(&lock, &snapshot).unwrap());
 
     assert!(lock.is_dir());
     assert_eq!(fs::metadata(&lock).unwrap().modified().unwrap(), before);
@@ -702,13 +719,13 @@ fn stale_reclaim_restores_a_non_empty_directory() {
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
     fs::write(lock.join("unexpected"), b"x").unwrap();
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();
     let snapshot = lock_snapshot(&lock).unwrap();
 
-    assert!(reclaim_stale_lock(&lock, &snapshot).is_err());
+    assert!(reclaim_observed_lock(&lock, &snapshot).is_err());
     assert!(lock.join("unexpected").is_file());
     fs::remove_dir_all(&lock).unwrap();
     let _ = fs::remove_dir_all(dir);
@@ -740,7 +757,7 @@ fn stale_reclaim_leaves_no_tombstones() {
     write_auth_json(&dir, object! {anthropic: api_key("stored")});
     let lock = lock_path(&auth_path(&dir));
     fs::create_dir(&lock).unwrap();
-    fs::File::open(&lock)
+    open_lock_dir(&lock)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
         .unwrap();

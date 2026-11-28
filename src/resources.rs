@@ -36,8 +36,29 @@ pub(crate) fn auth_config(dir: &Path) -> Result<Value, Error> {
 
 /// Read `auth.json` under the same directory lock writers use. Callers holding
 /// a lock of their own must use `auth_config` instead.
-pub(crate) fn read_auth_config(dir: &Path) -> Result<Value, Error> {
-    let _lock = lock_json(dir, "auth.json", "Lock wait cancelled", || false)?;
+pub(crate) fn read_auth_config(
+    dir: &Path,
+    cancel: &crate::provider::Cancellation,
+) -> Result<Value, Error> {
+    // Pi first reloads the store synchronously. If another live writer holds
+    // it, the credential operation retries using the asynchronous lock policy.
+    let _lock = match lock_json_with_timeout(
+        dir,
+        "auth.json",
+        "Lock wait cancelled",
+        SYNC_LOCK_TIMEOUT,
+        SYNC_STALE,
+        || cancel.aborted(),
+    ) {
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut) =>
+        {
+            lock_json(dir, "auth.json", "Lock wait cancelled", || cancel.aborted())?
+        }
+        result => result?,
+    };
     auth_config(dir)
 }
 
@@ -315,12 +336,13 @@ pub fn update_json_if(
 
 /// Pi's `proper-lockfile` default: a lock directory whose mtime is this old is
 /// treated as abandoned by a crashed process.
-const LOCK_STALE: Duration = Duration::from_secs(30);
+const SYNC_STALE: Duration = Duration::from_secs(10);
+const ASYNC_STALE: Duration = Duration::from_secs(30);
 /// Upper bound for waiting on another process. Pi's asynchronous credential
 /// path uses the same thirty-second deadline.
 const ASYNC_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pi's synchronous `withLock` retries ten times at twenty milliseconds.
-const SYNC_LOCK_TIMEOUT: Duration = Duration::from_millis(200);
+const SYNC_LOCK_TIMEOUT: Duration = Duration::from_millis(180);
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
 fn lock_path(path: &Path) -> PathBuf {
@@ -339,7 +361,7 @@ pub(crate) struct JsonLock {
 }
 
 impl JsonLock {
-    fn acquire(path: PathBuf) -> Result<Self, Error> {
+    fn acquire(path: PathBuf, stale: Duration) -> Result<Self, Error> {
         let handle = open_lock_dir(&path)?;
         let snapshot = snapshot_of(&handle)?;
         let held = Arc::new(HeldLock {
@@ -349,7 +371,7 @@ impl JsonLock {
             compromised: AtomicBool::new(false),
             serial: Mutex::new(()),
         });
-        let heartbeat = Heartbeat::start(Arc::clone(&held));
+        let heartbeat = Heartbeat::start(Arc::clone(&held), stale / 2);
         Ok(Self {
             held,
             heartbeat: Some(heartbeat),
@@ -376,22 +398,18 @@ impl Drop for JsonLock {
     }
 }
 
-/// Pi's `proper-lockfile` touches the lock directory on a timer so a long
-/// refresh is not mistaken for a crashed process. Rust uses the same verifier
-/// and a slightly longer interval while the guard is alive.
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
-
+/// Like proper-lockfile, refresh the lock halfway through its stale interval.
 struct Heartbeat {
     stop: Option<mpsc::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Heartbeat {
-    fn start(held: Arc<HeldLock>) -> Self {
+    fn start(held: Arc<HeldLock>, interval: Duration) -> Self {
         let (stop, receiver) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             loop {
-                match receiver.recv_timeout(HEARTBEAT_INTERVAL) {
+                match receiver.recv_timeout(interval) {
                     Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         if !held.heartbeat() {
@@ -596,12 +614,12 @@ fn lock_snapshot(path: &Path) -> std::io::Result<LockSnapshot> {
     snapshot_of(&file)
 }
 
-fn is_stale(snapshot: &LockSnapshot) -> bool {
+fn is_stale(snapshot: &LockSnapshot, stale: Duration) -> bool {
     snapshot
         .modified
         .elapsed()
         .ok()
-        .is_some_and(|age| age > LOCK_STALE)
+        .is_some_and(|age| age > stale)
 }
 
 fn tombstone_path(path: &Path) -> Result<PathBuf, Error> {
@@ -619,12 +637,12 @@ fn tombstone_path(path: &Path) -> Result<PathBuf, Error> {
     )))
 }
 
-/// Reclaim a stale lock without removing a directory that another process has
+/// Reclaim an observed lock without removing a replacement another process has
 /// just created or renewed. The candidate is first renamed to a unique
 /// tombstone. The tombstone's identity and exact mtime must still match the
 /// snapshot we observed; otherwise it is restored (or left at a recoverable
 /// name if a fresh lock now occupies the original path).
-fn reclaim_stale_lock(path: &Path, observed: &LockSnapshot) -> Result<bool, Error> {
+fn reclaim_observed_lock(path: &Path, observed: &LockSnapshot) -> Result<bool, Error> {
     let tombstone = tombstone_path(path)?;
     match fs::rename(path, &tombstone) {
         Ok(()) => {}
@@ -634,7 +652,7 @@ fn reclaim_stale_lock(path: &Path, observed: &LockSnapshot) -> Result<bool, Erro
 
     let current = lock_snapshot(&tombstone);
     let unchanged = current.is_ok_and(|current| {
-        current.is_dir
+        current.is_dir == observed.is_dir
             && current.identity == observed.identity
             && current.modified == observed.modified
     });
@@ -643,7 +661,12 @@ fn reclaim_stale_lock(path: &Path, observed: &LockSnapshot) -> Result<bool, Erro
         return Ok(false);
     }
 
-    match fs::remove_dir(&tombstone) {
+    let remove = if observed.is_dir {
+        fs::remove_dir
+    } else {
+        fs::remove_file
+    };
+    match remove(&tombstone) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(_) => {
@@ -681,14 +704,8 @@ fn reclaim_legacy_lock_file(path: &Path) -> Result<bool, Error> {
         Err(error) => return Err(error.into()),
     };
     match file.try_lock() {
-        Ok(()) => {
-            drop(file);
-            match fs::remove_file(path) {
-                Ok(()) => Ok(true),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
-                Err(error) => Err(error.into()),
-            }
-        }
+        // Hold the advisory lock until the observed file has been unlinked.
+        Ok(()) => reclaim_observed_lock(path, &snapshot_of(&file)?),
         Err(fs::TryLockError::WouldBlock) => Ok(false),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }
@@ -703,7 +720,14 @@ pub(crate) fn lock_json(
     cancelled: &str,
     cancel: impl FnMut() -> bool,
 ) -> Result<JsonLock, Error> {
-    lock_json_with_timeout(dir, name, cancelled, ASYNC_LOCK_TIMEOUT, cancel)
+    lock_json_with_timeout(
+        dir,
+        name,
+        cancelled,
+        ASYNC_LOCK_TIMEOUT,
+        ASYNC_STALE,
+        cancel,
+    )
 }
 
 fn lock_json_with_timeout(
@@ -711,6 +735,7 @@ fn lock_json_with_timeout(
     name: &str,
     cancelled: &str,
     timeout: Duration,
+    stale: Duration,
     mut cancel: impl FnMut() -> bool,
 ) -> Result<JsonLock, Error> {
     fs::create_dir_all(dir)?;
@@ -721,7 +746,7 @@ fn lock_json_with_timeout(
             return Err(cancelled.into());
         }
         match fs::create_dir(&path) {
-            Ok(()) => return JsonLock::acquire(path),
+            Ok(()) => return JsonLock::acquire(path, stale),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
@@ -731,16 +756,19 @@ fn lock_json_with_timeout(
             Err(error) => return Err(error.into()),
         };
         if snapshot.is_dir {
-            if is_stale(&snapshot) && reclaim_stale_lock(&path, &snapshot)? {
+            if is_stale(&snapshot, stale) && reclaim_observed_lock(&path, &snapshot)? {
                 continue;
             }
         } else if reclaim_legacy_lock_file(&path)? {
             continue;
         }
         if start.elapsed() >= timeout {
-            return Err(format!(
-                "Timed out waiting for the {} lock",
-                dir.join(name).display()
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "Timed out waiting for the {} lock",
+                    dir.join(name).display()
+                ),
             )
             .into());
         }
@@ -777,9 +805,14 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let lock = lock_json_with_timeout(dir, name, "Lock wait cancelled", SYNC_LOCK_TIMEOUT, || {
-        false
-    })?;
+    let lock = lock_json_with_timeout(
+        dir,
+        name,
+        "Lock wait cancelled",
+        SYNC_LOCK_TIMEOUT,
+        SYNC_STALE,
+        || false,
+    )?;
     let path = json_write_path(dir, name)?;
     update_json_with_indent_locked(&lock, &path, name, read, update)
 }

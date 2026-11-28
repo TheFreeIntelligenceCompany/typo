@@ -139,9 +139,9 @@ def environment(root, agent):
     return env
 
 
-def start(binary, root, agent):
+def start(binary, root, agent, command="print-bearer-token", *options):
     return subprocess.Popen(
-        [str(binary), "auth", "print-bearer-token", "--provider", "fixture"],
+        [str(binary), "auth", command, "--provider", "fixture", *options],
         env=environment(root, agent),
         cwd=root,
         stdout=subprocess.PIPE,
@@ -413,6 +413,37 @@ def malformed_case(label, raw, url):
         )
 
 
+def credential_read_age_cases(url):
+    # Valid unexpired fixture credentials isolate lock behavior from refresh HTTP.
+    for age, command in ((12, "print-bearer-token"), (2, "print-bearer-token"), (2, "check")):
+        pairs = []
+        for binary in (PI, PORT):
+            credentials = expired_auth()
+            credentials["fixture"]["expires"] = 4102444800000
+            root, agent = profile(url, credentials)
+            lock = agent / "auth.json.lock"
+            lock.mkdir()
+            timestamp = time.time() - age
+            os.utime(lock, (timestamp, timestamp))
+            options = ("--json",) if command == "check" else ()
+            pairs.append((binary, lock, start(binary, root, agent, command, *options)))
+        for binary, lock, process in pairs:
+            code, out, err = finish(process, timeout=45)
+            if command == "check":
+                check(f"read-age:{binary.name}: auth check waits for the async lock",
+                      code == 0 and not lock.exists() and json.loads(out) ==
+                      {"status": "ready", "provider": "fixture", "authType": "oauth"},
+                      f"code={code} out={out!r} lock_exists={lock.exists()} {err}")
+            elif age == 12:
+                check(f"read-age:{binary.name}: sync reclaim",
+                      (code, out, lock.exists()) == (0, "access-initial", False),
+                      f"code={code} lock_exists={lock.exists()} {err}")
+            else:
+                check(f"read-age:{binary.name}: credential deadline preserves fresh lock",
+                      code != 0 and not out and "Failed to resolve credential" in err and lock.is_dir(),
+                      f"code={code} lock_exists={lock.exists()} {err}")
+
+
 def stale_lock_case(url):
     for binary in (PI, PORT):
         reset_requests()
@@ -560,6 +591,7 @@ def main():
             ("missing", None),
         ):
             malformed_case(label, raw, url)
+        credential_read_age_cases(url)
         stale_lock_case(url)
         legacy_lock_file_case(url)
         cancellation_case("cancel:pi-holder-rust-waiter", PI, PORT, url)

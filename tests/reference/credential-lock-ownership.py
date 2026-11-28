@@ -392,16 +392,12 @@ def run_pair(label, holder_bin, takeover_bin, takeover_holds_lock):
         finish(takeover)
         return
 
-    holder_is_pi = holder_bin == PI
     if takeover_holds_lock:
         # Resume the old holder while the takeover still holds its lock.
         if POSIX:
             resume(holder)
-            # Rust's held-handle heartbeat is 10s. The wait stays below the
-            # HTTP client's 15s request timeout so the holder reaches its
-            # write attempt. Pi's CLI holder cannot do this: its proper-lockfile
-            # heartbeat and refresh deadline are both 15s.
-            time.sleep(11)
+            # Release the request before the HTTP deadline to exercise the
+            # stale holder's write attempt while the takeover still owns the lock.
             release(1)
             holder_result = finish(holder)
             check(
@@ -426,7 +422,6 @@ def run_pair(label, holder_bin, takeover_bin, takeover_holds_lock):
         takeover_result = finish(takeover)
         if POSIX:
             resume(holder)
-            time.sleep(6 if holder_is_pi else 11)
             release(1)
             holder_result = finish(holder)
             check(
@@ -509,6 +504,27 @@ def pi_lock_holder(label):
     check(f"{label}: no lock artifacts", artifacts(agent) == [], artifacts(agent))
 
 
+def first_heartbeat(label, binary):
+    reset_requests()
+    root, agent = profile(URL, expired_auth())
+    arm(1)
+    holder = start(binary, root, agent)
+    try:
+        if not check(f"{label}: refresh started", wait_started(1)):
+            return
+        lock = lock_path(agent)
+        initial = lock.stat().st_mtime_ns
+        # The async lock's first renewal is due at 15s. Sample while the
+        # loopback response is gated, before the 15s HTTP deadline.
+        time.sleep(11)
+        check(f"{label}: no early heartbeat", holder.poll() is None and
+              lock.is_dir() and lock.stat().st_mtime_ns == initial)
+    finally:
+        release(1)
+        result = finish(holder)
+    check(f"{label}: refresh completed", result == (0, "access-1", ""), repr(result))
+
+
 def heartbeat_replacement(label, holder_bin):
     """A resumed stale owner must not touch or delete a replacement lock."""
     reset_requests()
@@ -530,7 +546,7 @@ def heartbeat_replacement(label, holder_bin):
     time.sleep(6 if holder_bin == PI else 11)
     after = path.stat().st_mtime_ns
     check(
-        f"{label}: heartbeat did not touch replacement",
+        f"{label}: old holder did not touch replacement",
         before == after,
         f"before={before} after={after}",
     )
@@ -693,6 +709,8 @@ try:
         ("rust-holder/pi-takeover/drop", lambda: run_pair("rust-holder/pi-takeover/drop", PORT, PI, True)),
         ("rust-holder/rust-takeover/write", lambda: run_pair("rust-holder/rust-takeover/write", PORT, PORT, False)),
         ("rust-holder/pi-takeover/write", lambda: run_pair("rust-holder/pi-takeover/write", PORT, PI, False)),
+        ("first-heartbeat/pi", lambda: first_heartbeat("first-heartbeat/pi", PI)),
+        ("first-heartbeat/rust", lambda: first_heartbeat("first-heartbeat/rust", PORT)),
         ("rust-heartbeat", lambda: heartbeat_replacement("rust-heartbeat", PORT)),
         ("pi-lock-holder", lambda: pi_lock_holder("pi-lock-holder")),
         ("stale-race/rust-rust", lambda: stale_race("stale-race/rust-rust", PORT, PORT)),

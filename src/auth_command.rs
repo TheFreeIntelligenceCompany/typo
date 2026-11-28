@@ -182,7 +182,7 @@ impl Options {
         // `--no-refresh` mirrors the read-only store: it is strict about the
         // file contents instead of treating an empty file as an empty store.
         let auth = if self.refresh {
-            crate::resources::read_auth_config(&dir)?
+            crate::resources::read_auth_config(&dir, &Default::default())?
         } else {
             crate::resources::config(&dir, "auth.json")?
         };
@@ -249,7 +249,9 @@ impl Options {
         let (config, _) = registry
             .config(&dir)
             .map_err(|_| "Failed to resolve credential")?;
-        let records = crate::resources::read_auth_config(&dir)
+        let cancel =
+            crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(15));
+        let records = crate::resources::read_auth_config(&dir, &cancel)
             .map_err(|_| "Failed to resolve credential")?;
         // Listing credentials reads `.type` from every record; a `null` entry
         // makes the JavaScript store throw before any credential is resolved.
@@ -304,8 +306,6 @@ impl Options {
             candidates
         };
         let mut credentials = Vec::new();
-        let cancel =
-            crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(15));
         for p in providers {
             let oauth = records[p.as_str()]["type"] == "oauth";
             if (self.kind == Kind::Bearer) != oauth {

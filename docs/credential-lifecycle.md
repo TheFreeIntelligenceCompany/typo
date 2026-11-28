@@ -111,11 +111,14 @@ The reference script compares the parsed `auth.json`, the migrated marker, and
   request, writes in place with mode `0600`, and removes the directory on
   release. Rust now does the same: an empty directory lock at the literal
   `<agent>/auth.json.lock` path, a 30-second stale threshold, and removal on
-  drop. Asynchronous credential reads wait up to 30 seconds and honor the
-  caller's cancellation signal; synchronous writes use Pi's ten 20 ms retries
-  (200 ms) before failing. The Rust guard keeps a handle to the directory and
+  drop. The initial synchronous credential read treats a lock older than ten seconds
+  as stale. It makes up to ten attempts about 20 ms apart. A contended read
+  switches to the asynchronous policy, whose stale interval is 30 seconds.
+  Credential printing observes its 15-second deadline even while waiting.
+  A refreshing `auth check` can wait the full asynchronous lock interval.
+  The Rust guard keeps a handle to the directory and
   records its filesystem identity; a heartbeat refreshes the held directory's
-  mtime every 10 seconds (Pi refreshes every 15) after verifying that the
+  mtime halfway through the stale interval (15 seconds for a refresh) after verifying that the
   literal path still has the same identity. Replacement or deletion marks the
   guard compromised, stops the heartbeat, prevents the credential write, and
   makes release leave the current path alone. Ownership is checked before the
@@ -234,7 +237,8 @@ isolated profiles:
   still holds its lock and after it has completed and released; the old owner
   must reject the write, must not remove the takeover's lock, and the final
   credential must be the takeover's;
-- the Rust heartbeat against a replacement lock, checking that it does not
+- a gated refresh under each CLI, verifying the lock stays untouched at 11 seconds;
+- a Rust holder facing a replacement lock, checking that it does not
   touch or remove the replacement and that the old owner rejects its write;
 - deletion of the lock while a Rust owner is held, checking that the write is
   refused and the deleted path is not recreated;

@@ -947,6 +947,7 @@ pub fn select(
             | Key::TreeFold(_)
             | Key::TreeCycle(_)
             | Key::Release
+            | Key::Mouse(_)
             | Key::Ignore
             | Key::Edit(_)
             | Key::Paste

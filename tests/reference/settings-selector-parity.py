@@ -76,9 +76,11 @@ CASES = [
     ("Auto-resize images", "auto-resize", "true", "false", ["images", "autoResize"], False, b"\r"),
     ("Block images", "block images", "false", "true", ["images", "blockImages"], True, b"\r"),
     ("Skill commands", "skill commands", "true", "false", ["enableSkillCommands"], False, b"\r"),
+    ("Show hardware cursor", "hardware cursor", "false", "true", ["showHardwareCursor"], True, b"\r"),
     ("Editor padding", "editor padding", "0", "1", ["editorPaddingX"], 1, b"\r"),
     ("Output padding", "output padding", "1", "0", ["outputPad"], 0, b"\r"),
     ("Autocomplete max items", "autocomplete", "5", "7", ["autocompleteMaxVisible"], 7, b"\r"),
+    ("Clear on shrink", "clear on shrink", "false", "true", ["terminal", "clearOnShrink"], True, b"\r"),
     ("Terminal progress", "terminal progress", "false", "true", ["terminal", "showTerminalProgress"], True, b"\r"),
     ("Steering mode", "steering mode", "one-at-a-time", "all", ["steeringMode"], "all", b"\r"),
     ("Follow-up mode", "follow-up mode", "one-at-a-time", "all", ["followUpMode"], "all", b"\r"),
@@ -93,6 +95,8 @@ CASES = [
     ("TUI mode", "tui mode", "fullscreen", "regular", ["tuiMode"], "regular", b"\r\x1b"),
     ("Fullscreen exit output", "fullscreen exit", "transcript", "resume-hint", ["fullscreenExitOutput"], "resume-hint", b"\r"),
     ("Fullscreen scrollbar", "fullscreen scrollbar", "auto", "always", ["fullscreenScrollbar"], "always", b"\r"),
+    ("Fullscreen copy on select", "copy on select", "true", "false", ["fullscreenCopyOnSelect"], False, b"\r"),
+    ("Fullscreen wheel scrolling", "wheel scrolling", "auto", "1", ["fullscreenWheelScrollLines"], 1, b"\r"),
 ]
 THEME_NAV = {"pi": b"\r\x1b[B\x1b[B\r", "port": b"\r\r"}
 

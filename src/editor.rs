@@ -332,6 +332,9 @@ pub struct Editor {
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     history: std::collections::VecDeque<String>,
     padding_x: usize,
+    show_hardware_cursor: bool,
+    copy_on_select: bool,
+    wheel: crate::wheel_scroll::WheelScrollAccelerator,
     kills: Vec<String>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
@@ -371,6 +374,9 @@ impl Editor {
             scrollbar_styles: Default::default(),
             history: Default::default(),
             padding_x: 0,
+            show_hardware_cursor: false,
+            copy_on_select: true,
+            wheel: crate::wheel_scroll::WheelScrollAccelerator::new(Default::default()),
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
@@ -379,6 +385,81 @@ impl Editor {
 
     pub fn set_padding_x(&mut self, padding_x: usize) {
         self.padding_x = padding_x;
+    }
+
+    /// Upstream `ui.setShowHardwareCursor`: the terminal cursor stays parked on
+    /// the caret cell after every layout draw; this only shows or hides it.
+    pub fn set_show_hardware_cursor(&mut self, show: bool) {
+        if self.show_hardware_cursor == show {
+            return;
+        }
+        self.show_hardware_cursor = show;
+        let _ = write!(
+            self.term.output,
+            "{}",
+            if show { "\x1b[?25h" } else { "\x1b[?25l" }
+        );
+        let _ = self.term.output.flush();
+    }
+
+    /// Upstream `setCopyOnSelect` on the fullscreen renderer.
+    pub fn set_copy_on_select(&mut self, copy: bool) {
+        self.copy_on_select = copy;
+    }
+
+    /// Upstream `setWheelScrollLines` on the fullscreen renderer.
+    pub fn set_wheel_scroll_lines(&mut self, lines: crate::wheel_scroll::WheelScrollLines) {
+        self.wheel.set_lines(lines);
+    }
+
+    /// Upstream `pendingSelectionAutoScroll`-free subset of the fullscreen mouse
+    /// handling: wheel scrolling and drag selection inside the transcript.
+    fn handle_mouse(&mut self, mouse: crate::terminal::Mouse) -> Result<(), Error> {
+        let Some(viewport) = &mut self.viewport else {
+            return Ok(());
+        };
+        if let Some(direction) = mouse.wheel() {
+            let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
+            let lines = if mouse.alt() { lines * 5 } else { lines };
+            viewport.scroll_lines(i64::from(direction) * lines);
+            return Ok(());
+        }
+        // Selection only starts on the primary button, like upstream. Other
+        // buttons and motion reports without a press are ignored.
+        let row = mouse.y;
+        if row >= viewport.height() {
+            return Ok(());
+        }
+        let column = mouse.x;
+        if mouse.left_press() && !mouse.drag() {
+            viewport.start_selection(row, column);
+        } else if mouse.drag() && viewport.selecting() {
+            viewport.extend_selection(row, column);
+        } else if mouse.release && viewport.selecting() {
+            viewport.extend_selection(row, column);
+            if self.copy_on_select
+                && let Some(text) = viewport.selection_text()
+            {
+                match crate::clipboard::copy(&text) {
+                    Ok(()) => viewport.flash("Copied!", crate::editor_viewport::FLASH_DURATION),
+                    Err(error) => {
+                        viewport.flash(error.to_string(), std::time::Duration::from_secs(5))
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn viewport_flash_pending(&self) -> Option<std::time::Duration> {
+        self.viewport.as_ref().and_then(|v| v.pending_flash_hide())
+    }
+
+    pub fn expire_viewport_flashes_if_due(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        self.viewport
+            .as_mut()
+            .is_some_and(|v| v.expire_flashes_if_due(now))
     }
 
     fn layout_width(&self) -> usize {
@@ -497,17 +578,23 @@ impl Editor {
             .max(1)
     }
     pub fn show_initial_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        // On the alternate screen the prompt box is appended right below the
+        // transcript, so a viewport taller than the draw loop will use pushes
+        // the box past the last row: its line feeds scroll the frame, cutting
+        // off the top rows and shifting mouse coordinates until the next
+        // repaint. Inline mode appends the box on purpose and keeps its height.
+        let initial_height = if self.term.is_fullscreen() {
+            self.viewport_height(1)
+        } else {
+            self.term.height.saturating_sub(1)
+        };
         self.viewport = Some(
             crate::editor_viewport::Viewport::new(
                 messages,
                 self.scrollbar,
                 self.scrollbar_styles.clone(),
             )
-            .show_initial(
-                self.term.width,
-                self.term.height.saturating_sub(1),
-                &mut self.term.output,
-            )?,
+            .show_initial(self.term.width, initial_height, &mut self.term.output)?,
         );
         Ok(())
     }
@@ -572,6 +659,9 @@ impl Editor {
                 if editor.hide_viewport_scrollbar_if_due() {
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
+                if editor.expire_viewport_flashes_if_due() {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 if let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();
                     if *display != editor.last_display {
@@ -594,10 +684,17 @@ impl Editor {
                     && !warming
                     && !editor.completion_pending
                     && editor.viewport_hide_pending().is_none()
+                    && editor.viewport_flash_pending().is_none()
                 {
                     return editor.term.key();
                 }
-                let interval = if editor.completion_pending { 20 } else { 80 };
+                let interval = if editor.completion_pending {
+                    20
+                } else if editor.viewport_flash_pending().is_some() {
+                    20
+                } else {
+                    80
+                };
                 if let Some(key) = editor
                     .term
                     .wait_key(std::time::Duration::from_millis(interval))?
@@ -704,6 +801,11 @@ impl Editor {
             &mut frame,
             &mut self.term.output,
         )?;
+        self.term.output.write_all(if self.show_hardware_cursor {
+            b"\x1b[?25h"
+        } else {
+            b"\x1b[?25l"
+        })?;
         loop {
             self.term.menu_visible = menu.visible();
             self.completion_pending = menu.pending();
@@ -850,6 +952,10 @@ impl Editor {
                         before = text[..offset].into();
                         after = text[offset..].into();
                     }
+                }
+                Key::Mouse(mouse) => {
+                    self.handle_mouse(mouse)?;
+                    action = previous;
                 }
                 Key::Edit(EditKey::Scroll(scroll)) => {
                     if self.viewport.is_none() {
@@ -1325,8 +1431,21 @@ impl Editor {
                 &mut frame,
                 &mut self.term.output,
             )?;
+            // Upstream ends every frame by showing or hiding the hardware
+            // cursor, which the layout has already parked on the caret cell.
+            self.term.output.write_all(if self.show_hardware_cursor {
+                b"\x1b[?25h"
+            } else {
+                b"\x1b[?25l"
+            })?;
         }
     }
+}
+
+fn wheel_now_millis() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    start.elapsed().as_secs_f64() * 1000.0
 }
 
 #[cfg(test)]

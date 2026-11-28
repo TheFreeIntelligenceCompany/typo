@@ -578,12 +578,23 @@ impl Terminal {
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
             write!(self.output, "\x1b[?1049h")?;
         }
+        if self.mode == Mode::FullscreenEditor {
+            // The fullscreen renderer paints absolute rows that can end exactly
+            // on the last column, so pending wrap would scroll the frame.
+            // Upstream disables autowrap on the alternate screen for this
+            // reason and re-enables it when leaving.
+            write!(self.output, "\x1b[?7l{}", mouse_enable_sequence())?;
+        }
         if self.mode.is_selector() {
             write!(self.output, "\x1b[?2004l\x1b[?25l")?;
         } else {
             write!(self.output, "\x1b[?2004h")?;
         }
         Ok(())
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.mode == Mode::FullscreenEditor
     }
 
     pub(crate) fn foreground<T>(&mut self, run: impl FnOnce() -> T) -> Result<T, Error> {
@@ -917,6 +928,13 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         return Key::Ignore;
     }
     let csi = kind == b'[';
+    // Fullscreen owns mouse input for wheel scrolling and text selection; the
+    // regular renderer leaves it to the terminal emulator, like upstream.
+    if csi && mode == Mode::FullscreenEditor {
+        if let Some(mouse) = decode_mouse(bytes) {
+            return Key::Mouse(mouse);
+        }
+    }
     let mut sequence = bytes.get(2..).unwrap_or_default();
     // `scan_escape` consumes the three payload bytes of old-style mouse
     // (`ESC [ M` + 3 bytes); the decoder's `M` arm only needs the marker.
@@ -958,6 +976,72 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         _ => encoded_key(sequence, mode).unwrap_or(Key::Ignore),
     }
 }
+/// Decode an SGR (`ESC [ < b ; x ; y M|m`) or legacy (`ESC [ M` + 3 bytes)
+/// mouse report. Coordinates become zero-based like upstream `SgrMouseEvent`.
+fn decode_mouse(bytes: &[u8]) -> Option<Mouse> {
+    let payload = bytes.get(2..)?;
+    if payload.first() == Some(&b'<') {
+        let inner = payload.get(1..)?;
+        let release = match inner.last()? {
+            b'm' => true,
+            b'M' => false,
+            _ => return None,
+        };
+        let mut parts = inner[..inner.len() - 1].split(|byte| *byte == b';');
+        let number = |part: &[u8]| -> Option<usize> {
+            (!part.is_empty())
+                .then(|| std::str::from_utf8(part).ok()?.parse().ok())
+                .flatten()
+        };
+        let button = number(parts.next()?)?;
+        let x = number(parts.next()?)?;
+        let y = number(parts.next()?)?;
+        if parts.next().is_some() || button > u8::MAX as usize {
+            return None;
+        }
+        return Some(Mouse {
+            x: x.saturating_sub(1),
+            y: y.saturating_sub(1),
+            button: button as u8,
+            release,
+        });
+    }
+    // Legacy X10 report: three payload bytes biased by 32, releases use
+    // button 3. Wheel events keep bits 0-1 as a direction.
+    let [b'M', button, x, y, ..] = payload else {
+        return None;
+    };
+    let button = button.checked_sub(32)?;
+    Some(Mouse {
+        x: usize::from(x.checked_sub(33)?),
+        y: usize::from(y.checked_sub(33)?),
+        button,
+        release: button & 64 == 0 && button & 3 == 3,
+    })
+}
+
+/// Mouse reporting only runs in the alternate screen, where Pi owns selection
+/// and scrolling. tmux, zellij and screen translate button-motion reports
+/// poorly, so they get button-only motion like upstream.
+fn mouse_enable_sequence() -> &'static str {
+    let tmux = std::env::var_os("TMUX").is_some_and(|value| !value.is_empty());
+    let multiplexer = tmux
+        || ["ZELLIJ", "STY"]
+            .into_iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+        || std::env::var("TERM")
+            .is_ok_and(|term| term.starts_with("tmux") || term.starts_with("screen"));
+    if multiplexer {
+        "\x1b[?1000h\x1b[?1006h"
+    } else {
+        "\x1b[?1003h\x1b[?1006h"
+    }
+}
+
+/// Disable every mouse mode in the reverse order it was enabled, so a terminal
+/// left in a partial state by an earlier run still ends up clean.
+const MOUSE_DISABLE: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+
 pub(crate) fn is_windows_terminal_session() -> bool {
     let configured = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     // Windows console input delivers its own Backspace control character.
@@ -1216,6 +1300,9 @@ impl Terminal {
                 }
                 _ => "\x1b[2J\x1b[H\x1b[?2004h",
             };
+            if self.mode == Mode::FullscreenEditor {
+                write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+            }
             let _ = write!(self.output, "\x1b[?25h{end}");
             #[cfg(windows)]
             {
@@ -1313,7 +1400,48 @@ pub(crate) enum Key {
     Down,
     Text(char),
     Release,
+    Mouse(Mouse),
     Ignore,
+}
+
+/// A mouse report from the fullscreen renderer's SGR (or legacy) protocol.
+/// Columns and rows are zero-based, like upstream `SgrMouseEvent`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Mouse {
+    pub x: usize,
+    pub y: usize,
+    /// Raw button code: bits 0-1 button, 3 Alt, 5 motion, 6 wheel.
+    pub button: u8,
+    pub release: bool,
+}
+
+impl Mouse {
+    /// Wheel direction: negative scrolls up, positive scrolls down.
+    pub fn wheel(self) -> Option<i8> {
+        if self.release || self.button & 64 == 0 {
+            return None;
+        }
+        match self.button & 3 {
+            0 => Some(-1),
+            1 => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Alt (SGR modifier bit 8) multiplies wheel scrolling, like upstream.
+    pub fn alt(self) -> bool {
+        self.button & 8 != 0
+    }
+
+    /// A left-button press, the only button that starts a selection.
+    pub fn left_press(self) -> bool {
+        !self.release && self.button & (64 | 32 | 3) == 0
+    }
+
+    /// A motion report while a button is held (SGR motion bit 32).
+    pub fn drag(self) -> bool {
+        !self.release && self.button & 32 != 0
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -1327,6 +1455,10 @@ mod tests {
     /// emulator, so every case exercises transport -> UTF-8 decode ->
     /// `StdinBuffer` -> key decoding instead of calling the buffer directly.
     fn pty_terminal() -> (Terminal, File) {
+        pty_terminal_output(Mode::InlineEditor, "/dev/null")
+    }
+
+    fn pty_terminal_output(mode: Mode, output: &str) -> (Terminal, File) {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open pty");
         grantpt(&master).expect("grant pty");
         unlockpt(&master).expect("unlock pty");
@@ -1349,9 +1481,11 @@ mod tests {
         let restore = rustix::termios::tcgetattr(&slave).expect("slave termios");
         let output = OpenOptions::new()
             .write(true)
-            .open("/dev/null")
-            .expect("null output");
-        let mut term = Terminal::reader(slave, output, Mode::InlineEditor, restore);
+            .create(true)
+            .truncate(true)
+            .open(output)
+            .expect("terminal output");
+        let mut term = Terminal::reader(slave, output, mode, restore);
         term.enter().expect("raw mode");
         term.input = Arc::new(Mutex::new(TerminalInput::new()));
         (term, File::from(master))
@@ -1366,6 +1500,101 @@ mod tests {
         term.key_bytes = Some(Vec::new());
         let key = term.wait_key(timeout).expect("wait key");
         (key, term.key_bytes.take().expect("key bytes"))
+    }
+
+    fn decode(bytes: &[u8], mode: Mode) -> Key {
+        decode_escape_sequence(bytes, mode)
+    }
+
+    fn mouse_report(bytes: &[u8]) -> Mouse {
+        let Key::Mouse(mouse) = decode(bytes, Mode::FullscreenEditor) else {
+            panic!("{bytes:?} decodes as a mouse report");
+        };
+        mouse
+    }
+
+    fn pty_output(mode: Mode) -> String {
+        let directory = std::env::temp_dir().join(format!(
+            "pi-mouse-output-{}",
+            crate::session::uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("output");
+        let (mut term, _master) = pty_terminal_output(mode, path.to_str().unwrap());
+        term.leave().expect("leave");
+        drop(term);
+        let written = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&directory).ok();
+        String::from_utf8_lossy(&written).into_owned()
+    }
+
+    #[test]
+    fn sgr_mouse_reports_decode_only_in_the_fullscreen_editor() {
+        let wheel_up = mouse_report(b"\x1b[<64;10;5M");
+        assert_eq!((wheel_up.x, wheel_up.y), (9, 4));
+        assert_eq!(wheel_up.wheel(), Some(-1));
+        assert!(!wheel_up.alt() && !wheel_up.left_press() && !wheel_up.drag());
+
+        let alt_wheel = mouse_report(b"\x1b[<72;1;1M");
+        assert_eq!(alt_wheel.wheel(), Some(-1));
+        assert!(alt_wheel.alt());
+        assert_eq!(mouse_report(b"\x1b[<65;1;1M").wheel(), Some(1));
+
+        let press = mouse_report(b"\x1b[<0;3;4M");
+        assert!(press.left_press() && !press.drag() && !press.release);
+        assert_eq!(press.wheel(), None);
+
+        let drag = mouse_report(b"\x1b[<32;7;4M");
+        assert!(drag.drag() && !drag.left_press());
+        assert_eq!((drag.x, drag.y), (6, 3));
+
+        assert!(mouse_report(b"\x1b[<0;3;4m").release);
+
+        // X10 reports bias their payload by 32.
+        let legacy = mouse_report(b"\x1b[M\x60\x2a\x25");
+        assert_eq!(legacy.wheel(), Some(-1));
+        assert_eq!((legacy.x, legacy.y), (9, 4));
+        assert!(mouse_report(b"\x1b[M\x23\x21\x21").release);
+
+        // The regular renderer keeps delegating mouse input to the terminal,
+        // and a bare `ESC [ M` stays Enter.
+        assert!(matches!(
+            decode(b"\x1b[<64;10;5M", Mode::InlineEditor),
+            Key::Ignore
+        ));
+        assert!(matches!(
+            decode(b"\x1b[<64;10;5M", Mode::Selector),
+            Key::Ignore
+        ));
+        assert!(matches!(
+            decode(b"\x1b[M", Mode::FullscreenEditor),
+            Key::Ignore
+        ));
+        // `ESC [ M` truncated to three bytes is still an unknown CSI, which the
+        // regular renderer ignores as before.
+        assert!(matches!(decode(b"\x1b[M", Mode::InlineEditor), Key::Ignore));
+    }
+
+    #[test]
+    fn fullscreen_editor_enables_mouse_reporting_and_disables_it_before_leaving() {
+        let written = pty_output(Mode::FullscreenEditor);
+        assert!(written.contains("\x1b[?1049h"), "{written:?}");
+        assert!(written.contains("\x1b[?1006h"), "{written:?}");
+        // tmux, zellij and screen get button-motion reports only.
+        assert!(
+            written.contains("\x1b[?1003h") || written.contains("\x1b[?1000h"),
+            "{written:?}"
+        );
+        let disable = written.find("\x1b[?1006l").expect("mouse disabled");
+        let leave = written.find("\x1b[?1049l").expect("alternate screen left");
+        assert!(disable < leave, "{written:?}");
+        assert!(written.contains("\x1b[?1000l"), "{written:?}");
+    }
+
+    #[test]
+    fn inline_editor_never_touches_mouse_reporting() {
+        let written = pty_output(Mode::InlineEditor);
+        assert!(!written.contains("\x1b[?100"), "{written:?}");
     }
 
     #[test]
@@ -1472,6 +1701,11 @@ mod tests {
         assert!(key == Some(Key::Text('!')));
     }
 
+    fn feed_priority(term: &mut Terminal, bytes: &[u8]) {
+        let mut input = term.input.lock().unwrap();
+        input.feed_priority(bytes, Terminal::now_micros());
+    }
+
     #[test]
     fn typeahead_and_extension_bytes_use_the_same_reassembler() {
         let (mut term, master) = pty_terminal();
@@ -1479,10 +1713,10 @@ mod tests {
         let (key, _) = next_key(&mut term, Duration::from_millis(80));
         assert!(key == Some(Key::Cancel));
 
-        term.input.lock().unwrap().feed_priority(b"\x1b[<35",Terminal::now_micros());
+        feed_priority(&mut term, b"\x1b[<35");
         let (key, _) = next_key(&mut term, Duration::from_millis(20));
         assert!(key.is_none());
-        term.input.lock().unwrap().feed_priority(b";20;5m",Terminal::now_micros());
+        feed_priority(&mut term, b";20;5m");
         let (_, bytes) = next_key(&mut term, Duration::from_millis(100));
         assert_eq!(bytes, b"\x1b[<35;20;5m");
         drop(master);

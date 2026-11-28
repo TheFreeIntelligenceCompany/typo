@@ -309,6 +309,7 @@ mod session_picker {
 mod display_rows;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;
+mod wheel_scroll;
 mod width;
 mod wrap;
 #[cfg(any(unix, windows))]

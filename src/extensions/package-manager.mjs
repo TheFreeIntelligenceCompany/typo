@@ -405,11 +405,11 @@ function ignoreGlobToSource(pattern) {
     return source;
 }
 
-function createIgnoreMatcher() {
+export function createIgnoreMatcher() {
     return {rules: []};
 }
 
-function addIgnoreRules(ig, dir, rootDir) {
+export function addIgnoreRules(ig, dir, rootDir) {
     const relativeDir = toPosixPath(relative(rootDir, dir));
     for (const filename of IGNORE_FILE_NAMES) {
         const ignorePath = join(dir, filename);
@@ -427,7 +427,7 @@ function addIgnoreRules(ig, dir, rootDir) {
     }
 }
 
-function ignoreMatches(ig, relPath, isDirectory) {
+export function ignoreMatches(ig, relPath, isDirectory) {
     const posixPath = toPosixPath(relPath);
     let ignored = false;
     for (const rule of ig.rules) {
@@ -1394,6 +1394,12 @@ export class DefaultPackageManager {
         }
     }
 
+    async installedNpmMatchesConfiguredVersion(source, installedPath) {
+        const installedVersion = this.getInstalledNpmVersion(installedPath);
+        if (!installedVersion) return false;
+        return source.range ? satisfies(installedVersion, source.range) : true;
+    }
+
     async getLatestNpmVersion(packageSpec, range) {
         const npm = this.getNpmCommand();
         const stdout = await this.runCommandCapture(npm.command,
@@ -1767,6 +1773,19 @@ export class DefaultPackageManager {
         return enabled.has(path);
     }
 
+    overrideState(path, overrides, baseDir) {
+        let state;
+        for (const pattern of getOverridePatterns(overrides)) {
+            const exact = pattern.startsWith("+") || pattern.startsWith("-");
+            const target = pattern.slice(1);
+            const enabled = !pattern.startsWith("-") && !pattern.startsWith("!");
+            if (exact ? matchesExactPattern(path, [target], baseDir) : matchesPattern(path, target, baseDir)) {
+                state = enabled;
+            }
+        }
+        return state;
+    }
+
     addAutoDiscoveredResources(accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir) {
         const userMetadata = {source: "auto", scope: "user", origin: "top-level", baseDir: globalBaseDir};
         const projectMetadata = {source: "auto", scope: "project", origin: "top-level", baseDir: projectBaseDir};
@@ -1942,10 +1961,10 @@ export class DefaultPackageManager {
         const builtinPrefix = "builtin:";
         for (const name of this.builtinExtensions) {
             const path = `${builtinPrefix}${name}`;
-            const projectEnabled = this.isEnabledByOverrides(path, projectSettings.extensions ?? [], projectBaseDir);
+            const projectEnabled = this.overrideState(path, projectSettings.extensions ?? [], projectBaseDir);
             this.addResource(accumulator.extensions, path,
-                {source: "builtin", scope: "project", origin: "top-level"},
-                projectEnabled && this.isEnabledByOverrides(path, globalSettings.extensions ?? [], globalBaseDir));
+                {source: "builtin", scope: projectEnabled === undefined ? "user" : "project", origin: "top-level"},
+                projectEnabled ?? this.isEnabledByOverrides(path, globalSettings.extensions ?? [], globalBaseDir));
         }
         return this.toResolvedPaths(accumulator);
     }

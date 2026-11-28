@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1477 normalized keys
+- Rust tests indexed: 1479 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3890,27 +3890,27 @@ Cases in `packages/ai/test/assistant-message-frame.test.ts`:
 - L563 `rejects frames before start, wrong block kinds, duplicate ends, and index gaps` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
 - L597 `rejects conversion events whose contentIndex points to the wrong block kind` → **REVIEWED** tests/reference/assistant-message-frames-public-suite.py::main
 
-| `azure-openai-base-url.test.ts` | 17 | PARTIAL | 1/0/0/0/16 |
+| `azure-openai-base-url.test.ts` | 17 | PARTIAL | 17/0/0/0/0 |
 
 Cases in `packages/ai/test/azure-openai-base-url.test.ts`:
 
-- L122 `normalizes Cognitive Services root endpoints to /openai/v1` → **UNVERIFIED** —
-- L127 `normalizes Microsoft Foundry root endpoints to /openai/v1` → **UNVERIFIED** —
-- L132 `normalizes Azure OpenAI root endpoints to /openai/v1` → **UNVERIFIED** —
-- L137 `normalizes /openai to /openai/v1` → **UNVERIFIED** —
-- L142 `preserves /openai/v1 endpoints` → **UNVERIFIED** —
-- L147 `normalizes /openai/v1/responses to /openai/v1` → **UNVERIFIED** —
-- L152 `preserves explicit non-Azure proxy paths` → **UNVERIFIED** —
-- L157 `strips query params when normalizing Azure host URLs` → **UNVERIFIED** —
-- L162 `preserves query params on non-Azure proxy URLs` → **UNVERIFIED** —
-- L167 `throws on invalid URLs` → **UNVERIFIED** —
-- L177 `clamps prompt_cache_key to OpenAI's 64-character limit` → **REVIEWED** tests/reference/direct-provider-loopback.py::cache_requests (local-azure, long session ID)
-- L188 `disables server-side response storage` → **UNVERIFIED** —
-- L198 `honors supportsStrictMode: false` → **UNVERIFIED** —
-- L224 `builds correct default URL from AZURE_OPENAI_RESOURCE_NAME` → **UNVERIFIED** —
-- L234 `forwards parsed events in order before normalizing the response` → **UNVERIFIED** —
-- L266 `uses pi's User-Agent by default` → **UNVERIFIED** —
-- L270 `lets explicit headers override the default User-Agent` → **UNVERIFIED** —
+- L122 `normalizes Cognitive Services root endpoints to /openai/v1` → **REVIEWED** tests/reference/azure-openai-base-url.py::normalizes_cognitive_services_root_endpoints
+- L127 `normalizes Microsoft Foundry root endpoints to /openai/v1` → **REVIEWED** tests/reference/azure-openai-base-url.py::normalizes_microsoft_foundry_root_endpoints
+- L132 `normalizes Azure OpenAI root endpoints to /openai/v1` → **REVIEWED** tests/reference/azure-openai-base-url.py::normalizes_azure_openai_root_endpoints
+- L137 `normalizes /openai to /openai/v1` → **REVIEWED** tests/reference/azure-openai-base-url.py::normalizes_openai_path_to_v1
+- L142 `preserves /openai/v1 endpoints` → **REVIEWED** tests/reference/azure-openai-base-url.py::preserves_openai_v1_endpoints
+- L147 `normalizes /openai/v1/responses to /openai/v1` → **REVIEWED** tests/reference/azure-openai-base-url.py::normalizes_openai_v1_responses_to_v1
+- L152 `preserves explicit non-Azure proxy paths` → **REVIEWED** tests/reference/azure-openai-base-url.py::preserves_explicit_non_azure_proxy_paths
+- L157 `strips query params when normalizing Azure host URLs` → **REVIEWED** tests/reference/azure-openai-base-url.py::strips_query_params_when_normalizing_azure_host_urls
+- L162 `preserves query params on non-Azure proxy URLs` → **REVIEWED** tests/reference/azure-openai-base-url.py::preserves_query_params_on_non_azure_proxy_urls
+- L167 `throws on invalid URLs` → **REVIEWED** tests/reference/azure-openai-base-url.py::throws_on_invalid_urls
+- L177 `clamps prompt_cache_key to OpenAI's 64-character limit` → **REVIEWED** tests/reference/azure-openai-base-url.py::clamps_prompt_cache_key
+- L188 `disables server-side response storage` → **REVIEWED** tests/reference/azure-openai-base-url.py::disables_server_side_response_storage
+- L198 `honors supportsStrictMode: false` → **REVIEWED** tests/reference/azure-openai-base-url.py::honors_supports_strict_mode_false
+- L224 `builds correct default URL from AZURE_OPENAI_RESOURCE_NAME` → **REVIEWED** tests/reference/azure-openai-base-url.py::builds_default_url_from_resource_name
+- L234 `forwards parsed events in order before normalizing the response` → **REVIEWED** tests/reference/azure-openai-base-url.py::forwards_provider_stream_events
+- L266 `uses pi's User-Agent by default` → **REVIEWED** tests/reference/azure-openai-base-url.py::uses_pi_user_agent_by_default
+- L270 `lets explicit headers override the default User-Agent` → **REVIEWED** tests/reference/azure-openai-base-url.py::lets_explicit_headers_override_user_agent
 
 | `azure-openai-responses-reasoning-replay.test.ts` | 2 | RUST | 0/0/0/0/2 |
 
@@ -6783,10 +6783,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 2616
+- REVIEWED: 2632
 - RUST: 3
 - DIFF: 198
 - TS-ONLY: 29
-- UNVERIFIED: 2198
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2428 entries)
+- UNVERIFIED: 2182
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2412 entries)
 

@@ -12,6 +12,10 @@
     "{rust}"
   ],
   "command": "{python} tests/reference/azure-openai-base-url.py --upstream {upstream} --pi {pi} --rust {rust}",
+  "oracle": {
+    "passed": 17,
+    "skipped": 0
+  },
   "cases": [
     {
       "line": 122,

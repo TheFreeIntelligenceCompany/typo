@@ -90,6 +90,116 @@ pub(crate) fn terminal_width() -> usize {
     terminal_dimensions().0
 }
 
+/// The data `/session` prints. A live turn renders the same report from its
+/// journal so the command can run while the agent still owns the worker.
+pub(crate) struct SessionInfo<'a> {
+    pub stats: &'a Value,
+    pub name: Option<&'a str>,
+    pub cache_mode: &'a str,
+    pub cache_status: &'a Value,
+    pub report: &'a crate::usage::Report,
+    pub cost: f64,
+    pub selected: Option<&'a str>,
+}
+
+pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
+    use std::fmt::Write as _;
+    let stats = info.stats;
+    let mut out = String::new();
+    writeln!(out, "Session Info\n").unwrap();
+    if let Some(name) = info.name {
+        writeln!(out, "Name: {}", printable(name)).unwrap();
+    }
+    writeln!(
+        out,
+        "File: {}",
+        printable(stats["sessionFile"].as_str().unwrap_or("In-memory"))
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "ID: {}\n",
+        printable(stats["sessionId"].as_str().unwrap_or(""))
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "Messages\nTotal: {}\nUser: {}\nAssistant: {}\nTools: {} calls, {} results",
+        stats["totalMessages"],
+        stats["userMessages"],
+        stats["assistantMessages"],
+        stats["toolCalls"],
+        stats["toolResults"]
+    )
+    .unwrap();
+    use crate::usage::format_count;
+    let tokens = &stats["tokens"];
+    let input = tokens["input"].as_u64().unwrap_or(0);
+    let cached = tokens["cacheRead"].as_u64().unwrap_or(0);
+    let written = tokens["cacheWrite"].as_u64().unwrap_or(0);
+    let uncached = input.saturating_add(written);
+    let prompt = uncached.saturating_add(cached);
+    writeln!(out, "\nTokens\nInput: {}", format_count(prompt)).unwrap();
+    if cached > 0 || written > 0 {
+        writeln!(
+            out,
+            "  Cached: {} ({:.1}%)",
+            format_count(cached),
+            cached as f64 * 100.0 / prompt as f64
+        )
+        .unwrap();
+        write!(out, "  Uncached: {}", format_count(uncached)).unwrap();
+        if written > 0 {
+            write!(out, " ({} written to cache)", format_count(written)).unwrap();
+        }
+        writeln!(out).unwrap();
+    }
+    writeln!(
+        out,
+        "Output: {}\nTotal: {}",
+        format_count(tokens["output"].as_u64().unwrap_or(0)),
+        format_count(tokens["total"].as_u64().unwrap_or(0))
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "\nCache Warming\nMode: {}\nStatus: {}",
+        info.cache_mode,
+        crate::cache_warmer::describe(info.cache_status)
+    )
+    .unwrap();
+    let report = info.report;
+    if info.cost > 0. || report.misses > 0 {
+        writeln!(out, "\nCost\nTotal: ${:.3}", info.cost).unwrap();
+        if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
+            for row in &report.models {
+                writeln!(
+                    out,
+                    "  {}: ${:.3} ({} tokens)",
+                    printable(&row.name),
+                    row.cost,
+                    crate::usage::format_tokens(row.tokens)
+                )
+                .unwrap();
+            }
+        }
+        if report.misses > 0 {
+            let label = if report.misses == 1 { "miss" } else { "misses" };
+            let detail = format!(
+                "{} tokens, {} {label}",
+                format_count(report.missed_tokens),
+                report.misses
+            );
+            if report.missed_cost >= 0.0001 {
+                writeln!(out, "Cache Re-billed: ${:.3} ({detail})", report.missed_cost).unwrap();
+            } else {
+                writeln!(out, "Cache Re-billed: {detail}").unwrap();
+            }
+        }
+    }
+    out
+}
+
 fn window_title(title: &str, out: &mut impl Write) -> io::Result<()> {
     let title: String = title.chars().filter(|c| !c.is_control()).collect();
     write!(out, "\x1b]0;{title}\x07")?;
@@ -753,94 +863,29 @@ fn command(
                 (!file.is_empty()).then_some(&file),
                 &session.transcript,
             );
-            println!("Session Info\n");
-            if let Some(name) = session.name() {
-                println!("Name: {}", printable(name));
-            }
-            println!(
-                "File: {}",
-                printable(stats["sessionFile"].as_str().unwrap_or("In-memory"))
-            );
-            println!(
-                "ID: {}\n",
-                printable(stats["sessionId"].as_str().unwrap_or(""))
-            );
-            println!(
-                "Messages\nTotal: {}\nUser: {}\nAssistant: {}\nTools: {} calls, {} results",
-                stats["totalMessages"],
-                stats["userMessages"],
-                stats["assistantMessages"],
-                stats["toolCalls"],
-                stats["toolResults"]
-            );
-            use crate::usage::format_count;
-            let tokens = &stats["tokens"];
-            let input = tokens["input"].as_u64().unwrap_or(0);
-            let cached = tokens["cacheRead"].as_u64().unwrap_or(0);
-            let written = tokens["cacheWrite"].as_u64().unwrap_or(0);
-            let uncached = input.saturating_add(written);
-            let prompt = uncached.saturating_add(cached);
-            println!("\nTokens\nInput: {}", format_count(prompt));
-            if cached > 0 || written > 0 {
-                println!(
-                    "  Cached: {} ({:.1}%)",
-                    format_count(cached),
-                    cached as f64 * 100.0 / prompt as f64
-                );
-                print!("  Uncached: {}", format_count(uncached));
-                if written > 0 {
-                    print!(" ({} written to cache)", format_count(written));
-                }
-                println!();
-            }
-            println!(
-                "Output: {}\nTotal: {}",
-                format_count(tokens["output"].as_u64().unwrap_or(0)),
-                format_count(tokens["total"].as_u64().unwrap_or(0))
-            );
-            println!(
-                "\nCache Warming\nMode: {}\nStatus: {}",
-                agent.settings.cache_warming_mode,
-                crate::cache_warmer::describe(
-                    &agent.cache_warmer.status(agent.settings.cache_warming_mode)
-                )
-            );
             let cost = stats["cost"].as_f64().unwrap_or(0.);
             let report = crate::usage::Report::from_entries(&session.transcript, |provider, model| {
                 agent.model_cache_read_price(provider, model)
             });
-            if cost > 0. || report.misses > 0 {
-                println!("\nCost\nTotal: ${cost:.3}");
-                let selected = agent
-                    .connection
-                    .as_ref()
-                    .map(|c| format!("{}/{}", c.provider, c.model));
-                if report.models.len() != 1
-                    || selected.as_ref() != report.models.first().map(|r| &r.name)
-                {
-                    for row in &report.models {
-                        println!(
-                            "  {}: ${:.3} ({} tokens)",
-                            printable(&row.name),
-                            row.cost,
-                            crate::usage::format_tokens(row.tokens)
-                        );
-                    }
-                }
-                if report.misses > 0 {
-                    let label = if report.misses == 1 { "miss" } else { "misses" };
-                    let detail = format!(
-                        "{} tokens, {} {label}",
-                        format_count(report.missed_tokens),
-                        report.misses
-                    );
-                    if report.missed_cost >= 0.0001 {
-                        println!("Cache Re-billed: ${:.3} ({detail})", report.missed_cost);
-                    } else {
-                        println!("Cache Re-billed: {detail}");
-                    }
-                }
-            }
+            let cache_status = agent
+                .cache_warmer
+                .status(agent.settings.cache_warming_mode);
+            let selected = agent
+                .connection
+                .as_ref()
+                .map(|c| format!("{}/{}", c.provider, c.model));
+            print!(
+                "{}",
+                session_info_text(&SessionInfo {
+                    stats: &stats,
+                    name: session.name(),
+                    cache_mode: agent.settings.cache_warming_mode,
+                    cache_status: &cache_status,
+                    report: &report,
+                    cost,
+                    selected: selected.as_deref(),
+                })
+            );
         }
         _ if line.starts_with('!') => {
             let (script, exclude) = if let Some(s) = line.strip_prefix("!!") {

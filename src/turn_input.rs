@@ -194,6 +194,19 @@ impl Hooks {
             cursor: 0,
         });
     }
+    /// Put command output above the prompt without waiting for the worker. The
+    /// next editor frame flushes complete lines, just like streamed text.
+    fn write_output(&self, text: &str) {
+        let mut stream = self.stream();
+        if !stream.is_empty() && !stream.ends_with(b"\n") {
+            stream.push(b'\n');
+        }
+        stream.extend_from_slice(text.as_bytes());
+        if !text.ends_with('\n') {
+            stream.push(b'\n');
+        }
+        *self.next_frame.lock().unwrap() = Instant::now();
+    }
     /// Upstream `restoreQueuedMessagesToEditor`: queued text first, then the
     /// draft that was already in the editor.
     fn restore(&self, current: &str) -> Option<(String, usize)> {
@@ -204,6 +217,284 @@ impl Hooks {
         let text = restored_editor_text(restored.join("\n\n"), current);
         let cursor = text.len();
         Some((text, cursor))
+    }
+}
+
+/// The live half of one turn: commands run here while the worker streams.
+///
+/// Upstream Pi dispatches a command from the same event loop that is awaiting
+/// the agent. The Rust turn moves the agent to a worker, so a command cannot
+/// borrow it. `ActiveRun` is the same journal-and-selection handle RPC uses: it
+/// keeps the durable append position, model and thinking selection, and the
+/// session tree visible while the worker owns `Agent`.
+#[derive(Clone)]
+struct LiveTurn {
+    active: Arc<Mutex<crate::agent::ActiveRun>>,
+    commands: crate::extensions::Commands,
+    queue: SharedQueue,
+    cancel: crate::provider::Cancellation,
+    draft: Arc<Mutex<Draft>>,
+    hooks: Hooks,
+    mode: String,
+    external_editor: String,
+    system_prompt: Value,
+    system_prompt_options: Value,
+    trusted: bool,
+    cache_mode: &'static str,
+    command_threads: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
+}
+
+impl LiveTurn {
+    /// The context a command receives from Pi: the live session tree, current
+    /// entries, queue state, busy flag and editor draft.
+    fn context(&self) -> Value {
+        let active = self.active.lock().unwrap();
+        let session = active.journal.writer.lock().unwrap();
+        let window = active.context_window(&session);
+        let leaf = session.leaf_id().as_str();
+        let mut context = json::object! {
+            mode:self.mode.as_str(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
+            projection:crate::session_message::extension_projection(&session.transcript,leaf,window),
+            labels:crate::session::resolved_labels(&session.transcript),
+            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:session.name(),
+            thinkingLevel:active.thinking(),model:active.model_description(),
+            systemPrompt:self.system_prompt.clone(),busy:!self.hooks.finished(),
+            pending:self.queue.lock().map(|queue|queue.has_messages()).unwrap_or(false),
+            trusted:self.trusted,systemPromptOptions:self.system_prompt_options.clone()
+        };
+        if self.mode == "tui" {
+            let (width, height) = crate::interactive::terminal_dimensions();
+            context["terminalSize"] = json::object! {columns:width,rows:height};
+            let draft = self.draft.lock().unwrap();
+            context["editorDraft"] = json::object! {before:draft.before.as_str(),after:draft.after.as_str()};
+            context["externalEditor"] = self.external_editor.as_str().into();
+        }
+        context
+    }
+    fn is_extension_command(&self, text: &str) -> bool {
+        self.commands.resolve(text).is_some()
+    }
+    /// Dispatch an extension command now and keep listening for editor keys.
+    fn spawn_command(&self, text: &str) {
+        let Some((name, args)) = self
+            .commands
+            .resolve(text)
+            .map(|(name, args)| (name.to_owned(), args.to_owned()))
+        else {
+            return;
+        };
+        let live = self.clone();
+        let context = live.context();
+        let command_threads = Arc::clone(&self.command_threads);
+        let thread = std::thread::spawn(move || {
+            let commands = live.commands.clone();
+            let update_live = live.clone();
+            let mut select_session = |request| live.handle_action(request);
+            let result = commands.invoke(
+                &name,
+                &args,
+                context,
+                &live.cancel,
+                |event| update_live.update(event),
+                &mut select_session,
+            );
+            if let Err(error) = result {
+                update_live.write(&format!("Extension command /{name}: {error}"));
+            }
+        });
+        command_threads.lock().unwrap().push(thread);
+    }
+    /// Extension commands can outlive the model response. Wait for the ones
+    /// this turn started before merging the journal back into the agent, so a
+    /// final `appendEntry` or `setSessionName` is not written to an orphaned
+    /// writer.
+    fn join_commands(&self) {
+        let threads = std::mem::take(&mut *self.command_threads.lock().unwrap());
+        for thread in threads {
+            let _ = thread.join();
+        }
+    }
+    fn update(&self, event: Value) -> Result<(), Error> {
+        match event["type"].as_str() {
+            Some("wait_for_idle") => {
+                self.wait_for_idle(&event["id"]);
+                Ok(())
+            }
+            Some("extension_abort") => {
+                self.cancel.abort();
+                Ok(())
+            }
+            Some("extension_shutdown") => {
+                self.hooks.shutdown.store(true, Ordering::SeqCst);
+                self.cancel.abort();
+                Ok(())
+            }
+            Some("extension_error") => {
+                self.write(
+                    event["error"]
+                        .as_str()
+                        .unwrap_or("Extension command failed"),
+                );
+                Ok(())
+            }
+            Some("extension_ui_request") if event["method"] == "notify" => {
+                if let Some(message) = event["message"].as_str() {
+                    self.write(message);
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+    /// `ctx.waitForIdle()` resolves with a fresh context after the turn's
+    /// settlement. The worker sets `done` before it is joined, so the new
+    /// context already has the final assistant entry and `busy:false`.
+    fn wait_for_idle(&self, id: &Value) {
+        while !self.hooks.finished() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = self.commands.ui_response(&json::object! {
+            id:id.clone(),value:self.context()
+        });
+    }
+    fn handle_action(
+        &self,
+        request: crate::extensions::SessionAction,
+    ) -> Result<Value, Error> {
+        use crate::extensions::SessionAction;
+        match request {
+            SessionAction::Model(model) => {
+                let mut active = self.active.lock().unwrap();
+                let Some((description, events)) = active.apply_extension_model(&model)? else {
+                    return Ok(Value::Null);
+                };
+                drop(active);
+                for event in events {
+                    if event["type"] == "model_select" {
+                        self.write(&format!(
+                            "Model: {}",
+                            event["model"]["id"].as_str().unwrap_or("unknown")
+                        ));
+                    }
+                }
+                Ok(description)
+            }
+            SessionAction::Thinking(level) => {
+                let mut active = self.active.lock().unwrap();
+                let event = active.set_thinking(&level)?;
+                let current = active.thinking().to_owned();
+                drop(active);
+                if let Some(event) = event {
+                    self.write(&format!(
+                        "Thinking: {}",
+                        event["level"].as_str().unwrap_or(&current)
+                    ));
+                }
+                Ok(current.into())
+            }
+            SessionAction::AppendEntry(entry) => self
+                .active
+                .lock()
+                .unwrap()
+                .append_extension_entry_value(entry),
+            SessionAction::SendMessage {
+                draft,
+                options,
+                busy,
+                ..
+            } => {
+                if busy
+                    && options["deliverAs"] != "nextTurn"
+                    && options["triggerTurn"] != false
+                {
+                    let message = crate::agent::Agent::custom_turn_input(&draft)?;
+                    let mut queue = self.queue.lock().unwrap();
+                    queue.push_custom(message, options["deliverAs"] == "followUp");
+                    return Ok(Value::Null);
+                }
+                Err("Custom messages are unavailable after the turn settles".into())
+            }
+            SessionAction::SendUserMessage {
+                content,
+                options,
+                busy,
+                ..
+            } => {
+                if busy {
+                    let prompt = crate::input::extension_prompt(&content)?;
+                    let mut queue = self.queue.lock().unwrap();
+                    queue.push_user(prompt, &options["deliverAs"])?;
+                    return Ok(Value::Null);
+                }
+                Err("User messages are unavailable after the turn settles".into())
+            }
+            _ => Err("This session action is unavailable during a live turn".into()),
+        }
+    }
+    /// `/session` and `/name` only need the live session, not the worker's
+    /// `Agent`, so they can answer at the moment they are submitted.
+    fn local(&self, text: &str) -> bool {
+        if text == "/session" {
+            self.write_session_info();
+            true
+        } else if text == "/name" || text.starts_with("/name ") {
+            let name = text.strip_prefix("/name").unwrap_or("").trim();
+            if name.is_empty() {
+                let active = self.active.lock().unwrap();
+                let session = active.journal.writer.lock().unwrap();
+                match session.name() {
+                    Some(name) => self.write(&format!(
+                        "Session name: {}",
+                        crate::interactive::printable(name)
+                    )),
+                    None => self.write("Usage: /name <name>"),
+                }
+            } else if let Err(error) = self.rename(name) {
+                self.write(&format!("Could not set session name: {error}"));
+            } else {
+                self.write(&format!(
+                    "Session name set: {}",
+                    crate::interactive::printable(name)
+                ));
+            }
+            true
+        } else {
+            false
+        }
+    }
+    fn write_session_info(&self) {
+        let active = self.active.lock().unwrap();
+        let session = active.journal.writer.lock().unwrap();
+        let file = session.path.to_string_lossy();
+        let stats = crate::session::stats(
+            &session.header["id"],
+            (!file.is_empty()).then_some(&file),
+            &session.transcript,
+        );
+        let report = crate::usage::Report::from_entries(&session.transcript, |provider, model| {
+            active.cache_read_price(provider, model)
+        });
+        let status = active.cache_warming_status(self.cache_mode);
+        let selected = active.selected_name();
+        let text = crate::interactive::session_info_text(&crate::interactive::SessionInfo {
+            stats: &stats,
+            name: session.name(),
+            cache_mode: self.cache_mode,
+            cache_status: &status,
+            report: &report,
+            cost: stats["cost"].as_f64().unwrap_or(0.),
+            selected: selected.as_deref(),
+        });
+        drop(session);
+        drop(active);
+        self.write(&text);
+    }
+    fn rename(&self, name: &str) -> Result<(), Error> {
+        self.active.lock().unwrap().rename(name)?;
+        Ok(())
+    }
+    fn write(&self, text: &str) {
+        self.hooks.write_output(text);
     }
 }
 
@@ -334,21 +625,40 @@ pub(crate) fn run(
     };
     let pending = crate::working_indicator::framed(true);
     hooks.stream().extend(pending);
+    // RPC uses the same handle to keep selection and session writes live while
+    // its worker owns the agent. The interactive turn needs exactly that.
+    let active = Arc::new(Mutex::new(crate::agent::ActiveRun::begin(agent)));
+    let live = LiveTurn {
+        active,
+        commands: agent.extension_commands().clone(),
+        queue: queue.clone(),
+        cancel: sink.cancel.clone(),
+        draft: sink.draft_handle(),
+        hooks: hooks.clone(),
+        mode: sink.mode().to_owned(),
+        external_editor: external.clone(),
+        system_prompt: agent.system_prompt_value(),
+        system_prompt_options: agent.system_prompt_options_public(),
+        trusted: agent.prompt_resources.trusted,
+        cache_mode: agent.settings.cache_warming_mode,
+        command_threads: Arc::new(Mutex::new(Vec::new())),
+    };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
         let worker_sink = &mut *sink;
+        let worker_agent = &mut *agent;
         let terminal = crate::terminal::ParentTerminal::capture();
         let worker = scope.spawn(move || {
             let _done = done;
             terminal.enter_turn_thread();
-            agent
+            worker_agent
                 .prompt(prompt, images, worker_sink)
                 .map_err(|error| error.to_string())
         });
-        let commands = drive(editor, &hooks, &external);
+        let commands = drive(editor, &hooks, &external, &live);
         let result = match worker.join() {
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(message)) => Err(Error::from(message)),
@@ -356,6 +666,8 @@ pub(crate) fn run(
         };
         (result, commands)
     });
+    live.join_commands();
+    agent.finish_rpc_run();
     editor.set_turn(None);
     hooks.finish();
     let leftover = crate::working_indicator::framed(false);
@@ -383,7 +695,7 @@ pub(crate) fn run(
 /// Keep reading keys for the editor until the worker finishes.
 ///
 /// Return local commands to dispatch once the agent is available.
-fn drive(editor: &mut Editor, hooks: &Hooks, external: &str) -> Vec<String> {
+fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
     let mut commands = Vec::new();
     loop {
         let read = editor.read(
@@ -433,22 +745,42 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str) -> Vec<String> {
         match read {
             Ok(Some(text)) => {
                 let text = text.trim().to_owned();
-                if editor.commands.immediate_command(&text) {
-                    if text == "/quit" {
-                        hooks.shutdown.store(true, Ordering::SeqCst);
-                        hooks.cancel.abort();
-                        break;
-                    }
-                    commands.push(text);
+                let follow_up = editor.submitted_follow_up;
+                // Extensions are dispatched immediately, even with Alt+Enter:
+                // upstream sends the submission through `session.prompt`, which
+                // checks extension commands before deciding to queue it.
+                if live.is_extension_command(&text) {
+                    live.spawn_command(&text);
+                    editor.add_history(&text);
                     hooks.clear_draft();
                     continue;
+                }
+                if editor.commands.immediate_command(&text) {
+                    // A built-in command with Alt+Enter is a follow-up prompt in
+                    // Pi. Enter runs it now, before the turn settles.
+                    if !follow_up {
+                        if text == "/quit" {
+                            hooks.shutdown.store(true, Ordering::SeqCst);
+                            hooks.cancel.abort();
+                            break;
+                        }
+                        if live.local(&text) {
+                            editor.add_history(&text);
+                            hooks.clear_draft();
+                            continue;
+                        }
+                        commands.push(text.clone());
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        continue;
+                    }
                 }
                 if hooks.cancel.aborted() || hooks.finished() {
                     // Input submitted while the canceled stream unwinds belongs
                     // to the next prompt, with a fresh cancellation token.
                     commands.push(text);
                 } else {
-                    hooks.push(&text, editor.submitted_follow_up);
+                    hooks.push(&text, follow_up);
                 }
                 hooks.clear_draft();
                 if hooks.finished() {

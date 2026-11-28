@@ -2,6 +2,21 @@
 use std::process::Command;
 
 #[test]
+fn extension_commands_run_during_a_live_turn_and_builtins_queue_with_alt_enter() {
+    let status = Command::new("python3")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/turn_commands.py"
+            ),
+            env!("CARGO_BIN_EXE_pi-port"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn interactive_debug_stays_local_and_preserves_the_draft() {
     let status = Command::new("python3")
         .args([

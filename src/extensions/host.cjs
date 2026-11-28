@@ -3174,10 +3174,12 @@ function buildCommandContext(data, signal, update, terminalDialog) {
     // no-op UI context, so their dialogs do not emit ui_prompt_start/end.
     const uiPrompt = (kind, title, run) =>
         rpc || data.mode === "tui" ? withUIPrompt(kind, title, run) : run();
-    const draft = data.editorDraft;
     const leafId = () => Object.hasOwn(data,"leafId") ? data.leafId : data.entries.at(-1)?.id ?? null;
     const updateDraft = (text, paste) => {
         if (rpc) return uiRequest("set_editor_text",{text});
+        // waitForIdle refreshes data.editorDraft, so always read the current
+        // snapshot instead of the one captured when the command started.
+        const draft = data.editorDraft;
         if (!draft) return;
         if (paste) text=text.replace(/\x1b\[(\d+);5u/g,(match,code)=>{
             const cp=Number(code);
@@ -3237,7 +3239,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
         waitForIdle:async()=>{
             const {requestId} = extensionContext.getStore() ?? {};
             if (requestId !== undefined) assertActive(requestId);
-            if (!rpc || signal.aborted) return;
+            if ((!rpc && data.mode !== "tui") || signal.aborted) return;
             const id=randomUUID();
             const snapshot=await new Promise(resolve=>{
                 const finish=reply=>{
@@ -3287,6 +3289,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 onTerminalInput:addTerminalInputListener,
                 setEditorComponent:factory=>{
                     const value=replaceEditor(factory,data);
+                    const draft=data.editorDraft;
                     if(draft && draft.before+draft.after!==value)updateDraft(value,false);
                 },
                 getEditorComponent:()=>editorFactory,
@@ -3335,7 +3338,7 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             setTitle:title=>{if(rpc || data.mode==="tui") uiRequest("setTitle",{title});},
             pasteToEditor:text=>updateDraft(text,true),
             setEditorText:text=>updateDraft(text,false),
-            getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : draft ? draft.before+draft.after : ""
+            getEditorText:()=>data.mode==="tui" && editorComponent ? editorComponent.getText() : data.editorDraft ? data.editorDraft.before+data.editorDraft.after : ""
         }
     };
 }

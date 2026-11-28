@@ -4578,6 +4578,13 @@ impl Agent {
     pub(crate) fn system_prompt_options_public(&self) -> Value {
         self.system_prompt_options()
     }
+    pub(crate) fn system_prompt_value(&self) -> Value {
+        if self.messages.is_empty() {
+            Value::Null
+        } else {
+            self.messages[0]["content"].clone()
+        }
+    }
     fn system_prompt_options(&self) -> Value {
         let mut available: Vec<_> = self
             .definitions

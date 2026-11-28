@@ -144,13 +144,65 @@ impl ActiveRun {
         Ok(session.transcript.last().unwrap()["name"].clone())
     }
     pub(crate) fn append_extension_entry(&self, entry: Value) -> Result<(), Error> {
+        self.append_extension_entry_value(entry).map(|_| ())
+    }
+    /// Append an extension entry and return the saved entry. Live interactive
+    /// commands need the stored identity while the turn worker is busy.
+    pub(crate) fn append_extension_entry_value(&self, entry: Value) -> Result<Value, Error> {
         let update_name = entry["type"] == "session_info";
         let mut writer = self.journal.writer.lock().unwrap();
         writer.append_extension_entry(entry)?;
         if update_name {
             self.extensions.update_session_name(&writer)?;
         }
-        Ok(())
+        Ok(writer.transcript.last().cloned().unwrap_or(Value::Null))
+    }
+    /// The model description and branch window the turn started with, which is
+    /// what an extension command sees while the worker is still running.
+    pub(crate) fn model_description(&self) -> Value {
+        Selection::describe(self.connection.as_ref())
+    }
+    pub(crate) fn thinking(&self) -> &'static str {
+        self.connection.as_ref().map_or("off", |c| c.thinking)
+    }
+    pub(crate) fn context_window(&self, session: &session::Session) -> Option<u64> {
+        crate::context::model_window(
+            &self.connection.as_ref()?.descriptor,
+            crate::session::branch_entries_value(
+                &session.transcript,
+                Some(session.leaf_id().clone()),
+            ),
+            &self.resources.providers,
+        )
+    }
+    pub(crate) fn cache_read_price(&self, provider: &str, model: &str) -> f64 {
+        if let Some(connection) = &self.connection
+            && connection.provider == provider
+            && connection.model == model
+        {
+            return connection.descriptor["cost"]["cacheRead"]
+                .as_f64()
+                .unwrap_or(0.);
+        }
+        crate::catalog::script_models(
+            "chat",
+            Some(provider),
+            Some(model),
+            false,
+            &self.resources.providers,
+        )
+        .ok()
+        .and_then(|mut matches| matches.pop())
+        .and_then(|candidate| candidate["cost"]["cacheRead"].as_f64())
+        .unwrap_or(0.)
+    }
+    pub(crate) fn selected_name(&self) -> Option<String> {
+        self.connection
+            .as_ref()
+            .map(|connection| format!("{}/{}", connection.provider, connection.model))
+    }
+    pub(crate) fn cache_warming_status(&self, mode: &str) -> Value {
+        self.warmer.status(mode)
     }
     pub(crate) fn set_thinking(&mut self, level: &str) -> Result<Option<Value>, Error> {
         let event = self.change(|selection| selection.set_thinking(level))?;
@@ -202,9 +254,6 @@ impl ActiveRun {
             extensions: &self.extensions,
             providers: &self.resources.providers,
         })
-    }
-    pub(crate) fn thinking(&self) -> &'static str {
-        self.connection.as_ref().map_or("off", |c| c.thinking)
     }
     pub(crate) fn sync_extension_model(&mut self, connection: Connection) {
         self.connection = Some(connection);

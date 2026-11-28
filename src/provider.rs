@@ -1026,6 +1026,9 @@ fn complete_inner(
             );
             &filtered
         };
+        if !warming && !sink.print_run.request_ready() {
+            return Err("Request aborted".into());
+        }
         return host.stream_provider(
             connection.description(),
             messages,

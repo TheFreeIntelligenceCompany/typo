@@ -13,14 +13,10 @@ stopped as soon as the system message is on disk. Cases:
 - colocated: the Rust binary sits beside README/docs/examples (Pi's Bun
   layout). The reference is checked in its own installed location.
 - bin: the Rust binary sits under bin/ of the package root.
-- standalone: the Rust binary alone falls back to the pinned online docs
-  for both the prompt and login help. Pi instead emits local paths that
-  may not exist (observed against the reference), so this intentional
-  divergence is asserted for the Rust binary only.
+- standalone: copy both executables into the same empty directory and
+  compare prompt paths and login help even though no docs are installed.
 
-Token counts use Pi's heuristic (UTF-16 code units, ceil / 4) over the
-rendered system prompt, matching src/context.rs message_tokens. Raw and
-path/product-normalized counts are printed for every case.
+Token counts use Pi's estimate of one token per four UTF-16 code units.
 """
 
 import json
@@ -32,13 +28,8 @@ import sys
 import tempfile
 import time
 
-ONLINE_DOCS = "https://github.com/earendil-works/pi/tree/v1.0.0/packages/coding-agent/docs"
-ONLINE_PROVIDERS = (
-    "https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/docs/providers.md"
-)
-ONLINE_MODELS = (
-    "https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/docs/models.md"
-)
+
+
 MODELS = {
     "providers": {
         "local": {
@@ -231,27 +222,27 @@ def main():
             normalize(rendered(system), own_package),
         )
 
-        # Standalone Rust binary: pinned online fallback, no dangling paths.
-        alone = root / "alone"
+        # Copy both executables to exactly the same location in turn so the
+        # only expected difference in the complete prompt is the product name.
+        alone = (root / "alone").resolve()
         alone.mkdir()
-        shutil.copy2(candidate, alone / candidate.name)
-        system, _ = capture(alone / candidate.name, root / "run-standalone")
-        assert docs_body(system) == (
-            "Pi documentation (read only when the user asks about pi itself, "
-            f"its SDK, extensions, themes, skills, or TUI):\n{ONLINE_DOCS}"
-        ), docs_body(system)
-        report("Rust standalone", rendered(system), rendered(system))
-        _, output = capture(
-            alone / candidate.name, root / "login-standalone", models=KEYLESS,
-            require_system=False,
-        )
-        assert login_help(output) == [f"  {ONLINE_PROVIDERS}", f"  {ONLINE_MODELS}"]
-        # An empty override is ignored like an unset one.
-        system, _ = capture(
-            alone / candidate.name, root / "run-empty-override",
-            env_extra={"PI_PACKAGE_DIR": ""},
-        )
-        assert ONLINE_DOCS in docs_body(system)
+        executable = alone / ("pi.exe" if os.name == "nt" else "pi")
+        prompts = {}
+        for label, binary in (("Pi", reference), ("Rust", candidate)):
+            shutil.copy2(binary, executable)
+            for setting, env in (("unset", {}), ("empty", {"PI_PACKAGE_DIR": ""})):
+                system, _ = capture(executable, root / f"alone-{label}-{setting}",
+                                    work=shared_work, env_extra=env)
+                assert docs_body(system) == override["Pi override"][0].replace(str(package), str(alone))
+                prompt = rendered(system)
+                prompts[label, setting] = normalize(prompt, alone)
+                report(f"{label} standalone {setting}", prompt, prompts[label, setting])
+            _, output = capture(executable, root / f"login-alone-{label}", models=KEYLESS,
+                                require_system=False)
+            assert login_help(output) == [
+                f"  {alone / 'docs' / name}" for name in ("providers.md", "models.md")
+            ]
+        assert len(set(prompts.values())) == 1, "standalone prompts differ beyond branding"
     print("package-docs: all layouts match")
 
 

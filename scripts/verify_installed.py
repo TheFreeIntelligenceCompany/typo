@@ -17,7 +17,6 @@ normalizing only install path and product name. Loopback only; no network.
 import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 from pathlib import Path
 
-ONLINE = "https://github.com/earendil-works/pi/tree/v1.0.0/packages/coding-agent/docs"
 MODELS = {"providers": {"local": {"api": "openai-completions",
           "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "fixture-synthetic",
           "models": [{"id": "small", "contextWindow": 20000, "maxTokens": 1024}]}}}
@@ -157,14 +156,17 @@ def main():
             # Reference pointed at the same staged package: sections must match.
             check("docs section matches Pi (same package)",
                   normalize(docs_body(ref_system), pkg) == normalize(body, pkg), "docs")
+            check("normalized system prompt matches Pi",
+                  normalize(rendered(ref_system), pkg) == normalize(rendered(system), pkg), "full prompt")
             rn, _ = tokens(normalize(rendered(ref_system), pkg))
             cn, _ = tokens(normalize(rendered(system), pkg))
             check("normalized prompt token estimate matches Pi", rn == cn, f"pi={rn} rust={cn}")
             print(f"INFO  reference tokens normalized={rn} candidate normalized={cn}")
-        # standalone fallback: copy binary alone
+        # A standalone binary still names its own package directory.
         alone = tmp / "alone"; alone.mkdir(); shutil.copy2(binary, alone / exe_name)
         s2, _ = run(alone / exe_name, tmp / "run-alone")
-        check("standalone falls back to pinned online docs", docs_body(s2).endswith(ONLINE), docs_body(s2)[:80])
+        check("standalone resolves docs beside executable",
+              normalize(docs_body(s2), alone) == normalize(body, pkg), docs_body(s2)[:200])
     finally:
         if args.keep: print(f"kept: {tmp}")
         else: shutil.rmtree(tmp, ignore_errors=True)

@@ -58,8 +58,8 @@ installed artifact alone, checks: archive hash against `.sha256` and every
 file hash against the manifest; `LICENSE`/`LICENSE.pi`/`NOTICE` ownership;
 every prompt-advertised path exists on disk; `--version` and `--help`;
 `bin/` path discovery; the system-prompt docs section and token estimate
-(Pi heuristic, ceil UTF-16 units / 4); login help; the standalone online
-fallback; and, with `--reference`, byte equality of the docs section and
+(Pi heuristic, ceil UTF-16 units / 4); login help; standalone executable-relative
+paths; and, with `--reference`, byte equality of the docs section and
 normalized full prompt plus token equality against Pi 1.0.0 pointed at the
 same staged package.
 
@@ -75,9 +75,9 @@ same staged package.
 3. **Product name in prompt.** The system prompt says "operating inside
    pi-port," where Pi says "pi," (5 chars). Prompt comparisons normalize
    only this and the install path; raw token counts differ by that alone.
-4. **Standalone fallback.** A binary with no staged docs points at the
-   pinned online docs; standalone Pi emits local paths that may not exist.
-   Deliberate: no dangling paths (see `docs/package-docs.md`).
+4. **Standalone paths.** Both executables name the README, docs and examples
+   beside the binary when it is copied alone. The release archive supplies
+   those files. Set `PI_PACKAGE_DIR` to use another installation.
 5. **Upstream README placement.** The archive's `README.md` is Pi 1.0.0's
    (the prompt-advertised path); this project's README ships as
    `README.pi-port.md`. Ownership is stated in `NOTICE`.
@@ -97,7 +97,7 @@ from `74acea4` will hit the same failures — the cancelled Windows run
 46045179417 is consistent with a tree that cannot build, though its logs
 were not inspected for this cause.
 
-## Evidence on this branch
+## Historical results before the standalone path change
 
 - Native macOS arm64 (this host, M1 Pro): release binary built from this
   branch, packaged as `pi-port-0.1.0-aarch64-apple-darwin.tar.gz`

@@ -6,21 +6,13 @@
 //! inside it. This port is a single Rust binary, so the distributable layout
 //! is the same idea: the binary may be shipped next to `docs/` and
 //! `examples/` (release tarball), or under a `bin/` directory of a package
-//! root that holds them. When no local docs are installed (for example a
-//! plain `cargo install`), callers fall back to the pinned online docs so
-//! the prompt never points at paths that do not exist. The local-path
+//! root that holds them. A standalone binary uses its own directory even
+//! when the documentation is absent, matching Pi's Bun executable. The
 //! prompt text is from Pi 1.0 under the MIT license (Mario Zechner and
 //! the Pi contributors); this port is an independent Rust project owned
 //! by dennisonbertram.
 
 use std::path::{Path, PathBuf};
-
-pub(crate) const ONLINE_DOCS: &str =
-    "https://github.com/earendil-works/pi/tree/v1.0.0/packages/coding-agent/docs";
-const ONLINE_PROVIDERS: &str =
-    "https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/docs/providers.md";
-const ONLINE_MODELS: &str =
-    "https://github.com/earendil-works/pi/blob/v1.0.0/packages/coding-agent/docs/models.md";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PackageDocs {
@@ -37,15 +29,15 @@ fn absolute(path: PathBuf) -> PathBuf {
 /// executable path. The override wins and is trusted as-is (Pi does the
 /// same). Otherwise look for the distributed docs beside the binary, or
 /// one level up for installations that put executables in `bin/`.
-pub(crate) fn package_dir_from(env_dir: Option<PathBuf>, exe_path: &Path) -> Option<PathBuf> {
+pub(crate) fn package_dir_from(env_dir: Option<PathBuf>, exe_path: &Path) -> PathBuf {
     if let Some(dir) = env_dir.filter(|d| !d.as_os_str().is_empty()) {
         let dir = dir
             .to_str()
             .and_then(crate::path_input::expand_home)
             .unwrap_or(dir);
-        return Some(absolute(dir));
+        return absolute(dir);
     }
-    let exe_dir = exe_path.parent()?;
+    let exe_dir = exe_path.parent().unwrap_or(Path::new("."));
     let bin_parent = exe_dir
         .parent()
         .filter(|_| exe_dir.file_name().is_some_and(|name| name == "bin"));
@@ -56,10 +48,11 @@ pub(crate) fn package_dir_from(env_dir: Option<PathBuf>, exe_path: &Path) -> Opt
                 && candidate.join("docs").is_dir()
                 && candidate.join("examples").is_dir()
         })
-        .map(Path::to_path_buf)
+        .unwrap_or(exe_dir)
+        .to_owned()
 }
 
-pub(crate) fn package_dir() -> Option<PathBuf> {
+pub(crate) fn package_dir() -> PathBuf {
     let env_dir = std::env::var_os("PI_PACKAGE_DIR").map(PathBuf::from);
     let exe = std::env::current_exe().unwrap_or_default();
     package_dir_from(env_dir, &exe)
@@ -73,20 +66,12 @@ pub(crate) fn lookup_from(package_dir: &Path) -> PackageDocs {
     }
 }
 
-pub(crate) fn lookup() -> Option<PackageDocs> {
-    package_dir().map(|dir| lookup_from(&dir))
+fn lookup() -> PackageDocs {
+    lookup_from(&package_dir())
 }
 
-/// The `docs` system-prompt section body. With packaged docs this is Pi
-/// 1.0's text verbatim (local absolute paths); without them it falls back
-/// to the pinned online documentation.
 pub(crate) fn docs_section_body() -> String {
-    match lookup() {
-        Some(found) => docs_section_body_for(&found),
-        None => format!(
-            "Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):\n{ONLINE_DOCS}"
-        ),
-    }
+    docs_section_body_for(&lookup())
 }
 
 pub(crate) fn docs_section_body_for(found: &PackageDocs) -> String {
@@ -105,19 +90,14 @@ pub(crate) fn docs_section_body_for(found: &PackageDocs) -> String {
     )
 }
 
-/// Provider login guidance (`auth-guidance.ts`): local doc paths when
-/// packaged, the pinned online docs otherwise.
+/// Provider login guidance from the same package as the system prompt.
 pub(crate) fn login_help() -> String {
-    match lookup() {
-        Some(found) => format!(
-            "Use /login to log into a provider via OAuth or API key. See:\n  {}\n  {}",
-            found.docs.join("providers.md").display(),
-            found.docs.join("models.md").display()
-        ),
-        None => format!(
-            "Use /login to log into a provider via OAuth or API key. See:\n  {ONLINE_PROVIDERS}\n  {ONLINE_MODELS}"
-        ),
-    }
+    let found = lookup();
+    format!(
+        "Use /login to log into a provider via OAuth or API key. See:\n  {}\n  {}",
+        found.docs.join("providers.md").display(),
+        found.docs.join("models.md").display()
+    )
 }
 
 #[cfg(test)]
@@ -138,13 +118,13 @@ mod tests {
     #[test]
     fn env_override_wins_and_is_made_absolute() {
         let exe = Path::new("/anywhere/bin/pi-port");
-        let dir = package_dir_from(Some(PathBuf::from("relative/pkg")), exe).unwrap();
+        let dir = package_dir_from(Some(PathBuf::from("relative/pkg")), exe);
         assert!(dir.is_absolute());
         assert!(dir.ends_with("relative/pkg"));
         // An empty override is ignored, like an unset one.
         assert_eq!(
             package_dir_from(Some(PathBuf::new()), Path::new("/nope/pi-port")),
-            None
+            PathBuf::from("/nope")
         );
     }
 
@@ -155,15 +135,12 @@ mod tests {
         fs::create_dir_all(root.join("examples")).unwrap();
         fs::write(root.join("README.md"), "readme").unwrap();
         // Binary shipped next to the docs (official Pi layout).
-        assert_eq!(
-            package_dir_from(None, &root.join("pi-port")),
-            Some(root.clone())
-        );
+        assert_eq!(package_dir_from(None, &root.join("pi-port")), root.clone());
         // Binary under bin/ of the package root (cargo-dist style layout).
         fs::create_dir_all(root.join("bin")).unwrap();
         assert_eq!(
             package_dir_from(None, &root.join("bin/pi-port")),
-            Some(root.clone())
+            root.clone()
         );
         let found = lookup_from(&root);
         assert_eq!(found.docs, root.join("docs"));
@@ -173,11 +150,11 @@ mod tests {
     }
 
     #[test]
-    fn no_local_docs_means_no_package_dir_and_online_fallback() {
+    fn a_standalone_binary_uses_its_own_directory() {
         let root = staging("empty");
         // A docs directory alone may belong to an unrelated installation.
         fs::create_dir(root.join("docs")).unwrap();
-        assert_eq!(package_dir_from(None, &root.join("pi-port")), None);
+        assert_eq!(package_dir_from(None, &root.join("pi-port")), root);
         let body = docs_section_body_for(&lookup_from(&root));
         assert!(body.contains(&format!(
             "- Additional docs: {}",

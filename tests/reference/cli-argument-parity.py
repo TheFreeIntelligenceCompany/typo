@@ -21,9 +21,9 @@ Upstream case mapping (packages/coding-agent/test):
   commands themselves are a TypeScript-only development entrypoint.
 
 Normalization: product name (pi-port -> pi), version numbers, session
-ids/timestamps/cwds, temp paths, and the documentation link lines (the
-standalone Rust binary intentionally links the pinned online docs while
-the installed reference links files beside the executable; see HANDOFF).
+ids/timestamps/cwds, temp paths, and package documentation paths. The two
+executables have different installation directories. The package-docs
+fixture checks paths explicitly in shared and isolated installations.
 Help bodies are compared by exit code, stream routing and the Usage
 marker only, because the Rust help text is intentionally reworded.
 """

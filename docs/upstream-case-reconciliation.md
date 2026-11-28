@@ -4491,7 +4491,42 @@ Cases in `packages/ai/test/tool-call-id-normalization.test.ts`:
 
 
 | `tool-call-without-result.test.ts` | 26 | RUST | 0/0/0/0/26 |
-| `total-tokens.test.ts` | 31 | PARTIAL | 0/0/0/0/31 |
+| `total-tokens.test.ts` | 31 | DIFF | 31/0/0/0/0 |
+
+Cases in `packages/ai/test/total-tokens.test.ts`:
+
+- L106 `claude-sonnet-4-5 - should return totalTokens equal to sum of components` → **REVIEWED** src/anthropic.rs::pi_usage
+- L156 `gpt-4o-mini - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L180 `claude-haiku-4.5 - should return totalTokens equal to sum of components` → **REVIEWED** src/responses.rs::event
+- L199 `gpt-4o-mini - should return totalTokens equal to sum of components` → **REVIEWED** src/responses.rs::event
+- L224 `gemini-2.5-flash - should return totalTokens equal to sum of components` → **REVIEWED** src/google.rs::event
+- L247 `grok-4.3 - should return totalTokens equal to sum of components` → **REVIEWED** src/responses.rs::event
+- L266 `openai/gpt-oss-120b - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L289 `gpt-oss-120b - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L312 `@cf/moonshotai/kimi-k2.6 - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L337 `workers-ai/@cf/moonshotai/kimi-k2.6 - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L362 `Kimi-K2.5 - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L381 `Kimi-K2.6 - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L403 `GLM 5.2 - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L425 `glm-5.2 - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L444 `devstral-medium-latest - should return totalTokens equal to sum of components` → **REVIEWED** src/mistral.rs::event
+- L467 `MiniMax-M2.7 - should return totalTokens equal to sum of components` → **REVIEWED** src/anthropic.rs::pi_usage
+- L490 `mimo-v2.5-pro - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L513 `mimo-v2.5-pro - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L538 `mimo-v2.5-pro - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L563 `mimo-v2.5-pro - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L588 `qwen3.7-max - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L613 `qwen3.8-max - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L638 `qwen3.7-max - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L663 `kimi-for-coding - should return totalTokens equal to sum of components` → **REVIEWED** src/anthropic.rs::pi_usage
+- L686 `google/gemini-2.5-flash - should return totalTokens equal to sum of components` → **REVIEWED** src/anthropic.rs::pi_usage
+- L709 `anthropic/claude-sonnet-4 - should return totalTokens equal to sum of components` → **REVIEWED** src/anthropic.rs::pi_usage
+- L726 `deepseek/deepseek-chat - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L743 `mistralai/mistral-small-3.2-24b-instruct - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L760 `google/gemini-2.5-flash - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L777 `deepseek/deepseek-chat - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
+- L842 `claude-sonnet-4-5 - should return totalTokens equal to sum of components` → **REVIEWED** src/bedrock/stream.rs::event
+
 | `transcript-tool-changes.test.ts` | 11 | RUST | 0/0/0/0/11 |
 
 Cases in `packages/ai/test/transcript-tool-changes.test.ts`:
@@ -5153,10 +5188,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 983
+- REVIEWED: 1014
 - RUST: 1
 - DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3752
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4061 entries)
+- UNVERIFIED: 3721
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4030 entries)
 

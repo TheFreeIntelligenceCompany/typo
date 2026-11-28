@@ -3209,37 +3209,6 @@ packages/ai/test/tool-call-without-result.test.ts:284 :: should filter out tool 
 packages/ai/test/tool-call-without-result.test.ts:292 :: should filter out tool calls without corresponding tool results
 packages/ai/test/tool-call-without-result.test.ts:300 :: should filter out tool calls without corresponding tool results
 packages/ai/test/tool-call-without-result.test.ts:308 :: should filter out tool calls without corresponding tool results
-packages/ai/test/total-tokens.test.ts:106 :: claude-sonnet-4-5 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:156 :: gpt-4o-mini - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:180 :: claude-haiku-4.5 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:199 :: gpt-4o-mini - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:224 :: gemini-2.5-flash - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:247 :: grok-4.3 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:266 :: openai/gpt-oss-120b - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:289 :: gpt-oss-120b - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:312 :: @cf/moonshotai/kimi-k2.6 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:337 :: workers-ai/@cf/moonshotai/kimi-k2.6 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:362 :: Kimi-K2.5 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:381 :: Kimi-K2.6 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:403 :: GLM 5.2 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:425 :: glm-5.2 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:444 :: devstral-medium-latest - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:467 :: MiniMax-M2.7 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:490 :: mimo-v2.5-pro - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:513 :: mimo-v2.5-pro - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:538 :: mimo-v2.5-pro - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:563 :: mimo-v2.5-pro - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:588 :: qwen3.7-max - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:613 :: qwen3.8-max - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:638 :: qwen3.7-max - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:663 :: kimi-for-coding - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:686 :: google/gemini-2.5-flash - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:709 :: anthropic/claude-sonnet-4 - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:726 :: deepseek/deepseek-chat - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:743 :: mistralai/mistral-small-3.2-24b-instruct - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:760 :: google/gemini-2.5-flash - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:777 :: deepseek/deepseek-chat - should return totalTokens equal to sum of components
-packages/ai/test/total-tokens.test.ts:842 :: claude-sonnet-4-5 - should return totalTokens equal to sum of components
 packages/ai/test/transcript-tool-changes.test.ts:82 :: sends Anthropic updates and tool changes in native system messages
 packages/ai/test/transcript-tool-changes.test.ts:119 :: sends the current Anthropic tool list when native tool changes cannot express the history
 packages/ai/test/transcript-tool-changes.test.ts:154 :: folds Anthropic updates into the system prompt without native support

@@ -1,0 +1,2795 @@
+{
+  "suite": "packages/ai/test/total-tokens.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "summary": {
+    "literal_cases": 31,
+    "generated_cases": 4,
+    "registered_cases": 35,
+    "scope": "SDK complete() over local provider fixtures with synthetic credentials. Real-provider caching/accounting requires a separate live run.",
+    "statuses": {
+      "verified": 35
+    },
+    "native_vitest_cases": 35
+  },
+  "cases": [
+    {
+      "line": 106,
+      "title": "claude-sonnet-4-5 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite; second/first request has cacheRead or cacheWrite activity",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture; cache activity is supplied by the loopback fixture, so a live endpoint's real caching is not asserted",
+      "observed": {
+        "pi": [
+          {
+            "line": 106,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 106,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 106,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 106,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 156,
+      "title": "gpt-4o-mini - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 156,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 156,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 156,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 156,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 180,
+      "title": "claude-haiku-4.5 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/responses.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 180,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 180,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 180,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 180,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 199,
+      "title": "gpt-4o-mini - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/responses.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 199,
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 199,
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 199,
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 199,
+            "provider": "azure-openai-responses",
+            "model": "gpt-4o-mini",
+            "api": "azure-openai-responses",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 224,
+      "title": "gemini-2.5-flash - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/google.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 224,
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 10,
+              "output": 7,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 2,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 224,
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 13,
+              "output": 11,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 3,
+              "totalTokens": 31
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 224,
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 10,
+              "output": 7,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 2,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 224,
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "api": "google-generative-ai",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 13,
+              "output": 11,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 3,
+              "totalTokens": 31
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 247,
+      "title": "grok-4.3 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/responses.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 247,
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 247,
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 247,
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 247,
+            "provider": "xai",
+            "model": "grok-4.3",
+            "api": "openai-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 266,
+      "title": "openai/gpt-oss-120b - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 266,
+            "provider": "groq",
+            "model": "openai/gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 266,
+            "provider": "groq",
+            "model": "openai/gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 266,
+            "provider": "groq",
+            "model": "openai/gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 266,
+            "provider": "groq",
+            "model": "openai/gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 289,
+      "title": "gpt-oss-120b - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 289,
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 289,
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 289,
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 289,
+            "provider": "cerebras",
+            "model": "gpt-oss-120b",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 312,
+      "title": "@cf/moonshotai/kimi-k2.6 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 312,
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 312,
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 312,
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 312,
+            "provider": "cloudflare-workers-ai",
+            "model": "@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 337,
+      "title": "workers-ai/@cf/moonshotai/kimi-k2.6 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 337,
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 337,
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 337,
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 337,
+            "provider": "cloudflare-ai-gateway",
+            "model": "workers-ai/@cf/moonshotai/kimi-k2.6",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 362,
+      "title": "Kimi-K2.5 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 362,
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 362,
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 362,
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 362,
+            "provider": "huggingface",
+            "model": "moonshotai/Kimi-K2.5",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 381,
+      "title": "Kimi-K2.6 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 381,
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 381,
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 381,
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 381,
+            "provider": "together",
+            "model": "moonshotai/Kimi-K3",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 403,
+      "title": "GLM 5.2 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 403,
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 403,
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 403,
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 403,
+            "provider": "baseten",
+            "model": "zai-org/GLM-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 425,
+      "title": "glm-5.2 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 425,
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 425,
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 425,
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 425,
+            "provider": "zai",
+            "model": "glm-5.2",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 444,
+      "title": "devstral-medium-latest - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/mistral.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 444,
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": null,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 444,
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 19,
+              "output": 8,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": null,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 444,
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": null,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 444,
+            "provider": "mistral",
+            "model": "devstral-medium-latest",
+            "api": "mistral-conversations",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 19,
+              "output": 8,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": null,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 467,
+      "title": "MiniMax-M2.7 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 467,
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 467,
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 467,
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 467,
+            "provider": "minimax",
+            "model": "MiniMax-M2.7",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 490,
+      "title": "mimo-v2.5-pro - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 490,
+            "provider": "xiaomi",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 490,
+            "provider": "xiaomi",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 490,
+            "provider": "xiaomi",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 490,
+            "provider": "xiaomi",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 513,
+      "title": "mimo-v2.5-pro - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 513,
+            "provider": "xiaomi-token-plan-cn",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 513,
+            "provider": "xiaomi-token-plan-cn",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 513,
+            "provider": "xiaomi-token-plan-cn",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 513,
+            "provider": "xiaomi-token-plan-cn",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 538,
+      "title": "mimo-v2.5-pro - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 538,
+            "provider": "xiaomi-token-plan-ams",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 538,
+            "provider": "xiaomi-token-plan-ams",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 538,
+            "provider": "xiaomi-token-plan-ams",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 538,
+            "provider": "xiaomi-token-plan-ams",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 563,
+      "title": "mimo-v2.5-pro - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 563,
+            "provider": "xiaomi-token-plan-sgp",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 563,
+            "provider": "xiaomi-token-plan-sgp",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 563,
+            "provider": "xiaomi-token-plan-sgp",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 563,
+            "provider": "xiaomi-token-plan-sgp",
+            "model": "mimo-v2.5-pro",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 588,
+      "title": "qwen3.7-max - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 588,
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 588,
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 588,
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 588,
+            "provider": "qwen-token-plan",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 613,
+      "title": "qwen3.8-max - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 613,
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 613,
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 613,
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 613,
+            "provider": "qwen-token-plan-individual",
+            "model": "qwen3.8-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 638,
+      "title": "qwen3.7-max - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 638,
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 638,
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 638,
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 638,
+            "provider": "qwen-token-plan-cn",
+            "model": "qwen3.7-max",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 663,
+      "title": "kimi-for-coding - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 663,
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 663,
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 663,
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 663,
+            "provider": "kimi-coding",
+            "model": "kimi-for-coding",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 686,
+      "title": "google/gemini-2.5-flash - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 686,
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 686,
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 686,
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 686,
+            "provider": "vercel-ai-gateway",
+            "model": "google/gemini-2.5-flash",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 709,
+      "title": "anthropic/claude-sonnet-4 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 709,
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-4",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 709,
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-4",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 709,
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-4",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 709,
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-4",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 726,
+      "title": "deepseek/deepseek-chat - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 726,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 726,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 726,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 726,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 743,
+      "title": "mistralai/mistral-small-3.2-24b-instruct - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 743,
+            "provider": "openrouter",
+            "model": "mistralai/mistral-small-3.2-24b-instruct",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 743,
+            "provider": "openrouter",
+            "model": "mistralai/mistral-small-3.2-24b-instruct",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 743,
+            "provider": "openrouter",
+            "model": "mistralai/mistral-small-3.2-24b-instruct",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 743,
+            "provider": "openrouter",
+            "model": "mistralai/mistral-small-3.2-24b-instruct",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 760,
+      "title": "google/gemini-2.5-flash - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 760,
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 760,
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 760,
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 760,
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 777,
+      "title": "deepseek/deepseek-chat - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/session_message.rs::normalized_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 777,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 777,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 777,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 777,
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-chat",
+            "api": "openai-completions",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 842,
+      "title": "claude-sonnet-4-5 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/bedrock/stream.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 842,
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 842,
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 842,
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 842,
+            "provider": "amazon-bedrock",
+            "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "api": "bedrock-converse-stream",
+            "stopReason": "stop",
+            "explicitKey": false,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 129,
+      "title": "claude-sonnet-4 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite; second/first request has cacheRead or cacheWrite activity",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture; cache activity is supplied by the loopback fixture, so a live endpoint's real caching is not asserted",
+      "observed": {
+        "pi": [
+          {
+            "line": 129,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 129,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 129,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 129,
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 800,
+      "title": "claude-haiku-4.5 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 800,
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 800,
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 800,
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 800,
+            "provider": "github-copilot",
+            "model": "claude-haiku-4.5",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 817,
+      "title": "claude-sonnet-4 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/anthropic.rs::pi_usage",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 817,
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 817,
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 817,
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 10,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 2,
+              "reasoning": null,
+              "totalTokens": 20
+            }
+          },
+          {
+            "line": 817,
+            "provider": "github-copilot",
+            "model": "claude-sonnet-4.6",
+            "api": "anthropic-messages",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 14,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 4,
+              "reasoning": null,
+              "totalTokens": 33
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": 865,
+      "title": "gpt-5.5 - should return totalTokens equal to sum of components",
+      "status": "verified",
+      "evidence": "src/responses.rs::event",
+      "runner": "tests/reference/total-tokens-suite-loopback.py::main",
+      "check": "usage.totalTokens == usage.input + usage.output + usage.cacheRead + usage.cacheWrite",
+      "reason": "Pi 1.0.0 and Rust both pass the original assertions on the same loopback usage fixture",
+      "observed": {
+        "pi": [
+          {
+            "line": 865,
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 865,
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ],
+        "rust": [
+          {
+            "line": 865,
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 7,
+              "output": 5,
+              "cacheRead": 3,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 15
+            }
+          },
+          {
+            "line": 865,
+            "provider": "openai-codex",
+            "model": "gpt-5.5",
+            "api": "openai-codex-responses",
+            "stopReason": "stop",
+            "explicitKey": true,
+            "usage": {
+              "input": 12,
+              "output": 8,
+              "cacheRead": 7,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 27
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/total-tokens-suite-loopback.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "{suite}"
+  ]
+}

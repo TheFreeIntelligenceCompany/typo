@@ -5,7 +5,7 @@ Both binaries open the same on-disk session, talk to the same loopback
 provider and are driven through /tree (tmux) or RPC. Each upstream assertion is
 checked against the captured request and the saved session.
 
-    branch-summaries.py PI RUST {summarization,extensions,related,compaction} [--json OUT]
+    branch-summaries.py PI RUST {summarization,extensions,related,compaction,rpc} [--json OUT]
 
 Needs tmux. Exits non-zero when any Rust or Pi assertion fails; `related`
 holds observations outside the five upstream cases.
@@ -13,6 +13,7 @@ holds observations outside the five upstream cases.
 import argparse
 import json
 import os
+import queue
 from pathlib import Path
 import shlex
 import subprocess
@@ -36,6 +37,7 @@ class Provider:
 
     def __init__(self):
         self.requests, self.reply = [], "text"
+        self.summary_gate = None
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,12 +62,20 @@ class Provider:
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                if gate := owner.summary_gate:
+                    started, release = gate
+                    started.set()
+                    if not release.wait(60):
+                        return
                 events = anthropic if route.endswith("/messages") else completions
                 for name, data in events(owner.reply, body):
                     prefix = f"event: {name}\n" if name else ""
                     text = data if isinstance(data, str) else json.dumps(data)
-                    self.wfile.write(f"{prefix}data: {text}\n\n".encode())
-                    self.wfile.flush()
+                    try:
+                        self.wfile.write(f"{prefix}data: {text}\n\n".encode())
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
@@ -174,8 +184,6 @@ class Box:
 
     def tree_navigate(self, expect, then=None):
         """/tree, select the root user message, choose Summarize, wait for `expect`."""
-        socket = f"branch-{os.getpid()}-{time.monotonic_ns()}"
-        tmux = ["tmux", "-L", socket, "-f", "/dev/null"]
         command = "env -i " + " ".join(shlex.quote(f"{k}={v}") for k, v in self.env.items())
         command += " " + shlex.join(self.command) + "; sleep 60"
 
@@ -196,31 +204,34 @@ class Box:
         def keys(*args):
             subprocess.run([*tmux, "send-keys", "-t", "p", *args], check=True)
 
-        subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "200", "-y", "45",
-                        "-c", str(self.project), command], check=True)
-        try:
-            wait("abandoned reply")
-            time.sleep(0.5)
-            keys("-l", "/tree")
-            time.sleep(0.3)
-            keys("Enter")
-            wait("Session Tree")
-            time.sleep(0.3)
-            keys("-l", "first branch")
-            time.sleep(0.5)
-            keys("Enter")
-            wait("Summarize with custom prompt")
-            self.before = self.session.read_bytes()
-            keys("Down")
-            time.sleep(0.2)
-            keys("Enter")
-            text = wait(expect)
-            if then:
-                wait(then)
-            time.sleep(1.0)  # let any follow-up write or request happen
-            return text
-        finally:
-            subprocess.run([*tmux, "kill-server"], capture_output=True)
+        # Keep the Unix socket path short on macOS and remove it after tmux exits.
+        with tempfile.TemporaryDirectory(prefix="pi-branch-", dir="/tmp") as directory:
+            tmux = ["tmux", "-S", str(Path(directory) / "socket"), "-f", "/dev/null"]
+            subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "200", "-y", "45",
+                            "-c", str(self.project), command], check=True)
+            try:
+                wait("abandoned reply")
+                time.sleep(0.5)
+                keys("-l", "/tree")
+                time.sleep(0.3)
+                keys("Enter")
+                wait("Session Tree")
+                time.sleep(0.3)
+                keys("-l", "first branch")
+                time.sleep(0.5)
+                keys("Enter")
+                wait("Summarize with custom prompt")
+                self.before = self.session.read_bytes()
+                keys("Down")
+                time.sleep(0.2)
+                keys("Enter")
+                text = wait(expect)
+                if then:
+                    wait(then)
+                time.sleep(1.0)  # let any follow-up write or request happen
+                return text
+            finally:
+                subprocess.run([*tmux, "kill-server"], capture_output=True)
 
     def rpc(self, commands):
         """Send commands one at a time and return {id: response}."""
@@ -531,6 +542,82 @@ def tree_retry_countdown(root, binary, provider, api):
     return {"shown": line.strip(" \u2500")[:80]}
 
 
+def rpc_during_summary(root, binary, provider, api, abort):
+    source = extension_source().replace('pi.on("session_before_tree", () => (', 'void (() => (')
+    box = Box(root, binary, provider, api=api, extension=source)
+    started, release = threading.Event(), threading.Event()
+    provider.reply = "text"
+    provider.summary_gate = (started, release)
+    frames = queue.Queue()
+    observed = []
+    proc = subprocess.Popen([*box.command, "--mode", "rpc"], cwd=box.project, env=box.env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    def read():
+        for line in proc.stdout:
+            frames.put(json.loads(line))
+        frames.put(None)
+    threading.Thread(target=read, daemon=True).start()
+    def send(id_, command, **fields):
+        proc.stdin.write(json.dumps({"id": id_, "type": command, **fields}) + "\n")
+        proc.stdin.flush()
+    def response(id_):
+        deadline = time.monotonic() + 35
+        while not any(frame.get("type") == "response" and frame.get("id") == id_ for frame in observed):
+            try:
+                frame = frames.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise AssertionError(f"timed out waiting for {id_}: {observed}") from None
+            if frame is None:
+                raise AssertionError(f"RPC closed before {id_}: {observed}")
+            observed.append(frame)
+        result = next(frame for frame in observed if frame.get("type") == "response" and frame.get("id") == id_)
+        check(result["success"], str(result))
+        return result.get("data", {})
+    try:
+        send("ready", "get_state")
+        response("ready")
+        before = box.session.read_bytes()
+        previous_leaf = box.entries()[-1]["id"]
+        send("jump", "prompt", message="/jump u1")
+        check(started.wait(40), "provider received no summary request")
+        send("during", "get_state")
+        state = response("during")
+        check(state["isCompacting"] and not state["isStreaming"], str(state))
+        if abort:
+            send("cancel", "abort")
+            response("cancel")
+        else:
+            release.set()
+        response("jump")
+        notes = [frame["message"] for frame in observed if frame.get("method") == "notify"]
+        jump = next((json.loads(note[5:]) for note in notes if note.startswith("JUMP ")), None)
+        check(jump is not None and jump["cancelled"] == abort, str(notes))
+        summaries = box.summaries()
+        if abort:
+            check(jump == {"cancelled": True}, str(jump))
+            check(box.session.read_bytes() == before, "abort changed the saved session")
+        else:
+            check(len(summaries) == 1 and summaries[0]["parentId"] is None
+                  and summaries[0]["fromId"] == previous_leaf, str(summaries))
+        send("after", "get_state")
+        check(not response("after")["isCompacting"], "summary still active")
+        send("messages", "get_messages")
+        roles = [message["role"] for message in response("messages")["messages"]]
+        check(roles == (["user", "assistant", "user", "assistant"] if abort else ["branchSummary"]), str(roles))
+        if abort:
+            release.set()
+            send("retry", "prompt", message="/jump u1")
+            response("retry")
+            check(len(box.summaries()) == 1, "navigation after abort did not save its summary")
+        return {"cancelled": jump["cancelled"], "saved": len(summaries), "roles": roles}
+    finally:
+        release.set()
+        provider.summary_gate = None
+        proc.kill()
+        proc.wait()
+
+
+
 RELATED = {
     "navigateTree uses the default summarizer": command_default_summarizer,
     "navigateTree without summarize saves no summary": command_without_summary,
@@ -549,7 +636,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pi", type=Path)
     parser.add_argument("rust", type=Path)
-    parser.add_argument("group", choices=["summarization", "extensions", "related", "compaction"])
+    parser.add_argument("group", choices=["summarization", "extensions", "related", "compaction", "rpc"])
     parser.add_argument("--json", type=Path, help="write observations here")
     args = parser.parse_args()
     binaries = {"pi": args.pi.resolve(strict=True), "rust": args.rust.resolve(strict=True)}
@@ -559,6 +646,10 @@ def main():
         for line, (title, run) in SUMMARIZATION.items():
             for api in ("openai-completions", "anthropic-messages"):
                 plan.append((line, title, api, run))
+    elif args.group == "rpc":
+        for abort in [False, True]:
+            plan.append((0, "abort" if abort else "inspect", "openai-completions",
+                         lambda *values, abort=abort: rpc_during_summary(*values, abort)))
     elif args.group == "extensions":
         for line, (title, surfaces) in EXTENSIONS.items():
             for surface, run in surfaces.items():

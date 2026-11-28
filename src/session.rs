@@ -1060,16 +1060,19 @@ impl Session {
     }
 
     pub fn navigate(&mut self, leaf: Option<&str>, summary: Option<Value>) -> Result<(), Error> {
-        if leaf.is_some_and(|id| !self.ids.contains(id)) {
-            return Err("Unknown session tree entry".into());
-        }
-        let previous = std::mem::replace(&mut self.leaf, leaf.into());
-        if let Some(entry) = summary
-            && let Err(e) = self.append_entry(entry)
-        {
-            self.leaf = previous;
-            return Err(e);
-        }
+        self.with_writer(|writer| {
+            if leaf.is_some_and(|id| !writer.ids.contains(id)) {
+                return Err("Unknown session tree entry".into());
+            }
+            let previous = std::mem::replace(&mut writer.leaf, leaf.into());
+            if let Some(entry) = summary
+                && let Err(error) = writer.append_entry(entry)
+            {
+                writer.leaf = previous;
+                return Err(error);
+            }
+            Ok(())
+        })?;
         self.history = self.projected_messages()?;
         Ok(())
     }

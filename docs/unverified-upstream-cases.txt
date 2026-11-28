@@ -2231,13 +2231,8 @@ packages/tui/test/mouse-components.test.ts:209 :: keeps a delegating overlay foc
 packages/tui/test/mouse-components.test.ts:228 :: keeps a settings list focused when a click in its submenu closes the submenu
 packages/tui/test/mouse-components.test.ts:267 :: positions and focuses the multiline editor through alternate-screen dispatch
 packages/tui/test/mouse-components.test.ts:286 :: selects and copies editor text on drag instead of moving the cursor
-packages/tui/test/native-clipboard-linux.test.ts:113 :: validates X11 incremental property metadata before accumulating bytes
 packages/tui/test/native-clipboard-linux.test.ts:118 :: bounds private clipboard work and preserves cleanup: ${mode}
 packages/tui/test/native-clipboard-linux.test.ts:129 :: keeps JS responsive during stalled X11 connection setup: ${method}
-packages/tui/test/native-clipboard-linux.test.ts:159 :: decodes X11 STRING as Latin-1
-packages/tui/test/native-clipboard-linux.test.ts:172 :: reads UTF8_STRING when X11 TARGETS is refused
-packages/tui/test/native-clipboard-linux.test.ts:180 :: returns null for empty X11 clipboards and text-only selections
-packages/tui/test/native-clipboard-linux.test.ts:193 :: preserves X11 Unicode and incremental text/image transfers
 packages/tui/test/native-clipboard-linux.test.ts:214 :: reports X11 transfer ${mode} as an exception, not an unavailable display
 packages/tui/test/native-clipboard-linux.test.ts:230 :: frees partially received X11 ${content} after invalid metadata
 packages/tui/test/native-clipboard-linux.test.ts:237 :: times out stalled X11 ${content} after a partial transfer without blocking JS

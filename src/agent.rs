@@ -749,6 +749,101 @@ fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
 const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str =
     "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
 
+/// Where a navigation will land and what the extension receives once it does.
+#[cfg(any(unix, windows))]
+#[derive(Clone)]
+struct NavigationPlan {
+    target_id: String,
+    leaf: Option<String>,
+    draft: String,
+    label: Option<String>,
+    from_hook: bool,
+}
+
+/// A navigation already committed to the session journal while the agent was
+/// still busy with a prompt that navigation accepted.
+#[cfg(any(unix, windows))]
+pub(crate) struct NavigationCommit {
+    result: Value,
+    summary_entry: Option<Value>,
+    from_hook: bool,
+    new_leaf: Value,
+}
+
+/// A branch summary running on its own thread while the navigation worker
+/// keeps the agent available for accepted prompts.
+#[cfg(any(unix, windows))]
+pub(crate) struct BranchSummaryTask {
+    receiver: std::sync::mpsc::Receiver<Result<(Value, Option<NavigationCommit>), String>>,
+}
+#[cfg(any(unix, windows))]
+impl BranchSummaryTask {
+    fn poll(&self) -> Option<Result<(Value, Option<NavigationCommit>), String>> {
+        match self.receiver.try_recv() {
+            Ok(value) => Some(value),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Branch summarization stopped unexpectedly".into()))
+            }
+        }
+    }
+    fn wait(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Option<Result<(Value, Option<NavigationCommit>), String>> {
+        match self.receiver.recv_timeout(timeout) {
+            Ok(value) => Some(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Some(Err("Branch summarization stopped unexpectedly".into()))
+            }
+        }
+    }
+}
+
+/// Apply a finished branch summary to the session while another thread runs a
+/// prompt the navigation accepted. The journal owns the append position, so the
+/// prompt's later messages attach to whatever this leaves as the leaf.
+#[cfg(any(unix, windows))]
+fn commit_navigation(
+    journal: &session::RunJournal,
+    plan: &NavigationPlan,
+    value: &Value,
+) -> Result<NavigationCommit, Error> {
+    let mut writer = journal.writer.lock().unwrap();
+    let from = writer.leaf_id().clone();
+    let summary = crate::compaction::branch_summary_entry(value, &from, plan.from_hook);
+    let summarized = summary.is_some();
+    writer.navigate(plan.leaf.as_deref(), summary)?;
+    let summary_entry = summarized.then(|| writer.transcript.last().cloned()).flatten();
+    if let Some(label) = plan.label.as_deref().filter(|label| !label.is_empty()) {
+        let target = if summarized {
+            writer.leaf_id().clone()
+        } else {
+            plan.target_id.clone().into()
+        };
+        writer.append_entry(object! {"type":"label",targetId:target,label:label})?;
+    }
+    let new_leaf = writer.leaf_id().clone();
+    drop(writer);
+    let mut result = object! {"cancelled":false};
+    if !plan.draft.trim().is_empty() {
+        result["editorText"] = plan.draft.clone().into();
+    }
+    Ok(NavigationCommit {
+        result,
+        summary_entry,
+        from_hook: plan.from_hook,
+        new_leaf,
+    })
+}
+
+#[cfg(any(unix, windows))]
+fn take_preflight_input(sink: &Events) -> Option<crate::rpc::PreflightInput> {
+    let turns = sink.preflight_turns.as_ref()?;
+    turns.lock().unwrap().as_mut()?.pop_front()
+}
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1541,22 +1636,71 @@ impl Agent {
             (target["id"].as_str(), String::new())
         };
         let from_hook = hook_summary.is_some();
+        let plan = sink.concurrent_navigation.then(|| NavigationPlan {
+            target_id: target_id.to_owned(),
+            leaf: leaf.map(str::to_owned),
+            draft: draft.clone(),
+            label: preparation["label"]
+                .as_str()
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned),
+            from_hook,
+        });
+        // RPC navigation accepts ordinary prompts while the summary request is
+        // held. Those turns run on this agent and extend the branch the summary
+        // is attached to, so the task is started before the wait loop begins.
+        let concurrent = sink.concurrent_navigation;
+        let mut committed = None;
         let value = match hook_summary {
             Some(value) => value,
             None if summarize && !abandoned.is_empty() => {
-                let generated = self.extension_branch_summary(&abandoned, &preparation, sink);
-                if sink.cancel.aborted() {
+                let generated: Result<Value, Error> = if concurrent {
+                    match self.run_concurrent_branch_summary(
+                        &abandoned,
+                        &preparation,
+                        sink,
+                        plan.as_ref(),
+                    ) {
+                        Ok((value, commit)) => {
+                            committed = commit;
+                            Ok(value)
+                        }
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    self.extension_branch_summary(&abandoned, &preparation, sink)
+                };
+                if sink.cancel.aborted() && committed.is_none() {
                     return Ok(object! {"cancelled":true,"aborted":true});
                 }
                 generated?
             }
             None => Value::Null,
         };
-        let summary = crate::compaction::branch_summary_entry(&value, &old_leaf, from_hook);
+        let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
+        if let Some(commit) = &committed {
+            // The summary thread already applied the navigation as soon as the
+            // summary value existed. Only the prompt turn it accepted kept this
+            // worker busy, so finish the agent-side bookkeeping now.
+            let session = self.session.as_mut().ok_or("Missing session")?;
+            session.sync_run_journal();
+            if let Some(entry) = &commit.summary_entry {
+                event["summaryEntry"] = entry.clone();
+                event["fromExtension"] = commit.from_hook.into();
+            }
+            event["newLeafId"] = commit.new_leaf.clone();
+            self.restore_tree_loadout()?;
+            self.rebuild_session_history()?;
+            self.session_event(event, sink)?;
+            return Ok(commit.result.clone());
+        }
+        // Pi attaches the summary to the session's leaf when it is written, so
+        // prompts that finished during the summary are the abandoned branch's tip.
         let session = self.session.as_mut().ok_or("Missing session")?;
+        let from = session.leaf_id().clone();
+        let summary = crate::compaction::branch_summary_entry(&value, &from, from_hook);
         let summarized = summary.is_some();
         session.navigate(leaf, summary)?;
-        let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
         if summarized {
             event["summaryEntry"] = session.transcript.last().unwrap().clone();
             event["fromExtension"] = from_hook.into();
@@ -1579,6 +1723,134 @@ impl Agent {
             result["editorText"] = draft.into();
         }
         Ok(result)
+    }
+    /// Wait for a branch summary while running any prompts the RPC server
+    /// accepted during navigation.
+    #[cfg(any(unix, windows))]
+    fn run_concurrent_branch_summary(
+        &mut self,
+        abandoned: &[Value],
+        preparation: &Value,
+        sink: &Events,
+        plan: Option<&NavigationPlan>,
+    ) -> Result<(Value, Option<NavigationCommit>), Error> {
+        let task = self.start_extension_branch_summary(abandoned, preparation, sink, plan)?;
+        loop {
+            if let Some(result) = task.poll() {
+                return result.map_err(Into::into);
+            }
+            if let Some(input) = take_preflight_input(sink) {
+                self.run_navigation_prompt(input, sink)?;
+                continue;
+            }
+            if let Some(result) = task.wait(std::time::Duration::from_millis(5)) {
+                return result.map_err(Into::into);
+            }
+        }
+    }
+    #[cfg(any(unix, windows))]
+    fn start_extension_branch_summary(
+        &self,
+        abandoned: &[Value],
+        preparation: &Value,
+        sink: &Events,
+        plan: Option<&NavigationPlan>,
+    ) -> Result<BranchSummaryTask, Error> {
+        let resources = crate::resources::Resources::load(
+            &self.settings.shell.cwd,
+            Some(self.prompt_resources.trusted),
+        )?;
+        let reserve = resources.setting("branchSummary")["reserveTokens"]
+            .as_u64()
+            .unwrap_or(16384);
+        let entries = abandoned.to_vec();
+        let instructions = preparation["customInstructions"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let replace = preparation["replaceInstructions"] == true;
+        let cancel = sink.cancel.clone();
+        let connection = self.selected()?.clone();
+        let router = self.branch_summary_router(sink, cancel.clone())?;
+        let policy = self.settings.retry.clone();
+        let channel = sink.channel.clone();
+        let notify_channel = channel.clone();
+        let commit = plan.and_then(|plan| {
+            self.session
+                .as_ref()
+                .and_then(|session| session.run_journal())
+                .map(|journal| (journal, plan.clone()))
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut events = Events::new(true);
+            events.channel = channel;
+            events.cancel = cancel.clone();
+            let mut notify = |event| {
+                let _ = events.emit(event);
+            };
+            let entries: Vec<&Value> = entries.iter().collect();
+            let result = crate::compaction::branch_summary(
+                &entries,
+                &connection,
+                &instructions,
+                replace,
+                reserve,
+                &cancel,
+                router,
+                crate::compaction::SummaryRetry {
+                    policy: &policy,
+                    source: object! {source:"branchSummary"},
+                    notify: &mut notify,
+                },
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|value| match &commit {
+                Some((journal, plan)) => commit_navigation(journal, plan, &value)
+                    .map(|commit| (value, Some(commit)))
+                    .map_err(|error| error.to_string()),
+                None => Ok((value, None)),
+            });
+            // Apply the navigation as soon as the summary exists instead of
+            // waiting for the prompt turn this worker may still be running.
+            if let Ok((_, Some(commit))) = &result
+                && let Some(channel) = &notify_channel
+            {
+                let _ = channel.send(crate::rpc::Input::NavigationCommitted(
+                    commit.result.clone(),
+                ));
+            }
+            let _ = sender.send(result);
+        });
+        Ok(BranchSummaryTask { receiver })
+    }
+    /// Run one RPC prompt that arrived while navigation held the summary open.
+    /// The server acknowledges it when inference starts; this reports the turn's
+    /// settlement without releasing the navigation's agent.
+    #[cfg(any(unix, windows))]
+    fn run_navigation_prompt(
+        &mut self,
+        input: crate::rpc::PreflightInput,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        let mut prompt_sink = Events::new(true);
+        prompt_sink.channel = sink.channel.clone();
+        prompt_sink.cancel = sink.cancel.clone();
+        prompt_sink.queue = sink.queue.clone();
+        prompt_sink.preflight_turns = sink.preflight_turns.clone();
+        let result = self
+            .run_started_input(input.input, &mut prompt_sink)
+            .and_then(|_| self.run_triggered_messages(&mut prompt_sink));
+        let error = result
+            .err()
+            .filter(|error| !error.is::<AssistantFailure>())
+            .map(|error| error.to_string());
+        if let Some(channel) = &sink.channel {
+            channel
+                .send(crate::rpc::Input::NavigationPromptFinished(error))
+                .map_err(|_| "RPC output closed")?;
+        }
+        Ok(())
     }
     /// The default summarizer for `ctx.navigateTree` with `summarize: true`.
     #[cfg(any(unix, windows))]
@@ -3948,6 +4220,32 @@ impl Agent {
             sink.emit(object! {"type":"entry_appended",entry:entry})?;
         }
         Ok(())
+    }
+
+    /// Applies each tool's `prepareArguments` shim to the assistant tool call in place.
+    /// Pi shares the raw argument object between the persisted history, the events and
+    /// the tool preparer, so an in-place normalization (currently only `edit`) is
+    /// visible to later turns and boundary events.
+    fn prepare_history_arguments(&self, assistant: &mut Value) {
+        for block in assistant["content"].members_mut() {
+            if block["type"] != "toolCall" {
+                continue;
+            }
+            let name = block["name"].as_str().unwrap_or_default().to_owned();
+            // Extensions and MCP servers may shadow a built-in name; Pi then uses
+            // the registered tool's own `prepareArguments`, not the built-in shim.
+            if self.extensions.contains(&name) || self.mcp.contains(&name) {
+                continue;
+            }
+            if !self
+                .definitions
+                .members()
+                .any(|tool| tool["function"]["name"] == name.as_str())
+            {
+                continue;
+            }
+            crate::tool_arguments::prepare_history(&name, &mut block["arguments"]);
+        }
     }
 
     fn dispatch_tool(
@@ -6841,6 +7139,7 @@ impl Agent {
         &mut self,
         next_index: usize,
         message: &Value,
+        assistant_id: Option<&Value>,
         results: Value,
         sink: &Events,
     ) -> Result<bool, Error> {
@@ -6860,7 +7159,7 @@ impl Agent {
                 }
                 entry["message"]["role"] == "assistant"
             });
-            if let Some(entry) = assistant.filter(|entry| entry["message"] == *message) {
+            if let Some(entry) = assistant.filter(|entry| Some(&entry["id"]) == assistant_id) {
                 let id = entry["id"].clone();
                 result_ids.reverse();
                 let outcome = match message["stopReason"].as_str() {
@@ -7148,8 +7447,8 @@ impl Agent {
             {
                 reply = decoded;
             }
-            let stop = assistant["stopReason"].as_str().unwrap_or("stop");
-            if !transport_failed || !matches!(stop, "aborted" | "error") {
+            let stop = assistant["stopReason"].as_str().unwrap_or("stop").to_owned();
+            if !transport_failed || !matches!(stop.as_str(), "aborted" | "error") {
                 self.estimate.observe(&assistant, now);
             }
             self.publish_cache_warms(sink)?;
@@ -7168,12 +7467,21 @@ impl Agent {
                 }
             }
             self.record(&assistant, sink)?;
+            let assistant_id = self.session.as_ref()
+                .and_then(|session| session.transcript.last())
+                .map(|entry| entry["id"].clone());
+            // Pi's `prepareArguments` shims mutate the assistant tool call in place, so
+            // the next request and boundary events see the prepared shape while the
+            // session entry and `message_end` event keep the raw model output.
+            if stop == "toolUse" {
+                self.prepare_history_arguments(&mut assistant);
+            }
             new_messages.push(assistant.clone())?;
-            if transport_failed && matches!(stop, "aborted" | "error") {
+            if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
                 if virtual_model {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
-                self.finish_turn(turn_index, &assistant, Value::new_array(), sink)?;
+                self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
                 let error = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
@@ -7236,31 +7544,31 @@ impl Agent {
             }
             let mut results = json::JsonValue::new_array();
             if attempts > 0 {
-                let mut event = object! {"type":"auto_retry_end",success:!matches!(stop,"error"|"aborted"),attempt:attempts};
-                if matches!(stop, "error" | "aborted") {
+                let mut event = object! {"type":"auto_retry_end",success:!matches!(stop.as_str(),"error"|"aborted"),attempt:attempts};
+                if matches!(stop.as_str(), "error" | "aborted") {
                     event["finalError"] = assistant["errorMessage"].clone();
                 }
                 sink.emit(event)?;
                 attempts = 0;
             }
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
-            if !matches!(stop, "error" | "length" | "aborted") {
+            if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
             }
             let cut_short = reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
-            let overflow = matches!(stop, "error" | "length")
+            let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
                     conn.descriptor["contextWindow"].as_u64(),
                 );
-            if !matches!(stop, "error" | "aborted") {
+            if !matches!(stop.as_str(), "error" | "aborted") {
                 self.messages.push(
                     session_message::decode(&assistant)?.ok_or("Missing assistant message")?,
                 )?;
             }
-            if reply["tool_calls"].is_empty() || matches!(stop, "error" | "aborted") {
-                let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
+            if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
+                let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
                 if cut_short || overflow {
                     if self.recover_overflow(
                         sink,
@@ -7280,7 +7588,7 @@ impl Agent {
                         Err(AssistantFailure(assistant["errorMessage"].to_string()).into())
                     };
                 }
-                if matches!(stop, "error" | "aborted") {
+                if matches!(stop.as_str(), "error" | "aborted") {
                     self.end_agent_run(new_messages, false, sink)?;
                     if stop == "error" {
                         self.check_threshold(sink, true)?;
@@ -7308,7 +7616,7 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            let parallel = self.parallel_tool_batch(&reply["tool_calls"], stop, sink, false)?;
+            let parallel = self.parallel_tool_batch(&reply["tool_calls"], &stop, sink, false)?;
             for (index, call) in reply["tool_calls"]
                 .members()
                 .take(parallel.as_ref().map_or(usize::MAX, Vec::len))
@@ -7377,7 +7685,7 @@ impl Agent {
                 new_messages.push(result)?;
                 self.messages.push(tool)?;
             }
-            let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
+            let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
             let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
                 self.end_agent_run(new_messages, false, sink)?;

@@ -17,6 +17,11 @@ import time
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / "settings.json").write_text(json.dumps({"quietStartup": "header"}))
+    # Keep the saved model available so the transcript starts below the header.
+    (root / "models.json").write_text(json.dumps({"providers": {"fake": {
+        "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",
+        "apiKey": "fixture", "models": [{"id": "a"}],
+    }}}))
     path = root / "transcripts/history.jsonl"
     path.parent.mkdir()
     stamp = "2026-01-01T00:00:00.000Z"

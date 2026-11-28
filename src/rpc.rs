@@ -54,6 +54,10 @@ pub enum Input {
     Settling,
     LaunchAfterSettled(PreflightInput),
     Finished(Box<Agent>, Option<String>),
+    NavigationPromptFinished(Option<String>),
+    /// A branch summary committed its navigation while the prompt turn it
+    /// accepted is still in flight. The agent stays with that worker.
+    NavigationCommitted(Value),
     Compacted(
         Box<Agent>,
         Value,
@@ -374,6 +378,10 @@ struct Server {
     /// A tree navigation owns the session. It reports `isCompacting` like a
     /// compaction, but Pi cancels it when the session is switched.
     navigating: bool,
+    /// Resolves the extension action waiting on `ctx.navigateTree` if the
+    /// summary commits before the worker's prompt turn ends.
+    navigation_reply: Option<mpsc::Sender<Result<Value, String>>>,
+    navigation_replied: bool,
 }
 impl Server {
     fn is_settling(&self) -> bool {
@@ -1445,18 +1453,28 @@ impl Server {
         self.check_tree_navigation()?;
         let mut agent = self.agent.take().ok_or("Agent is busy")?;
         self.active = Some(crate::agent::ActiveRun::begin(&mut agent));
+        let turns: PreflightTurns = Arc::new(Mutex::new(Some(VecDeque::new())));
+        if let Some(active) = &mut self.active {
+            active.preflight_turns = Some(turns.clone());
+        }
         self.state["isCompacting"] = true.into();
         self.navigating = true;
+        self.navigation_reply = Some(reply.clone());
+        self.navigation_replied = false;
         self.cancel = Default::default();
         let mut sink = Events::new(true);
         sink.channel = Some(self.sender.clone());
         sink.cancel = self.cancel.clone();
         sink.queue = Some(self.queue.clone());
+        sink.preflight_turns = Some(turns);
+        sink.concurrent_navigation = true;
         let tx = self.sender.clone();
         thread::spawn(move || {
             let result = agent
                 .extension_navigate_tree(&target, &options, &sink)
                 .map_err(|error| error.to_string());
+            // A prompt accepted just as navigation finished must still run.
+            agent.release_preflight_turns(&sink);
             let _ = tx.send(Input::TreeNavigated(agent, result, reply));
         });
         Ok(())
@@ -1729,8 +1747,17 @@ impl Server {
         Ok(true)
     }
     fn dispatch_prompt(&mut self, cmd: Value) -> Result<(), Error> {
+        let navigation_prompt = cmd["type"] == "prompt"
+            && self.agent.is_none()
+            && self.navigating
+            && self.state["isStreaming"] != true
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|run| run.preflight_turns.is_some());
         if cmd["type"] == "prompt"
             && (self.agent.is_some()
+                || navigation_prompt
                 || (self.state["isStreaming"] != true
                     && self.state["isCompacting"] != true
                     && self
@@ -1738,12 +1765,21 @@ impl Server {
                         .as_ref()
                         .is_some_and(|run| run.preflight_turns.is_some())))
         {
+            if navigation_prompt && self.pending_prompt.is_none() {
+                // Inference acknowledges this when PromptStarted arrives;
+                // NavigationPromptFinished delivers failures raised before that.
+                // A later queued prompt is acknowledged by its preflight turn.
+                self.pending_prompt = Some(cmd.clone());
+            }
             if let Err(e) = input_prompt(&cmd).and_then(|prompt| {
                 self.start_or_queue_input(PreflightInput {
                     request: Some(cmd.clone()),
                     input: StartedInput::User(prompt, true),
                 })
             }) {
+                if navigation_prompt {
+                    self.pending_prompt = None;
+                }
                 write(response(&cmd, Err(e)))?
             }
             return Ok(());
@@ -2025,6 +2061,7 @@ impl Server {
             && self.state["isCompacting"] == true
             && self.state["isStreaming"] != true
             && self.pending_prompt.is_none()
+            && !self.navigating
         {
             return write(response(
                 &cmd,
@@ -2126,6 +2163,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         before_fork_hook: false,
         pending_switches: VecDeque::new(),
         navigating: false,
+        navigation_reply: None,
+        navigation_replied: false,
     };
     s.bind(Box::new(agent))?;
     s.relative_session_file = s.args.relative_session_dir.is_some()
@@ -2378,6 +2417,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.agent = Some(agent);
                 s.state["isCompacting"] = false.into();
                 s.navigating = false;
+                s.navigation_reply = None;
+                let replied = std::mem::take(&mut s.navigation_replied);
                 let result = (|| -> Result<Value, Error> {
                     let agent = s.agent.as_mut().unwrap();
                     if std::mem::take(&mut s.idle_history_recorded) {
@@ -2391,12 +2432,30 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     result["__piSessionContext"] = s.command_context();
                     Ok(result)
                 })();
-                let _ = reply.send(result.map_err(|error| error.to_string()));
+                if !replied {
+                    let _ = reply.send(result.map_err(|error| error.to_string()));
+                }
                 s.flush_pending_bash();
                 if let Some(pending) = s.pending_compact.take()
                     && !eof
                 {
                     s.start_compaction(pending)?;
+                }
+            }
+            Input::NavigationCommitted(result) => {
+                // The summary is durable now even though the prompt the
+                // navigation accepted still owns the agent. Publish the new
+                // branch and settle the extension action like Pi does when its
+                // summary promise resolves, leaving `isStreaming` to the turn.
+                s.sync_entries();
+                s.reproject_messages()?;
+                s.state["isCompacting"] = false.into();
+                s.navigating = false;
+                if let Some(reply) = s.navigation_reply.take() {
+                    s.navigation_replied = true;
+                    let mut result = result;
+                    result["__piSessionContext"] = s.command_context();
+                    let _ = reply.send(Ok(result));
                 }
             }
             Input::Compacted(mut agent, cmd, result, operation_id) => {
@@ -2630,6 +2689,30 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     && !eof
                 {
                     s.start_compaction(cmd)?;
+                }
+            }
+            Input::NavigationPromptFinished(error) => {
+                s.sync_entries();
+                s.preflight_inference = false;
+                s.preflight_streamed = false;
+                s.preflight_ended = false;
+                s.armed_discards.clear();
+                let started = s.state["isStreaming"] == true || s.settling;
+                s.settling = false;
+                s.state["isStreaming"] = false.into();
+                if let Some(error) = error {
+                    if let Some(cmd) = s.pending_prompt.take() {
+                        write(response(&cmd, Err(error.into())))?;
+                    } else if error != "Request aborted" {
+                        eprintln!("{error}");
+                    }
+                } else if let Some(cmd) = s.pending_prompt.take() {
+                    // A transformed prompt can finish without inference.
+                    write(response(&cmd, Ok(Some(object! {disposition:"started"}))))?;
+                }
+                s.flush_pending_bash();
+                if started {
+                    write(object! {"type":"agent_settled"})?;
                 }
             }
             Input::WaitForIdle(seq, id) => {

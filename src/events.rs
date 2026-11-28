@@ -360,6 +360,9 @@ pub struct Events {
     buffered_updates: Mutex<Option<Vec<Value>>>,
     pub(crate) channel: Option<std::sync::mpsc::SyncSender<crate::rpc::Input>>,
     pub(crate) preflight_turns: Option<crate::rpc::PreflightTurns>,
+    /// RPC tree navigation that keeps accepting prompts while a branch summary
+    /// is held. Only the navigation's worker may run those turns.
+    pub(crate) concurrent_navigation: bool,
     pub(crate) preflight_turn: bool,
     pub(crate) print_preflight_collisions: usize,
     pub(crate) print_run: std::sync::Arc<PrintRun>,
@@ -387,6 +390,7 @@ impl Events {
             buffered_updates: Mutex::new(None),
             channel: None,
             preflight_turns: None,
+            concurrent_navigation: false,
             preflight_turn: false,
             print_preflight_collisions: 0,
             print_run: Default::default(),

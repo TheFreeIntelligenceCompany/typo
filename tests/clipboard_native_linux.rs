@@ -391,6 +391,18 @@ fn assert_bytes(read: &ChildRead, expected: &[u8], label: &str) {
     assert_bytes_with_availability(read, expected, label, true);
 }
 
+/// Mirrors the upstream assertion that a failed transfer is an exception and
+/// not an unavailable display: the child reports the helper's transfer error.
+fn assert_transfer_error(read: &ChildRead, label: &str) {
+    match &read.outcome {
+        Outcome::Error(message) => assert!(
+            message.contains("X11 clipboard"),
+            "{label}: unexpected error {message:?}"
+        ),
+        other => panic!("{label}: expected a transfer error, got {other:?}"),
+    }
+}
+
 fn assert_bytes_with_availability(read: &ChildRead, expected: &[u8], label: &str, available: bool) {
     let actual = read
         .outcome
@@ -523,24 +535,70 @@ fn stalled_connection_setup_is_unavailable_within_the_deadline() {
     assert!(port > 6000, "X11 display port must exceed 6000");
     let display = format!("127.0.0.1:{}", port - 6000);
     let server = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept X11 setup");
-        let mut request = [0u8; 1024];
-        let read = stream.read(&mut request).expect("read X11 setup request");
-        // Accept setup bytes and never reply: the reader must time out and close.
-        thread::sleep(Duration::from_millis(2500));
-        read
+        let mut observed = Vec::new();
+        // Upstream runs the text and image reads against separate stalled
+        // servers; one listener accepts both in sequence.
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept X11 setup");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("setup read timeout");
+            let mut request = [0u8; 1024];
+            let read = stream.read(&mut request).expect("read X11 setup request");
+            // Accept setup bytes and never reply: the reader must time out and
+            // close the failed connection instead of leaving it open.
+            let mut closed = false;
+            let wait = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < wait {
+                match stream.read(&mut [0u8; 1]) {
+                    Ok(0) => {
+                        closed = true;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            || error.kind() == std::io::ErrorKind::TimedOut => {}
+                    Err(_) => break,
+                }
+            }
+            observed.push((read, closed));
+        }
+        observed
     });
     let output = work.join("read.bin");
     let started = Instant::now();
-    let read = read_text(&display, &output);
+    let text = read_text(&display, &output);
     let elapsed = started.elapsed();
-    assert!(server.join().expect("stalled server") > 0);
-    assert!(read.available, "DISPLAY is set");
-    assert_eq!(read.outcome, Outcome::Empty, "setup failure is unavailable");
+    assert!(text.available, "DISPLAY is set");
+    assert_eq!(
+        text.outcome,
+        Outcome::Empty,
+        "setup failure is unavailable"
+    );
     assert!(
         elapsed < Duration::from_millis(3500),
         "stalled setup took {elapsed:?}"
     );
+    let started = Instant::now();
+    let image = read_image(&display, &output);
+    let elapsed = started.elapsed();
+    assert!(image.available, "DISPLAY is set");
+    assert_eq!(
+        image.outcome,
+        Outcome::Empty,
+        "setup failure is unavailable for images"
+    );
+    assert!(
+        elapsed < Duration::from_millis(3500),
+        "stalled image setup took {elapsed:?}"
+    );
+    let observed = server.join().expect("stalled server");
+    assert_eq!(observed.len(), 2, "both reads reached the stalled server");
+    for (read, closed) in observed {
+        assert!(read > 0, "the reader must reach the stalled X11 server");
+        assert!(closed, "the failed connection must be closed");
+    }
     let _ = fs::remove_dir_all(work);
 }
 
@@ -558,7 +616,7 @@ fn transfer_timeout_and_disconnect_are_errors_within_the_deadline() {
     let started = Instant::now();
     let timeout = read_text(xvfb.display(), &output);
     let elapsed = started.elapsed();
-    assert!(matches!(timeout.outcome, Outcome::Error(_)));
+    assert_transfer_error(&timeout, "idle transfer");
     assert!(
         elapsed < Duration::from_millis(3500),
         "idle transfer took {elapsed:?}"
@@ -574,7 +632,7 @@ fn transfer_timeout_and_disconnect_are_errors_within_the_deadline() {
     owner.wait_for_request();
     xvfb.kill();
     let disconnected = reader.join().expect("reader thread");
-    assert!(matches!(disconnected.outcome, Outcome::Error(_)));
+    assert_transfer_error(&disconnected, "disconnected transfer");
     assert!(
         disconnected.elapsed < Duration::from_millis(3500),
         "disconnected transfer took {:?}",
@@ -630,7 +688,7 @@ fn partial_incremental_transfer_times_out_and_the_next_read_recovers() {
 
     let owner = Owner::start(fixture.binary(), "partial", xvfb.display());
     let partial = read_text(xvfb.display(), &output);
-    assert!(matches!(partial.outcome, Outcome::Error(_)));
+    assert_transfer_error(&partial, "partial text transfer");
     assert!(
         partial.elapsed < Duration::from_millis(3500),
         "partial text transfer took {:?}",
@@ -640,7 +698,7 @@ fn partial_incremental_transfer_times_out_and_the_next_read_recovers() {
 
     let owner = Owner::start(fixture.binary(), "partial", xvfb.display());
     let partial = read_image(xvfb.display(), &output);
-    assert!(matches!(partial.outcome, Outcome::Error(_)));
+    assert_transfer_error(&partial, "partial image transfer");
     assert!(
         partial.elapsed < Duration::from_millis(3500),
         "partial image transfer took {:?}",
@@ -829,6 +887,11 @@ fn read_selection_child() {
         "wayland-image" => read_wayland_image(),
         other => panic!("unknown child mode: {other}"),
     };
+    if matches!(mode.as_str(), "text" | "image") {
+        let children = fs::read_to_string("/proc/thread-self/children")
+            .expect("read clipboard caller's children before exit");
+        assert!(children.trim().is_empty(), "clipboard read left children: {children}");
+    }
     match result {
         Ok(Some(bytes)) => {
             fs::write(&output, &bytes).expect("write child clipboard bytes");

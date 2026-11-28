@@ -2,6 +2,18 @@
 
 The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mario Zechner and the Pi contributors. The reference is the upstream [Pi 1.0.0 tag](https://github.com/earendil-works/pi/tree/v1.0.0). Match observable behavior across the CLI, protocols, provider adapters, and JavaScript/TypeScript compatibility surface. Measure performance using the same inputs in release builds. Use upstream tests to guide the port and verify the Rust executable against the reference.
 
+## November 28 cancellation, terminal and clipboard verification
+
+At `baaa442` the ledger covers **2,611 of 5,044** pinned source cases. **2,433** remain open. The abort suite adds 39 ledger cases and exercises two additional conditional Codex registrations. All 41 passed against the official and Rust SDK hosts over local protocol fixtures. Immediate aborts made no model request. The 25 separately tracked Codex stream cases passed again on this revision. [Case ledger](docs/upstream-case-reconciliation.md) · [Abort comparison](tests/reference/abort-suite-loopback.py)
+
+Nine independent CLI comparisons matched for provider/model diagnostics, restored sessions and malformed MCP configuration. A PTY comparison also showed the same model fallback warning in regular and fullscreen mode. All 34 native session tests passed. Malformed authentication storage is being investigated separately.
+
+The native Linux clipboard comparison ran with Xvfb and Weston on Linux ARM64. All 16 original Pi test bodies passed. The Rust acceptance run passed 15 tests, including rejection of a 50 MiB plus one byte X11 selection and successful reads from the next owner. One subprocess entry point was invoked by the parent test. Five Linux clipboard source cases now enter the ledger, bringing the total to **2,616 of 5,044** with **2,428 open**. The macOS runner reports zero for this Linux-only suite. The remaining five source cases cover responsiveness while a read is held, concurrent cleanup or memory accounting. [Native acceptance tests](tests/clipboard_native_linux.rs)
+
+RPC now accepts a normal prompt during an extension branch summary. A release gate holds each model request independently. Both completion orders matched Pi at `c3261fb`, including streaming flags, projected messages and saved parent links. All 11 command scenarios matched and all 169 Rust RPC tests passed. The timing of the extension's `session_tree` notification and history seen by turns it triggers remain open. [RPC evidence](docs/rpc-summary-first-navigation.md)
+
+The full runs exposed two regressions during integration. Non-streaming model registry calls now preserve Pi's original cancellation diagnostic. The focused registry test and all 41 provider abort scenarios passed after the fix. The viewport fixture now supplies the saved model so an unavailable-model warning does not displace its first transcript row. The focused viewport fixture passed. The combined native reruns are on `3969375`.
+
 ## November 28 provider and dogfood checks
 
 The ledger through `2e56285` covers 2,572 of 5,044 pinned literal cases, with 2,472 still open. The Codex WebSocket comparison runs the original Vitest suite, mapped native tests and the public extension-host counters. The upstream connection-age case and the native regression advance the clock by 56 minutes. The ordinary extension-host checks use a real clock. [Case ledger](docs/upstream-case-reconciliation.md) · [Codex comparison](tests/reference/codex-websocket-debug-loopback.py)
